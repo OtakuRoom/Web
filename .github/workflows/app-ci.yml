@@ -35,3 +35,17 @@ jobs:
           tar -xzf "$RUNNER_TEMP/kubo.tar.gz" -C "$RUNNER_TEMP" kubo/ipfs
           echo "$RUNNER_TEMP/kubo" >> "$GITHUB_PATH"
       - run: corepack pnpm exec playwright test --config tests/network/playwright.config.ts
+      - name: Install pinned Dart SDK for native reader
+        run: |
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https'             https://storage.googleapis.com/dart-archive/channels/stable/release/3.13.7/sdk/dartsdk-linux-x64-release.zip -o "$RUNNER_TEMP/dart.zip"
+          echo "eb99aed266efbcb615c6ae21c12f52cfe935b9f208bccc5fea7f64c21e867229  $RUNNER_TEMP/dart.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/dart.zip" -d "$RUNNER_TEMP"
+          echo "OTAKU_NATIVE_DART=$RUNNER_TEMP/dart-sdk/bin/dart" >> "$GITHUB_ENV"
+      - name: Verify production native reader and source delivery
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          corepack pnpm build:native-production
+          corepack pnpm test:native-production
