@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { peerIdFromString } from '@libp2p/peer-id'
 import { UserAccountClient } from '../../src/network/user-account'
+import { AccountSession } from '../../src/account/session'
 import { frameRequest, maxUserMessage, officialOperation, operationEndpoint, readReply } from '../../src/network/user-wire'
 
 import manifest from '../../package.json' with { type: 'json' }
@@ -102,6 +103,43 @@ describe('normal UserServer account and purchase wire contract',()=>{
     await client.signIn('device',signInId)
     await expect(client.purchase({kind:'scene',sourceAddress:'signed-source',packet:'YQ=='})).rejects.toHaveProperty('code','unknown-outcome')
     expect(request).toHaveBeenCalledTimes(3)
+  })
+  it.each([
+    {errorNotEnoughCoin:true,encryptionKey:'0123456789abcdef'},
+    {errorNotEnoughVoucher:true,costCoin:2},
+    {errorDailyLimitReached:true,costVoucher:1},
+    {errorNotEnoughCoin:true,costCoin:NaN},
+  ])('does not classify conflicting debit evidence as a definite refusal',async response=>{
+    const {client,request}=account([...login(),{buyResourceResponse:response}])
+    await client.signIn('device',signInId)
+    await expect(client.purchase({kind:'scene',sourceAddress:'signed-source',packet:'YQ=='})).rejects.toHaveProperty('code','unknown-outcome')
+    expect(request).toHaveBeenCalledTimes(3)
+  })
+  it('preserves exact historical and conflicting pending purchases while a complete refusal permits a new explicit gesture',async()=>{
+    const preflight=[{pingResponse:{}},{userDetailResponse:{coinInfo:{coin:10.5}}}]
+    const {client,request}=account([...login(),
+      ...preflight,{buyResourceResponse:{}},
+      ...preflight,{buyResourceResponse:{errorNotEnoughCoin:true,encryptionKey:'0123456789abcdef'}},
+      ...preflight,{buyResourceResponse:{errorNotEnoughCoin:true}},
+      ...preflight,{buyResourceResponse:{coinInfo:{coin:10.5},costCoin:0,encryptionKey:'0123456789abcdef'}}])
+    const raw=new Map<string,string>()
+    const session=new AccountSession({storage:{getItem:async key=>raw.get(key)??null,setItem:async(key,value)=>{raw.set(key,value)}},
+      exclusive:action=>action(),newInstallationId:()=> 'device',adapter:()=>client,onState:()=>{}})
+    await session.start()
+    const target={kind:'scene' as const,sourceAddress:'signed-source',sceneIpfsHash:'cid',packet:'YQ=='}
+    const pending=()=>JSON.parse(raw.get('otakuroom-pending-purchases-v1')??'[]')
+      .map((entry:string)=>JSON.parse(entry)[2])
+    for (const sceneIdentity of ['historical','conflicting']) {
+      await expect(session.purchase({...target,sceneIdentity})).rejects.toThrow('unknown')
+    }
+    expect(pending()).toEqual(['historical','conflicting'])
+    await expect(session.purchase({...target,sceneIdentity:'conflicting'})).rejects.toThrow('unknown')
+    expect(request.mock.calls.filter(([method])=>method==='buy_scene')).toHaveLength(2)
+    await expect(session.purchase({...target,sceneIdentity:'refused'})).rejects.toThrow('denied')
+    expect(pending()).toEqual(['historical','conflicting'])
+    expect(await session.purchase({...target,sceneIdentity:'refused'})).toBe('0123456789abcdef')
+    expect(pending()).toEqual(['historical','conflicting'])
+    expect(request.mock.calls.filter(([method])=>method==='buy_scene')).toHaveLength(4)
   })
   it('does not replay an unconfirmed debit or replace an invalid login with a new account',async()=>{
     const {client,request}=account(login())

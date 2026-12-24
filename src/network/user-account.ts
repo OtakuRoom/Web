@@ -169,9 +169,12 @@ export class UserAccountClient implements AccountAdapter {
       // Never retry when the server may already have charged.
       throw new UserServiceError('unknown-outcome')
     }
-    if (receipt.errorNotEnoughCoin) throw new UserServiceError('not-enough-coin')
-    if (receipt.errorNotEnoughVoucher) throw new UserServiceError('not-enough-voucher')
-    if (receipt.errorDailyLimitReached) throw new UserServiceError('daily-limit')
+    const denied = receipt.errorNotEnoughCoin ? 'not-enough-coin' : receipt.errorNotEnoughVoucher ? 'not-enough-voucher' : receipt.errorDailyLimitReached ? 'daily-limit' : undefined
+    if (denied) {
+      // A refusal with evidence of authorization or a nonzero charge cannot prove that no purchase occurred.
+      if (receipt.encryptionKey || (receipt.costCoin ?? 0)!==0 || (receipt.costVoucher ?? 0)!==0) throw new UserServiceError('unknown-outcome')
+      throw new UserServiceError(denied)
+    }
     const {encryptionKey:key,costCoin} = receipt
     if (session !== this.session || !key || typeof costCoin !== 'number' || !Number.isFinite(costCoin) ||
         costCoin < 0 || receipt.costVoucher !== 0) throw new UserServiceError('unknown-outcome')
