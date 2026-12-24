@@ -143,3 +143,54 @@ test('missing lazy canvas after authorization stops the old reader instead of re
   await expect(page.getByRole('button',{name:'Read using coins'})).toHaveCount(0)
   expect(await page.evaluate(()=>[localStorage.getItem('test-purchases'),localStorage.getItem('test-page-loads')])).toEqual(['1','1'])
 })
+
+
+for(const outcome of ['success','denied','unknown']){
+  test(`slideshow warns before automatically opening a paid scene; ${outcome} is not replayed`,async({page})=>{
+    const fixture=fixtureModule
+      .replaceAll('actionNum:1','actionNum:2')
+      .replace("coinInfo:{coin:7}","coinInfo:{coin:Number(localStorage.getItem('test-wallet')??9)}")
+      .replace("if(new TextDecoder().decode(body.sceneEncryptionData??body.attachmentEncryptionData)==='two')throw Error('fake response lost');",
+        `const second=new TextDecoder().decode(body.sceneEncryptionData??body.attachmentEncryptionData)==='two';
+         if(second && '${outcome}'==='denied')return response({buyResourceResponse:{errorNotEnoughCoin:true}});
+         const balance=Number(localStorage.getItem('test-wallet')??9)-1;localStorage.setItem('test-wallet',String(balance));
+         if(second && '${outcome}'==='unknown')throw Error('fake response lost');`)
+      .replace("coinInfo:{coin:8},costCoin:1","coinInfo:{coin:balance},costCoin:1")
+      .replace("actions:[{id:'one',media:await image()}]","actions:[{id:'one',media:await image()},{id:'two',media:await image()}]")
+    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+    await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+    await page.goto('/album/view/fixture/scene/one')
+    await page.getByRole('button',{name:'Read using coins'}).click()
+    await expect(page.locator('.reader-stage img')).toBeVisible()
+    const warning=page.getByText('Slideshow may spend coins to unlock subsequent scenes.')
+    await expect(warning).toHaveCount(0)
+    await page.clock.install()
+    if(outcome==='success')await page.getByRole('button',{name:/Full screen/i}).click()
+    await page.getByRole('button',{name:'Slideshow'}).click()
+    await expect(warning).toBeVisible()
+    if(outcome==='success'){
+      await page.clock.runFor(3000)
+      await expect(page.locator('.scene-reader')).toHaveClass(/tools-hidden/)
+      await expect(warning).toBeVisible()
+      await page.clock.runFor(1000)
+    }else{
+      await page.clock.runFor(4000)
+    }
+    await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
+    expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+    await page.clock.runFor(4000)
+    await expect(page).toHaveURL(/\/scene\/two$/)
+    if(outcome==='success'){
+      await expect(page.locator('.reader-stage img')).toBeVisible()
+      await expect(page.getByRole('button',{name:'Slideshow'})).toHaveAttribute('aria-pressed','false')
+    }else{
+      await expect(page.getByText(outcome==='denied'?'Not enough coins.':'The previous purchase could not be confirmed. It will not be repeated automatically.',{exact:true})).toBeVisible()
+    }
+    await page.clock.runFor(12000)
+    expect(await page.evaluate(()=>[localStorage.getItem('test-purchases'),localStorage.getItem('test-wallet')])).toEqual(['2',outcome==='denied'?'8':'7'])
+    if(outcome==='unknown'){
+      await page.getByRole('button',{name:'Read using coins'}).click()
+      expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('2')
+    }
+  })
+}

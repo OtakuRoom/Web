@@ -5,7 +5,7 @@ const messages = {
     attachmentFiles: 'Attachment files',
     readerSignIn: 'Sign in to read this scene.', readWithCoins: 'Read using coins', purchaseUncertain: 'The previous purchase could not be confirmed. It will not be repeated automatically.', notEnoughCoin: 'Not enough coins.',
 
-    zoomIn: 'Zoom in', zoomOut: 'Zoom out', resetZoom: 'Reset zoom', playbackSpeed: 'Playback speed', slideshow: 'Slideshow', seekBack5: 'Back 5 seconds', seekForward5: 'Forward 5 seconds', automaticDirection: 'Automatic', previousAction: 'Previous action', nextAction: 'Next action', restoreControls: 'Show controls',
+    zoomIn: 'Zoom in', zoomOut: 'Zoom out', resetZoom: 'Reset zoom', playbackSpeed: 'Playback speed', slideshow: 'Slideshow', slideshowCoinNotice: 'Slideshow may spend coins to unlock subsequent scenes.', seekBack5: 'Back 5 seconds', seekForward5: 'Forward 5 seconds', automaticDirection: 'Automatic', previousAction: 'Previous action', nextAction: 'Next action', restoreControls: 'Show controls',
     searchAlbums: 'Search albums', searchSources: 'Find a source', allSources: 'All sources', all: 'All', advanced: 'Filters', clearFilters: 'Clear filters', requiredTags: 'Must include', anyTags: 'Any of', excludedTags: 'Exclude', tag: 'Tag', addTag: 'Add tag', minRating: 'Minimum rating', minScenes: 'Minimum scenes', maxScenes: 'Maximum scenes', unlimited: 'No limit', sortBy: 'Sort by', relevance: 'Relevance', published: 'Newest', rating: 'Top rated', popular: 'Popular', presets: 'Filters from this source', noResults: 'No matching results.', partialCatalog: 'Some sources could not be loaded.', randomAlbum: 'Random album', categoryLabels: ['Album','Galgame','Manga','Webtoon','Game','Animation','Movie'], sceneKinds: ['Image','Attachment','Video','Text'], sceneKind: 'Scene type', video: 'Video', attachment: 'Attachment', category: 'Category',
     moreDescription: 'More', lessDescription: 'Less',
     metadataOnly: 'Public directory preview · Full scenes are not available on the web.',
@@ -26,7 +26,7 @@ const messages = {
     attachmentFiles: '附件文件',
     readerSignIn: '请登录账户后阅读该场景。', readWithCoins: '使用金币阅读', purchaseUncertain: '无法确认上一笔消费结果，不会自动重复扣币。', notEnoughCoin: '金币不足。',
 
-    zoomIn: '放大', zoomOut: '缩小', resetZoom: '重置缩放', playbackSpeed: '播放速度', slideshow: '幻灯播放', seekBack5: '后退5秒', seekForward5: '前进5秒', automaticDirection: '自动', previousAction: '上一动作', nextAction: '下一动作', restoreControls: '显示控制栏',
+    zoomIn: '放大', zoomOut: '缩小', resetZoom: '重置缩放', playbackSpeed: '播放速度', slideshow: '幻灯播放', slideshowCoinNotice: '继续播放后续未解锁场景时，可能扣除金币。', seekBack5: '后退5秒', seekForward5: '前进5秒', automaticDirection: '自动', previousAction: '上一动作', nextAction: '下一动作', restoreControls: '显示控制栏',
     searchAlbums: '搜索相册', searchSources: '查找源', allSources: '全部源', all: '全部', advanced: '筛选条件', clearFilters: '清除筛选', requiredTags: '必须包含', anyTags: '包含任一', excludedTags: '排除', tag: '标签', addTag: '添加标签', minRating: '最低评分', minScenes: '最少场景数', maxScenes: '最多场景数', unlimited: '不限', sortBy: '排序方式', relevance: '相关性', published: '最新发布', rating: '评分最高', popular: '热门', presets: '源内预设筛选', noResults: '没有符合条件的结果。', partialCatalog: '部分源暂时无法读取。', randomAlbum: '随机相册', categoryLabels: ['相册','Galgame','漫画','条漫','游戏','动画','电影'], sceneKinds: ['图片','附件','视频','文本'], sceneKind: '场景类型', video: '视频', attachment: '附件', category: '分类',
     moreDescription: '展开简介', lessDescription: '收起简介',
     metadataOnly: '公开目录预览 · 正文未开放',
@@ -47,7 +47,7 @@ const messages = {
     attachmentFiles: '附件檔案',
     readerSignIn: '請登入帳戶後閱讀該場景。', readWithCoins: '使用金幣閱讀', purchaseUncertain: '無法確認上一筆消費結果，不會自動重複扣幣。', notEnoughCoin: '金幣不足。',
 
-    zoomIn: '放大', zoomOut: '縮小', resetZoom: '重設縮放', playbackSpeed: '播放速度', slideshow: '投影片播放', seekBack5: '後退5秒', seekForward5: '前進5秒', automaticDirection: '自動', previousAction: '上一動作', nextAction: '下一動作', restoreControls: '顯示控制列',
+    zoomIn: '放大', zoomOut: '縮小', resetZoom: '重設縮放', playbackSpeed: '播放速度', slideshow: '投影片播放', slideshowCoinNotice: '繼續播放後續未解鎖場景時，可能扣除金幣。', seekBack5: '後退5秒', seekForward5: '前進5秒', automaticDirection: '自動', previousAction: '上一動作', nextAction: '下一動作', restoreControls: '顯示控制列',
     searchAlbums: '搜尋相簿', searchSources: '查找源', allSources: '全部源', all: '全部', advanced: '篩選條件', clearFilters: '清除篩選', requiredTags: '必須包含', anyTags: '包含任一', excludedTags: '排除', tag: '標籤', addTag: '新增標籤', minRating: '最低評分', minScenes: '最少場景數', maxScenes: '最多場景數', unlimited: '不限', sortBy: '排序方式', relevance: '相關性', published: '最新發布', rating: '評分最高', popular: '熱門', presets: '源內預設篩選', noResults: '沒有符合條件的結果。', partialCatalog: '部分源暫時無法讀取。', randomAlbum: '隨機相簿', categoryLabels: ['相簿','Galgame','漫畫','條漫','遊戲','動畫','電影'], sceneKinds: ['圖片','附件','影片','文字'], sceneKind: '場景類型', video: '影片', attachment: '附件', category: '分類',
     moreDescription: '展開簡介', lessDescription: '收起簡介',
     metadataOnly: '公開目錄預覽 · 正文未開放',
@@ -68,7 +68,7 @@ const messages = {
     attachmentFiles: '添付ファイル',
     readerSignIn: 'シーンを読むにはログインしてください。', readWithCoins: 'コインで読む', purchaseUncertain: '前回の購入結果を確認できません。自動的に再購入しません。', notEnoughCoin: 'コインが不足しています。',
 
-    zoomIn: '拡大', zoomOut: '縮小', resetZoom: 'ズームをリセット', playbackSpeed: '再生速度', slideshow: 'スライドショー', seekBack5: '5秒戻る', seekForward5: '5秒進む', automaticDirection: '自動', previousAction: '前のアクション', nextAction: '次のアクション', restoreControls: 'コントロールを表示',
+    zoomIn: '拡大', zoomOut: '縮小', resetZoom: 'ズームをリセット', playbackSpeed: '再生速度', slideshow: 'スライドショー', slideshowCoinNotice: '続けて未解放のシーンを再生すると、コインを消費する場合があります。', seekBack5: '5秒戻る', seekForward5: '5秒進む', automaticDirection: '自動', previousAction: '前のアクション', nextAction: '次のアクション', restoreControls: 'コントロールを表示',
     searchAlbums: 'アルバムを検索', searchSources: 'ソースを検索', allSources: 'すべてのソース', all: 'すべて', advanced: '絞り込み条件', clearFilters: '条件をクリア', requiredTags: '必須タグ', anyTags: 'いずれかのタグ', excludedTags: '除外タグ', tag: 'タグ', addTag: 'タグを追加', minRating: '最低評価', minScenes: '最小シーン数', maxScenes: '最大シーン数', unlimited: '制限なし', sortBy: '並べ替え', relevance: '関連性', published: '新着', rating: '高評価', popular: '人気', presets: 'ソースの絞り込み', noResults: '該当する結果はありません。', partialCatalog: '一部のソースを読み込めませんでした。', randomAlbum: 'ランダムなアルバム', categoryLabels: ['アルバム','Galgame','マンガ','縦読み','ゲーム','アニメ','映画'], sceneKinds: ['画像','添付ファイル','動画','テキスト'], sceneKind: 'シーンタイプ', video: '動画', attachment: '添付', category: 'カテゴリー',
     moreDescription: 'もっと見る', lessDescription: '閉じる',
     metadataOnly: '公開ディレクトリのプレビュー · 本文は未公開',

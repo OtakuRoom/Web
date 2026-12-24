@@ -260,6 +260,7 @@ onUnmounted(() => {
       <button v-if="full && !controls" type="button" class="restore-tools" @click="reveal" :aria-label="t.restoreControls">⋯</button>
     </div>
     </div>
+    <div class="reader-slideshow-notice" role="status">{{ playingSlides ? t.slideshowCoinNotice : '' }}</div>
     <footer class="reader-footer">
       <div v-if="actions.length > 1 && layout !== 'attachment'" ref="thumbnails" class="reader-thumbnails">
         <button v-for="(action, index) in displayed" :key="action.id" type="button" class="reader-thumb" :aria-pressed="focus === index" :aria-label="`${t.actions} ${index + 1}`" @click="select(index)">
@@ -331,6 +332,7 @@ onUnmounted(() => {
 .reader-thumb[aria-pressed="true"] { border: 2px solid #e1a9ed; }
 .reader-thumb img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .reader-thumb span { position: absolute; bottom: 0; right: 0; padding: 0 .3rem; font-size: .7rem; background: #000b; }
+.reader-slideshow-notice:not(:empty) { flex-shrink: 0; padding: .45rem .75rem; background: #201b25ee; color: #eed8a3; font-size: .85rem; text-align: center; }
 .reader-controls { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .4rem; }
 .reader-controls input { width: min(20vw, 160px); min-width: 55px; }
 .reader-progress { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: .85rem; }

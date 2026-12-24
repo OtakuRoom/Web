@@ -31,7 +31,8 @@ protocol over authenticated WebTransport from the fixed official signed
 Operation. If the server does not advertise a supported direct WebTransport
 address, sign-in never proceeds and no account is created. Opening a scene by a
 user click requests normal coin access; direct links or refresh require an
-explicit reading action. Unknown purchases are not retried automatically.
+explicit reading action. Starting a slideshow displays a notice that entering
+subsequent locked scenes may spend coins. Unknown purchases are not retried automatically.
 
 The standard build can display configured public directory previews but does
 not include the native codec. A separate production reading build enables the
@@ -44,7 +45,7 @@ anonymous access route remains.
 及钱包，请妥善保管该 ID。金币余额和场景、附件消费沿用现有服务端规则，以
 服务端认证回执为准；网页版不提供分享赚金币，也不引入新的定价、充值或兑换券机制。
 服务不可用或消费结果不确定时，不会擅自创建另一账户或自动重试未知结果的购买。
-直接打开阅读链接或刷新页面需要明确的阅读操作。默认构建仅能展示配置允许的公开目录，
+直接打开阅读链接或刷新页面需要明确的阅读操作。启动幻灯播放时提示后续未解锁场景可能扣除金币。默认构建仅能展示配置允许的公开目录，
 不含原生媒体解码器；正式阅读构建从固定签名 Operation 读取来源并正常授权阅读，
 与自有素材的隔离测试构建严格分离，不存在匿名免费阅读入口。
 
