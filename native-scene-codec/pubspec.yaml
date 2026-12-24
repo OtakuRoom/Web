@@ -1,0 +1,11 @@
+name: otaku_web_native_scene_codec
+publish_to: none
+environment:
+  sdk: '>=3.13.7 <3.14.0'
+dependencies:
+  encrypt: 5.0.1
+  hive_ce:
+    git:
+      url: https://github.com/wenyue/hive_ce.git
+      ref: 5404701576ae04530beaae9fc0e02ada02a200b3
+      path: hive

@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package p2p;
+
+option go_package = "otaku_room_proto/p2p;ip2p";
+
+message Announcement {
+  reserved 1, 2;
+  double created_timestamp = 3; // Assume created Timestamp is unique, use it as identity.
+  bool important = 4;
+  map<int32, string> title = 5; // Key: locale index (0=en, 1=zh, 2=zh-Hant, 3=ja).
+  map<int32, string> content = 6; // Key: locale index (0=en, 1=zh, 2=zh-Hant, 3=ja).
+}
+
+message Community {
+  reserved 1;
+  map<int32, string> content = 2; // Key: locale index (0=en, 1=zh, 2=zh-Hant, 3=ja).
+}
+
+message Advertisement {
+  string url = 1;
+  int32 weight = 2;
+  bool r18 = 3;
+  double interval = 4;
+
+  string note = 10;
+  AdvertisementMedia display_media = 11;
+}
+
+message AdvertisementMedia {
+  string ipfs_hash = 1;
+  string file_name = 2;
+}

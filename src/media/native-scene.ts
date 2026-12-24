@@ -1,0 +1,438 @@
+// Private, explicitly isolated test build only. Public metadata never imports this adapter.
+import { CID } from 'multiformats/cid'
+import type { CanvasConfig } from '@otakuroom/canvas-renderer'
+import type { NativeFrameReference } from './native-frame'
+import type { NetworkClient } from '../network/client'
+import { album } from '../content/schema/scene-access.static.js'
+import { isNativeSceneAccess, type NativeSceneAccess, type PublicationNetwork } from '../content/publications'
+
+const sceneMeta = album.SceneMetaList
+const fileTree = album.FileTree
+const maxSharingBytes = 8 * 1024 * 1024
+const maxDataBytes = 32 * 1024 * 1024
+const maxPacketBytes = 1024
+
+export function decodeScenePackets(bytes: Uint8Array): ReadonlyMap<string, string> {
+  const entries = sceneMeta.toObject(sceneMeta.decode(bytes), { arrays: true }).scenes as Record<string, unknown>[]
+  const packets = new Map<string, string>()
+  const identities = new Set<string>()
+  for (const scene of entries) {
+    const identity = scene.identity
+    if (typeof identity !== 'string' || !identity || identities.has(identity)) {
+      throw new Error('Ambiguous native test scene identity.')
+    }
+    identities.add(identity)
+    const packet = scene.encryptionDataBytes
+    if (packet instanceof Uint8Array && packet.length > 0 && packet.length <= maxPacketBytes) {
+      packets.set(identity, btoa(String.fromCharCode(...packet)))
+    }
+  }
+  return packets
+}
+
+export interface NativeCanvasTexture {
+  id:string;
+  width:number;
+  height:number;
+  source:Blob;
+}
+
+export interface NativeCanvas {
+  config:CanvasConfig;
+  textures:NativeCanvasTexture[];
+}
+
+export type NativeReaderAction = {
+  id:string;
+  thumbnail?:Blob;
+  label?:string;
+  path?:readonly string[];
+} & ({media:Blob;canvas?:never} | {canvas:NativeCanvas;media?:never})
+
+export interface NativeReaderScene {
+  layout: 'stack' | 'tileLeft' | 'tileRight' | 'tileTop' | 'text' | 'video' | 'attachment';
+  actions: NativeReaderAction[];
+}
+
+type NativeCodec = {
+  decode: (sharing: Uint8Array, data: Uint8Array, key: string) => string;
+  resolveAttachment: (sharing: Uint8Array, key: string) => string;
+}
+declare global {
+  interface Window {
+    decodeNativeTestScene?: NativeCodec['decode']
+    resolveNativeTestAttachment?: NativeCodec['resolveAttachment']
+  }
+}
+
+let codec: Promise<NativeCodec> | undefined
+function loadCodec(): Promise<NativeCodec> {
+  if (!codec) {
+    codec = new Promise<NativeCodec>((resolve, reject) => {
+      const script = document.createElement('script')
+      // The app is served at its own origin; resolve against the build base, not the route.
+      script.src = new URL(`${import.meta.env.BASE_URL}_native-test/codec.js`, location.origin).href
+      script.async = true
+      script.onload = () => {
+        const decode = window.decodeNativeTestScene
+        const resolveAttachment = window.resolveNativeTestAttachment
+        if (!decode || !resolveAttachment) reject(new Error('Native test codec is unavailable.'))
+        else resolve({decode,resolveAttachment})
+      }
+      script.onerror = () => { script.remove(); reject(new Error('Native test codec could not be loaded.')) }
+      document.head.append(script)
+    }).catch(error => { codec = undefined; throw error })
+  }
+  return codec
+}
+
+function imageBlob(bytes: Uint8Array): Blob {
+  const match = (offset: number, value: number[]) => value.every((x,i)=>bytes[offset+i]===x)
+  const type = match(0,[137,80,78,71,13,10,26,10]) ? 'image/png'
+    : match(0,[255,216,255]) ? 'image/jpeg'
+    : match(0,[82,73,70,70]) && match(8,[87,69,66,80]) ? 'image/webp'
+    : match(0,[71,73,70,56,55,97]) || match(0,[71,73,70,56,57,97]) ? 'image/gif'
+    : undefined
+  if (!type) throw new Error('Native action image format is unsupported.')
+  return new Blob([new Uint8Array(bytes).buffer], {type})
+}
+
+export type SceneAuthorization = (request: {kind: 'scene' | 'attachment'; packet: string; sourceAddress: string; sceneIdentity: string; sceneIpfsHash: string}, signal?: AbortSignal) => Promise<string>
+
+async function authorizedKey(authorize: SceneAuthorization, request: Parameters<SceneAuthorization>[0], signal?: AbortSignal) {
+  const key = await authorize(request, signal)
+  signal?.throwIfAborted()
+  if (typeof key !== 'string' || ![16,24,32].includes(new TextEncoder().encode(key).byteLength)) {
+    throw new Error('Native authorization is invalid.')
+  }
+  return key
+}
+
+export async function loadNativeScene(options: {
+  network: Pick<NetworkClient,'readFile'|'listDirectory'>;
+  authorize: SceneAuthorization;
+  access: NativeSceneAccess;
+  signal?: AbortSignal;
+}): Promise<NativeReaderScene> {
+  const {network,access,signal}=options
+  if (!isNativeSceneAccess(access)) throw new Error('Native test access requires verified scene provenance.')
+  signal?.throwIfAborted()
+  // No scene body is fetched before the server authorizes its exact opaque packet.
+  const {sourceAddress,sceneIdentity,sceneIpfsHash}=access
+  const context={sourceAddress,sceneIdentity,sceneIpfsHash}
+  const key = await authorizedKey(options.authorize,{...context,kind:'scene',packet:access.sceneEncryptionData},signal)
+  signal?.throwIfAborted()
+  const root = `/ipfs/${access.sceneIpfsHash}`
+  // Some original scenes store all visual streams as independent files.
+  // Only a complete root listing proves that the optional material box is absent.
+  const directory = await network.listDirectory(root,{signal})
+  signal?.throwIfAborted()
+  const sharingBoxes=directory.filter(entry=>entry.name==='sharing_box.hive')
+  const dataBoxes=directory.filter(entry=>entry.name==='data_box.hive')
+  if (sharingBoxes.length!==1 || dataBoxes.length>1 ||
+      (!dataBoxes.length && directory.some(entry=>entry.name==='data_box.hivec'))) {
+    throw new Error('Invalid native scene box directory.')
+  }
+  const [sharing,data] = await Promise.all([
+    network.readFile(`${root}/sharing_box.hive`,{maxBytes:maxSharingBytes,signal}),
+    dataBoxes.length
+      ? network.readFile(`${root}/data_box.hive`,{maxBytes:maxDataBytes,signal})
+      : Promise.resolve(new Uint8Array()),
+  ])
+  signal?.throwIfAborted()
+  const codec = await loadCodec()
+  signal?.throwIfAborted()
+  let native: DecodedScene
+  try {
+    native = JSON.parse(codec.decode(sharing,data,key)) as DecodedScene
+    const expectedLayouts = [
+      ['stack','tileLeft','tileRight','tileTop'], ['attachment'], ['video'], ['text'],
+    ]
+    if (!expectedLayouts[access.sceneKind]?.includes(native.layout) ||
+        !Array.isArray(native.actions) || native.actions.length>128) {
+      throw new Error('Invalid native actions.')
+    }
+  } catch {
+    throw new Error('This authorized native scene format is not yet supported.')
+  }
+  const imageReader=createImageReader(native,network,root,key,signal)
+  if (native.layout !== 'attachment' && native.layout !== 'video') {
+    if (!native.actions.length) throw new Error('Native scene has no actions.')
+    const actions:NativeReaderAction[]=[]
+    for (const action of native.actions) actions.push(await decodeAction(action,imageReader))
+    return {layout:native.layout,actions}
+  }
+  // The scene permission never authorizes the attachment. Only after this
+  // independent packet is granted can the protected root be resolved or fetched.
+  if (typeof native.attachmentPacket !== 'string' ||
+      !native.attachmentPacket.length || native.attachmentPacket.length>1368 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(native.attachmentPacket)) {
+    throw new Error('Native attachment permission is unavailable.')
+  }
+  const attachmentKey = await authorizedKey(options.authorize,{...context,kind:'attachment',packet:native.attachmentPacket},signal)
+  signal?.throwIfAborted()
+  let rootCid: string
+  try {
+    const root = codec.resolveAttachment(sharing,attachmentKey).replace(/^\/ipfs\//,'')
+    if (!root || root.includes('/')) throw new Error('Invalid attachment root.')
+    const cid = CID.parse(root)
+    if (cid.code!==0x70 || cid.multihash.code!==0x12 || cid.multihash.digest.length!==32) {
+      throw new Error('Invalid attachment root.')
+    }
+    rootCid = cid.toV1().toString()
+  } catch {
+    throw new Error('Native attachment root is invalid.')
+  }
+  const {rootName,files} = attachmentFiles(native.attachmentTree)
+  const readAttachment = async (file: AttachmentFile) => {
+    const bytes = await network.readFile(`/ipfs/${rootCid}/${file.path.join('/')}`,{maxBytes:file.size,signal})
+    if (bytes.length!==file.size) throw new Error('Native attachment size does not match its directory.')
+    return attachmentBlob(file.path.at(-1)!,bytes)
+  }
+  const actions: NativeReaderAction[] = []
+  if (native.layout === 'video') {
+    for (const action of native.actions) {
+      if (typeof action.videoPath === 'string') {
+        // Native actions store scene-relative paths; the authorized CID is
+        // already the attachment directory itself. Older root-relative paths
+        // also remain valid, but must never resolve ambiguously.
+        const matches = files.filter(file=>action.videoPath===file.path.join('/') ||
+          (rootName && action.videoPath===[rootName,...file.path].join('/')))
+        if (matches.length!==1) throw new Error('Native video is not uniquely present in its attachment directory.')
+        const [file] = matches
+        const media = await readAttachment(file)
+        if (!media.type.startsWith('video/')) throw new Error('Native video format is unsupported.')
+        actions.push({id:action.id,media,label:file.path.at(-1),path:file.path})
+      } else {
+        actions.push(await decodeAction(action,imageReader))
+      }
+    }
+  } else {
+    for (const [index,file] of files.entries()) {
+      actions.push({id:String(index),media:await readAttachment(file),label:file.path.at(-1),path:file.path})
+    }
+  }
+  if (!actions.length) throw new Error('Native attachment has no supported actions.')
+  return {layout:native.layout,actions}
+}
+
+interface DecodedImage {
+  bytes?:string;
+  frame?:NativeFrameReference;
+  builtinIndex?:number;
+  width?:number;
+  height?:number;
+}
+interface DecodedFace extends DecodedImage {
+  left:number;top:number;width:number;height:number;
+}
+interface DecodedAction extends DecodedImage {
+  id:string;
+  mime?:string;
+  videoPath?:string;
+  faces?:DecodedFace[];
+  canvas?:{
+    config:NativeCanvas['config'];
+    textures:({id:string;width:number;height:number}&DecodedImage)[];
+  };
+}
+interface DecodedScene {
+  layout: NativeReaderScene['layout'];
+  actions: DecodedAction[];
+  attachmentPacket?:string;
+  attachmentTree?:string;
+  streams?:Record<string,string|null>;
+}
+
+function base64Bytes(encoded:string):Uint8Array {
+  return Uint8Array.from(atob(encoded),value=>value.charCodeAt(0))
+}
+
+// The public Web build does not redistribute the App's built-in texture art.
+function rejectBuiltinTexture(image:DecodedImage):never {
+  if (typeof image.builtinIndex!=='number' || ![-1,-2,-3].includes(image.builtinIndex) ||
+      image.bytes!==undefined || image.frame!==undefined) {
+    throw new Error('Unknown native built-in texture.')
+  }
+  throw new Error('Native built-in texture is unavailable in Web.')
+}
+
+type PreparedImageReader=(image:DecodedImage)=>Promise<Blob>
+
+function createImageReader(native:DecodedScene,network:Pick<PublicationNetwork,'readFile'>,root:string,key:string,signal?:AbortSignal):PreparedImageReader {
+  const requests=new Map<string,{width:number;height:number;indexes:Set<number>}>()
+  const decoded=new Map<string,Promise<Map<number,Blob>>>()
+  let externalBytes=0
+  function collect(ref:NativeFrameReference|undefined) {
+    if (!ref) return
+    const {filename,index,width,height}=ref
+    if (!Number.isSafeInteger(index)||index<0||index>=4096||
+        !Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<=0||height<=0||
+        width*height>64*1024*1024 ||
+        !new RegExp(`^data_(?:bg|face_[0-9]+)_${width}_${height}\\.mp4$`).test(filename) ||
+        !native.streams || !Object.hasOwn(native.streams,filename)) throw new Error('Invalid native image reference.')
+    const existing=requests.get(filename)
+    if (existing && (existing.width!==width || existing.height!==height)) throw new Error('Native frame size differs.')
+    if (existing) existing.indexes.add(index)
+    else requests.set(filename,{width,height,indexes:new Set([index])})
+  }
+  for (const action of native.actions) {
+    collect(action.frame)
+    for (const face of action.faces??[]) collect(face.frame)
+    for (const texture of action.canvas?.textures??[]) collect(texture.frame)
+  }
+  if (requests.size>128) throw new Error('Too many native image streams.')
+  async function frames(filename:string):Promise<Map<number,Blob>> {
+    const request=requests.get(filename)
+    if (!request) throw new Error('Native image stream is not referenced.')
+    const embedded=native.streams![filename]
+    let cipher:Uint8Array
+    if (embedded===null) {
+      cipher=await network.readFile(`${root}/${filename}`,{maxBytes:maxDataBytes-externalBytes,signal})
+      externalBytes+=cipher.length
+    } else if (typeof embedded==='string' && embedded.length<=Math.ceil(maxDataBytes*4/3)+4) {
+      cipher=base64Bytes(embedded)
+    } else throw new Error('Native image stream is invalid.')
+    signal?.throwIfAborted()
+    const {decodeNativeFrames}=await import('./native-frame')
+    return decodeNativeFrames(cipher,key,request.width,request.height,request.indexes,signal)
+  }
+  return async image=>{
+    if (image.builtinIndex!==undefined) return rejectBuiltinTexture(image)
+    if (image.frame && image.bytes===undefined) {
+      const name=image.frame.filename
+      if (!decoded.has(name)) decoded.set(name,frames(name))
+      const blob=(await decoded.get(name))?.get(image.frame.index)
+      if (!blob) throw new Error('Native image frame is missing.')
+      return blob
+    }
+    if (typeof image.bytes!=='string'||image.frame) throw new Error('Invalid native image.')
+    return imageBlob(base64Bytes(image.bytes))
+  }
+}
+
+async function compositeFaces(media:Blob,faces:DecodedFace[],width:number,height:number,read:PreparedImageReader):Promise<Blob> {
+  if (!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<=0||height<=0||
+      width*height>64*1024*1024||faces.length>128) throw new Error('Invalid native face composition.')
+  const canvas=document.createElement('canvas')
+  canvas.width=width
+  canvas.height=height
+  const context=canvas.getContext('2d')
+  if (!context) throw new Error('Native face canvas is unavailable.')
+  const background=await createImageBitmap(media)
+  try {
+    if (background.width!==width||background.height!==height) throw new Error('Native background dimensions do not match.')
+    context.drawImage(background,0,0)
+  } finally { background.close() }
+  for (const face of faces) {
+    if (![face.left,face.top,face.width,face.height].every(Number.isSafeInteger)||
+        face.left<0||face.top<0||face.width<=0||face.height<=0||
+        face.left+face.width>width||face.top+face.height>height) throw new Error('Invalid native face rectangle.')
+    const patch=await createImageBitmap(await read(face))
+    try {
+      if (patch.width!==face.width||patch.height!==face.height) throw new Error('Native face dimensions do not match.')
+      context.clearRect(face.left,face.top,face.width,face.height)
+      context.drawImage(patch,face.left,face.top)
+    } finally { patch.close() }
+  }
+  return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Native face composition failed.')),'image/png'))
+}
+
+async function decodeAction(action:DecodedAction,read:PreparedImageReader):Promise<NativeReaderAction> {
+  if (typeof action.id!=='string') throw new Error('Invalid native action.')
+  if (action.mime) {
+    if (!['text/plain','text/markdown','text/html'].includes(action.mime)||typeof action.bytes!=='string'||action.frame) {
+      throw new Error('Unsupported native text format.')
+    }
+    const bytes=base64Bytes(action.bytes)
+    new TextDecoder('utf-8',{fatal:true}).decode(bytes)
+    return {id:action.id,media:new Blob([new Uint8Array(bytes).buffer],{type:action.mime})}
+  }
+  let media=await read(action)
+  if (action.faces?.length) media=await compositeFaces(media,action.faces,action.width!,action.height!,read)
+  if (!action.canvas) return {id:action.id,media}
+  const {config,textures}=action.canvas
+  if (config.configType!=='build' || config.alignType!=='center' || config.enableGizmo!==false ||
+      !Array.isArray(config.layers) || config.layers.length<2 || config.layers.length>64 ||
+      !Array.isArray(textures) || !textures.length || textures.length>128) throw new Error('Invalid native canvas.')
+  const ids=new Set<string>()
+  const sources:NativeCanvasTexture[]=[]
+  for (const texture of textures) {
+    if (typeof texture.id!=='string' || ids.has(texture.id) || !Number.isSafeInteger(texture.width) ||
+        !Number.isSafeInteger(texture.height) || texture.width<=0 || texture.height<=0 ||
+        texture.width*texture.height>64*1024*1024) throw new Error('Invalid native canvas texture.')
+    ids.add(texture.id)
+    const source=texture.id==='background' && texture.bytes===undefined && texture.frame===undefined && texture.builtinIndex===undefined ? media : await read(texture)
+    sources.push({id:texture.id,width:texture.width,height:texture.height,source})
+  }
+  const layerIds=new Set<number>()
+  for (const layer of config.layers) {
+    if (!Number.isSafeInteger(layer.id) || layer.id<0 || layerIds.has(layer.id) ||
+        layer.enableGizmo!==false || !['image','particle'].includes(layer.type)) {
+      throw new Error('Invalid native canvas layer.')
+    }
+    layerIds.add(layer.id)
+    const references=layer.type==='image' ? layer.texture ? [layer.texture] : []
+      : layer.textureBehavior?.textures ?? []
+    if (references.some(texture=>!ids.has(texture.id))) throw new Error('Missing native canvas texture.')
+  }
+  const background=sources.find(texture=>texture.id==='background')
+  if (!background || background.width!==config.canvasSize?.width || background.height!==config.canvasSize?.height) {
+    throw new Error('Invalid native canvas size.')
+  }
+  return {id:action.id,canvas:{config,textures:sources}}
+}
+
+interface AttachmentFile {path:string[];size:number}
+
+/** FileTree describes the authorized root, not arbitrary remote paths. Links are never followed. */
+function attachmentFiles(encoded: unknown): {rootName:string;files:AttachmentFile[]} {
+  if (typeof encoded!=='string' || encoded.length>1_400_000) throw new Error('Invalid attachment directory.')
+  const bytes=Uint8Array.from(atob(encoded),value=>value.charCodeAt(0))
+  const tree=fileTree.toObject(fileTree.decode(bytes),{arrays:true,defaults:true,longs:String})
+  const files: AttachmentFile[]=[]
+  let count=0
+  let total=0
+  function visit(node:Record<string,unknown>, path:string[]) {
+    if (path.length>32 || ++count>512 || !Array.isArray(node.children)) throw new Error('Attachment directory exceeds limit.')
+    if (node.type===2) {
+      if (typeof node.size!=='string' || !/^\d+$/.test(node.size) || node.children.length || !path.length) throw new Error('Invalid attachment file.')
+      const size=Number(node.size)
+      total+=size
+      if (!Number.isSafeInteger(size) || total>maxDataBytes || files.length>=128) throw new Error('Attachment files exceed limit.')
+      files.push({path,size})
+      return
+    }
+    if (node.type===1 && !node.children.length) return
+    if (node.type!==0) throw new Error('Invalid attachment directory.')
+    const names=new Set<string>()
+    for (const child of node.children) {
+      const name=child?.name
+      if (typeof name!=='string' || !name || name.length>255 || name==='.' || name==='..' ||
+          /[\\/\u0000-\u001f]/.test(name) || names.has(name)) throw new Error('Invalid attachment path.')
+      names.add(name)
+      visit(child,[...path,name])
+    }
+  }
+  if (!tree.root || tree.root.type!==0) throw new Error('Invalid attachment directory root.')
+  const rootName=tree.root.name
+  if (typeof rootName!=='string' || rootName.length>255 || rootName==='.' || rootName==='..' ||
+      /[\\/\u0000-\u001f]/.test(rootName)) throw new Error('Invalid attachment directory root.')
+  visit(tree.root,[])
+  return {rootName,files}
+}
+
+function attachmentBlob(name:string,bytes:Uint8Array):Blob {
+  const ext=name.split('.').at(-1)?.toLowerCase()
+  if (ext==='mp4' && bytes.length>=12 && new TextDecoder().decode(bytes.subarray(4,8))==='ftyp') {
+    return new Blob([new Uint8Array(bytes).buffer],{type:'video/mp4'})
+  }
+  if (ext==='webm' && bytes[0]===0x1a && bytes[1]===0x45 && bytes[2]===0xdf && bytes[3]===0xa3) {
+    return new Blob([new Uint8Array(bytes).buffer],{type:'video/webm'})
+  }
+  if (['png','jpg','jpeg','webp','gif'].includes(ext ?? '')) return imageBlob(bytes)
+  const mime=ext==='txt'?'text/plain':ext==='md'?'text/markdown':undefined
+  if (mime) new TextDecoder('utf-8',{fatal:true}).decode(bytes)
+  // Other attachment types are inert data, never executed in the reader.
+  return new Blob([new Uint8Array(bytes).buffer],{type:mime ?? 'application/octet-stream'})
+}

@@ -1,0 +1,505 @@
+import { describe, expect, it, vi } from 'vitest';
+import { readFile } from 'node:fs/promises';
+import { generateKeyPair, publicKeyToProtobuf } from '@libp2p/crypto/keys';
+import { base36 } from 'multiformats/bases/base36';
+import { CID } from 'multiformats/cid';
+import { sha256 } from 'multiformats/hashes/sha2';
+import { Root, parse } from 'protobufjs';
+import { PublicationReader, isNativeSceneAccess } from '../../src/content/publications';
+import { decodeScenePackets, loadNativeScene } from '../../src/media/native-scene';
+import baseProto from '../../src/content/schema/common/base.proto?raw';
+import filterProto from '../../src/content/schema/album/filter.proto?raw';
+import fileTreeProto from '../../src/content/schema/album/file_tree.proto?raw';
+import albumProto from '../../src/content/schema/album/album.proto?raw';
+import commonProto from '../../src/content/schema/p2p/common.proto?raw';
+import sourceProto from '../../src/content/schema/p2p/source.proto?raw';
+
+const proto = new Root();
+for (const schema of [baseProto, filterProto, albumProto, commonProto, sourceProto, fileTreeProto]) parse(schema, proto);
+proto.resolveAll();
+const encoder = new TextEncoder();
+const cid = async (label: string) => CID.createV1(0x55, await sha256.digest(encoder.encode(label))).toString();
+
+async function fixture(tampered = false, legacyAlbum = false, nativePrefix = false, nativeKind = 0) {
+  const key = await generateKeyPair('Ed25519');
+  const sourceName = key.publicKey.toCID().toString(base36);
+  const foreignName = (await generateKeyPair('Ed25519')).publicKey.toCID().toString(base36);
+  const [sourceCid, manifestCid, foreignManifest, rawAlbumCid, sceneCid] =
+    await Promise.all(['source','manifest','foreign-manifest','album','scene'].map(cid));
+  const albumCid = legacyAlbum ? CID.createV0(await sha256.digest(encoder.encode('album'))).toString() : rawAlbumCid;
+  const canonicalAlbumCid = CID.parse(albumCid).toV1().toString();
+  const albumWireHash = nativePrefix ? `/ipfs/${albumCid}` : albumCid;
+  const wireRoot = (value: string) => nativePrefix ? `/ipfs/${value}` : value;
+  const icon = await readFile(new URL('./fixtures/source-icon.jpg', import.meta.url));
+  const cover = await readFile(new URL('./fixtures/cover.jpg', import.meta.url));
+  const crop = await readFile(new URL('./fixtures/crop-thumbnail.jpg', import.meta.url));
+  const sharing = await readFile(new URL('./fixtures/public-thumbnail.hive', import.meta.url));
+  const type = (name: string) => proto.lookupType(name);
+  const album = {
+    publicKey: publicKeyToProtobuf(key.publicKey),
+    identity: 'synthetic-album',
+    signature: await key.sign(encoder.encode('synthetic-album')),
+    ipfsHash: albumWireHash,
+    ipfsHashSignature: await key.sign(encoder.encode(`${albumWireHash}@2`)),
+    version: tampered ? 3 : 2,
+    name: 'Synthetic album',
+    sceneNum: 2,
+  };
+  const signedPath = `/ipfs/${sourceCid}`;
+  const resources = new Map<string, Uint8Array>([
+    [signedPath,type('p2p.Source').encode({
+      name:'Test publisher',publisherName:'Test owner',iconBytes:icon,
+      manifests:[{sourceAddress:`/ipns/${sourceName}`,metaIpfsHash:wireRoot(manifestCid),albumNum:1,sceneNum:2},
+        {sourceAddress:sourceName,metaIpfsHash:`/ipfs/${foreignManifest}/child`},
+        {sourceAddress:foreignName,metaIpfsHash:foreignManifest}],
+    }).finish()],
+    [manifestCid,type('album.AlbumMetaList').encode({albums:[album]}).finish()],
+    [`/ipfs/${canonicalAlbumCid}/scene_meta_list`,type('album.SceneMetaList').encode({scenes:[
+      {identity:'synthetic-scene',ipfsHash:wireRoot(sceneCid),version:1,type:nativeKind,actionNum:2,bookmark:'Test',thumbnailSize:{width:384,height:384},encryptionDataBytes:new Uint8Array([1,2,3])},
+      {identity:'synthetic-attachment',ipfsHash:foreignManifest,version:1,type:1},
+    ]}).finish()],
+    [`/ipfs/${canonicalAlbumCid}/thumbnail`,cover],
+    [`/ipfs/${canonicalAlbumCid}/crop_thumbnail`,crop],
+  ]);
+  const network = {
+    resolveName:vi.fn(async()=>signedPath),
+    listDirectory:vi.fn(async(_path:string)=>['sharing_box.hive','data_box.hive'].map(name=>({name,cid:sceneCid,size:1n}))),
+    readFile:vi.fn(async(path:string)=>{
+      const data = resources.get(path);
+      if (!data) throw new Error('Unexpected path');
+      return data;
+    }),
+    readFileRange:vi.fn(async(path:string,options:{offset:number;length:number})=>{
+      if (path!==`/ipfs/${sceneCid}/sharing_box.hive`) throw new Error('Unexpected scene range path');
+      return new Uint8Array(sharing.subarray(options.offset,options.offset+options.length));
+    }),
+  };
+  return {network,sourceName,foreignName,manifestCid,foreignManifest,albumCid,canonicalAlbumCid,sceneCid,icon,cover,crop};
+}
+
+describe('public publication metadata',()=>{
+  it('resolves actual source identity and reads only its two-signature album and scenes',async()=>{
+    const {network,sourceName,manifestCid,foreignManifest,albumCid,sceneCid}=await fixture();
+    const reader = new PublicationReader(network);
+    const source = await reader.readSource(`/ipns/${sourceName}`);
+    expect(network.resolveName).toHaveBeenCalledWith(sourceName,{signal:undefined});
+    expect(source).toMatchObject({name:'Test publisher',publisherName:'Test owner',manifests:[{metaIpfsHash:manifestCid}],albumCount:1,sceneCount:2});
+    await expect(reader.readAlbums(source,foreignManifest)).rejects.toThrow('verified publication');
+    const [album]=await reader.readAlbums(source,manifestCid);
+    expect(album).toMatchObject({ipfsHash:albumCid,name:'Synthetic album',version:2,thumbnailPath:`/ipfs/${albumCid}/thumbnail`});
+    const scenes=await reader.readScenes(album);
+    expect(scenes[0]).toEqual({identity:'synthetic-scene',ipfsHash:sceneCid,version:1,kind:0,bookmark:'Test',actionNum:2,thumbnailSize:{width:384,height:384}});
+    await expect(reader.readScenes({...album})).rejects.toThrow('verified');
+    await expect(reader.readAlbums({...source},manifestCid)).rejects.toThrow('verified publication');
+    expect(network.readFile).toHaveBeenCalledTimes(3);
+  });
+
+  it('rejects a tampered version with no scene reads',async()=>{
+    const {network,sourceName,manifestCid}=await fixture(true);
+    const reader=new PublicationReader(network);
+    const source=await reader.readSource(sourceName);
+    await expect(reader.readAlbums(source,manifestCid)).rejects.toThrow('signature');
+    expect(network.readFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('verifies the original native CIDv0 signature but binds access to the same canonical CIDv1 identity',async()=>{
+    const {network,sourceName,manifestCid,canonicalAlbumCid,sceneCid}=await fixture(false,true);
+    const reader=new PublicationReader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
+    const source=await reader.readSource(sourceName);
+    const [album]=await reader.readAlbums(source,manifestCid);
+    const [scene]=await reader.readScenes(album);
+    expect(album.ipfsHash).toBe(canonicalAlbumCid);
+    expect(reader.createNativeSceneAccess(scene).sceneIpfsHash).toBe(sceneCid);
+  });
+
+  it('accepts native root-only /ipfs references after checking the original signed string',async()=>{
+    const {network,sourceName,manifestCid,canonicalAlbumCid,foreignManifest,sceneCid}=await fixture(false,true,true);
+    const reader=new PublicationReader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
+    const source=await reader.readSource(sourceName);
+    expect(source.manifests).toEqual([{metaIpfsHash:manifestCid}]);
+    await expect(reader.readAlbums(source,foreignManifest)).rejects.toThrow('verified');
+    const [album]=await reader.readAlbums(source,manifestCid);
+    const [scene]=await reader.readScenes(album);
+    expect(album.ipfsHash).toBe(canonicalAlbumCid);
+    expect(scene.ipfsHash).toBe(sceneCid);
+    expect(reader.createNativeSceneAccess(scene).sceneIpfsHash).toBe(sceneCid);
+  });
+
+  it('loads verified public source/album images and only the public scene thumbnail lazily',async()=>{
+    const {network,sourceName,manifestCid,albumCid,icon,crop,cover,sceneCid}=await fixture();
+    const reader=new PublicationReader(network);
+    const source=await reader.readSource(sourceName);
+    expect(reader.readSourceIcon({...source})).toBeUndefined();
+    expect(reader.readSourceIcon(source)?.type).toBe('image/jpeg');
+    expect(new Uint8Array(await reader.readSourceIcon(source)!.arrayBuffer())).toEqual(new Uint8Array(icon));
+    const [album]=await reader.readAlbums(source,manifestCid);
+    const [scene]=await reader.readScenes(album);
+    expect(network.readFile).toHaveBeenCalledTimes(3);
+    expect(network.readFileRange).not.toHaveBeenCalled();
+    const blob = await reader.readAlbumCover(album);
+    expect(new Uint8Array(await blob!.arrayBuffer())).toEqual(new Uint8Array(crop));
+    expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${albumCid}/crop_thumbnail`,{maxBytes:2*1024*1024,signal:undefined});
+    await expect(reader.readAlbumCover({...album})).rejects.toThrow('verified');
+    const controller = new AbortController();controller.abort();
+    await expect(reader.readAlbumCover(album,controller.signal)).rejects.toThrow();
+    network.readFile.mockImplementationOnce(async()=>new TextEncoder().encode('bad crop'));
+    network.readFile.mockImplementationOnce(async()=>cover);
+    const fallback=await reader.readAlbumCover(album);
+    expect(new Uint8Array(await fallback!.arrayBuffer())).toEqual(new Uint8Array(cover));
+    expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${albumCid}/thumbnail`,{maxBytes:2*1024*1024,signal:undefined});
+    await expect(reader.readSceneThumbnail({...scene})).rejects.toThrow('verified');
+    const thumb=await reader.readSceneThumbnail(scene);
+    expect(new Uint8Array(await thumb!.arrayBuffer())).toEqual(new Uint8Array(crop));
+    expect(network.readFileRange.mock.calls.every(([path])=>path===`/ipfs/${sceneCid}/sharing_box.hive`)).toBe(true);
+    expect(network.readFile.mock.calls.some(([path])=>/sharing_box|data_box|attachment/.test(path))).toBe(false);
+  });
+
+});
+
+describe('explicit native fixture authorization',()=>{
+  it('never exposes opaque packets in ordinary public or unrelated-source mode',async()=>{
+    const {network,sourceName,foreignName,manifestCid}=await fixture();
+    const ordinary=new PublicationReader(network);
+    const source=await ordinary.readSource(sourceName);
+    const [album]=await ordinary.readAlbums(source,manifestCid);
+    const [scene]=await ordinary.readScenes(album);
+    expect(()=>ordinary.createNativeSceneAccess(scene)).toThrow('outside');
+    expect(JSON.stringify(scene)).not.toContain('encryptionData');
+    const decode=vi.fn(decodeScenePackets);
+    const unrelated=new PublicationReader(network,{nativeTestSourceNames:[foreignName],decodeScenePackets:decode});
+    const otherSource=await unrelated.readSource(sourceName);
+    const [otherAlbum]=await unrelated.readAlbums(otherSource,manifestCid);
+    const [otherScene]=await unrelated.readScenes(otherAlbum);
+    expect(decode).not.toHaveBeenCalled();
+    expect(()=>unrelated.createNativeSceneAccess(otherScene)).toThrow('outside');
+  });
+
+  it.each([-1, 99])('does not grant native access to unknown original scene type %s',async(kind)=>{
+    const {network,sourceName,manifestCid}=await fixture(false,false,false,kind);
+    const reader=new PublicationReader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
+    const source=await reader.readSource(sourceName);
+    const [album]=await reader.readAlbums(source,manifestCid);
+    const [scene]=await reader.readScenes(album);
+    expect(scene.kind).toBe(kind);
+    expect(()=>reader.createNativeSceneAccess(scene)).toThrow('outside');
+    expect(network.readFile).toHaveBeenCalledTimes(3);
+  });
+
+  it('binds the exact verified native scene packet and never reads its body when authorization is denied',async()=>{
+    const {network,sourceName,manifestCid,sceneCid}=await fixture();
+    const reader=new PublicationReader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
+    const source=await reader.readSource(sourceName);
+    const [album]=await reader.readAlbums(source,manifestCid);
+    const [scene,attachment]=await reader.readScenes(album);
+    const access=reader.createNativeSceneAccess(scene);
+    expect(access).toEqual({sourceAddress:sourceName,sceneIdentity:scene.identity,sceneIpfsHash:sceneCid,sceneEncryptionData:'AQID',sceneKind:0});
+    expect(isNativeSceneAccess(access)).toBe(true);
+    expect(isNativeSceneAccess({...access})).toBe(false);
+    expect(()=>reader.createNativeSceneAccess({...scene})).toThrow('outside');
+    expect(()=>reader.createNativeSceneAccess(attachment)).toThrow('outside');
+    const authorize=vi.fn(async()=>{ throw new Error('Native access denied.') });
+    try {
+      await expect(loadNativeScene({network,authorize,access:{...access}})).rejects.toThrow('provenance');
+      expect(authorize).not.toHaveBeenCalled();
+      await expect(loadNativeScene({network,authorize,access})).rejects.toThrow('denied');
+      expect(authorize).toHaveBeenCalledExactlyOnceWith({sourceAddress:sourceName,sceneIdentity:scene.identity,sceneIpfsHash:sceneCid,kind:'scene',packet:'AQID'},undefined);
+      expect(network.listDirectory).not.toHaveBeenCalled();
+      expect(network.readFile).toHaveBeenCalledTimes(3);
+      expect(network.readFile.mock.calls.some(([path])=>/sharing_box|data_box/.test(path))).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('accepts an absent material box only when the authorized directory proves it',async()=>{
+    vi.resetModules();
+    const image=new Blob([new Uint8Array([1,2,3])],{type:'image/png'});
+    const decodeFrames=vi.fn(async()=>new Map([[0,image]]));
+    vi.doMock('../../src/media/native-frame',()=>({decodeNativeFrames:decodeFrames}));
+    const {PublicationReader:Reader}=await import('../../src/content/publications');
+    const {loadNativeScene:load}=await import('../../src/media/native-scene');
+    const {network,sourceName,manifestCid,sceneCid}=await fixture();
+    const reader=new Reader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
+    const source=await reader.readSource(sourceName);
+    const [album]=await reader.readAlbums(source,manifestCid);
+    const [scene]=await reader.readScenes(album);
+    const access=reader.createNativeSceneAccess(scene);
+    const root=`/ipfs/${sceneCid}`;
+    const sharing=new Uint8Array([1]), cipher=new Uint8Array([2]);
+    const name='data_bg_64_64.mp4';
+    const entry=(name:string)=>({name,cid:sceneCid,size:1n});
+    const decode=vi.fn(()=>JSON.stringify({layout:'stack',actions:[{id:'0',frame:{filename:name,index:0,width:64,height:64}}],streams:{[name]:null}}));
+    const authorize=vi.fn(async()=> '0123456789abcdef');
+    vi.stubGlobal('location',{origin:'http://127.0.0.1'});
+    vi.stubGlobal('window',{decodeNativeTestScene:decode,resolveNativeTestAttachment:vi.fn()});
+    vi.stubGlobal('document',{createElement:()=>({}),head:{append:(script:{onload:()=>void})=>script.onload()}});
+    try {
+      const options={network,authorize,access};
+      network.listDirectory.mockResolvedValueOnce([entry('sharing_box.hive'),entry(name)]);
+      network.readFile.mockResolvedValueOnce(sharing).mockResolvedValueOnce(cipher);
+      const result=await load(options);
+      expect(network.listDirectory).toHaveBeenCalledExactlyOnceWith(root,{signal:undefined});
+      expect(network.readFile.mock.calls.slice(3).map(([path])=>path)).toEqual([`${root}/sharing_box.hive`,`${root}/${name}`]);
+      expect(decode).toHaveBeenCalledWith(sharing,new Uint8Array(),'0123456789abcdef');
+      expect(decodeFrames).toHaveBeenCalledWith(cipher,'0123456789abcdef',64,64,new Set([0]),undefined);
+      expect(result.actions[0].media).toBe(image);
+
+      network.readFile.mockResolvedValueOnce(sharing).mockRejectedValueOnce(new Error('Material read timed out.'));
+      await expect(load(options)).rejects.toThrow('Material read timed out.');
+      expect(decode).toHaveBeenCalledTimes(1);
+
+      network.listDirectory.mockRejectedValueOnce(new Error('Directory read timed out.'));
+      const reads=network.readFile.mock.calls.length;
+      await expect(load(options)).rejects.toThrow('Directory read timed out.');
+      expect(network.readFile.mock.calls.length).toBe(reads);
+
+      network.listDirectory.mockResolvedValueOnce([entry('sharing_box.hive'),entry('data_box.hivec')]);
+      await expect(load(options)).rejects.toThrow('Invalid native scene box directory');
+      expect(network.readFile.mock.calls.length).toBe(reads);
+
+      network.listDirectory.mockResolvedValueOnce([entry('sharing_box.hive')]);
+      network.readFile.mockResolvedValueOnce(sharing);
+      // The unchanged Dart decoder rejects missing required embedded material.
+      decode.mockImplementationOnce(()=>{throw new Error('Native scene value is missing.')});
+      await expect(load(options)).rejects.toThrow('not yet supported');
+      expect(decode).toHaveBeenLastCalledWith(sharing,new Uint8Array(),'0123456789abcdef');
+      expect(decodeFrames).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.doUnmock('../../src/media/native-frame');
+    }
+  });
+  it('rejects unavailable bundled texture IDs after scene authorization without fetching or substituting art',async()=>{
+    vi.resetModules();
+    const {PublicationReader:Reader}=await import('../../src/content/publications');
+    const {loadNativeScene:load}=await import('../../src/media/native-scene');
+    const {network,sourceName,manifestCid}=await fixture();
+    const reader=new Reader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
+    const source=await reader.readSource(sourceName);
+    const [album]=await reader.readAlbums(source,manifestCid);
+    const [scene]=await reader.readScenes(album);
+    const access=reader.createNativeSceneAccess(scene);
+    const decode=vi.fn();
+    const authorize=vi.fn(async(_request:{kind:string;packet:string})=> '0123456789abcdef');
+    vi.stubGlobal('location',{origin:'http://127.0.0.1'});
+    vi.stubGlobal('window',{decodeNativeTestScene:decode,resolveNativeTestAttachment:vi.fn()});
+    vi.stubGlobal('document',{createElement:()=>({}),head:{append:(script:{onload:()=>void})=>script.onload()}});
+    try {
+      for (const builtinIndex of [-1,-2,-3,99]) {
+        decode.mockReturnValueOnce(JSON.stringify({layout:'stack',actions:[{id:'0',builtinIndex,width:64,height:64}]}));
+        const before=network.readFile.mock.calls.length;
+        network.readFile.mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2]));
+        await expect(load({network,authorize,access})).rejects.toThrow(
+          builtinIndex===99?'Unknown native built-in texture.':'Native built-in texture is unavailable in Web.');
+        expect(network.readFile.mock.calls.length).toBe(before+2);
+      }
+      expect(authorize).toHaveBeenCalledTimes(4);
+      expect(authorize.mock.calls.every(([request])=>request.kind==='scene' && request.packet==='AQID')).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('matches native scene-relative and legacy attachment-root-relative video paths without guessing',async()=>{
+    vi.resetModules();
+    const {PublicationReader:Reader}=await import('../../src/content/publications');
+    const {loadNativeScene:load}=await import('../../src/media/native-scene');
+    const {network,sourceName,manifestCid,sceneCid}=await fixture(false,false,false,2);
+    const reader=new Reader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
+    const source=await reader.readSource(sourceName);
+    const [album]=await reader.readAlbums(source,manifestCid);
+    const [scene]=await reader.readScenes(album);
+    const access=reader.createNativeSceneAccess(scene);
+    const attachmentCid=CID.createV1(0x70,await sha256.digest(encoder.encode('video directory'))).toString();
+    const video=Uint8Array.of(0,0,0,12,102,116,121,112,0,0,0,0);
+    const file={type:2,name:'movie.mp4',size:video.length};
+    const children=[{type:0,name:'Videos',children:[file]}];
+    const tree=(nodes:object[],name='attachment')=>btoa(String.fromCharCode(...proto.lookupType('album.FileTree').encode({root:{type:0,name,children:nodes}}).finish()));
+    const decode=vi.fn();
+    const authorize=vi.fn(async()=> '0123456789abcdef');
+    vi.stubGlobal('location',{origin:'http://127.0.0.1'});
+    vi.stubGlobal('window',{decodeNativeTestScene:decode,resolveNativeTestAttachment:()=>attachmentCid});
+    vi.stubGlobal('document',{createElement:()=>({}),head:{append:(script:{onload:()=>void})=>script.onload()}});
+    try {
+      const options={network,authorize,access};
+      const setVideo=(path:string,nodes:object[]=children,name='attachment')=>{
+        decode.mockReturnValueOnce(JSON.stringify({layout:'video',actions:[{id:'0',videoPath:path}],attachmentPacket:'BAUG',attachmentTree:tree(nodes,name)}));
+        network.readFile.mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2]));
+      };
+      for (const path of ['attachment/Videos/movie.mp4','Videos/movie.mp4']) {
+        setVideo(path);
+        network.readFile.mockResolvedValueOnce(video);
+        const result=await load(options);
+        expect(result.actions[0]).toMatchObject({path:['Videos','movie.mp4'],media:{type:'video/mp4',size:video.length}});
+        expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${attachmentCid}/Videos/movie.mp4`,{maxBytes:video.length,signal:undefined});
+      }
+      for (const path of ['wrong/Videos/movie.mp4','attachment/../Videos/movie.mp4','movie.mp4']) {
+        const reads=network.readFile.mock.calls.length;
+        setVideo(path);
+        await expect(load(options)).rejects.toThrow('Native video is not uniquely present');
+        expect(network.readFile.mock.calls.length).toBe(reads+2);
+      }
+      // Both the rooted and relative forms cannot designate different files.
+      const reads=network.readFile.mock.calls.length;
+      setVideo('attachment/Videos/movie.mp4',[...children,{type:0,name:'attachment',children}]);
+      await expect(load(options)).rejects.toThrow('Native video is not uniquely present');
+      expect(network.readFile.mock.calls.length).toBe(reads+2);
+      setVideo('../Videos/movie.mp4',children,'..');
+      await expect(load(options)).rejects.toThrow('Invalid attachment directory root');
+      expect(network.readFile.mock.calls.length).toBe(reads+4);
+      expect(network.readFile.mock.calls.filter(([path])=>String(path).startsWith(`/ipfs/${attachmentCid}/`)).length).toBe(2);
+      expect(network.readFile.mock.calls.some(([path])=>String(path)===`/ipfs/${sceneCid}/attachment/Videos/movie.mp4`)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('requires the separate attachment packet before resolving or reading its root',async()=>{
+    const {network,sourceName,manifestCid,sceneCid}=await fixture(false,false,false,1);
+    const reader=new PublicationReader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
+    const source=await reader.readSource(sourceName);
+    const [album]=await reader.readAlbums(source,manifestCid);
+    const [scene]=await reader.readScenes(album);
+    const access=reader.createNativeSceneAccess(scene);
+    const attachmentCid=await cid('test attachment directory');
+    const root=vi.fn(()=>attachmentCid);
+    const tree=proto.lookupType('album.FileTree').encode({root:{type:0,name:'attachment',children:[
+      {type:2,name:'note.txt',size:5},
+    ]}}).finish();
+    const decode=vi.fn(()=>JSON.stringify({layout:'attachment',actions:[],attachmentPacket:'BAUG',attachmentTree:btoa(String.fromCharCode(...tree))}));
+    const authorize=vi.fn().mockResolvedValueOnce('0123456789abcdef').mockRejectedValueOnce(new Error('Native access denied.'));
+    network.readFile.mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2]));
+    vi.stubGlobal('location',{origin:'http://127.0.0.1'});
+    vi.stubGlobal('window',{decodeNativeTestScene:decode,resolveNativeTestAttachment:root});
+    vi.stubGlobal('document',{createElement:()=>({}),head:{append:(script:{onload:()=>void})=>script.onload()}});
+    try {
+      await expect(loadNativeScene({network,authorize,access})).rejects.toThrow('denied');
+      expect(authorize.mock.calls.map(([request])=>request)).toEqual([{sourceAddress:sourceName,sceneIdentity:scene.identity,sceneIpfsHash:sceneCid,kind:'scene',packet:'AQID'},{sourceAddress:sourceName,sceneIdentity:scene.identity,sceneIpfsHash:sceneCid,kind:'attachment',packet:'BAUG'}]);
+      expect(root).not.toHaveBeenCalled();
+      expect(network.readFile.mock.calls.slice(3).map(([path])=>path)).toEqual([`/ipfs/${sceneCid}/sharing_box.hive`,`/ipfs/${sceneCid}/data_box.hive`]);
+      authorize.mockResolvedValueOnce('0123456789abcdef').mockResolvedValueOnce('fedcba9876543210');
+      const directory=await sha256.digest(encoder.encode('directory'));
+      root.mockReturnValueOnce(CID.createV1(0x70,directory).toString());
+      network.readFile.mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2])).mockResolvedValueOnce(encoder.encode('hello'));
+      const result=await loadNativeScene({network,authorize,access});
+      expect(result.layout).toBe('attachment');
+      expect(result.actions[0].path).toEqual(['note.txt']);
+      expect(await result.actions[0].media!.text()).toBe('hello');
+      expect(root).toHaveBeenCalledWith(new Uint8Array([1]),'fedcba9876543210');
+      expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${CID.createV1(0x70,directory)}/note.txt`,{maxBytes:5,signal:undefined});
+      const badTree=proto.lookupType('album.FileTree').encode({root:{type:0,name:'attachment',children:[
+        {type:2,name:'../other',size:5},
+      ]}}).finish();
+      decode.mockReturnValueOnce(JSON.stringify({layout:'attachment',actions:[],attachmentPacket:'BAUG',attachmentTree:btoa(String.fromCharCode(...badTree))}));
+      root.mockReturnValueOnce(CID.createV1(0x70,directory).toString());
+      authorize.mockResolvedValueOnce('0123456789abcdef').mockResolvedValueOnce('fedcba9876543210');
+      network.readFile.mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2]));
+      const reads=network.readFile.mock.calls.length;
+      await expect(loadNativeScene({network,authorize,access})).rejects.toThrow('Invalid attachment path.');
+      expect(network.readFile.mock.calls.length).toBe(reads+2);
+
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+});
+
+describe('published catalogue classifications and ratings',()=>{
+  async function classifiedFixture(sourceTagIds: number[] = [], duplicateRating = false) {
+    const key=await generateKeyPair('Ed25519');
+    const sourceName=key.publicKey.toCID().toString(base36);
+    const [sourceCid,manifestCid,extendCid,albumCid,restrictedCid]=await Promise.all(
+      ['classified-source','classified-meta','classified-extend','allowed-album','restricted-album'].map(cid));
+    const encode=(name:string,data:object)=>proto.lookupType(name).encode(data).finish();
+    const signedAlbum=async(identity:string,hash:string,systemTagIds:number[])=>({
+      publicKey:publicKeyToProtobuf(key.publicKey),identity,
+      signature:await key.sign(encoder.encode(identity)),ipfsHash:hash,
+      ipfsHashSignature:await key.sign(encoder.encode(`${hash}@1`)),
+      version:1,name:identity,sceneNum:4,systemTagIds,customTagKeys:['c/example'],
+      size:'10000',baseRating:3,firstPublishedTimestamp:1700000000,publishedTimestamp:1700005000,
+    });
+    const allowed=await signedAlbum('allowed',albumCid,[0,200]);
+    const restricted=await signedAlbum('restricted',restrictedCid,[100]);
+    const unclassified=await signedAlbum('unclassified',restrictedCid,[99999]);
+    const extension=[{identity:'allowed',rating:4.5,ratingNum:2,totalRating:9,weight:5,sceneRatingNumSum:3,sceneTotalRatingSum:12},
+      {identity:'restricted',rating:5,ratingNum:5}];
+    if (duplicateRating) extension.push({identity:'allowed',rating:1,ratingNum:1});
+    const signedPath=`/ipfs/${sourceCid}`;
+    const icon=await readFile(new URL('./fixtures/source-icon.jpg',import.meta.url));
+    const paths=new Map<string,Uint8Array>([
+      [signedPath,encode('p2p.Source',{
+        name:'Classified public source',tagIds:sourceTagIds,iconBytes:icon,
+        tags:{'c/example':{l10nName:{0:'Example',1:'示例'}}},
+        filters:[{name:'Published preset',identity:'preset-1',code:'*Example'}],
+        manifests:[{sourceAddress:sourceName,metaIpfsHash:manifestCid,extendIpfsHash:`/ipfs/${extendCid}`}],
+      })],
+      [manifestCid,encode('album.AlbumMetaList',{albums:[allowed,restricted,unclassified]})],
+      [extendCid,encode('album.AlbumExtendList',{albums:extension})],
+    ]);
+    const network={
+      resolveName:vi.fn(async()=>signedPath),
+      readFile:vi.fn(async(path:string)=>{const data=paths.get(path);if(!data)throw new Error('Unknown public path');return data}),
+      readFileRange:vi.fn(async()=>new Uint8Array()),
+    };
+    return {network,sourceName,manifestCid,extendCid,albumCid,restrictedCid,paths};
+  }
+
+  it('uses genuine tags and publisher presets, matching ratings by identity and excluding restricted albums before images',async()=>{
+    const {network,sourceName,manifestCid,extendCid}=await classifiedFixture([0]);
+    const reader=new PublicationReader(network);
+    const source=await reader.readSource(sourceName);
+    expect(source.tagIds).toEqual([0]);
+    expect(source.tags['c/example'].l10nName).toEqual({0:'Example',1:'示例'});
+    expect(source.filters).toEqual([{name:'Published preset',identity:'preset-1',code:'*Example'}]);
+    const albums=await reader.readAlbums(source,manifestCid);
+    expect(albums).toHaveLength(1);
+    expect(albums[0]).toMatchObject({
+      identity:'allowed',systemTagIds:[0,200],customTagKeys:['c/example'],sizeBytes:10000,
+      firstPublishedTimestamp:1700000000,publishedTimestamp:1700005000,publisherRating:3,
+      rating:4.5,ratingNum:2,totalRating:9,weight:5,sceneRatingNumSum:3,sceneTotalRatingSum:12,
+    });
+    expect(network.readFile).toHaveBeenLastCalledWith(extendCid,{maxBytes:8*1024*1024,signal:undefined});
+    await expect(reader.readAlbumCover({...albums[0],identity:'restricted'})).rejects.toThrow('verified');
+    await expect(reader.readScenes({...albums[0],identity:'restricted'})).rejects.toThrow('verified');
+    expect(network.readFile.mock.calls.some(([path])=>/thumbnail|sharing_box|data_box/.test(path))).toBe(false);
+    expect(network.readFileRange).not.toHaveBeenCalled();
+  });
+
+  it('blocks R18 sources before an icon or album or media can be returned',async()=>{
+    const {network,sourceName}=await classifiedFixture([100]);
+    const reader=new PublicationReader(network);
+    await expect(reader.readSource(sourceName)).rejects.toThrow('restricted');
+    expect(network.readFile).toHaveBeenCalledTimes(1);
+    expect(network.readFileRange).not.toHaveBeenCalled();
+  });
+
+  it('fails closed for malformed classification; no validated provenance escapes',async()=>{
+    for (const tag of [-1,99999]) {
+      const {network,sourceName}=await classifiedFixture([tag]);
+      const reader=new PublicationReader(network);
+      await expect(reader.readSource(sourceName)).rejects.toThrow('classification');
+      expect(network.readFile).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('leaves duplicate community rating unknown rather than substituting publisher rating',async()=>{
+    const {network,sourceName,manifestCid}=await classifiedFixture([],true);
+    const reader=new PublicationReader(network);
+    const source=await reader.readSource(sourceName);
+    const [album]=await reader.readAlbums(source,manifestCid);
+    expect(album.publisherRating).toBe(3);
+    expect(album.rating).toBeUndefined();
+    expect(album.ratingNum).toBeUndefined();
+    expect(album.weight).toBeUndefined();
+  });
+  it('preserves verified album metadata if its optional rating catalogue cannot be read',async()=>{
+    const {network,sourceName,manifestCid,extendCid,paths}=await classifiedFixture();
+    paths.delete(extendCid);
+    const reader=new PublicationReader(network);
+    const source=await reader.readSource(sourceName);
+    const [album]=await reader.readAlbums(source,manifestCid);
+    expect(album.identity).toBe('allowed');
+    expect(album.publisherRating).toBe(3);
+    expect(album.rating).toBeUndefined();
+    expect(network.readFile).toHaveBeenCalledTimes(3);
+  });
+
+});

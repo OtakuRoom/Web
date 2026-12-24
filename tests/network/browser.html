@@ -1,0 +1,12 @@
+<!doctype html>
+<title>Isolated browser IPFS test</title>
+<script type="module">
+  import { NetworkClient } from '../../src/network/client.ts'
+  window.NetworkClient = NetworkClient
+  window.runNetworkWorker = (data) => new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./browser-worker.ts', import.meta.url), { type: 'module' })
+    worker.onmessage = ({ data }) => { worker.terminate(); data.error ? reject(new Error(data.error)) : resolve(data.text) }
+    worker.onerror = (error) => { worker.terminate(); reject(error) }
+    worker.postMessage(data)
+  })
+</script>

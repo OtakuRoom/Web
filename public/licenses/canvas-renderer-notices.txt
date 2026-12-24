@@ -1,0 +1,23 @@
+Shared canvas renderer: first-party OtakuRoom package, under its separate MIT License.
+The project uses the canonical package rather than a rewritten renderer.
+Third-party runtime entries below use their upstream licenses.
+
+pixi.js, @pixi/constants, @pixi/math and @pixi/ticker 7.2.4 — MIT
+Identical upstream license text for these four packages.
+License: pixi.js-7.2.4.txt
+
+@pixi/graphics-extras 7.2.4 — MIT
+License: pixi-graphics-extras-7.2.4.txt
+
+@pixi/particle-emitter 5.0.8 — MIT
+License: pixi-particle-emitter-5.0.8.txt
+
+eventemitter3 5.0.1 — MIT
+License: eventemitter3-5.0.1.txt
+
+eventemitter3 4.0.7 — MIT
+License: eventemitter3-4.0.7.txt
+
+@pixi/unsafe-eval 7.2.4 — MIT
+License: pixi-unsafe-eval-7.2.4.txt
+Official Pixi package replacing generated shader uniform-sync functions for CSP environments that forbid new Function.

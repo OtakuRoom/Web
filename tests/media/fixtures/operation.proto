@@ -1,0 +1,219 @@
+syntax = "proto3";
+
+package p2p;
+
+option go_package = "otaku_room_proto/p2p;ip2p";
+
+import "common/enums.proto";
+import "p2p/common.proto";
+
+// ---------------------- Source Configuration ----------------------
+message SourceConfig {
+  repeated string official = 1;
+
+  // Sources selected for the explore page (candidates the user can subscribe to).
+  repeated string great = 2;
+
+  // Global: block add only. Already-added sources stay viewable.
+  repeated string blocked_add = 3;
+
+  // Global: block both view and add.
+  repeated string blocked_view_and_add = 4;
+
+  repeated RegionSourceAccessPolicy region_access_policies = 5;
+}
+
+message RegionSourceAccessPolicy {
+  // ISO 3166-1 alpha-2 country code, uppercase, such as `CN`.
+  string country_code = 1;
+
+  repeated string allowed_add = 2;
+  repeated string allowed_view_and_add = 3;
+  repeated string blocked_add = 4;
+  repeated string blocked_view_and_add = 5;
+}
+
+// ---------------------- User Server Configuration ----------------------
+message AttachmentCostTier {
+  int32 up_bound_size = 1; // Up-bound MB, must be in ascending order.
+  int32 coin_power = 2; // One coin can buy how many MB.
+}
+
+message VipRewardLevel {
+  float sign_in_coin = 1;
+  int32 sign_in_voucher = 2;
+  int32 sign_in_duration = 3; // How many seconds to wait before auto sign in.
+
+  float cache_coin_limit = 10;
+  double cache_coin_ratio = 11; // How many coins per MB, per second.
+  double cache_coin_speed_limit = 12; // How many coins per second can be earned at most.
+
+  float upload_coin_limit = 20;
+  double upload_coin_ratio = 21; // How many coins per MB.
+  double upload_coin_speed_limit = 22; // How many coins per second can be earned at most, each
+                                        // device is calculated separately.
+
+  repeated int32 online_voucher_durations =
+      30;  // index: voucher amount, value: online duration in seconds.
+}
+
+message GiftRewardOption {
+  int32 weight = 1;
+  int32 min_coin = 2; // minimum coin amount
+  int32 max_coin = 3; // maximum coin amount
+  int32 min_voucher = 4; // minimum voucher amount
+  int32 max_voucher = 5; // maximum voucher amount
+}
+
+message GiftRewardLevel {
+  int32 gift_amount = 1;
+  repeated GiftRewardOption reward_options = 2;
+}
+
+message ActionReward {
+  string id = 1;
+  float coin = 2;
+  int32 voucher = 3;
+}
+
+message UserServerConfig {
+  optional string peer_id = 2;     // Peer ID of the user server.
+  repeated string peer_addrs = 1; // List of user server addresses.
+
+  // Buy scene cost tiers
+  repeated float scene_cost_tiers = 20; // index: action num, value: coin cost
+  float scene_cost_ratio_on_random = 21;
+  float scene_cost_ratio_on_browse = 22;
+  float scene_cost_ratio_on_download = 23;
+  float scene_cost_ratio_on_batch_download = 24;
+
+  // Buy attachment cost tiers
+  repeated AttachmentCostTier attachment_cost_tiers = 30;
+  float min_attachment_cost = 31;
+
+  // Sign up rewards
+  float sign_up_coin = 100;
+  int32 sign_up_voucher = 101;
+
+  // VIP rewards
+  repeated VipRewardLevel vip_reward_levels = 110; // [FREE, TEMP, VIP, SVIP]
+
+  // Invitation rewards
+  float inviter_coin = 120;
+  float invitee_coin = 121;
+  int32 inviter_feedback_duration =
+      122;  // seconds, how long the invitee must stay online before the inviter can get coin.
+
+  // Gift rewards
+  repeated GiftRewardLevel gift_reward_levels = 130;
+  int32 gift_reward_duration = 131; // seconds, how long to increase the gift reward amount.
+  int32 gift_stack_size = 132; // maximum number of gifts that can be accumulated.
+  int32 gift_highlight_coin =
+      133;  // used to highlight the gift in the UI. Voucher gift is always highlighted.
+
+  // Action rewards
+  repeated ActionReward action_rewards = 150;
+}
+
+// ---------------------- Asset Server Configuration ----------------------
+message AssetServerConfig {
+  repeated string pin_server_peer_ids = 1;
+  repeated string remote_gateways = 2;
+}
+
+// ---------------------- AI Server Configuration ----------------------
+message AiAgentConfig {
+  string base_url = 1;
+  repeated string server_endpoints = 2;
+  string token = 3;
+}
+
+message AiServerConfig {
+  AiAgentConfig agent = 1;
+
+  float per_chat_coin_cost = 2; // Coin cost per paid chat; <=0 means free.
+  int32 free_chat_count_per_day = 3; // Free chats per day; <=0 means none.
+  int32 daily_chat_count_limit = 4; // Daily chat hard limit; <=0 means unlimited.
+}
+
+// ---------------------- Payment Server Configuration ----------------------
+message PaymentServerConfig {
+  bool enable_temp_vip = 1;
+  StripePaymentConfig stripe = 20;
+  PayPalPaymentConfig paypal = 21;
+  repeated MembershipPriceBook membership_price_books = 30;
+}
+
+message StripePaymentConfig {
+  bool enabled = 1;
+  bytes secret_key = 2; // Encrypted
+  bytes webhook_secret = 3; // Encrypted
+  string success_url = 4;
+  string cancel_url = 5;
+}
+
+message PayPalPaymentConfig {
+  bool enabled = 1;
+  string base_url = 2;
+  bytes client_id = 3; // Encrypted
+  bytes secret = 4; // Encrypted
+  bytes webhook_id = 5; // Encrypted
+  string return_url = 6;
+  string cancel_url = 7;
+}
+
+message MembershipPlan {
+  bool enabled = 5;
+  string id = 1;
+  map<int32, string> l10n_name = 2; // Key: locale index (0=en, 1=zh, 2=zh-Hant, 3=ja).
+  int64 duration_seconds = 3; // Seconds
+  int64 amount = 4; // Minor currency units.
+}
+
+message MembershipPriceBook {
+  optional common.PaymentCurrency.Enum currency = 1;
+  int32 vip_daily_base_amount = 2; // Minor currency units per day.
+  int32 svip_daily_base_amount = 3; // Minor currency units per day.
+  repeated MembershipPlan vip_plans = 4;
+  repeated MembershipPlan svip_plans = 5;
+}
+
+// ---------------------- Rewarded Ads Configuration ----------------------
+message GoogleAdMobRewardedAdConfig {
+  bool enabled = 1;
+  int32 weight = 2;
+  string app_id = 3;
+  string ad_unit_id = 4;
+}
+
+message AppLovinMaxRewardedAdConfig {
+  bool enabled = 1;
+  int32 weight = 2;
+  string sdk_key = 3;
+  string ad_unit_id = 4;
+}
+
+message RewardedAdConfig {
+  GoogleAdMobRewardedAdConfig google_admob = 1;
+  AppLovinMaxRewardedAdConfig applovin_max = 2;
+}
+
+message MobileAdConfig {
+  RewardedAdConfig android = 1;
+  RewardedAdConfig ios = 2;
+}
+
+// ---------------------- Operation ----------------------
+message Operation {
+  SourceConfig source = 5;
+  UserServerConfig user_server = 1;
+  AssetServerConfig asset_server = 3;
+  AiServerConfig ai_server = 4;
+  PaymentServerConfig payment_server = 6;
+
+  // The utils provide for operator to communicate with the users.
+  repeated Announcement announcements = 10; // Not used yet, reserved for future use.
+  Community community = 11; // Not used yet, reserved for future use.
+  repeated Advertisement advertisements = 12; // Not used yet, reserved for future use.
+  MobileAdConfig mobile_ad = 13;
+}

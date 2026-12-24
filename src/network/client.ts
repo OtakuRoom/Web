@@ -1,0 +1,278 @@
+import { withBitswap } from '@helia/bitswap'
+import { ipns } from '@helia/ipns'
+import { libp2pDefaults, withLibp2pLight } from '@helia/libp2p'
+import { unixfs } from '@helia/unixfs'
+import { identify, identifyPush } from '@libp2p/identify'
+import { ping } from '@libp2p/ping'
+import { kadDHT, passthroughMapper } from '@libp2p/kad-dht'
+import { webTransport } from '@libp2p/webtransport'
+import { multiaddr } from '@multiformats/multiaddr'
+import { createHeliaLight } from 'helia/light'
+import { CID } from 'multiformats/cid'
+import { peerIdFromPrivateKey } from '@libp2p/peer-id'
+import { loadPeerIdentity } from './peer-identity'
+import { officialOperation, operationEndpoint, frameRequest, readReply, userProtocol, type UserChannel } from './user-wire'
+
+export interface NetworkOptions {
+  bootstrapAddresses?: string[]
+  /** Restricts test/intranet networking to explicitly supplied entry peers. */
+  isolated?: boolean
+  /** Local fixture publisher; ignored outside isolated loopback networking. */
+  isolatedOperationName?: string
+}
+
+const maxReadRangeBytes = 8 * 1024 * 1024
+
+interface ReadOptions {
+  maxBytes: number
+  signal?: AbortSignal
+}
+
+interface ReadRangeOptions {
+  offset: number
+  length: number
+  signal?: AbortSignal
+}
+
+export interface DirectoryEntry {
+  name: string
+  cid: string
+  size: bigint
+}
+
+export function parseIpfsPath(value: string): { cid: CID; path?: string } {
+  const [root, ...parts] = value.replace(/^\/ipfs\//, '').split('/')
+  if (!root || parts.some(part => !part || part === '.' || part === '..' || /[\\\0]/.test(part))) {
+    throw new Error('Invalid IPFS path')
+  }
+  return { cid: CID.parse(root), ...(parts.length && { path: parts.join('/') }) }
+}
+
+function newNode(options: NetworkOptions, privateKey: Awaited<ReturnType<typeof loadPeerIdentity>>) {
+  const defaults = libp2pDefaults()
+  const base = createHeliaLight()
+  if (options.isolated) {
+    return withBitswap(withLibp2pLight(base, {
+      privateKey,
+      connectionEncrypters: defaults.connectionEncrypters,
+      streamMuxers: defaults.streamMuxers,
+      addresses: { listen: [] },
+      transports: [webTransport()],
+      connectionGater: {
+        // Test peers may advertise otherwise-forbidden loopback addresses. Still require
+        // their WebTransport certificate hashes; never accept arbitrary local HTTP/TCP.
+        denyDialMultiaddr: address => !/^\/ip4\/127\.0\.0\.1\/udp\/\d+\/quic-v1\/webtransport(?:\/certhash\/[a-zA-Z0-9_-]+)+(?:\/p2p\/[a-zA-Z0-9]+)?$/.test(address.toString()),
+      },
+      services: {
+        dht: kadDHT({ clientMode: true, protocol: '/ipfs/lan/kad/1.0.0', peerInfoMapper: passthroughMapper }),
+        identify: identify(),
+        identifyPush: identifyPush(),
+        ping: ping(),
+      },
+    }))
+  }
+
+  // createHelia() also enables HTTP content brokers. Explicitly install Bitswap alone.
+  return withBitswap(withLibp2pLight(base, {
+    ...defaults,
+    privateKey,
+    addresses: { listen: [] },
+    transports: [webTransport(), ...defaults.transports],
+  }))
+}
+
+export class NetworkClient {
+  private node!: ReturnType<typeof newNode>
+  private fs!: ReturnType<typeof unixfs>
+  private names!: ReturnType<typeof ipns>
+  private starting?: Promise<void>
+  private identity?: ReturnType<typeof loadPeerIdentity>
+  private readonly options: NetworkOptions
+  private lifetime = new AbortController()
+
+  constructor(options: NetworkOptions = {}) {
+    this.options = options
+  }
+
+  get connectedPeers(): number {
+    return this.node?.status === 'started' ? this.node.libp2p.getPeers().length : 0
+  }
+
+  async start(): Promise<void> {
+    if (!this.starting) {
+      this.lifetime = new AbortController()
+      this.starting = this.startNode().catch(error => {
+        this.starting = undefined
+        throw error
+      })
+    }
+    await this.starting
+  }
+
+  private loadIdentity() {
+    return this.identity ??= loadPeerIdentity().catch(error => {
+      this.identity = undefined
+      throw error
+    })
+  }
+
+  // This is the public ID of the exact key that will authenticate every connection
+  // of this client. No network start, discovery or account request is necessary.
+  async peerIdentity(): Promise<string> {
+    return peerIdFromPrivateKey(await this.loadIdentity()).toString()
+  }
+
+  private async startNode(): Promise<void> {
+    try {
+      if (!this.node) {
+        const privateKey = await this.loadIdentity()
+        this.lifetime.signal.throwIfAborted()
+        this.node = newNode(this.options, privateKey)
+        this.fs = unixfs(this.node)
+        this.names = ipns(this.node)
+      }
+      await this.node.start()
+      const addresses = this.options.bootstrapAddresses ?? []
+      const results = await Promise.allSettled(addresses.map(address =>
+        this.node.libp2p.dial(multiaddr(address), {
+          signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(10_000)]),
+        }),
+      ))
+      if (this.options.isolated && !results.some(result => result.status === 'fulfilled')) {
+        throw new Error('No isolated bootstrap peer is reachable: ' + results.map(result => result.status === 'rejected' ? String(result.reason) : '').join('; '))
+      }
+      this.lifetime.signal.throwIfAborted()
+    } catch (error) {
+      await this.node?.stop()
+      throw error
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.lifetime.abort()
+    await this.starting?.catch(() => {})
+    await this.node?.stop()
+    this.starting = undefined
+  }
+
+  private signal(signal?: AbortSignal): AbortSignal {
+    return AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(30_000), ...(signal ? [signal] : [])])
+  }
+
+  /** Resolve the signed Operation and pin this account session to one authenticated WT connection. */
+  async openUserChannel(): Promise<UserChannel> {
+    const publisher = this.options.isolated ? this.options.isolatedOperationName ?? officialOperation : officialOperation
+    const path = await this.resolveName(publisher)
+    const { peer, addresses } = operationEndpoint(await this.readFile(path, { maxBytes: 1024 * 1024 }))
+    const signal = this.signal()
+    // A Bitswap connection to the same peer over TCP/relay is not a Web account connection.
+    const reusable = this.node.libp2p.getConnections(peer).find(c => c.status === 'open' && addresses.some(a => a.equals(c.remoteAddr)))
+    const connection = reusable ?? await this.node.libp2p.dial(addresses, { force: true, signal })
+    if (!connection.remotePeer.equals(peer) || !addresses.some(a => a.equals(connection.remoteAddr))) {
+      await connection.close({ signal })
+      throw Error('User server transport identity mismatch.')
+    }
+    return {
+      request: async (method, bytes, abort) => {
+        const signal = this.signal(abort)
+        const stream = await connection.newStream(userProtocol, { signal })
+        const cancel = () => stream.abort(new Error('User request cancelled.'))
+        signal.addEventListener('abort', cancel, { once: true })
+        try {
+          signal.throwIfAborted()
+          if (!stream.send(frameRequest(method, bytes))) await stream.onDrain({ signal })
+          await stream.close({ signal }) // finish the request; the response half remains readable
+          return await readReply(stream)
+        } catch (error) {
+          stream.abort(new Error('User request ended.'))
+          throw error
+        } finally { signal.removeEventListener('abort', cancel) }
+      },
+    }
+  }
+
+  async readFile(value: string, options: ReadOptions): Promise<Uint8Array> {
+    if (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 0) {
+      throw new RangeError('Invalid file size limit')
+    }
+    return this.read(value, options)
+  }
+
+  async readFileRange(value: string, options: ReadRangeOptions): Promise<Uint8Array> {
+    const { offset, length } = options
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) ||
+        length < 0 || length > maxReadRangeBytes || !Number.isSafeInteger(offset + length)) {
+      throw new RangeError('Invalid IPFS file range')
+    }
+    return this.read(value, { maxBytes: length, signal: options.signal }, { offset, length })
+  }
+
+  private async read(value: string, options: ReadOptions, range?: { offset: number; length: number }): Promise<Uint8Array> {
+    const { cid, path } = parseIpfsPath(value)
+    options.signal?.throwIfAborted()
+    if (range?.length === 0) return new Uint8Array()
+    await this.start()
+    const signal = this.signal(options.signal)
+    if (range) {
+      // Non-extended UnixFS stat reads the root metadata, not the contents of skipped blocks.
+      const stat = await this.fs.stat(cid, { path, signal })
+      signal.throwIfAborted()
+      if (stat.type === 'directory') throw new Error('IPFS path is not a file')
+      const remaining = stat.size - BigInt(range.offset)
+      if (remaining <= 0n) return new Uint8Array()
+      if (remaining < BigInt(range.length)) range = { offset: range.offset, length: Number(remaining) }
+    }
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for await (const chunk of this.fs.cat(cid, { path, signal, ...range })) {
+      signal.throwIfAborted()
+      size += chunk.byteLength
+      if (size > options.maxBytes) throw new RangeError('IPFS file exceeds size limit')
+      chunks.push(chunk)
+    }
+    const bytes = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return bytes
+  }
+
+  async resolveName(value: string, options: { signal?: AbortSignal } = {}): Promise<string> {
+    const [name, ...parts] = value.replace(/^\/ipns\//, '').split('/')
+    if (!name) throw new Error('Invalid IPNS name')
+    options.signal?.throwIfAborted()
+    await this.start()
+    const signal = this.signal(options.signal)
+    const results = this.names.resolve(name, { signal, nocache: true })
+    let target: string | undefined
+    for await (const result of results) {
+      signal.throwIfAborted()
+      target = result.value
+    }
+    if (!target?.startsWith('/ipfs/')) throw new Error('IPNS name does not resolve to IPFS')
+    const path = [target, ...parts].join('/')
+    parseIpfsPath(path)
+    return path
+  }
+
+  async listDirectory(
+    value: string,
+    options: { signal?: AbortSignal; maxEntries?: number } = {},
+  ): Promise<DirectoryEntry[]> {
+    const { cid, path } = parseIpfsPath(value)
+    const maxEntries = options.maxEntries ?? 10_000
+    if (!Number.isSafeInteger(maxEntries) || maxEntries < 0) throw new RangeError('Invalid directory limit')
+    options.signal?.throwIfAborted()
+    await this.start()
+    const entries: DirectoryEntry[] = []
+    const signal = this.signal(options.signal)
+    for await (const entry of this.fs.ls(cid, { path, signal })) {
+      signal.throwIfAborted()
+      if (entries.length >= maxEntries) throw new RangeError('IPFS directory exceeds entry limit')
+      entries.push({ name: entry.name, cid: entry.cid.toString(), size: entry.size })
+    }
+    return entries
+  }
+}

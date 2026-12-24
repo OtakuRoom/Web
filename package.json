@@ -1,0 +1,55 @@
+{
+  "name": "otakuroom-web-app",
+  "private": true,
+  "version": "1.8.36",
+  "type": "module",
+  "packageManager": "pnpm@10.31.0",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "node --test scripts/sync-release-version.test.mjs && vitest run",
+    "build": "node src/content/schema/generate.mjs --check && vue-tsc --noEmit && vite build",
+    "build:native-test": "node native-scene-codec/build.mjs",
+    "preview": "vite preview",
+    "test:browser": "playwright test",
+    "test:proto-sync": "node --test scripts/sync-proto.test.mjs"
+  },
+  "dependencies": {
+    "@helia/bitswap": "4.0.23",
+    "@helia/ipns": "10.2.5",
+    "@helia/libp2p": "2.2.1",
+    "@helia/unixfs": "8.0.10",
+    "@libp2p/crypto": "5.2.2",
+    "@libp2p/identify": "4.1.23",
+    "@libp2p/kad-dht": "16.4.16",
+    "@libp2p/peer-id": "6.0.20",
+    "@libp2p/ping": "3.1.22",
+    "@libp2p/webtransport": "6.0.52",
+    "@multiformats/multiaddr": "13.0.3",
+    "@otakuroom/canvas-renderer": "https://github.com/OtakuRoom/canvas-renderer/releases/download/v1.0.2/otakuroom-canvas-renderer-1.0.2.tgz",
+    "@pixi/unsafe-eval": "7.2.4",
+    "dompurify": "3.5.2",
+    "helia": "7.2.2",
+    "marked": "18.4.4",
+    "multiformats": "14.0.0",
+    "pixi.js": "7.2.4",
+    "protobufjs": "8.8.1",
+    "vue": "3.5.48",
+    "vue-router": "4.6.4"
+  },
+  "devDependencies": {
+    "@libav.js/variant-webcodecs": "6.11.9",
+    "@playwright/test": "1.59.1",
+    "@types/node": "24.12.4",
+    "@vitejs/plugin-vue": "6.1.2",
+    "playwright": "1.59.1",
+    "protobufjs-cli": "2.7.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.6",
+    "vitest": "4.1.9",
+    "vue-tsc": "3.4.4"
+  }
+}

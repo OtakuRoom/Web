@@ -1,0 +1,68 @@
+{
+  "nested": {
+    "album": {
+      "nested": {
+        "SceneMetaList": {
+          "fields": {
+            "scenes": {
+              "rule": "repeated",
+              "type": "SceneMeta",
+              "id": 1
+            }
+          }
+        },
+        "SceneMeta": {
+          "fields": {
+            "identity": {
+              "type": "string",
+              "id": 1
+            },
+            "encryptionDataBytes": {
+              "type": "bytes",
+              "id": 4,
+              "protoName": "encryption_data_bytes"
+            }
+          }
+        },
+        "FileTree": {
+          "fields": {
+            "root": {
+              "type": "FileTreeNode",
+              "id": 1
+            }
+          }
+        },
+        "FileTreeNode": {
+          "fields": {
+            "children": {
+              "rule": "repeated",
+              "type": "FileTreeNode",
+              "id": 1
+            },
+            "type": {
+              "type": "FileTreeNode.Type",
+              "id": 2
+            },
+            "name": {
+              "type": "string",
+              "id": 3
+            },
+            "size": {
+              "type": "int64",
+              "id": 4
+            }
+          },
+          "nested": {
+            "Type": {
+              "values": {
+                "DIRECTORY": 0,
+                "LINK": 1,
+                "FILE": 2
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

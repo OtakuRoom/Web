@@ -1,0 +1,185 @@
+syntax = "proto3";
+
+package album;
+
+option go_package = "otaku_room_proto/album;ialbum";
+
+import "common/base.proto";
+
+message SceneType {
+  enum Enum {
+    NORMAL = 0;
+    ATTACHMENT = 1;
+    VIDEO = 2;
+    TEXT = 3;
+  }
+}
+
+// ######################################################
+// Scene Meta
+// ######################################################
+message SceneMeta {
+  // Base infos.
+  SceneType.Enum type = 5;
+  string identity = 1;   // The scene identity.
+  string ipfs_hash = 2;  // Refer to the scene directory.
+  int32 version = 3;
+  bytes encryption_data_bytes = 4;  // Refer to the SceneEncryptionData.
+
+  // Primary asset infos (used to calculate the cost).
+  int32 action_num = 20;
+  int32 material_num = 21;
+  int32 face_num = 22;
+  int64 attachment_size = 23;  // The size of the attachment in bytes.
+  // Trivial asset infos.
+  int32 size = 30;           // The size of the scene in bytes (Not include the attachment).
+  common.Size thumbnail_size = 31;  // The width and height of the thumbnail.
+
+  // Other infos.
+  int32 base_rating = 40;  // The rating given by the publisher.
+  string bookmark = 41;
+}
+
+// File under album meta directory.
+message SceneMetaList {
+  repeated SceneMeta scenes = 1;
+}
+
+// ######################################################
+// Scene Extend
+// ######################################################
+message SceneExtend {
+  string identity = 1;  // The scene identity.
+
+  float weight = 20;        // Weight for random.
+  float rating = 21;        // The scene rating.
+  int32 rating_num = 22;    // The number of the rating people. Not include the owner.
+  int32 total_rating = 23;  // Sum the rating given by all the peoples. Not include the owner.
+}
+
+// File under album extend directory.
+message SceneExtendList {
+  repeated SceneExtend scenes = 1;
+}
+
+// ######################################################
+// Album/Scene Comment
+// ######################################################
+
+message UserReply {
+  string identity = 1;         // The reply identity.
+  string parent_identity = 2;  // The parent reply identity.
+  string source_address = 3;   // The user's source address.
+
+  string user_name = 10;
+  string content = 11;
+  int32 like_num = 12;
+
+  double published_timestamp = 20;  // The timestamp when the reply was published.
+}
+
+message AlbumComment {
+  string identity = 1;  // The album identity.
+
+  repeated UserReply replies = 10;
+}
+
+message SceneComment {
+  string identity = 1;  // The scene identity.
+
+  repeated UserReply replies = 10;
+}
+
+// File under album extend directory.
+message CommentList {
+  AlbumComment album = 1;
+  repeated SceneComment scenes = 2;
+}
+
+// ######################################################
+// Album Meta
+// ######################################################
+message AlbumMeta {
+  // Base infos.
+  bytes public_key = 1;
+  string identity = 2;         // The album identity.
+  bytes signature = 3;         // Sign the identity.
+  string ipfs_hash = 4;        // Refer to the album_meta directory.
+  string mixed_ipfs_hash = 7;  // It contains the album_meta and all the scenes, but not include the
+                               // album_extend. Mainly used for album caching.
+  int32 version = 5;
+  bytes ipfs_hash_signature = 6;  // Sign the ipfs_hash and version.
+
+  // Other infos.
+  int32 scene_num = 20;
+  int64 size = 26;  // The size of the album in bytes.
+  string name = 21;
+  reserved 22;             // Reserve for the publish_name, which is used to update.
+  int32 base_rating = 25;  // The rating given by the publisher.
+  repeated int32 system_tag_ids = 23;
+  repeated string custom_tag_keys = 24;
+
+  // The timestamps.
+  double first_published_timestamp = 40;
+  double published_timestamp = 41;
+}
+
+message AlbumMetaList {
+  repeated AlbumMeta albums = 1;  // One AlbumMeta would take about 1KB, so the length of albums
+                                  // should less than 1000.
+}
+
+// ######################################################
+// Album Extend
+// ######################################################
+message AlbumExtend {
+  string identity = 1;   // The album identity.
+  string ipfs_hash = 2;  // Refer to the album_extend directory.
+
+  float weight = 20;                  // Weight for random.
+  reserved 21, 22;                    // Reserved for the deprecated fields.
+  int64 scene_rating_num_sum = 23;    // Sum of scene rating_num.
+  int64 scene_total_rating_sum = 24;  // Sum of scene total_rating.
+  float rating = 25;                  // The album rating.
+  int32 rating_num = 26;              // The number of the rating people. Not include the owner.
+  int32 total_rating = 27;  // Sum the rating given by all the peoples. Not include the owner.
+}
+
+// Single file refer by the Manifest.
+message AlbumExtendList {
+  repeated AlbumExtend albums = 1;
+}
+
+// ######################################################
+// Manifest
+// ######################################################
+
+message Manifest {
+  string source_address = 1;    // The publisher's address.
+  string meta_ipfs_hash = 2;    // Refer to AlbumMetaList.
+  string extend_ipfs_hash = 3;  // Refer to AlbumExtendList.
+
+  int32 album_num = 20;
+  int32 scene_num = 21;
+  int64 size = 30;   // The size of the manifest in bytes.
+  bool pinned = 22;  // The pinned manifest MUST alway be imported first.
+
+  float weight = 23;  // Weight for random.
+  reserved 24;        // Reserved for the deprecated fields.
+  // The album rating statistics.
+  // [0]: null
+  // [1]: [0.0, 1.5]
+  // [2]: (1.5, 2.5]
+  // [3]: (2.5, 3.5]
+  // [4]: (3.5, 4.5]
+  // [5]: (4.5, 5.0]
+  repeated int32 rating_statistics = 25;
+  int64 scene_rating_num_sum = 26;    // Sum of scene rating_num.
+  int64 scene_total_rating_sum = 27;  // Sum of scene total_rating.
+  int64 album_rating_num_sum = 28;    // Sum of album rating_num.
+  int64 album_total_rating_sum = 29;  // Sum of album total_rating.
+
+  reserved 40;                      // Reserved for the first_published_timestamp.
+  double published_timestamp = 41;  // Update to the now datetime every time.
+                                    // Even the album extend is updated only.
+}

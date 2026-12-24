@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package p2p;
+
+option go_package = "otaku_room_proto/p2p;ip2p";
+
+import "p2p/common.proto";
+import "album/filter.proto";
+import "album/album.proto";
+
+// Embedded custom tag for a source (same field layout as StoreTag).
+message Tag {
+  map<int32, string> l10n_name = 1; // Key: locale index (0=en, 1=zh, 2=zh-Hant, 3=ja).
+  map<int32, string> l10n_description = 2; // Key: locale index (0=en, 1=zh, 2=zh-Hant, 3=ja).
+}
+
+message SourceAdvertisementConfig {
+  bool enabled = 1;
+  repeated Advertisement advertisements = 2;
+}
+
+// Referred by the source address.
+message Source {
+  // Base information about the source.
+  string name = 1;
+  string description = 2;
+  string publisher_name = 4;
+  bool use_custom_publisher_name = 8;
+  bytes icon_bytes = 7;
+
+  // Tags
+  map<string, Tag> tags = 9;
+  repeated int32 tag_ids = 5; // System tag ids.
+  repeated album.Filter filters = 6;
+
+  // Comment
+  int32 comment_store_index = 3;
+
+  // Manifests.
+  repeated album.Manifest manifests = 20;
+
+  // The timestamps.
+  double first_published_timestamp = 40 [deprecated = true];
+  double published_timestamp = 41;
+  double collect_comment_timestamp = 42;
+
+  // The utils provide for publisher to communicate with the user.
+  repeated Announcement announcements = 50; // Not used yet, reserved for future use.
+  Community community = 51; // Not used yet, reserved for future use.
+
+  SourceAdvertisementConfig gift_advertisement = 55;
+  SourceAdvertisementConfig entry_source_advertisement = 53;
+  SourceAdvertisementConfig scene_list_advertisement = 54;
+
+  reserved 52;
+  reserved "advertisements";
+}

@@ -1,0 +1,14 @@
+Third-party components used by the read-only rich-text reader:
+
+Marked 18.4.4 — MIT
+Copyright (c) 2018+, MarkedJS
+Copyright (c) 2011–2018, Christopher Jeffrey
+Source: https://github.com/markedjs/marked
+License: marked-18.4.4.txt
+
+DOMPurify 3.5.2 — Apache License 2.0 (selected from Apache-2.0 OR MPL-2.0)
+Copyright (c) Cure53 and other contributors
+Source: https://github.com/cure53/DOMPurify
+License: dompurify-3.5.2.txt
+
+The versioned license files are copied unchanged from the installed packages.

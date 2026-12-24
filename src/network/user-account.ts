@@ -1,0 +1,149 @@
+import { validSignInId, type AccountAdapter, type AccountReceipt } from '../account/session'
+import { maxUserMessage, type UserChannel } from './user-wire'
+import { user } from '../content/schema/user.static.js'
+import { version } from '../../package.json'
+
+type Method = keyof typeof fields
+const fields = {
+  'connect': ['connectRequest', 'connectResponse'],
+  'sign_in': ['signInRequest', 'signInResponse'],
+  'sign_out': ['signOutRequest', 'signOutResponse'],
+  'disconnect': ['disconnectRequest', 'disconnectResponse'],
+  'user_detail': ['userDetailRequest', 'userDetailResponse'],
+  'ping': ['pingRequest', 'pingResponse'],
+  'buy_scene': ['buySceneRequest', 'buyResourceResponse'],
+  'buy_attachment': ['buyAttachmentRequest', 'buyResourceResponse'],
+} as const
+const requestType = user.UserServerRequest
+const responseType = user.UserServerResponse
+const browse = user.SceneAccess.Enum.BROWSE
+
+export class UserServiceError extends Error {
+  constructor(readonly code: 'unavailable'|'invalid-receipt'|'unknown-outcome'|'not-signed-in'|'not-enough-coin'|'not-enough-voucher'|'daily-limit'|number, readonly beforeSignIn = false) {
+    // The server may include arbitrary diagnostic text: expose only the protocol code.
+    super('User service: ' + code)
+  }
+}
+
+interface Body {
+  clientId?: string
+  userId?: string
+  signInId?: string
+  coinInfo?: { coin: number }
+  costCoin?: number
+  costVoucher?: number
+  encryptionKey?: string
+  errorNotEnoughCoin?: boolean
+  errorNotEnoughVoucher?: boolean
+  errorDailyLimitReached?: boolean
+}
+function coin(body: Body): number {
+  const amount = body.coinInfo?.coin
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) throw new UserServiceError('invalid-receipt')
+  return amount
+}
+interface Session {
+  channel: UserChannel
+  deviceId: string
+  clientId?: string
+  signedIn?: boolean
+}
+
+async function rpc(session: Session, method: Method, body: object, signal?: AbortSignal): Promise<Body> {
+  const [input, output] = fields[method]
+  const payload = requestType.encode({ clientTimestamp: Date.now()/1000, deviceId:session.deviceId, clientId:session.clientId, [input]:body }).finish()
+  const raw = await session.channel.request(method,payload,signal)
+  const envelope = responseType.decode(raw) as unknown as {errorCode?: {code: number}; response?: string} & Record<string, Body>
+  if (envelope.errorCode) throw new UserServiceError(envelope.errorCode.code)
+  if (envelope.response !== output) throw new UserServiceError('invalid-receipt')
+  return envelope[output]
+}
+
+export type PurchaseRequest = {kind: 'scene'|'attachment'; sourceAddress: string; packet: string}
+export type PurchaseReceipt = {key: string; coin: number; costCoin: number}
+
+export class UserAccountClient implements AccountAdapter {
+  private session?: Session
+  constructor(private readonly network: { openUserChannel(): Promise<UserChannel>; peerIdentity(): Promise<string> }) {}
+  async peerIdentity(): Promise<string> {
+    try {
+      return await this.network.peerIdentity()
+    } catch {
+      throw new UserServiceError('unavailable', true)
+    }
+  }
+  createTemporary(installationId: string) { return this.login(installationId) }
+  signIn(installationId: string, id: string) {
+    if (!validSignInId(id)) throw new UserServiceError('not-signed-in')
+    return this.login(installationId, id)
+  }
+  private async login(deviceId: string, existing?: string): Promise<AccountReceipt> {
+    if (this.session || !deviceId) throw new UserServiceError('unavailable')
+    let session: Session
+    try {
+      session = {deviceId, channel:await this.network.openUserChannel()}
+      const connected = await rpc(session,'connect',{deviceName:'OtakuRoom Web',clientVersion:version})
+      if (!connected.clientId) throw new UserServiceError('invalid-receipt')
+      session.clientId = connected.clientId
+    } catch (error) {
+      // Only this phase knows for certain that no SignIn request was sent.
+      throw new UserServiceError(error instanceof UserServiceError ? error.code : 'unavailable', true)
+    }
+    this.session = session
+    try {
+      const r = await rpc(session,'sign_in',existing ? {signInId:existing} : {})
+      if (!r.userId || !validSignInId(r.signInId) || existing && existing !== r.signInId) throw new UserServiceError('invalid-receipt')
+      const receipt = {userId:r.userId,signInId:r.signInId,coin:coin(r)}
+      if (this.session !== session) throw new UserServiceError('invalid-receipt')
+      session.signedIn = true
+      return receipt
+    } catch (error) {
+      if (this.session === session) await this.disconnect().catch(()=>{})
+      if (error instanceof UserServiceError && typeof error.code === 'number') throw error
+      throw new UserServiceError('unknown-outcome')
+    }
+  }
+  async disconnect(): Promise<void> {
+    const session = this.session
+    this.session = undefined
+    if (!session) return
+    try {
+      if (session.signedIn) await rpc(session,'sign_out',{})
+    } finally { await rpc(session,'disconnect',{}) }
+  }
+  private active() {
+    if (!this.session?.signedIn) throw new UserServiceError('not-signed-in')
+    return this.session
+  }
+  async userDetail(signal?: AbortSignal): Promise<{coin:number}> {
+    const session = this.active()
+    const balance = coin(await rpc(session,'user_detail',{},signal))
+    if (session !== this.session) throw new UserServiceError('not-signed-in')
+    return {coin:balance}
+  }
+  async purchase(request: PurchaseRequest, signal?: AbortSignal): Promise<PurchaseReceipt> {
+    const session = this.active()
+    if (!request.sourceAddress || !request.packet || request.packet.length > Math.ceil(maxUserMessage/3)*4 ||
+        (request.kind !== 'scene' && request.kind !== 'attachment')) throw new UserServiceError(10002)
+    const packet = Uint8Array.from(atob(request.packet), c=>c.charCodeAt(0))
+    if (!packet.length) throw new UserServiceError(10002)
+    signal?.throwIfAborted()
+    let receipt: Body
+    try {
+      receipt = request.kind === 'scene'
+        ? await rpc(session,'buy_scene',{sceneAccess:browse,sourceAddress:request.sourceAddress,sceneEncryptionData:packet},signal)
+        : await rpc(session,'buy_attachment',{useVoucher:false,sourceAddress:request.sourceAddress,attachmentEncryptionData:packet},signal)
+    } catch (error) {
+      if (error instanceof UserServiceError && typeof error.code === 'number') throw error
+      // Never retry when the server may already have charged.
+      throw new UserServiceError('unknown-outcome')
+    }
+    if (receipt.errorNotEnoughCoin) throw new UserServiceError('not-enough-coin')
+    if (receipt.errorNotEnoughVoucher) throw new UserServiceError('not-enough-voucher')
+    if (receipt.errorDailyLimitReached) throw new UserServiceError('daily-limit')
+    const {encryptionKey:key,costCoin} = receipt
+    if (session !== this.session || !key || typeof costCoin !== 'number' || !Number.isFinite(costCoin) ||
+        costCoin < 0 || receipt.costVoucher !== 0) throw new UserServiceError('unknown-outcome')
+    return {key,costCoin,coin:coin(receipt)}
+  }
+}

@@ -1,0 +1,308 @@
+{
+  "nested": {
+    "p2p": {
+      "nested": {
+        "Source": {
+          "fields": {
+            "name": {
+              "type": "string",
+              "id": 1
+            },
+            "description": {
+              "type": "string",
+              "id": 2
+            },
+            "publisherName": {
+              "type": "string",
+              "id": 4,
+              "protoName": "publisher_name"
+            },
+            "manifests": {
+              "rule": "repeated",
+              "type": "album.Manifest",
+              "id": 20
+            },
+            "iconBytes": {
+              "type": "bytes",
+              "id": 7,
+              "protoName": "icon_bytes"
+            },
+            "tagIds": {
+              "rule": "repeated",
+              "type": "int32",
+              "id": 5,
+              "protoName": "tag_ids"
+            },
+            "tags": {
+              "keyType": "string",
+              "type": "Tag",
+              "id": 9
+            },
+            "filters": {
+              "rule": "repeated",
+              "type": "album.Filter",
+              "id": 6
+            }
+          }
+        },
+        "Tag": {
+          "fields": {
+            "l10nName": {
+              "keyType": "int32",
+              "type": "string",
+              "id": 1,
+              "protoName": "l10n_name"
+            }
+          }
+        }
+      }
+    },
+    "album": {
+      "nested": {
+        "Filter": {
+          "fields": {
+            "name": {
+              "type": "string",
+              "id": 1
+            },
+            "identity": {
+              "type": "string",
+              "id": 2
+            },
+            "code": {
+              "type": "string",
+              "id": 3
+            }
+          }
+        },
+        "Manifest": {
+          "fields": {
+            "sourceAddress": {
+              "type": "string",
+              "id": 1,
+              "protoName": "source_address"
+            },
+            "metaIpfsHash": {
+              "type": "string",
+              "id": 2,
+              "protoName": "meta_ipfs_hash"
+            },
+            "extendIpfsHash": {
+              "type": "string",
+              "id": 3,
+              "protoName": "extend_ipfs_hash"
+            },
+            "albumNum": {
+              "type": "int32",
+              "id": 20,
+              "protoName": "album_num"
+            },
+            "sceneNum": {
+              "type": "int32",
+              "id": 21,
+              "protoName": "scene_num"
+            }
+          }
+        },
+        "AlbumMetaList": {
+          "fields": {
+            "albums": {
+              "rule": "repeated",
+              "type": "AlbumMeta",
+              "id": 1
+            }
+          }
+        },
+        "AlbumMeta": {
+          "fields": {
+            "publicKey": {
+              "type": "bytes",
+              "id": 1,
+              "protoName": "public_key"
+            },
+            "identity": {
+              "type": "string",
+              "id": 2
+            },
+            "signature": {
+              "type": "bytes",
+              "id": 3
+            },
+            "ipfsHash": {
+              "type": "string",
+              "id": 4,
+              "protoName": "ipfs_hash"
+            },
+            "ipfsHashSignature": {
+              "type": "bytes",
+              "id": 6,
+              "protoName": "ipfs_hash_signature"
+            },
+            "version": {
+              "type": "int32",
+              "id": 5
+            },
+            "name": {
+              "type": "string",
+              "id": 21
+            },
+            "sceneNum": {
+              "type": "int32",
+              "id": 20,
+              "protoName": "scene_num"
+            },
+            "systemTagIds": {
+              "rule": "repeated",
+              "type": "int32",
+              "id": 23,
+              "protoName": "system_tag_ids"
+            },
+            "customTagKeys": {
+              "rule": "repeated",
+              "type": "string",
+              "id": 24,
+              "protoName": "custom_tag_keys"
+            },
+            "size": {
+              "type": "int64",
+              "id": 26
+            },
+            "baseRating": {
+              "type": "int32",
+              "id": 25,
+              "protoName": "base_rating"
+            },
+            "firstPublishedTimestamp": {
+              "type": "double",
+              "id": 40,
+              "protoName": "first_published_timestamp"
+            },
+            "publishedTimestamp": {
+              "type": "double",
+              "id": 41,
+              "protoName": "published_timestamp"
+            }
+          }
+        },
+        "AlbumExtendList": {
+          "fields": {
+            "albums": {
+              "rule": "repeated",
+              "type": "AlbumExtend",
+              "id": 1
+            }
+          }
+        },
+        "AlbumExtend": {
+          "fields": {
+            "identity": {
+              "type": "string",
+              "id": 1
+            },
+            "weight": {
+              "type": "float",
+              "id": 20
+            },
+            "rating": {
+              "type": "float",
+              "id": 25
+            },
+            "ratingNum": {
+              "type": "int32",
+              "id": 26,
+              "protoName": "rating_num"
+            },
+            "totalRating": {
+              "type": "int32",
+              "id": 27,
+              "protoName": "total_rating"
+            },
+            "sceneRatingNumSum": {
+              "type": "int64",
+              "id": 23,
+              "protoName": "scene_rating_num_sum"
+            },
+            "sceneTotalRatingSum": {
+              "type": "int64",
+              "id": 24,
+              "protoName": "scene_total_rating_sum"
+            }
+          }
+        },
+        "SceneMetaList": {
+          "fields": {
+            "scenes": {
+              "rule": "repeated",
+              "type": "SceneMeta",
+              "id": 1
+            }
+          }
+        },
+        "SceneMeta": {
+          "fields": {
+            "identity": {
+              "type": "string",
+              "id": 1
+            },
+            "ipfsHash": {
+              "type": "string",
+              "id": 2,
+              "protoName": "ipfs_hash"
+            },
+            "version": {
+              "type": "int32",
+              "id": 3
+            },
+            "type": {
+              "type": "SceneType.Enum",
+              "id": 5
+            },
+            "bookmark": {
+              "type": "string",
+              "id": 41
+            },
+            "actionNum": {
+              "type": "int32",
+              "id": 20,
+              "protoName": "action_num"
+            },
+            "thumbnailSize": {
+              "type": "common.Size",
+              "id": 31,
+              "protoName": "thumbnail_size"
+            }
+          }
+        },
+        "SceneType": {
+          "fields": {},
+          "nested": {
+            "Enum": {
+              "values": {
+                "NORMAL": 0,
+                "ATTACHMENT": 1,
+                "VIDEO": 2,
+                "TEXT": 3
+              }
+            }
+          }
+        }
+      }
+    },
+    "common": {
+      "nested": {
+        "Size": {
+          "fields": {
+            "width": {
+              "type": "int32",
+              "id": 1
+            },
+            "height": {
+              "type": "int32",
+              "id": 2
+            }
+          }
+        }
+      }
+    }
+  }
+}

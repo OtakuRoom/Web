@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package album;
+
+option go_package = "otaku_room_proto/album;ialbum";
+
+message Filter {
+  string name = 1;
+  string identity = 2;  // The filter identity for sharing.
+  string code = 3;  // The filter code for filtering.
+}

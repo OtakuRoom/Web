@@ -1,0 +1,70 @@
+import { peerIdFromString } from '@libp2p/peer-id'
+import { multiaddr, type Multiaddr } from '@multiformats/multiaddr'
+import { p2p } from '../content/schema/user.static.js'
+
+export const userProtocol = '/otaku-room/user-web/1.0.0'
+// Same publisher identity as the native app; never use a source/link-supplied endpoint.
+export const officialOperation = '/ipns/k51qzi5uqu5djoqaebkzgrn2c2j1zzystvbiaubc5uvqtk0wfe489wt3kwx0r9'
+export const maxUserMessage = 256 * 1024
+
+export function operationEndpoint(bytes: Uint8Array) {
+  const op = p2p.Operation.decode(bytes) as unknown as {
+    userServer?: { peerId?: string; peerAddrs?: string[] }
+  }
+  if (!op.userServer?.peerId) throw Error('No authenticated user server is advertised.')
+  const peer = peerIdFromString(op.userServer.peerId)
+  const addresses: Multiaddr[] = []
+  for (const value of op.userServer.peerAddrs ?? []) {
+    try {
+      const addr = multiaddr(value)
+      const parts = addr.getComponents()
+      if (!/^(ip4|ip6|dns|dns4|dns6),udp,quic-v1,webtransport(,certhash)+(,p2p)?$/.test(parts.map(p => p.name).join(','))) continue
+      const end = parts.at(-1)!
+      if (end.name === 'p2p' && peerIdFromString(end.value!).toString() !== peer.toString()) continue
+      addresses.push(end.name === 'p2p' ? addr : addr.encapsulate('/p2p/' + peer.toString()))
+    } catch { /* Ignore unsupported advertisements, never weaken the transport. */ }
+  }
+  if (!addresses.length) throw Error('The user server has no browser WebTransport address.')
+  return { peer, addresses }
+}
+
+export function frameRequest(method: string, bytes: Uint8Array): Uint8Array {
+  const name = new TextEncoder().encode(method)
+  if (!/^[a-z][a-z_]*$/.test(method) || name.length > 64 || bytes.length > maxUserMessage) throw RangeError('Invalid user request size.')
+  const frame = new Uint8Array(8 + name.length + bytes.length)
+  const lengths = new DataView(frame.buffer)
+  lengths.setUint32(0, name.length)
+  frame.set(name, 4)
+  lengths.setUint32(4 + name.length, bytes.length)
+  frame.set(bytes, 8 + name.length)
+  return frame
+}
+
+export async function readReply(stream: AsyncIterable<{byteLength:number; subarray():Uint8Array}>): Promise<Uint8Array> {
+  const header = new Uint8Array(4)
+  let at = 0
+  let body: Uint8Array | undefined
+  for await (const chunk of stream) {
+    if (body && chunk.byteLength > body.length - (at - 4) || chunk.byteLength > maxUserMessage + 4) throw Error('Oversized user reply.')
+    const bytes = chunk.subarray()
+    let pos = 0
+    if (!body) {
+      pos = Math.min(4 - at, bytes.length)
+      header.set(bytes.subarray(0, pos), at)
+      at += pos
+      if (at < 4) continue
+      const length = new DataView(header.buffer).getUint32(0)
+      if (length > maxUserMessage) throw Error('Oversized user reply.')
+      body = new Uint8Array(length)
+    }
+    if (bytes.length - pos > body.length - (at - 4)) throw Error('Unexpected bytes after user reply.')
+    body.set(bytes.subarray(pos), at - 4)
+    at += bytes.length - pos
+  }
+  if (!body || at !== body.length + 4) throw Error('Incomplete user reply.')
+  return body
+}
+
+export interface UserChannel {
+  request(method: string, bytes: Uint8Array, signal?: AbortSignal): Promise<Uint8Array>
+}

@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package common;
+
+option go_package = "otaku_room_proto/common;icommon";
+
+message PackageType {
+  enum Enum {
+    NONE = 0;
+
+    // Desktop packages.
+    INSTALLER = 1;
+    PORTABLE = 2;
+    MICROSOFT = 3;
+
+    // Mobile packages.
+    APK = 100;
+    GOOGLE = 101;
+  }
+}
+
+message NetworkType {
+  enum Enum {
+    UNKNOWN = 0;
+    SYMMETRIC = 1;
+    CONE = 2;
+    PRIVATE = 3;
+    PUBLIC = 4;
+    IPV6 = 5;
+    SELFISH = 6;
+  }
+}
+
+message PaymentProvider {
+  enum Enum {
+    STRIPE = 0;
+    PAYPAL = 1;
+  }
+}
+
+message PaymentCurrency {
+  enum Enum {
+    USD = 0;
+    CNY = 1;
+  }
+}
+
+message PaymentOrderStatus {
+  enum Enum {
+    PENDING = 0;
+    PAID = 1;
+    FAILED = 2;
+    EXPIRED = 3;
+    REFUNDED = 4;
+  }
+}

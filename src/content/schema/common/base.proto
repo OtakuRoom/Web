@@ -1,0 +1,10 @@
+syntax = "proto3";
+
+package common;
+
+option go_package = "otaku_room_proto/common;icommon";
+
+message Size {
+  int32 width = 1;
+  int32 height = 2;
+}
