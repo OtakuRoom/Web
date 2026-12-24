@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
-async function prepare(page:Page) {
-  await page.goto('/tests/media/fixtures/red.png')
+async function prepare(page:Page, url='/tests/media/fixtures/red.png') {
+  await page.goto(url)
   await page.evaluate(async()=>{
     const account=await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
     const id='x'.repeat(32)
@@ -115,5 +115,73 @@ test('a lost account receipt can recover only on the same persisted peer after a
   await prepare(second);await start(second)
   expect(await state(second)).toEqual({status:'signed-in',userId:'test-user',coin:9})
   expect(await second.evaluate(()=>localStorage.getItem('test-create-count'))).toBe('2')
+  await second.close()
+})
+
+
+test('account recovery credential is revealed only on demand and forgotten when the user leaves',async({page,context})=>{
+  await context.addInitScript(()=>{
+    localStorage.setItem('otakuroom-language','en')
+    Object.defineProperty(navigator,'clipboard',{value:{
+      async writeText(value:string) {
+        // Verify the synthetic credential without writing the host clipboard or logging it.
+        document.documentElement.dataset.fixtureCopied=String(value==='x'.repeat(32))
+      }
+    }})
+  })
+  await page.setViewportSize({width:320,height:568})
+  await prepare(page,'/'); await start(page)
+  await page.getByRole('button',{name:/^Account ·/}).click()
+  const popover=page.locator('.account-popover')
+  const bounds=(await popover.boundingBox())!
+  expect(bounds.x).toBeGreaterThanOrEqual(0)
+  expect(bounds.x+bounds.width).toBeLessThanOrEqual(320)
+  await expect(page.getByText('User ID: test-user')).toBeVisible()
+  const value=page.locator('.recovery-value')
+  const noSecret=()=>page.evaluate(()=>!document.body.textContent?.includes('x'.repeat(32)))
+  await expect(value).toContainText('••••••••')
+  expect(await noSecret()).toBe(true)
+  await page.getByRole('button',{name:'Show login ID'}).click()
+  await expect.poll(noSecret).toBe(false)
+  await page.getByRole('button',{name:'Copy login ID'}).click()
+  await expect(page.locator('html')).toHaveAttribute('data-fixture-copied','true')
+  await expect(page.getByText('Copied.',{exact:true})).toBeVisible()
+  expect(await page.evaluate(()=>!JSON.stringify({...localStorage,...sessionStorage}).includes('x'.repeat(32)) && !location.href.includes('x'.repeat(32)))).toBe(true)
+  await page.getByRole('button',{name:/^Account ·/}).click()
+  expect(await noSecret()).toBe(true)
+  await page.getByRole('button',{name:/^Account ·/}).click()
+  await expect(value).toContainText('••••••••')
+  await page.getByRole('button',{name:'Show login ID'}).click()
+  await expect.poll(noSecret).toBe(false)
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{value:true,configurable:true})
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect(value).toContainText('••••••••')
+  await page.evaluate(()=>{Reflect.deleteProperty(document,'hidden')})
+  expect(await noSecret()).toBe(true)
+  await page.getByRole('button',{name:'Show login ID'}).click()
+  await expect.poll(noSecret).toBe(false)
+  await page.getByRole('button',{name:'Sign in with an existing ID'}).click()
+  expect(await noSecret()).toBe(true)
+  await page.getByRole('button',{name:'Cancel'}).click()
+  await expect(value).toContainText('••••••••')
+  await page.getByRole('button',{name:'Show login ID'}).click()
+  await expect.poll(noSecret).toBe(false)
+  await page.keyboard.press('Escape')
+  await expect(popover).toHaveCount(0)
+  expect(await noSecret()).toBe(true)
+  await page.getByRole('button',{name:/^Account ·/}).click()
+  await page.getByRole('button',{name:'Show login ID'}).click()
+  await expect.poll(noSecret).toBe(false)
+  const second=await context.newPage()
+  await prepare(second); await start(second)
+  await second.evaluate(async()=>{
+    const {accountSession}=await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+    await accountSession.signOut()
+  })
+  await expect(page.getByText('Not signed in',{exact:true})).toBeVisible()
+  expect(await noSecret()).toBe(true)
+  await expect(value).toHaveCount(0)
   await second.close()
 })

@@ -62,11 +62,22 @@ export function canAddSource(policy: SourcePolicy, address: string, countryCode:
     !region.blockedViewAndAdd.includes(address)
 }
 
+export interface CatalogSources {
+  all: readonly string[]
+  official: readonly string[]
+  great: readonly string[]
+}
+
 /** Official sources are the default library. Featured sources follow the App Explore add+view rules. */
+export function catalogSources(policy: SourcePolicy, countryCode: string): CatalogSources {
+  const official = policy.official.filter(address => canViewSource(policy, address, countryCode))
+  const great = policy.great.filter(address => !policy.official.includes(address) &&
+    canViewSource(policy, address, countryCode) && canAddSource(policy, address, countryCode))
+  return { all: [...official, ...great], official, great }
+}
+
 export function catalogSourceNames(policy: SourcePolicy, countryCode: string): readonly string[] {
-  return [...new Set([...policy.official, ...policy.great])].filter(address =>
-    canViewSource(policy, address, countryCode) &&
-    (policy.official.includes(address) || canAddSource(policy, address, countryCode)))
+  return catalogSources(policy, countryCode).all
 }
 
 /** Old history/album favorites without a verified source hint must not surface a cached title. */

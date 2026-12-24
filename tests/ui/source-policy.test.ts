@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { peerIdFromString } from '@libp2p/peer-id'
 import { p2p } from '../../src/content/schema/user.static.js'
-import { canAddSource, canViewSource, catalogAllowsStoredPath, catalogSourceNames, decodeSourcePolicy } from '../../src/content/source-policy'
+import { canAddSource, canViewSource, catalogAllowsStoredPath, catalogSourceNames, catalogSources, decodeSourcePolicy } from '../../src/content/source-policy'
 
 const a = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
 const b = 'k51qzi5uqu5diawzktwy3wpi6urg11uya4ykceva88yde9j44fzcalo4nspjga'
@@ -18,6 +18,13 @@ describe('source policy follows the App Operation', () => {
     expect(canAddSource(policy,a,'Unknown')).toBe(false)
     expect(canViewSource(policy,c,'Unknown')).toBe(true)
     expect(catalogSourceNames(policy,'Unknown')).toEqual([a,b])
+  })
+
+  it('groups only eligible signed sources and assigns duplicate identities to official', () => {
+    const policy = parse({official:[a,alias(a)],great:[alias(a),b,c],blockedAdd:[c]})
+    expect(catalogSources(policy,'Unknown')).toEqual({all:[a,b],official:[a],great:[b]})
+    const revoked = parse({official:[a],great:[alias(a),b],blockedViewAndAdd:[a]})
+    expect(catalogSources(revoked,'Unknown')).toEqual({all:[b],official:[],great:[b]})
   })
 
   it('global view blocks cannot be lifted by any country allow list', () => {

@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { accountRevision, accountState } from './account/browser'
 import { useRoute, useRouter } from 'vue-router'
 import { t, locale } from './i18n'
-import { clearHistory, favorites, history, remember, toggleFavorite } from './library'
+import { clearHistory, favorites, history, remember, toggleFavorite, lastReadFor, rememberLastRead, forgetLastRead } from './library'
 import { nativeShare, parseShare } from './share'
 import { catalogAllowsStoredPath } from './content/source-policy'
 import { NativeAssetUnavailableError } from './media/native-assets'
@@ -29,6 +29,20 @@ const sceneKind = ref<number | null>(null)
 const globalViews = shallowRef<SourceView[]>([])
 const failedSources = ref(0)
 const homeFilter = ref('')
+type SourceGroup = 'all' | 'official' | 'great'
+const sourceGroup = ref<SourceGroup>('all')
+const sourceGroups = computed(() => ({
+  all: t.value.allSources, official: t.value.officialSources, great: t.value.featuredSources,
+}))
+const groupedSources = computed(() => new Set(previewSourceNames(sourceGroup.value)))
+function matchesSourceGroup(address: string) {
+  return !production || groupedSources.value.has(address)
+}
+function selectSourceGroup(group: SourceGroup) {
+  if (group === sourceGroup.value) return
+  sourceGroup.value = group
+  if (route.name === 'search') albumQuery.value = { ...albumQuery.value, sources: [] }
+}
 const descriptionExpanded = ref(false)
 const invalid = ref(false)
 const path = computed(() => parseShare(route.fullPath))
@@ -46,6 +60,15 @@ function canShowLocalPath(value: string): boolean {
 }
 const localItems = computed(() => (route.name === 'favorites' ? favorites.value : history.value)
   .filter(item => canShowLocalPath(item.path) && item.title.toLocaleLowerCase().includes(filter.value.toLocaleLowerCase())))
+const currentLastRead = computed(() => accountState.value.status === 'signed-in' ? lastReadFor(accountState.value.userId) : undefined)
+const continuation = computed(() => {
+  const entry = currentLastRead.value
+  return readerEnabled && entry && catalogAllowsStoredPath(entry.path, previewSourceNames()) ? entry : undefined
+})
+function clearLocalHistory() {
+  clearHistory()
+  if (accountState.value.status === 'signed-in') forgetLastRead(accountState.value.userId)
+}
 const sourceView = shallowRef<SourceView>()
 const albumView = shallowRef<AlbumView>()
 const loading = ref(false)
@@ -91,8 +114,10 @@ watch(accountRevision,()=>{stopReading(); readFailed.value=false})
 onBeforeUnmount(stopReading)
 async function readCurrentScene() {
   if (!readerEnabled || reading.value || assetsUnavailable.value || route.name!=='scene') return
-  const scene=albumView.value?.scenes.find(item=>item.identity===route.params.sceneIdentity)
-  if (!scene) return
+  const view = albumView.value
+  const scene=view?.scenes.find(item=>item.identity===route.params.sceneIdentity)
+  if (!view || !scene) return
+  const currentRoute = route.fullPath
   stopReading()
   const controller=readController=new AbortController()
   readFailed.value=false
@@ -100,8 +125,22 @@ async function readCurrentScene() {
   try {
     await initializeConfiguredAccount()
     if (controller.signal.aborted || accountState.value.status!=='signed-in') throw new Error('Account not signed in.')
+    const userId = accountState.value.userId
+    const revision = accountRevision.value
     const content=await loadSceneContent(scene,controller.signal)
-    if (!controller.signal.aborted && accountState.value.status==='signed-in') sceneContent.value=content
+    if (readController === controller && !controller.signal.aborted && route.fullPath === currentRoute &&
+        albumView.value === view && accountRevision.value === revision &&
+        accountState.value.status === 'signed-in' && accountState.value.userId === userId) {
+      sceneContent.value=content
+      // A successfully decoded scene establishes a position, not a new purchase on resume.
+      const destination = router.resolve({
+        name: 'scene', params: { cid: view.album.ipfsHash, sceneIdentity: scene.identity },
+        query: { source: view.source.sourceName },
+      }).fullPath
+      if (content.actions.length && catalogAllowsStoredPath(destination, previewSourceNames())) {
+        rememberLastRead(userId, { path: destination, title: view.album.name + (scene.bookmark ? ' · ' + scene.bookmark : '') })
+      }
+    }
   } catch (error) {
     if (!controller.signal.aborted) {
       readFailed.value=true
@@ -125,13 +164,13 @@ function navigateScene(offset: -1 | 1, action: 'first' | 'last' = 'first') {
   markRead(scene.identity)
   void router.push(sceneLink(scene.identity))
 }
-const availableSources = computed(() => route.name === 'search' ? globalViews.value : sourceView.value ? [sourceView.value] : [])
+const availableSources = computed(() => route.name === 'search' ? globalViews.value.filter(view => matchesSourceGroup(view.source.sourceName)) : sourceView.value ? [sourceView.value] : [])
 const albumEntries = computed(() => availableSources.value.flatMap(view => view.albums.map(album => ({ source: view.source, album }))))
 const filteredAlbums = computed(() => filterAlbums(albumEntries.value, albumQuery.value))
 const filteredScenes = computed(() => filterScenes(albumView.value?.scenes ?? [], filter.value, sceneKind.value))
 const filteredHomeSources = computed(() => {
   const query = homeFilter.value.trim().toLocaleLowerCase()
-  return homeSources.value.filter(card => !query || [card.address,card.source?.name,card.source?.publisherName].some(value => value?.toLocaleLowerCase().includes(query)))
+  return homeSources.value.filter(card => matchesSourceGroup(card.address) && (!query || [card.address,card.source?.name,card.source?.publisherName].some(value => value?.toLocaleLowerCase().includes(query))))
 })
 function randomAlbum() {
   const entries = filteredAlbums.value
@@ -189,6 +228,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     lastAlbumQueries.set(previous[0], albumQuery.value)
     if (lastAlbumQueries.size > 24) lastAlbumQueries.delete(lastAlbumQueries.keys().next().value!)
   }
+  if (current !== previous?.[0]) sourceGroup.value = 'all'
   albumQuery.value = lastAlbumQueries.get(current) ?? emptyAlbumQuery()
   filter.value = ''
   sceneKind.value = null
@@ -261,10 +301,18 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     </div>
 
     <p v-if="metadataOnly" class="mode-banner" role="status">{{ t.metadataOnly }}</p>
+    <template v-if="continuation">
+      <div class="section-heading"><h2>{{ t.continueReading }}</h2></div>
+      <ul class="saved-list"><li><RouterLink :to="continuation.path">{{ continuation.title }} <span aria-hidden="true">›</span></RouterLink></li></ul>
+    </template>
     <div class="section-heading">
       <h2>{{ t.sourceLibrary }} <span class="section-count">{{ filteredHomeSources.length }}</span></h2>
       <input v-model="homeFilter" type="search" :placeholder="t.searchSources" :aria-label="t.searchSources" class="list-filter" />
       <button v-if="failed || homeSources.some(card => card.failed)" class="secondary compact" @click="reload++">{{ t.retry }}</button>
+    </div>
+    <div v-if="production" class="category-tabs" role="group" :aria-label="t.sourceLibrary">
+      <button v-for="(label, group) in sourceGroups" :key="group" type="button" class="chip"
+        :aria-pressed="sourceGroup === group" @click="selectSourceGroup(group)">{{ label }}</button>
     </div>
     <ul v-if="filteredHomeSources.length" class="gallery-grid source-grid">
       <li v-for="card in filteredHomeSources" :key="card.address" class="gallery-card">
@@ -285,12 +333,16 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
         </RouterLink>
       </li>
     </ul>
-    <div v-else class="empty-state"><p>{{ loading ? t.loading : failed ? t.sourceUnavailable : homeFilter ? t.noResults : t.noItems }}</p><small>{{ t.publicOnly }}</small></div>
+    <div v-else class="empty-state"><p>{{ loading ? t.loading : failed ? t.sourceUnavailable : homeFilter || sourceGroup !== 'all' ? t.noResults : t.noItems }}</p><small>{{ t.publicOnly }}</small></div>
   </section>
 
   <section v-else-if="route.name === 'search'" class="directory-view">
     <div class="section-heading heading-page"><h1>{{ t.searchAlbums }}</h1></div>
     <p v-if="metadataOnly" class="mode-banner" role="status">{{ t.metadataOnly }}</p>
+    <div v-if="production" class="category-tabs" role="group" :aria-label="t.sourceLibrary">
+      <button v-for="(label, group) in sourceGroups" :key="group" type="button" class="chip"
+        :aria-pressed="sourceGroup === group" @click="selectSourceGroup(group)">{{ label }}</button>
+    </div>
     <AlbumFilters v-model="albumQuery" :sources="availableSources.map(view => view.source)" :entries="albumEntries" all-sources />
     <div class="section-heading"><h2>{{ t.albums }} <span class="section-count">{{ filteredAlbums.length }}</span></h2>
       <button v-if="filteredAlbums.length" class="secondary compact" @click="randomAlbum">{{ t.randomAlbum }}</button>
@@ -303,8 +355,12 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
   <section v-else-if="route.name === 'favorites' || route.name === 'history'" class="directory-view">
     <div class="section-heading heading-page">
       <h1>{{ route.name === 'favorites' ? t.favorites : t.history }}</h1>
-      <button v-if="route.name === 'history' && history.length" class="secondary compact" @click="clearHistory">{{ t.clearHistory }}</button>
+      <button v-if="route.name === 'history' && (history.length || currentLastRead)" class="secondary compact" @click="clearLocalHistory">{{ t.clearHistory }}</button>
     </div>
+    <template v-if="route.name === 'history' && continuation">
+      <div class="section-heading"><h2>{{ t.continueReading }}</h2></div>
+      <ul class="saved-list"><li><RouterLink :to="continuation.path">{{ continuation.title }} <span aria-hidden="true">›</span></RouterLink></li></ul>
+    </template>
     <input v-model="filter" :placeholder="t.search" :aria-label="t.search" class="list-filter" />
     <div v-if="localItems.length === 0" class="empty-state"><p>{{ t.noItems }}</p></div>
     <ul v-else class="saved-list">

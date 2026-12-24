@@ -8,7 +8,7 @@ import { base36 } from 'multiformats/bases/base36'
 import { base32 } from 'multiformats/bases/base32'
 import { base58btc } from 'multiformats/bases/base58'
 import { shallowRef } from 'vue'
-import { catalogSourceNames, decodeSourcePolicy } from './content/source-policy'
+import { catalogSources, decodeSourcePolicy, type CatalogSources } from './content/source-policy'
 import { NativeAssetUnavailableError } from './media/native-assets'
 
 const allowedSources = [...new Set<string>((import.meta.env.VITE_PREVIEW_SOURCES ?? '').split(',').flatMap((value: string) => {
@@ -33,22 +33,25 @@ const enabled = productionConfigured ||
   (previewConfigured && allowedSources.length > 0 && (publicMetadataOnly ? !isolated : accountConfigured))
 const nativeReaderConfigured = productionConfigured || (accountConfigured && testRequested && isolatedConfigured)
 
-const signedSources = shallowRef<readonly string[]>()
+const signedCatalog = shallowRef<CatalogSources>()
 let catalogInitialized = false
-let catalogUsable = false
+const catalogUsable = shallowRef(false)
 let catalogRefresh: Promise<readonly string[]> | undefined
 export const sourceCatalogRevision = shallowRef(0)
 export function isProductionReading(): boolean { return productionConfigured }
-export function previewSourceNames(): readonly string[] {
-  return enabled ? (productionConfigured ? signedSources.value ?? [] : allowedSources) : []
+export function previewSourceNames(group: keyof CatalogSources = 'all'): readonly string[] {
+  if (!enabled) return []
+  if (!productionConfigured) return group === 'all' ? allowedSources : []
+  if (!catalogUsable.value || !signedCatalog.value) return []
+  return signedCatalog.value[group]
 }
 export function isPublicMetadataOnly(): boolean { return enabled && publicMetadataOnly }
 export function canReadScenes(): boolean { return nativeReaderConfigured }
 
-function updateCatalog(sources: readonly string[] | undefined) {
-  catalogUsable = sources !== undefined
-  const changed = JSON.stringify(signedSources.value) !== JSON.stringify(sources)
-  signedSources.value = sources
+function updateCatalog(sources: CatalogSources | undefined) {
+  const changed = JSON.stringify(signedCatalog.value?.all) !== JSON.stringify(sources?.all)
+  signedCatalog.value = sources
+  catalogUsable.value = sources !== undefined
   if (catalogInitialized && changed) sourceCatalogRevision.value++
   catalogInitialized = true
 }
@@ -58,12 +61,12 @@ function updateCatalog(sources: readonly string[] | undefined) {
 export async function loadSourceNames(signal: AbortSignal, refresh = false): Promise<readonly string[]> {
   signal.throwIfAborted()
   if (!productionConfigured) return previewSourceNames()
-  if (catalogUsable && signedSources.value && !refresh) return signedSources.value
+  if (catalogUsable.value && !refresh) return previewSourceNames()
   catalogRefresh ??= (async () => {
     try {
       await (await getNetwork()).readOperation()
-      if (!catalogUsable || !signedSources.value) throw Error('No current verified source catalog.')
-      return signedSources.value
+      if (!catalogUsable.value) throw Error('No current verified source catalog.')
+      return previewSourceNames()
     } finally {
       // NetworkClient's observer owns invalidation. This request may have
       // failed because a newer verified Operation already replaced its head.
@@ -76,7 +79,7 @@ export async function loadSourceNames(signal: AbortSignal, refresh = false): Pro
 }
 
 function sourceAllowed(name: string) {
-  return (!productionConfigured || catalogUsable) && previewSourceNames().includes(name)
+  return previewSourceNames().includes(name)
 }
 
 function requireCurrentSource(name: string) {
@@ -93,9 +96,9 @@ function getNetwork() {
       if (body === 'pending') {
         // Stop using the old policy immediately, but avoid resetting the reader
         // if the newly verified body preserves exactly the same source list.
-        catalogUsable = false
+        catalogUsable.value = false
       } else {
-        updateCatalog(body ? catalogSourceNames(decodeSourcePolicy(body), 'Unknown') : undefined)
+        updateCatalog(body ? catalogSources(decodeSourcePolicy(body), 'Unknown') : undefined)
       }
     })
     return client

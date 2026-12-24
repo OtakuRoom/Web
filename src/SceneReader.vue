@@ -275,8 +275,8 @@ onUnmounted(() => {
         <span v-if="layout !== 'attachment'" class="reader-progress">{{ actions.length ? focus + 1 : 0 }} / {{ actions.length }}</span>
         <button type="button" v-if="layout !== 'attachment'" class="reader-button" :disabled="!canNext" @click="step(1)" :aria-label="t.nextAction">›</button>
         <button type="button" class="reader-button" :disabled="sceneIndex + 1 >= sceneCount" @click="navigateScene(1)" :title="t.next">»</button>
-        <select v-if="isTiled" v-model="direction" :aria-label="t.read">
-          <option value="auto">{{ t.automaticDirection }}</option><option value="left">→</option><option value="right">←</option><option value="single">▯</option><option value="cascade">↓</option>
+        <select v-if="isTiled" v-model="direction" :aria-label="t.readingDirection">
+          <option value="auto">{{ t.automaticDirection }}</option><option value="left">{{ t.leftToRight }}</option><option value="right">{{ t.rightToLeft }}</option><option value="single">{{ t.singlePage }}</option><option value="cascade">{{ t.verticalReading }}</option>
         </select>
         <template v-if="isImageLayout">
           <button type="button" class="reader-button" @click="setZoom(zoom - .25)" :disabled="zoom <= 1" :aria-label="t.zoomOut">−</button>
@@ -290,23 +290,26 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.scene-reader { position: relative; display: flex; flex-direction: column; background: #0c0a10; color: #f2edf5; border: 1px solid #39323e; border-radius: 14px; overflow: hidden; min-height: 380px; height: min(82vh, 950px); }
-.scene-reader.full { position: fixed; inset: 0; height: 100dvh; z-index: 1000; border: 0; border-radius: 0; background: #000; }
-.scene-reader:fullscreen { height: 100dvh; }
+.scene-reader { position: relative; display: flex; flex-direction: column; background: #0c0a10; color: #f2edf5; border: 1px solid #39323e; border-radius: 14px; overflow: hidden; min-height: 380px; height: min(82dvh, 950px); }
+.scene-reader.full { position: fixed; inset: 0; min-height: 0; height: 100dvh; z-index: 1000; border: 0; border-radius: 0; background: #000; }
+.scene-reader:fullscreen { min-height: 0; height: 100dvh; }
 .reader-head, .reader-footer { background: #201b25ee; padding: .6rem .75rem; flex-shrink: 0; z-index: 1; }
 .reader-head { display: flex; align-items: center; gap: .6rem; justify-content: space-between; }
+.reader-head .reader-button { flex: 0 1 auto; min-width: 0; max-width: 43%; overflow-wrap: anywhere; }
+.scene-reader.full .reader-head { padding-top: max(.6rem, env(safe-area-inset-top)); }
+.scene-reader.full .reader-footer { padding-bottom: max(.6rem, env(safe-area-inset-bottom)); }
 .reader-title { min-width: 0; display: flex; flex-direction: column; flex: 1; text-align: center; overflow: hidden; }
 .reader-title strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .reader-title span { opacity: .65; font-size: .75rem; }
 .reader-button, select { border: 1px solid #554b5c; background: #2d2633; color: inherit; border-radius: 7px; padding: .45rem .6rem; font: inherit; cursor: pointer; }
 .reader-button:disabled { opacity: .32; cursor: default; }
-.reader-frame { flex: 1; min-height: 0; display: flex; }
+.reader-frame { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .reader-frame.attachments { gap: 1px; background: #39323e; }
 .attachment-list { flex: 0 0 min(32%, 230px); min-width: 0; overflow: auto; padding: .55rem; background: #201b25; }
 .attachment-list strong { display: block; font-size: .85rem; margin: .35rem .4rem .55rem; }
 .attachment-row { display: flex; align-items: start; gap: .45rem; width: 100%; padding: .45rem; border: 1px solid transparent; background: transparent; color: inherit; text-align: start; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
 .attachment-row[aria-current="true"] { background: #342a3c; border-color: #9d7795; border-radius: 5px; }
-.reader-stage { background: #0c0a10; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; position: relative; }
+.reader-stage { background: #0c0a10; flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; position: relative; }
 .reader-stage.interactive { touch-action: none; }
 .reader-actions-view { display: flex; margin: 0 auto; justify-content: center; align-items: center; }
 .reader-actions-view.multiply { gap: 2px; }
@@ -335,8 +338,26 @@ onUnmounted(() => {
 .reader-slideshow-notice:not(:empty) { flex-shrink: 0; padding: .45rem .75rem; background: #201b25ee; color: #eed8a3; font-size: .85rem; text-align: center; }
 .reader-controls { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .4rem; }
 .reader-controls input { width: min(20vw, 160px); min-width: 55px; }
+.reader-controls select { max-width: min(100%, 15rem); }
 .reader-progress { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: .85rem; }
 .tools-hidden .reader-head, .tools-hidden .reader-footer { display: none; }
-.restore-tools { position: fixed; bottom: 1rem; right: 1rem; background: #312c37aa; color: white; border: 1px solid #fff5; border-radius: 12px; padding: .4rem .8rem; }
-@media (max-width: 600px) { .reader-frame.attachments { flex-direction: column; } .attachment-list { flex: 0 0 min(32%, 160px); min-height: 0; } .scene-reader { height: 76dvh; } .reader-head { padding: .45rem; } .reader-head .reader-button { font-size: .78rem; } .reader-footer { padding: .4rem; } .reader-button, select { padding: .38rem .46rem; } .reader-controls { gap: .25rem; } }
+.restore-tools { position: fixed; top: max(1rem, env(safe-area-inset-top)); right: max(1rem, env(safe-area-inset-right)); background: #312c37aa; color: white; border: 1px solid #fff5; border-radius: 12px; padding: .4rem .8rem; }
+@media (max-width: 600px) {
+  .reader-frame.attachments { flex-direction: column; }
+  .attachment-list { flex: 0 0 min(32%, 160px); min-height: 0; }
+  .scene-reader { height: 76dvh; }
+  .reader-head { padding: .45rem; }
+  .reader-head .reader-button { font-size: .78rem; }
+  .reader-footer { padding: .4rem; }
+  .reader-button, select { padding: .38rem .46rem; min-height: 40px; }
+  .reader-controls { gap: .25rem; }
+  .reader-controls .reader-button { min-width: 40px; }
+}
+@media (max-height: 480px) {
+  .scene-reader { min-height: 0; }
+  .reader-head, .reader-footer { padding: .4rem; }
+  .reader-thumbnails { margin-bottom: .25rem; }
+  .reader-thumb { height: 36px; flex-basis: 52px; }
+  .reader-frame.attachments { flex-direction: row; }
+}
 </style>

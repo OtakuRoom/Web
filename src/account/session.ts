@@ -257,6 +257,29 @@ export class AccountSession {
     await this.options.exclusive(()=>this.refreshCurrentBalance(signal))
   }
 
+  private async currentSignInId(expectedUserId:string,signal?:AbortSignal):Promise<string> {
+    signal?.throwIfAborted()
+    const {identity}=await this.session()
+    signal?.throwIfAborted()
+    if(identity.userId!==expectedUserId) throw new Error('Account changed before reveal.')
+    return identity.signInId
+  }
+
+  /** Reveal only the current persisted login credential, on an explicit user request. */
+  revealSignInId(expectedUserId:string,signal?:AbortSignal):Promise<string> {
+    return this.options.exclusive(()=>this.currentSignInId(expectedUserId,signal))
+  }
+
+  /** Keep account replacement serialized with the start and completion of copying. */
+  copySignInId(expectedUserId:string,expectedId:string,copy:(id:string)=>Promise<void>,signal?:AbortSignal):Promise<void> {
+    return this.options.exclusive(async()=>{
+      const id=await this.currentSignInId(expectedUserId,signal)
+      signal?.throwIfAborted()
+      if(id!==expectedId) throw new Error('Account changed before copying.')
+      await copy(id)
+    })
+  }
+
   authorizer(check?: (request: PurchaseRequest) => void) {
     if (!this.activeAdapter || !this.activeIdentity || this.state.status!=='signed-in') throw new Error('Account is not signed in.')
     const generation=this.generation

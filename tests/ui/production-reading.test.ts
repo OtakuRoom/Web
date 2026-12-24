@@ -77,6 +77,39 @@ describe('formal production reading mode', () => {
   })
 })
 
+it('uses a single verified Operation for all source groups and hides the catalog during a replacement',async()=>{
+  productionEnv()
+  let observe!: (body:Uint8Array|'pending'|undefined)=>void
+  const readOperation=vi.fn(async()=>{const body=policy({official:[first],great:[first,second]});observe(body);return body})
+  vi.doMock('../../src/network/client',()=>({NetworkClient:class {
+    observeOperation(fn:typeof observe){observe=fn}
+    readOperation=readOperation
+  }}))
+  const content=await import('../../src/browse-content')
+  expect(await content.loadSourceNames(signal(),true)).toEqual([first,second])
+  expect(content.previewSourceNames('official')).toEqual([first])
+  expect(content.previewSourceNames('great')).toEqual([second])
+  expect(readOperation).toHaveBeenCalledTimes(1)
+
+  observe('pending')
+  expect(content.previewSourceNames()).toEqual([])
+  expect(content.previewSourceNames('official')).toEqual([])
+  expect(content.previewSourceNames('great')).toEqual([])
+  // Regrouping without a change to the eligible source list does not interrupt the reader.
+  observe(policy({official:[first,second]}))
+  expect(content.previewSourceNames('official')).toEqual([first,second])
+  expect(content.previewSourceNames('great')).toEqual([])
+  expect(content.sourceCatalogRevision.value).toBe(0)
+
+  observe(policy({official:[first],great:[second],blockedViewAndAdd:[first]}))
+  expect(content.previewSourceNames('official')).toEqual([])
+  expect(content.previewSourceNames('great')).toEqual([second])
+  expect(content.sourceCatalogRevision.value).toBe(1)
+  observe(undefined)
+  expect(content.previewSourceNames()).toEqual([])
+  expect(content.previewSourceNames('great')).toEqual([])
+})
+
 it.each([true,false])('rechecks source after real account preflight reauthentication reads the next verified Operation (revoked: %s)',async revoked=>{
   productionEnv()
   const {NetworkClient:Real}=await vi.importActual<typeof import('../../src/network/client')>('../../src/network/client')

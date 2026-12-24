@@ -12,9 +12,7 @@ const route = useRoute()
 <template>
   <ul v-if="entries.length" class="gallery-grid album-grid">
     <li v-for="{ album, source } in entries" :key="source.sourceName + ':' + album.ipfsHash" class="gallery-card">
-      <CardArtwork kind="album" :label="album.name" :load="signal => loadAlbumCover(album, signal)">
-        <span class="artwork-badge">{{ album.sceneNum }} P</span>
-      </CardArtwork>
+      <CardArtwork kind="album" :label="album.name" :load="signal => loadAlbumCover(album, signal)" />
       <RouterLink :to="{ name: 'album', params: { cid: album.ipfsHash }, query: { source: source.sourceName, _invitation: route.query._invitation } }" class="gallery-link">
         <div class="card-meta">
           <strong>{{ album.name }}</strong>

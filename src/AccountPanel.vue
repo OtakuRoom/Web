@@ -1,20 +1,90 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { locale } from './i18n'
-import { accountSession, accountState } from './account/browser'
+import { accountRevision, accountSession, accountState } from './account/browser'
 import { validSignInId } from './account/session'
 
 const labels = {
-  en: { account: 'Account', coin: 'Coins', balanceUnknown: 'Balance unavailable', lastCost: 'Last purchase', refresh: 'Refresh balance', serviceError: 'Server error', uncertainPurchase: 'A purchase result is unknown; it will not be repeated.', lowBalance: 'Not enough coins.', switch: 'Sign in with an existing ID', id: 'Sign-in ID', submit: 'Sign in', signOut: 'Sign out', cancel: 'Cancel', retry: 'Retry', connecting: 'Signing in…', signedOut: 'Not signed in', unavailable: 'Account service unavailable. No new account was created.', uncertain: 'Account creation is unconfirmed. Recovery is only possible with the same authenticated device.' },
-  cn: { account: '账户', coin: '金币', balanceUnknown: '余额暂不可查', lastCost: '最近消费', refresh: '刷新余额', serviceError: '服务端错误', uncertainPurchase: '有一笔消费结果未知，不会自动重复扣币。', lowBalance: '金币不足。', switch: '使用已有 ID 登录', id: '登录 ID', submit: '登录', signOut: '退出登录', cancel: '取消', retry: '重试', connecting: '正在登录…', signedOut: '尚未登录', unavailable: '账户服务暂不可用，不会因此另建账户。', uncertain: '账户创建结果未确认，仅同一认证设备可恢复。' },
-  tw: { account: '帳戶', coin: '金幣', balanceUnknown: '餘額暫不可查', lastCost: '最近消費', refresh: '重新整理餘額', serviceError: '伺服器錯誤', uncertainPurchase: '有一筆消費結果未知，不會自動重複扣幣。', lowBalance: '金幣不足。', switch: '使用已有 ID 登入', id: '登入 ID', submit: '登入', signOut: '登出', cancel: '取消', retry: '重試', connecting: '正在登入…', signedOut: '尚未登入', unavailable: '帳戶服務暫不可用，不會因此另建帳戶。', uncertain: '帳戶建立結果未確認，僅同一認證裝置可恢復。' },
-  ja: { account: 'アカウント', coin: 'コイン', balanceUnknown: '残高を確認できません', lastCost: '直近の購入', refresh: '残高を更新する', serviceError: 'サーバーエラー', uncertainPurchase: '購入結果を確認できません。自動で再購入しません。', lowBalance: 'コインが不足しています。', switch: '既存の ID でログイン', id: 'ログイン ID', submit: 'ログイン', signOut: 'ログアウト', cancel: 'キャンセル', retry: '再試行', connecting: 'ログイン中…', signedOut: '未ログイン', unavailable: 'アカウントサービスを利用できません。新しいアカウントは作成しません。', uncertain: '作成結果を確認できません。同じ認証済み端末でのみ復旧できます。' },
+  en: { userId: 'User ID', recovery: 'Recovery sign-in ID', recoveryHint: 'Keep this sign-in credential private. It restores your account on another device.', showRecovery: 'Show login ID', hideRecovery: 'Hide login ID', copyRecovery: 'Copy login ID', recoveryUnavailable: 'Login ID unavailable.', copied: 'Copied.', copyFailed: 'Could not copy. Select the displayed ID to copy it manually.', account: 'Account', coin: 'Coins', balanceUnknown: 'Balance unavailable', lastCost: 'Last purchase', refresh: 'Refresh balance', serviceError: 'Server error', uncertainPurchase: 'A purchase result is unknown; it will not be repeated.', lowBalance: 'Not enough coins.', switch: 'Sign in with an existing ID', id: 'Sign-in ID', submit: 'Sign in', signOut: 'Sign out', cancel: 'Cancel', retry: 'Retry', connecting: 'Signing in…', signedOut: 'Not signed in', unavailable: 'Account service unavailable. No new account was created.', uncertain: 'Account creation is unconfirmed. Recovery is only possible with the same authenticated device.' },
+  cn: { userId: '用户 ID', recovery: '恢复登录 ID', recoveryHint: '请妥善保管此登录凭证，可在其他设备上恢复账户。', showRecovery: '查看登录 ID', hideRecovery: '隐藏登录 ID', copyRecovery: '复制登录 ID', recoveryUnavailable: '暂无法查看登录 ID。', copied: '已复制。', copyFailed: '无法复制，请选中显示的 ID 手动复制。', account: '账户', coin: '金币', balanceUnknown: '余额暂不可查', lastCost: '最近消费', refresh: '刷新余额', serviceError: '服务端错误', uncertainPurchase: '有一笔消费结果未知，不会自动重复扣币。', lowBalance: '金币不足。', switch: '使用已有 ID 登录', id: '登录 ID', submit: '登录', signOut: '退出登录', cancel: '取消', retry: '重试', connecting: '正在登录…', signedOut: '尚未登录', unavailable: '账户服务暂不可用，不会因此另建账户。', uncertain: '账户创建结果未确认，仅同一认证设备可恢复。' },
+  tw: { userId: '使用者 ID', recovery: '復原登入 ID', recoveryHint: '請妥善保管此登入憑證，可在其他裝置上復原帳戶。', showRecovery: '查看登入 ID', hideRecovery: '隱藏登入 ID', copyRecovery: '複製登入 ID', recoveryUnavailable: '暫無法查看登入 ID。', copied: '已複製。', copyFailed: '無法複製，請選取顯示的 ID 手動複製。', account: '帳戶', coin: '金幣', balanceUnknown: '餘額暫不可查', lastCost: '最近消費', refresh: '重新整理餘額', serviceError: '伺服器錯誤', uncertainPurchase: '有一筆消費結果未知，不會自動重複扣幣。', lowBalance: '金幣不足。', switch: '使用已有 ID 登入', id: '登入 ID', submit: '登入', signOut: '登出', cancel: '取消', retry: '重試', connecting: '正在登入…', signedOut: '尚未登入', unavailable: '帳戶服務暫不可用，不會因此另建帳戶。', uncertain: '帳戶建立結果未確認，僅同一認證裝置可恢復。' },
+  ja: { userId: 'ユーザー ID', recovery: '復旧用ログイン ID', recoveryHint: 'ログイン資格情報は他人と共有しないでください。別の端末でアカウントを復旧できます。', showRecovery: 'ログイン ID を表示', hideRecovery: 'ログイン ID を非表示', copyRecovery: 'ログイン ID をコピー', recoveryUnavailable: 'ログイン ID を取得できません。', copied: 'コピーしました。', copyFailed: 'コピーできませんでした。表示された ID を選択して手動でコピーしてください。', account: 'アカウント', coin: 'コイン', balanceUnknown: '残高を確認できません', lastCost: '直近の購入', refresh: '残高を更新する', serviceError: 'サーバーエラー', uncertainPurchase: '購入結果を確認できません。自動で再購入しません。', lowBalance: 'コインが不足しています。', switch: '既存の ID でログイン', id: 'ログイン ID', submit: 'ログイン', signOut: 'ログアウト', cancel: 'キャンセル', retry: '再試行', connecting: 'ログイン中…', signedOut: '未ログイン', unavailable: 'アカウントサービスを利用できません。新しいアカウントは作成しません。', uncertain: '作成結果を確認できません。同じ認証済み端末でのみ復旧できます。' },
 }
 const t = computed(() => labels[locale.value])
 const open = ref(false)
 const input = ref('')
 const switching = ref(false)
 const pending = ref(false)
+const route = useRoute()
+const trigger = ref<HTMLButtonElement>()
+const recoveryId = ref<string>()
+const recoveryPending = ref(false)
+const recoveryStatus = ref<'recoveryUnavailable' | 'copied' | 'copyFailed'>()
+let recoveryRequest: AbortController | undefined
+function clearRecovery() {
+  recoveryRequest?.abort()
+  recoveryRequest = undefined
+  recoveryId.value = undefined
+  recoveryStatus.value = undefined
+  recoveryPending.value = false
+}
+function closePanel() { open.value = false; closeSwitch() }
+function clearWhenHidden() { if (document.hidden) clearRecovery() }
+function closeOnEscape(event:KeyboardEvent) {
+  if (event.key==='Escape' && open.value) { closePanel(); trigger.value?.focus() }
+}
+watch([open, switching, accountRevision], clearRecovery, { flush: 'sync' })
+watch(() => route.fullPath, closePanel, { flush: 'sync' })
+onMounted(() => {
+  document.addEventListener('visibilitychange', clearWhenHidden)
+  document.addEventListener('keydown', closeOnEscape)
+  window.addEventListener('pagehide', clearRecovery)
+})
+onBeforeUnmount(() => {
+  clearRecovery()
+  document.removeEventListener('visibilitychange', clearWhenHidden)
+  document.removeEventListener('keydown', closeOnEscape)
+  window.removeEventListener('pagehide', clearRecovery)
+})
+function currentRecovery(request:AbortController,userId:string) {
+  return recoveryRequest===request && !request.signal.aborted && !document.hidden && open.value && !switching.value &&
+    accountState.value.status==='signed-in' && accountState.value.userId===userId
+}
+async function showRecovery() {
+  if (recoveryId.value) { clearRecovery(); return }
+  if (busy.value || recoveryPending.value || accountState.value.status!=='signed-in') return
+  const userId=accountState.value.userId
+  clearRecovery()
+  const request=recoveryRequest=new AbortController()
+  recoveryPending.value=true
+  try {
+    const id=await accountSession.revealSignInId(userId,request.signal)
+    if (currentRecovery(request,userId)) recoveryId.value=id
+  } catch {
+    if (currentRecovery(request,userId)) recoveryStatus.value='recoveryUnavailable'
+  } finally {
+    if (currentRecovery(request,userId)) recoveryPending.value=false
+  }
+}
+async function copyRecovery() {
+  if (!recoveryId.value || busy.value || recoveryPending.value || !recoveryRequest || accountState.value.status!=='signed-in') return
+  const request=recoveryRequest, userId=accountState.value.userId
+  recoveryPending.value=true
+  recoveryStatus.value=undefined
+  try {
+    await accountSession.copySignInId(userId,recoveryId.value,id=>{
+      if (!currentRecovery(request,userId) || id!==recoveryId.value) throw new Error('Copy cancelled.')
+      return navigator.clipboard.writeText(id)
+    },request.signal)
+    if (currentRecovery(request,userId)) recoveryStatus.value='copied'
+  } catch {
+    if (currentRecovery(request,userId)) recoveryStatus.value='copyFailed'
+  } finally {
+    if (currentRecovery(request,userId)) recoveryPending.value=false
+  }
+}
+
 const busy = computed(() => pending.value || accountState.value.status === 'connecting')
 const issueText = computed(()=>{
   const issue=accountState.value.issue
@@ -51,6 +121,7 @@ async function refreshBalance() {
 }
 async function signOut() {
   if (busy.value) return
+  clearRecovery()
   pending.value = true
   try { await accountSession.signOut() } finally { pending.value = false }
 }
@@ -58,13 +129,22 @@ async function signOut() {
 
 <template>
   <div class="account-panel">
-    <button class="secondary compact" type="button" :aria-expanded="open" @click="open = !open; closeSwitch()">
+    <button ref="trigger" class="secondary compact" type="button" :aria-expanded="open" @click="open = !open; closeSwitch()">
       {{ t.account }}<template v-if="accountState.status === 'signed-in' && accountState.coin !== undefined"> · {{ accountState.coin }} {{ t.coin }}</template>
     </button>
     <section v-if="open" class="account-popover" :aria-label="t.account">
       <template v-if="accountState.status === 'signed-in'">
         <p>{{ accountState.coin === undefined ? t.balanceUnknown : `${accountState.coin} ${t.coin}` }}</p>
         <p v-if="accountState.lastCost !== undefined">{{ t.lastCost }}: {{ accountState.lastCost }} {{ t.coin }}</p>
+        <p>{{ t.userId }}: <code>{{ accountState.userId }}</code></p>
+        <div v-if="!switching" class="account-recovery">
+          <p>{{ t.recovery }}</p>
+          <code class="recovery-value">{{ recoveryId ?? '••••••••' }}</code>
+          <p class="recovery-hint">{{ t.recoveryHint }}</p>
+          <button type="button" class="secondary" :disabled="busy || recoveryPending" @click="showRecovery">{{ recoveryId ? t.hideRecovery : t.showRecovery }}</button>
+          <button v-if="recoveryId" type="button" class="secondary" :disabled="busy || recoveryPending" @click="copyRecovery">{{ t.copyRecovery }}</button>
+          <p v-if="recoveryStatus" role="status">{{ t[recoveryStatus] }}</p>
+        </div>
         <button type="button" class="secondary" :disabled="busy" @click="refreshBalance">{{ t.refresh }}</button>
       </template>
       <p v-else role="status">{{ statusText }}</p>
@@ -87,5 +167,12 @@ async function signOut() {
 <style scoped>
 .account-panel { position: relative; }
 .account-popover { position: absolute; z-index: 15; top: calc(100% + .5rem); right: 0; width: min(300px, 90vw); padding: 1rem; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 12px; display: grid; gap: .65rem; box-shadow: 0 8px 28px #0005; }
-.account-popover form { display: grid; gap: .5rem; }
+.account-popover form, .account-recovery { display: grid; gap: .5rem; }
+.account-popover { max-height: calc(100dvh - 5.5rem); overflow: auto; overflow-wrap: anywhere; }
+.account-recovery { border-block: 1px solid var(--line); padding-block: .55rem; }
+.recovery-value { user-select: all; }
+.recovery-hint { font-size: .82rem; }
+@media(max-width: 900px) {
+  .account-popover { position: fixed; inset-inline: 1rem; top: 4.5rem; width: auto; max-height: calc(100dvh - 5.5rem); }
+}
 </style>
