@@ -185,6 +185,32 @@ describe('explicit native fixture authorization',()=>{
     expect(network.readFile).toHaveBeenCalledTimes(3);
   });
 
+  it('invalidates previously verified metadata, thumbnails and native access when the current production source is revoked',async()=>{
+    const {network,sourceName,manifestCid}=await fixture();
+    let allowed=true;
+    const reader=new PublicationReader(network,{sourceAllowed:name=>allowed && name===sourceName,decodeScenePackets});
+    const source=await reader.readSource(sourceName);
+    const [album]=await reader.readAlbums(source,manifestCid);
+    const [scene]=await reader.readScenes(album);
+    const access=reader.createNativeSceneAccess(scene);
+    expect(access.sourceAddress).toBe(sourceName);
+    allowed=false;
+    expect(isNativeSceneAccess(access)).toBe(false);
+    const authorize=vi.fn(async()=> '0123456789abcdef');
+    await expect(loadNativeScene({network,authorize,access})).rejects.toThrow('provenance');
+    expect(authorize).not.toHaveBeenCalled();
+    expect(()=>reader.readSourceIcon(source)).toThrow('current signed catalog');
+    await expect(reader.readSource(sourceName)).rejects.toThrow('current signed catalog');
+    await expect(reader.readAlbums(source,manifestCid)).rejects.toThrow('current signed catalog');
+    await expect(reader.readAlbumCover(album)).rejects.toThrow('current signed catalog');
+    await expect(reader.readScenes(album)).rejects.toThrow('current signed catalog');
+    await expect(reader.readSceneThumbnail(scene)).rejects.toThrow('current signed catalog');
+    expect(()=>reader.createNativeSceneAccess(scene)).toThrow('current signed catalog');
+    expect(network.resolveName).toHaveBeenCalledTimes(1);
+    expect(network.readFile).toHaveBeenCalledTimes(3);
+    expect(network.readFileRange).not.toHaveBeenCalled();
+  });
+
   it('binds the exact verified native scene packet and never reads its body when authorization is denied',async()=>{
     const {network,sourceName,manifestCid,sceneCid}=await fixture();
     const reader=new PublicationReader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
@@ -502,4 +528,29 @@ describe('published catalogue classifications and ratings',()=>{
     expect(network.readFile).toHaveBeenCalledTimes(3);
   });
 
+});
+
+it('does not authorize or fetch the paid scene when its production decoder is missing',async()=>{
+  vi.resetModules();
+  vi.stubEnv('VITE_NATIVE_CODEC_PRODUCTION','true');
+  vi.stubEnv('VITE_NATIVE_CODEC_TEST','');
+  vi.stubEnv('VITE_NATIVE_CODEC_ASSET_BASE','_native-production/'+'a'.repeat(64));
+  const {PublicationReader:Reader}=await import('../../src/content/publications');
+  const {loadNativeScene:load,decodeScenePackets:decode}=await import('../../src/media/native-scene');
+  const {network,sourceName,manifestCid}=await fixture();
+  const reader=new Reader(network,{sourceAllowed:name=>name===sourceName,decodeScenePackets:decode});
+  const source=await reader.readSource(sourceName);
+  const [album]=await reader.readAlbums(source,manifestCid);
+  const [scene]=await reader.readScenes(album);
+  const authorize=vi.fn(async()=> '0123456789abcdef');
+  const missing={src:'',onerror:()=>{},remove:vi.fn()};
+  vi.stubGlobal('location',{origin:'http://127.0.0.1'});
+  vi.stubGlobal('document',{createElement:()=>missing,head:{append:(script:typeof missing)=>script.onerror()}});
+  try {
+    await expect(load({network,authorize,access:reader.createNativeSceneAccess(scene)})).rejects.toThrow('assets for this page are unavailable');
+    expect(missing.src).toBe('http://127.0.0.1/_native-production/'+'a'.repeat(64)+'/codec.js');
+    expect(authorize).not.toHaveBeenCalled();
+    expect(network.listDirectory).not.toHaveBeenCalled();
+    expect(network.readFile).toHaveBeenCalledTimes(3);
+  }finally{vi.unstubAllGlobals();vi.unstubAllEnvs();vi.resetModules()}
 });

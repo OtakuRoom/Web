@@ -66,5 +66,5 @@ export async function readReply(stream: AsyncIterable<{byteLength:number; subarr
 }
 
 export interface UserChannel {
-  request(method: string, bytes: Uint8Array, signal?: AbortSignal): Promise<Uint8Array>
+  request(method: string, bytes: Uint8Array, signal?: AbortSignal, beforeSend?: () => void): Promise<Uint8Array>
 }

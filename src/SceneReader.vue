@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, shallowRef, watch } from "vue"
+import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, shallowRef, watch, type Component } from "vue"
 import { t } from "./i18n"
 import { attachmentParentKeys, attachmentRows, moveAction, presentation, rightToLeft, visualMedia, type ReaderAction, type ReadingDirection, type SceneLayout } from "./reader-state"
 
@@ -11,12 +11,15 @@ const props = defineProps<{
   title: string
   initialAction?: "first" | "last"
 }>()
-// Private native builds can mount the shared renderer. Public directory builds
+// Authorized native builds can mount the shared renderer. Public directory builds
 // never import its WebGL runtime.
-const SharedCanvasReadOnly = import.meta.env.VITE_NATIVE_CODEC_TEST === 'true'
-  ? defineAsyncComponent(() => import('./SharedCanvasReadOnly.vue'))
+const emit = defineEmits<{ navigateScene: [offset: -1 | 1, initialAction?: "first" | "last"]; back: []; assetsUnavailable: [] }>()
+const SharedCanvasReadOnly = import.meta.env.VITE_NATIVE_CODEC_TEST === 'true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true'
+  ? defineAsyncComponent<Component>(() => import('./SharedCanvasReadOnly.vue').then(module=>module.default).catch(() => {
+    emit('assetsUnavailable')
+    return {render:()=>null}
+  }))
   : undefined
-const emit = defineEmits<{ navigateScene: [offset: -1 | 1, initialAction?: "first" | "last"]; back: [] }>()
 const root = ref<HTMLElement>()
 const stage = ref<HTMLElement>()
 const thumbnails = ref<HTMLElement>()

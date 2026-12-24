@@ -1,25 +1,27 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { accountRevision, accountState } from './account/browser'
 import { useRoute, useRouter } from 'vue-router'
 import { t, locale } from './i18n'
 import { clearHistory, favorites, history, remember, toggleFavorite } from './library'
 import { nativeShare, parseShare } from './share'
+import { catalogAllowsStoredPath } from './content/source-policy'
+import { NativeAssetUnavailableError } from './media/native-assets'
 import CardArtwork from './CardArtwork.vue'
 import AlbumFilters from './AlbumFilters.vue'
 import AlbumGrid from './AlbumGrid.vue'
 import SceneReader from './SceneReader.vue'
 import { emptyAlbumQuery, filterAlbums, filterScenes, type AlbumQuery } from './album-query'
-import { loadAlbum, loadSource, loadSourceSummary, loadSourceIcon, loadSceneThumbnail, loadSceneContent, previewSourceNames, isPublicMetadataOnly, canReadScenes, initializeConfiguredAccount, type AlbumView, type SourceView, type PublicationSource, type SceneContent } from './browse-content'
+import { loadAlbum, loadSource, loadSourceSummary, loadSourceIcon, loadSceneThumbnail, loadSceneContent, previewSourceNames, loadSourceNames, sourceCatalogRevision, isProductionReading, isPublicMetadataOnly, canReadScenes, initializeConfiguredAccount, type AlbumView, type SourceView, type PublicationSource, type SceneContent } from './browse-content'
 
 const route = useRoute()
 const router = useRouter()
 const input = ref('')
 type SourceCard = { address: string; source?: PublicationSource; loading: boolean; failed?: boolean }
-const sources = previewSourceNames()
+const production = isProductionReading()
 const metadataOnly = isPublicMetadataOnly()
 const readerEnabled=canReadScenes()
-const homeSources = shallowRef<SourceCard[]>(sources.map(address => ({ address, loading: true })))
+const homeSources = shallowRef<SourceCard[]>(previewSourceNames().map(address => ({ address, loading: true })))
 const filter = ref('')
 const albumQuery = ref<AlbumQuery>(emptyAlbumQuery())
 const lastAlbumQueries = new Map<string, AlbumQuery>()
@@ -32,9 +34,18 @@ const invalid = ref(false)
 const path = computed(() => parseShare(route.fullPath))
 const native = computed(() => nativeShare(route.fullPath))
 const download = computed(() => 'https://www.otakuroom.net/' + locale.value + '/')
-const saved = computed(() => favorites.value.some(item => item.path === path.value))
+const libraryPath = computed(() => {
+  if (!path.value || !production || !albumView.value) return path.value
+  const url = new URL(path.value, 'https://app.otakuroom.net')
+  url.searchParams.set('source', albumView.value.source.sourceName)
+  return url.pathname + url.search
+})
+const saved = computed(() => favorites.value.some(item => item.path === libraryPath.value))
+function canShowLocalPath(value: string): boolean {
+  return !production || catalogAllowsStoredPath(value, previewSourceNames())
+}
 const localItems = computed(() => (route.name === 'favorites' ? favorites.value : history.value)
-  .filter(item => item.title.toLocaleLowerCase().includes(filter.value.toLocaleLowerCase())))
+  .filter(item => canShowLocalPath(item.path) && item.title.toLocaleLowerCase().includes(filter.value.toLocaleLowerCase())))
 const sourceView = shallowRef<SourceView>()
 const albumView = shallowRef<AlbumView>()
 const loading = ref(false)
@@ -45,6 +56,7 @@ let pendingRead: string|undefined
 let readController: AbortController|undefined
 const reading=ref(false)
 const readFailed=ref(false)
+const assetsUnavailable=ref(false)
 let pendingAction: { identity: string; action: 'first' | 'last' } | undefined
 const reload = ref(0)
 const contentRoute = computed(() => ['source', 'album', 'scene'].includes(String(route.name)))
@@ -55,8 +67,8 @@ function openLink() {
   if (link) void router.push(link)
 }
 function favorite() {
-  if (!path.value) return
-  toggleFavorite({ path: path.value, title: sourceView.value?.source.name || albumView.value?.album.name || String(route.params.name ?? route.params.cid ?? '') })
+  if (!libraryPath.value) return
+  toggleFavorite({ path: libraryPath.value, title: sourceView.value?.source.name || albumView.value?.album.name || String(route.params.name ?? route.params.cid ?? '') })
 }
 function albumLink(cid: string, source: string) {
   return { name: 'album', params: { cid }, query: { source } }
@@ -78,7 +90,7 @@ function stopReading() {
 watch(accountRevision,()=>{stopReading(); readFailed.value=false})
 onBeforeUnmount(stopReading)
 async function readCurrentScene() {
-  if (!readerEnabled || reading.value || route.name!=='scene') return
+  if (!readerEnabled || reading.value || assetsUnavailable.value || route.name!=='scene') return
   const scene=albumView.value?.scenes.find(item=>item.identity===route.params.sceneIdentity)
   if (!scene) return
   stopReading()
@@ -90,8 +102,17 @@ async function readCurrentScene() {
     if (controller.signal.aborted || accountState.value.status!=='signed-in') throw new Error('Account not signed in.')
     const content=await loadSceneContent(scene,controller.signal)
     if (!controller.signal.aborted && accountState.value.status==='signed-in') sceneContent.value=content
-  } catch { if (!controller.signal.aborted) readFailed.value=true }
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      readFailed.value=true
+      if (error instanceof NativeAssetUnavailableError) assetsUnavailable.value=true
+    }
+  }
   finally { if (readController===controller) { reading.value=false; readController=undefined } }
+}
+function handleAssetsUnavailable() {
+  stopReading()
+  assetsUnavailable.value=true
 }
 function backToAlbum() {
   const view = albumView.value
@@ -118,7 +139,7 @@ function randomAlbum() {
   const { album, source } = entries[Math.floor(Math.random() * entries.length)]
   void router.push(albumLink(album.ipfsHash, source.sourceName))
 }
-async function loadGlobalCatalog(signal: AbortSignal) {
+async function loadGlobalCatalog(sources: readonly string[], signal: AbortSignal) {
   globalViews.value = []
   failedSources.value = 0
   for (let offset = 0; offset < sources.length && !signal.aborted; offset += 4) {
@@ -133,7 +154,7 @@ const currentSceneIndex = computed(() => albumView.value?.scenes.findIndex(scene
 function homeCardResult(address: string, value: Partial<SourceCard>) {
   homeSources.value = homeSources.value.map(card => card.address === address ? { ...card, ...value } : card)
 }
-async function loadHomeSources(signal: AbortSignal) {
+async function loadHomeSources(sources: readonly string[], signal: AbortSignal) {
   homeSources.value = sources.map(address => ({ address, loading: true }))
   for (let offset = 0; offset < sources.length && !signal.aborted; offset += 4) {
     await Promise.all(sources.slice(offset, offset + 4).map(async address => {
@@ -147,7 +168,23 @@ async function loadHomeSources(signal: AbortSignal) {
   }
 }
 
-watch([() => route.fullPath, reload], async ([current], previous, onCleanup) => {
+let policyTimer: ReturnType<typeof setInterval> | undefined
+const policyLifetime = new AbortController()
+function refreshVisiblePolicy() {
+  if (production && !document.hidden) void loadSourceNames(policyLifetime.signal, true).catch(() => {})
+}
+onMounted(() => {
+  if (!production) return
+  document.addEventListener('visibilitychange', refreshVisiblePolicy)
+  policyTimer = setInterval(refreshVisiblePolicy, 60_000)
+})
+onBeforeUnmount(() => {
+  policyLifetime.abort()
+  if (policyTimer !== undefined) clearInterval(policyTimer)
+  document.removeEventListener('visibilitychange', refreshVisiblePolicy)
+})
+
+watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], previous, onCleanup) => {
   if (previous?.[0] && previous[0] !== current && (previous[0] === '/search' || previous[0].startsWith('/source/view/'))) {
     lastAlbumQueries.set(previous[0], albumQuery.value)
     if (lastAlbumQueries.size > 24) lastAlbumQueries.delete(lastAlbumQueries.keys().next().value!)
@@ -168,16 +205,17 @@ watch([() => route.fullPath, reload], async ([current], previous, onCleanup) => 
   loading.value = false
   const controller = new AbortController()
   onCleanup(() => controller.abort())
-  if (route.name === 'home') { void loadHomeSources(controller.signal); return }
-  if (route.name === 'search') {
-    loading.value = true
-    try { await loadGlobalCatalog(controller.signal) }
-    finally { if (!controller.signal.aborted) loading.value = false }
-    return
+  if (production) {
+    homeSources.value = []
+    globalViews.value = []
   }
-  if (!contentRoute.value || !path.value) return
   loading.value = true
   try {
+    const sources = await loadSourceNames(controller.signal, production)
+    if (controller.signal.aborted) return
+    if (route.name === 'home') { await loadHomeSources(sources, controller.signal); return }
+    if (route.name === 'search') { await loadGlobalCatalog(sources, controller.signal); return }
+    if (!contentRoute.value || !path.value) return
     if (route.name === 'source') {
       const result = await loadSource(String(route.params.name), controller.signal)
       if (controller.signal.aborted) return
@@ -189,7 +227,7 @@ watch([() => route.fullPath, reload], async ([current], previous, onCleanup) => 
       const result = await loadAlbum(String(route.params.cid), hint, controller.signal)
       if (controller.signal.aborted) return
       albumView.value = result
-      remember({ path: path.value, title: result.album.name })
+      remember({ path: libraryPath.value ?? path.value, title: result.album.name })
       // Only a fresh explicit navigation from a scene control can consume coins.
       // Direct URLs, reload and browser history show the manual read action.
       if (route.name==='scene' && explicitRead && readerEnabled) void readCurrentScene()
@@ -226,7 +264,7 @@ watch([() => route.fullPath, reload], async ([current], previous, onCleanup) => 
     <div class="section-heading">
       <h2>{{ t.sourceLibrary }} <span class="section-count">{{ filteredHomeSources.length }}</span></h2>
       <input v-model="homeFilter" type="search" :placeholder="t.searchSources" :aria-label="t.searchSources" class="list-filter" />
-      <button v-if="homeSources.some(card => card.failed)" class="secondary compact" @click="reload++">{{ t.retry }}</button>
+      <button v-if="failed || homeSources.some(card => card.failed)" class="secondary compact" @click="reload++">{{ t.retry }}</button>
     </div>
     <ul v-if="filteredHomeSources.length" class="gallery-grid source-grid">
       <li v-for="card in filteredHomeSources" :key="card.address" class="gallery-card">
@@ -247,7 +285,7 @@ watch([() => route.fullPath, reload], async ([current], previous, onCleanup) => 
         </RouterLink>
       </li>
     </ul>
-    <div v-else class="empty-state"><p>{{ homeFilter ? t.noResults : t.noItems }}</p><small>{{ t.publicOnly }}</small></div>
+    <div v-else class="empty-state"><p>{{ loading ? t.loading : failed ? t.sourceUnavailable : homeFilter ? t.noResults : t.noItems }}</p><small>{{ t.publicOnly }}</small></div>
   </section>
 
   <section v-else-if="route.name === 'search'" class="directory-view">
@@ -258,7 +296,7 @@ watch([() => route.fullPath, reload], async ([current], previous, onCleanup) => 
       <button v-if="filteredAlbums.length" class="secondary compact" @click="randomAlbum">{{ t.randomAlbum }}</button>
     </div>
     <div v-if="loading" class="panel loading-panel" role="status"><span class="spinner" aria-hidden="true"></span>{{ t.loading }}</div>
-    <div v-if="failedSources" class="panel" role="status"><p>{{ t.partialCatalog }}</p><button class="secondary compact" @click="reload++">{{ t.retry }}</button></div>
+    <div v-if="failed || failedSources" class="panel" role="status"><p>{{ failed ? t.sourceUnavailable : t.partialCatalog }}</p><button class="secondary compact" @click="reload++">{{ t.retry }}</button></div>
     <AlbumGrid v-if="filteredAlbums.length || !loading" :entries="filteredAlbums" show-source />
   </section>
 
@@ -346,7 +384,7 @@ watch([() => route.fullPath, reload], async ([current], previous, onCleanup) => 
       <SceneReader v-if="sceneContent && currentSceneIndex >= 0 && accountState.status==='signed-in'"
         :actions="sceneContent.actions" :layout="sceneContent.layout" :scene-index="currentSceneIndex" :scene-count="albumView.scenes.length"
         :title="albumView.scenes[currentSceneIndex]?.bookmark || albumView.album.name" :initial-action="initialAction"
-        @navigate-scene="navigateScene" @back="backToAlbum" />
+        @navigate-scene="navigateScene" @back="backToAlbum" @assets-unavailable="handleAssetsUnavailable" />
       <template v-else>
       <div class="reader-toolbar">
         <RouterLink :to="albumLink(albumView.album.ipfsHash, albumView.source.sourceName)" class="button secondary">{{ t.back }}</RouterLink>
@@ -362,8 +400,8 @@ watch([() => route.fullPath, reload], async ([current], previous, onCleanup) => 
           <template v-else>
             <p v-if="accountState.status !== 'signed-in'">{{ t.readerSignIn }}</p>
             <template v-else>
-              <p v-if="readFailed">{{ accountState.issue === 'unknown-outcome' ? t.purchaseUncertain : accountState.issue === 'not-enough-coin' ? t.notEnoughCoin : t.previewUnavailable }}</p>
-              <button type="button" @click="readCurrentScene">{{ t.readWithCoins }}</button>
+              <p v-if="readFailed || assetsUnavailable">{{ accountState.issue === 'unknown-outcome' ? t.purchaseUncertain : assetsUnavailable ? t.readerAssetsUnavailable : accountState.issue === 'not-enough-coin' ? t.notEnoughCoin : t.previewUnavailable }}</p>
+              <button v-if="!assetsUnavailable" type="button" @click="readCurrentScene">{{ t.readWithCoins }}</button>
             </template>
           </template>
         </template>

@@ -26,23 +26,65 @@ pricing, top-up, or voucher mechanism. An unavailable service
 or uncertain account creation never creates a different account. An interrupted
 initial sign-in can be recovered only when the current authenticated PeerId
 matches the strictly persisted creation marker; older or changed identities
-are never retried as a new wallet. The account transport uses the existing UserServer protocol over authenticated
-WebTransport, and only the fixed official signed Operation for a normal build.
-A configured preview source is required. If the server does not advertise
-WebTransport, sign-in never proceeds and no account is created. Opening a scene
-by a user click requests normal coin access; direct links or refresh require an
-explicit reading action. Unknown purchases are not retried automatically. The
-current native decoder is enabled only in an explicitly isolated, self-owned
-fixture build, pending authorized release of the full reader; no anonymous
-access route remains.
+are never retried as a new wallet. Accounts use the dedicated UserServer Web
+protocol over authenticated WebTransport from the fixed official signed
+Operation. If the server does not advertise a supported direct WebTransport
+address, sign-in never proceeds and no account is created. Opening a scene by a
+user click requests normal coin access; direct links or refresh require an
+explicit reading action. Unknown purchases are not retried automatically.
+
+The standard build can display configured public directory previews but does
+not include the native codec. A separate production reading build enables the
+authorized reader and uses the current signed Operation for its source catalog;
+the isolated, self-owned fixture build remains a separate test mode. No
+anonymous access route remains.
 
 网页版目前处于开发测试阶段，尚未正式商用上线。首次成功连接并登录后，
 系统默认自动创建真实临时账户；也可以使用有效的 App 私密登录 ID 恢复原账户
 及钱包，请妥善保管该 ID。金币余额和场景、附件消费沿用现有服务端规则，以
 服务端认证回执为准；网页版不提供分享赚金币，也不引入新的定价、充值或兑换券机制。
 服务不可用或消费结果不确定时，不会擅自创建另一账户或自动重试未知结果的购买。
-直接打开阅读链接或刷新页面需要明确的阅读操作。默认构建不包含完整原生媒体解码器；
-该能力目前仅在获授权、自有素材的隔离测试构建中启用，不存在匿名免费阅读入口。
+直接打开阅读链接或刷新页面需要明确的阅读操作。默认构建仅能展示配置允许的公开目录，
+不含原生媒体解码器；正式阅读构建从固定签名 Operation 读取来源并正常授权阅读，
+与自有素材的隔离测试构建严格分离，不存在匿名免费阅读入口。
+
+## Source catalog / 来源目录
+
+The production reader resolves the fixed signed Operation without a test
+publisher or preview allowlist. Official sources form the default library;
+featured sources follow the App's Explore add and view restrictions. Global
+view blocks take precedence; an add-only block does not hide an already
+available official source. Source, album, scene, and cached history/favorite
+links must belong to the current permitted catalog. The client refreshes the
+policy when navigating, before authorization, and while the page is visible.
+The same verified Operation is also used for account connection and
+reauthentication. Observing a newer signed head suspends the previous
+catalog's eligibility until the new body is verified; a failed refresh does
+not reuse an old policy. The client checks eligibility again after balance
+preflight and immediately before sending a purchase. Within one running client,
+previously verified newer Operation records cannot be replaced by a lower sequence
+or conflicting content at the same sequence. This is an in-memory watermark,
+not a claim to know the latest record across the entire network or after restart.
+
+The regional rules use the App's first matching normalized country code.
+This Web release has **no approved country lookup**. It therefore uses the
+App's explicit `Unknown` behavior: apply an `UNKNOWN` policy if present,
+otherwise use the global policy. A trusted country source and the site's
+required unknown-country policy must be established before claiming or
+relying on geographic enforcement. Client-side source filtering is not
+server-side authorization. The normal server's scene and attachment receipts
+still independently authorize protected content.
+
+正式阅读目录来自固定签名 Operation 中的官方源和精选源，区分新增与浏览禁用，
+最新地址和历史收藏均须通过当前来源规则。账户连接或重新认证所读取的签名
+Operation 同步更新目录，发现更高序号后暂停旧目录的授权资格；新内容验证失败
+不继续使用旧规则。余额预检之后和购买请求发送前再次检查当前资格。同一运行期间
+已验证的较新 Operation 不会被较低序号或
+同序号冲突内容覆盖。这不是跨重启持久化或全网最新证明。
+本版本未接入获授权的国家识别服务，按 App 的 Unknown 逻辑处理；仅当有
+UNKNOWN 地区策略时执行该策略，否则仅执行全局规则。**正式上线若依赖地域限制，
+须先确认可信国家来源和 Unknown 策略。** 目录过滤不是服务端授权，场景及附件仍
+分别以正常账户、金币及服务端真实回执为准。
 
 This repository does not include any user content or production authorization
 keys. The three original App built-in particle textures are not distributed by
@@ -82,7 +124,7 @@ corepack pnpm test:browser
 See [MIT License](LICENSE) and the third-party notices under
 [public/licenses/](public/licenses/).
 
-The protocol snapshots are maintained from the [canonical upstream source](src/content/schema/README.md) by authorized maintainers. Native media compatibility is available only through [explicit isolated test configuration](native-scene-codec/README.md).
+The protocol snapshots are maintained from the [canonical upstream source](src/content/schema/README.md) by authorized maintainers. Native media compatibility uses the [production and isolated test build instructions](native-scene-codec/README.md).
 
 
 ## Release version / 发布版本
@@ -128,11 +170,17 @@ not inline scripts. Native media requiring LibAV WebAssembly must add only
 build is actually served; never add JavaScript `'unsafe-eval'`.
 
 The local Vite preview can exercise this same HTTP header by setting
-`OTAKU_TEST_CSP=true`. For an explicitly isolated native codec fixture also
-set `VITE_NATIVE_CODEC_TEST=true` on the preview command; this selects the
-WASM-only allowance. No production server configuration is changed by either
-setting. Before release, verify the final deployment headers against its real
-WebTransport login, legal native-media fixtures and supported browsers.
+`OTAKU_TEST_CSP=true`. For an isolated native test build, set
+`VITE_NATIVE_CODEC_TEST=true` on the preview command. For production native
+reading, use `corepack pnpm build:native-production` with the verified
+corresponding sources (see [native-scene-codec/README.md](native-scene-codec/README.md))
+and set `VITE_NATIVE_CODEC_PRODUCTION=true` on the preview command to verify
+the matching CSP. On the production server use the same header above with
+only `'wasm-unsafe-eval'` added to `script-src 'self'`; do not add JavaScript
+`'unsafe-eval'`. Serve the separately packaged library, its notices and
+corresponding source archives at their same-origin paths. These build and
+preview commands do not change any production service. Verify real deployment
+headers, authenticated WebTransport and authorized reading before launch.
 
 部署正式版本时须使用 HTTPS，并配置上述内容安全策略；本地测试参数不会修改
 生产服务。完整原生媒体测试仅限合法、自有的授权素材及隔离服务，不能据此声称

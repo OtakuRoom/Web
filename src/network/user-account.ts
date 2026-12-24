@@ -1,4 +1,4 @@
-import { validSignInId, type AccountAdapter, type AccountReceipt } from '../account/session'
+import { PurchaseBlockedBeforeSend, validSignInId, type AccountAdapter, type AccountReceipt } from '../account/session'
 import { maxUserMessage, type UserChannel } from './user-wire'
 import { user } from '../content/schema/user.static.js'
 import manifest from '../../package.json' with { type: 'json' }
@@ -49,13 +49,14 @@ interface Session {
   signedIn?: boolean
 }
 
-async function rpc(session: Session, method: Method, body: object, signal?: AbortSignal): Promise<Body> {
+async function rpc(session: Session, method: Method, body: object, signal?: AbortSignal, beforeSend?: () => void): Promise<Body> {
   const [input, output] = fields[method]
   const payload = requestType.encode({ clientTimestamp: Date.now()/1000, deviceId:session.deviceId, clientId:session.clientId, [input]:body }).finish()
   let raw: Uint8Array
   try {
-    raw = await session.channel.request(method,payload,signal)
-  } catch {
+    raw = beforeSend ? await session.channel.request(method,payload,signal,beforeSend) : await session.channel.request(method,payload,signal)
+  } catch (error) {
+    if (error instanceof PurchaseBlockedBeforeSend) throw error
     throw new UserServiceError('unavailable')
   }
   const envelope = responseType.decode(raw) as unknown as {errorCode?: {code: number}; response?: string} & Record<string, Body>
@@ -152,7 +153,7 @@ export class UserAccountClient implements AccountAdapter {
     if (session !== this.session) throw new UserServiceError('not-signed-in')
     return {coin:balance}
   }
-  async purchase(request: PurchaseRequest, signal?: AbortSignal): Promise<PurchaseReceipt> {
+  async purchase(request: PurchaseRequest, signal?: AbortSignal, beforeSend?: () => void): Promise<PurchaseReceipt> {
     const session = this.active()
     if (!request.sourceAddress || !request.packet || request.packet.length > Math.ceil(maxUserMessage/3)*4 ||
         (request.kind !== 'scene' && request.kind !== 'attachment')) throw new UserServiceError(10002)
@@ -162,9 +163,10 @@ export class UserAccountClient implements AccountAdapter {
     let receipt: Body
     try {
       receipt = request.kind === 'scene'
-        ? await rpc(session,'buy_scene',{sceneAccess:browse,sourceAddress:request.sourceAddress,sceneEncryptionData:packet},signal)
-        : await rpc(session,'buy_attachment',{useVoucher:false,sourceAddress:request.sourceAddress,attachmentEncryptionData:packet},signal)
+        ? await rpc(session,'buy_scene',{sceneAccess:browse,sourceAddress:request.sourceAddress,sceneEncryptionData:packet},signal,beforeSend)
+        : await rpc(session,'buy_attachment',{useVoucher:false,sourceAddress:request.sourceAddress,attachmentEncryptionData:packet},signal,beforeSend)
     } catch (error) {
+      if (error instanceof PurchaseBlockedBeforeSend) throw error
       if (error instanceof UserServiceError && typeof error.code === 'number') throw error
       // Never retry when the server may already have charged.
       throw new UserServiceError('unknown-outcome')

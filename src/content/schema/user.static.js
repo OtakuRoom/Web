@@ -6248,6 +6248,7 @@ export const p2p = $root.p2p = (() => {
          * Properties of an Operation.
          * @typedef {Object} p2p.Operation.$Properties
          * @property {p2p.UserServerConfig.$Properties|null} [userServer] Operation userServer
+         * @property {p2p.SourceConfig.$Properties|null} [source] Operation source
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -6263,6 +6264,7 @@ export const p2p = $root.p2p = (() => {
          * Shape of an Operation.
          * @typedef {{
          *   userServer?: p2p.UserServerConfig.$Shape|null;
+         *   source?: p2p.SourceConfig.$Shape|null;
          *   $unknowns?: Array.<Uint8Array>;
          * }} p2p.Operation.$Shape
          */
@@ -6289,6 +6291,14 @@ export const p2p = $root.p2p = (() => {
          * @instance
          */
         Operation.prototype.userServer = null;
+
+        /**
+         * Operation source.
+         * @member {p2p.SourceConfig.$Properties|null|undefined} source
+         * @memberof p2p.Operation
+         * @instance
+         */
+        Operation.prototype.source = null;
 
         /**
          * Creates a new Operation instance using the specified properties.
@@ -6324,6 +6334,8 @@ export const p2p = $root.p2p = (() => {
                 throw $Error("max depth exceeded");
             if (message.userServer != null && $Object.hasOwnProperty.call(message, "userServer"))
                 $root.p2p.UserServerConfig.encode(message.userServer, writer.uint32(/* id 1, wireType 2 =*/10).fork(), _depth + 1).ldelim();
+            if (message.source != null && $Object.hasOwnProperty.call(message, "source"))
+                $root.p2p.SourceConfig.encode(message.source, writer.uint32(/* id 5, wireType 2 =*/42).fork(), _depth + 1).ldelim();
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -6387,6 +6399,12 @@ export const p2p = $root.p2p = (() => {
                         message.userServer = $root.p2p.UserServerConfig.decode(reader, reader.size(), $undefined, _depth + 1, message.userServer);
                         continue;
                     }
+                case 5: {
+                        if (wireType !== 2)
+                            break;
+                        message.source = $root.p2p.SourceConfig.decode(reader, reader.size(), $undefined, _depth + 1, message.source);
+                        continue;
+                    }
                 }
                 reader.skipType(wireType, _depth, tag);
                 if (!reader.discardUnknown) {
@@ -6440,6 +6458,11 @@ export const p2p = $root.p2p = (() => {
                 if (error)
                     return "userServer." + error;
             }
+            if (message.source != null && $Object.hasOwnProperty.call(message, "source")) {
+                let error = $root.p2p.SourceConfig.verify(message.source, _depth + 1);
+                if (error)
+                    return "source." + error;
+            }
             return null;
         };
 
@@ -6466,6 +6489,11 @@ export const p2p = $root.p2p = (() => {
                     throw $TypeError(".p2p.Operation.userServer: object expected");
                 message.userServer = $root.p2p.UserServerConfig.fromObject(object.userServer, _depth + 1);
             }
+            if (object.source != null) {
+                if (!$util.isObject(object.source))
+                    throw $TypeError(".p2p.Operation.source: object expected");
+                message.source = $root.p2p.SourceConfig.fromObject(object.source, _depth + 1);
+            }
             return message;
         };
 
@@ -6486,10 +6514,14 @@ export const p2p = $root.p2p = (() => {
             if (_depth > $util.recursionLimit)
                 throw $Error("max depth exceeded");
             let object = {};
-            if (options.defaults)
+            if (options.defaults) {
                 object.userServer = null;
+                object.source = null;
+            }
             if (message.userServer != null && $Object.hasOwnProperty.call(message, "userServer"))
                 object.userServer = $root.p2p.UserServerConfig.toObject(message.userServer, options, _depth + 1);
+            if (message.source != null && $Object.hasOwnProperty.call(message, "source"))
+                object.source = $root.p2p.SourceConfig.toObject(message.source, options, _depth + 1);
             return object;
         };
 
@@ -6858,6 +6890,904 @@ export const p2p = $root.p2p = (() => {
         };
 
         return UserServerConfig;
+    })();
+
+    p2p.SourceConfig = (function() {
+
+        /**
+         * Properties of a SourceConfig.
+         * @typedef {Object} p2p.SourceConfig.$Properties
+         * @property {Array.<string>|null} [official] SourceConfig official
+         * @property {Array.<string>|null} [great] SourceConfig great
+         * @property {Array.<string>|null} [blockedAdd] SourceConfig blockedAdd
+         * @property {Array.<string>|null} [blockedViewAndAdd] SourceConfig blockedViewAndAdd
+         * @property {Array.<p2p.RegionSourceAccessPolicy.$Properties>|null} [regionAccessPolicies] SourceConfig regionAccessPolicies
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of a SourceConfig.
+         * @memberof p2p
+         * @interface ISourceConfig
+         * @augments p2p.SourceConfig.$Properties
+         * @deprecated Use p2p.SourceConfig.$Properties instead.
+         */
+
+        /**
+         * Shape of a SourceConfig.
+         * @typedef {p2p.SourceConfig.$Properties} p2p.SourceConfig.$Shape
+         */
+
+        /**
+         * Constructs a new SourceConfig.
+         * @memberof p2p
+         * @classdesc Represents a SourceConfig.
+         * @constructor
+         * @param {p2p.SourceConfig.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const SourceConfig = function (properties) {
+            this.official = [];
+            this.great = [];
+            this.blockedAdd = [];
+            this.blockedViewAndAdd = [];
+            this.regionAccessPolicies = [];
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * SourceConfig official.
+         * @member {Array.<string>} official
+         * @memberof p2p.SourceConfig
+         * @instance
+         */
+        SourceConfig.prototype.official = $util.emptyArray;
+
+        /**
+         * SourceConfig great.
+         * @member {Array.<string>} great
+         * @memberof p2p.SourceConfig
+         * @instance
+         */
+        SourceConfig.prototype.great = $util.emptyArray;
+
+        /**
+         * SourceConfig blockedAdd.
+         * @member {Array.<string>} blockedAdd
+         * @memberof p2p.SourceConfig
+         * @instance
+         */
+        SourceConfig.prototype.blockedAdd = $util.emptyArray;
+
+        /**
+         * SourceConfig blockedViewAndAdd.
+         * @member {Array.<string>} blockedViewAndAdd
+         * @memberof p2p.SourceConfig
+         * @instance
+         */
+        SourceConfig.prototype.blockedViewAndAdd = $util.emptyArray;
+
+        /**
+         * SourceConfig regionAccessPolicies.
+         * @member {Array.<p2p.RegionSourceAccessPolicy.$Properties>} regionAccessPolicies
+         * @memberof p2p.SourceConfig
+         * @instance
+         */
+        SourceConfig.prototype.regionAccessPolicies = $util.emptyArray;
+
+        /**
+         * Creates a new SourceConfig instance using the specified properties.
+         * @function create
+         * @memberof p2p.SourceConfig
+         * @static
+         * @param {p2p.SourceConfig.$Properties=} [properties] Properties to set
+         * @returns {p2p.SourceConfig} SourceConfig instance
+         * @type {{
+         *   (properties: p2p.SourceConfig.$Shape): p2p.SourceConfig & p2p.SourceConfig.$Shape;
+         *   (properties?: p2p.SourceConfig.$Properties): p2p.SourceConfig;
+         * }}
+         */
+        SourceConfig.create = function(properties) {
+            return new SourceConfig(properties);
+        };
+
+        /**
+         * Encodes the specified SourceConfig message. Does not implicitly {@link p2p.SourceConfig.verify|verify} messages.
+         * @function encode
+         * @memberof p2p.SourceConfig
+         * @static
+         * @param {p2p.SourceConfig.$Properties} message SourceConfig message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SourceConfig.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.official != null && message.official.length)
+                for (let i = 0; i < message.official.length; ++i)
+                    writer.uint32(/* id 1, wireType 2 =*/10).string(message.official[i]);
+            if (message.great != null && message.great.length)
+                for (let i = 0; i < message.great.length; ++i)
+                    writer.uint32(/* id 2, wireType 2 =*/18).string(message.great[i]);
+            if (message.blockedAdd != null && message.blockedAdd.length)
+                for (let i = 0; i < message.blockedAdd.length; ++i)
+                    writer.uint32(/* id 3, wireType 2 =*/26).string(message.blockedAdd[i]);
+            if (message.blockedViewAndAdd != null && message.blockedViewAndAdd.length)
+                for (let i = 0; i < message.blockedViewAndAdd.length; ++i)
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.blockedViewAndAdd[i]);
+            if (message.regionAccessPolicies != null && message.regionAccessPolicies.length)
+                for (let i = 0; i < message.regionAccessPolicies.length; ++i)
+                    $root.p2p.RegionSourceAccessPolicy.encode(message.regionAccessPolicies[i], writer.uint32(/* id 5, wireType 2 =*/42).fork(), _depth + 1).ldelim();
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified SourceConfig message, length delimited. Does not implicitly {@link p2p.SourceConfig.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof p2p.SourceConfig
+         * @static
+         * @param {p2p.SourceConfig.$Properties} message SourceConfig message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SourceConfig.encodeDelimited = function(message, writer) {
+            return this.encode(message, (writer || $Writer.create()).fork()).ldelim();
+        };
+
+        /**
+         * Decodes a SourceConfig message from the specified reader or buffer.
+         * @function decode
+         * @memberof p2p.SourceConfig
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {p2p.SourceConfig & p2p.SourceConfig.$Shape} SourceConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SourceConfig.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.p2p.SourceConfig();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 2)
+                            break;
+                        if (!(message.official && message.official.length))
+                            message.official = [];
+                        message.official.push(reader.stringVerify());
+                        continue;
+                    }
+                case 2: {
+                        if (wireType !== 2)
+                            break;
+                        if (!(message.great && message.great.length))
+                            message.great = [];
+                        message.great.push(reader.stringVerify());
+                        continue;
+                    }
+                case 3: {
+                        if (wireType !== 2)
+                            break;
+                        if (!(message.blockedAdd && message.blockedAdd.length))
+                            message.blockedAdd = [];
+                        message.blockedAdd.push(reader.stringVerify());
+                        continue;
+                    }
+                case 4: {
+                        if (wireType !== 2)
+                            break;
+                        if (!(message.blockedViewAndAdd && message.blockedViewAndAdd.length))
+                            message.blockedViewAndAdd = [];
+                        message.blockedViewAndAdd.push(reader.stringVerify());
+                        continue;
+                    }
+                case 5: {
+                        if (wireType !== 2)
+                            break;
+                        if (!(message.regionAccessPolicies && message.regionAccessPolicies.length))
+                            message.regionAccessPolicies = [];
+                        message.regionAccessPolicies.push($root.p2p.RegionSourceAccessPolicy.decode(reader, reader.size(), $undefined, _depth + 1));
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        /**
+         * Decodes a SourceConfig message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof p2p.SourceConfig
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {p2p.SourceConfig & p2p.SourceConfig.$Shape} SourceConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SourceConfig.decodeDelimited = function(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.size());
+        };
+
+        /**
+         * Verifies a SourceConfig message.
+         * @function verify
+         * @memberof p2p.SourceConfig
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        SourceConfig.verify = function (message, _depth) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                return "max depth exceeded";
+            if (message.official != null && $Object.hasOwnProperty.call(message, "official")) {
+                if (!$Array.isArray(message.official))
+                    return "official: array expected";
+                for (let i = 0; i < message.official.length; ++i)
+                    if (!$util.isString(message.official[i]))
+                        return "official: string[] expected";
+            }
+            if (message.great != null && $Object.hasOwnProperty.call(message, "great")) {
+                if (!$Array.isArray(message.great))
+                    return "great: array expected";
+                for (let i = 0; i < message.great.length; ++i)
+                    if (!$util.isString(message.great[i]))
+                        return "great: string[] expected";
+            }
+            if (message.blockedAdd != null && $Object.hasOwnProperty.call(message, "blockedAdd")) {
+                if (!$Array.isArray(message.blockedAdd))
+                    return "blockedAdd: array expected";
+                for (let i = 0; i < message.blockedAdd.length; ++i)
+                    if (!$util.isString(message.blockedAdd[i]))
+                        return "blockedAdd: string[] expected";
+            }
+            if (message.blockedViewAndAdd != null && $Object.hasOwnProperty.call(message, "blockedViewAndAdd")) {
+                if (!$Array.isArray(message.blockedViewAndAdd))
+                    return "blockedViewAndAdd: array expected";
+                for (let i = 0; i < message.blockedViewAndAdd.length; ++i)
+                    if (!$util.isString(message.blockedViewAndAdd[i]))
+                        return "blockedViewAndAdd: string[] expected";
+            }
+            if (message.regionAccessPolicies != null && $Object.hasOwnProperty.call(message, "regionAccessPolicies")) {
+                if (!$Array.isArray(message.regionAccessPolicies))
+                    return "regionAccessPolicies: array expected";
+                for (let i = 0; i < message.regionAccessPolicies.length; ++i) {
+                    let error = $root.p2p.RegionSourceAccessPolicy.verify(message.regionAccessPolicies[i], _depth + 1);
+                    if (error)
+                        return "regionAccessPolicies." + error;
+                }
+            }
+            return null;
+        };
+
+        /**
+         * Creates a SourceConfig message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof p2p.SourceConfig
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {p2p.SourceConfig} SourceConfig
+         */
+        SourceConfig.fromObject = function (object, _depth) {
+            if (object instanceof $root.p2p.SourceConfig)
+                return object;
+            if (!$util.isObject(object))
+                throw $TypeError(".p2p.SourceConfig: object expected");
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let message = new $root.p2p.SourceConfig();
+            if (object.official) {
+                if (!$Array.isArray(object.official))
+                    throw $TypeError(".p2p.SourceConfig.official: array expected");
+                message.official = $Array(object.official.length);
+                for (let i = 0; i < object.official.length; ++i)
+                    message.official[i] = $String(object.official[i]);
+            }
+            if (object.great) {
+                if (!$Array.isArray(object.great))
+                    throw $TypeError(".p2p.SourceConfig.great: array expected");
+                message.great = $Array(object.great.length);
+                for (let i = 0; i < object.great.length; ++i)
+                    message.great[i] = $String(object.great[i]);
+            }
+            if (object.blockedAdd) {
+                if (!$Array.isArray(object.blockedAdd))
+                    throw $TypeError(".p2p.SourceConfig.blockedAdd: array expected");
+                message.blockedAdd = $Array(object.blockedAdd.length);
+                for (let i = 0; i < object.blockedAdd.length; ++i)
+                    message.blockedAdd[i] = $String(object.blockedAdd[i]);
+            }
+            if (object.blockedViewAndAdd) {
+                if (!$Array.isArray(object.blockedViewAndAdd))
+                    throw $TypeError(".p2p.SourceConfig.blockedViewAndAdd: array expected");
+                message.blockedViewAndAdd = $Array(object.blockedViewAndAdd.length);
+                for (let i = 0; i < object.blockedViewAndAdd.length; ++i)
+                    message.blockedViewAndAdd[i] = $String(object.blockedViewAndAdd[i]);
+            }
+            if (object.regionAccessPolicies) {
+                if (!$Array.isArray(object.regionAccessPolicies))
+                    throw $TypeError(".p2p.SourceConfig.regionAccessPolicies: array expected");
+                message.regionAccessPolicies = $Array(object.regionAccessPolicies.length);
+                for (let i = 0; i < object.regionAccessPolicies.length; ++i) {
+                    if (!$util.isObject(object.regionAccessPolicies[i]))
+                        throw $TypeError(".p2p.SourceConfig.regionAccessPolicies: object expected");
+                    message.regionAccessPolicies[i] = $root.p2p.RegionSourceAccessPolicy.fromObject(object.regionAccessPolicies[i], _depth + 1);
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a SourceConfig message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof p2p.SourceConfig
+         * @static
+         * @param {p2p.SourceConfig} message SourceConfig
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        SourceConfig.toObject = function (message, options, _depth) {
+            if (!options)
+                options = {};
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let object = {};
+            if (options.arrays || options.defaults) {
+                object.official = [];
+                object.great = [];
+                object.blockedAdd = [];
+                object.blockedViewAndAdd = [];
+                object.regionAccessPolicies = [];
+            }
+            if (message.official && message.official.length) {
+                object.official = $Array(message.official.length);
+                for (let j = 0; j < message.official.length; ++j)
+                    object.official[j] = message.official[j];
+            }
+            if (message.great && message.great.length) {
+                object.great = $Array(message.great.length);
+                for (let j = 0; j < message.great.length; ++j)
+                    object.great[j] = message.great[j];
+            }
+            if (message.blockedAdd && message.blockedAdd.length) {
+                object.blockedAdd = $Array(message.blockedAdd.length);
+                for (let j = 0; j < message.blockedAdd.length; ++j)
+                    object.blockedAdd[j] = message.blockedAdd[j];
+            }
+            if (message.blockedViewAndAdd && message.blockedViewAndAdd.length) {
+                object.blockedViewAndAdd = $Array(message.blockedViewAndAdd.length);
+                for (let j = 0; j < message.blockedViewAndAdd.length; ++j)
+                    object.blockedViewAndAdd[j] = message.blockedViewAndAdd[j];
+            }
+            if (message.regionAccessPolicies && message.regionAccessPolicies.length) {
+                object.regionAccessPolicies = $Array(message.regionAccessPolicies.length);
+                for (let j = 0; j < message.regionAccessPolicies.length; ++j)
+                    object.regionAccessPolicies[j] = $root.p2p.RegionSourceAccessPolicy.toObject(message.regionAccessPolicies[j], options, _depth + 1);
+            }
+            return object;
+        };
+
+        /**
+         * Converts this SourceConfig to JSON.
+         * @function toJSON
+         * @memberof p2p.SourceConfig
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        SourceConfig.prototype.toJSON = function() {
+            return SourceConfig.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the type url for SourceConfig
+         * @function getTypeUrl
+         * @memberof p2p.SourceConfig
+         * @static
+         * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns {string} The type url
+         */
+        SourceConfig.getTypeUrl = function(prefix) {
+            if (prefix === $undefined)
+                prefix = "type.googleapis.com";
+            return prefix + "/p2p.SourceConfig";
+        };
+
+        return SourceConfig;
+    })();
+
+    p2p.RegionSourceAccessPolicy = (function() {
+
+        /**
+         * Properties of a RegionSourceAccessPolicy.
+         * @typedef {Object} p2p.RegionSourceAccessPolicy.$Properties
+         * @property {string|null} [countryCode] RegionSourceAccessPolicy countryCode
+         * @property {Array.<string>|null} [allowedAdd] RegionSourceAccessPolicy allowedAdd
+         * @property {Array.<string>|null} [allowedViewAndAdd] RegionSourceAccessPolicy allowedViewAndAdd
+         * @property {Array.<string>|null} [blockedAdd] RegionSourceAccessPolicy blockedAdd
+         * @property {Array.<string>|null} [blockedViewAndAdd] RegionSourceAccessPolicy blockedViewAndAdd
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of a RegionSourceAccessPolicy.
+         * @memberof p2p
+         * @interface IRegionSourceAccessPolicy
+         * @augments p2p.RegionSourceAccessPolicy.$Properties
+         * @deprecated Use p2p.RegionSourceAccessPolicy.$Properties instead.
+         */
+
+        /**
+         * Shape of a RegionSourceAccessPolicy.
+         * @typedef {p2p.RegionSourceAccessPolicy.$Properties} p2p.RegionSourceAccessPolicy.$Shape
+         */
+
+        /**
+         * Constructs a new RegionSourceAccessPolicy.
+         * @memberof p2p
+         * @classdesc Represents a RegionSourceAccessPolicy.
+         * @constructor
+         * @param {p2p.RegionSourceAccessPolicy.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const RegionSourceAccessPolicy = function (properties) {
+            this.allowedAdd = [];
+            this.allowedViewAndAdd = [];
+            this.blockedAdd = [];
+            this.blockedViewAndAdd = [];
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * RegionSourceAccessPolicy countryCode.
+         * @member {string} countryCode
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @instance
+         */
+        RegionSourceAccessPolicy.prototype.countryCode = "";
+
+        /**
+         * RegionSourceAccessPolicy allowedAdd.
+         * @member {Array.<string>} allowedAdd
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @instance
+         */
+        RegionSourceAccessPolicy.prototype.allowedAdd = $util.emptyArray;
+
+        /**
+         * RegionSourceAccessPolicy allowedViewAndAdd.
+         * @member {Array.<string>} allowedViewAndAdd
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @instance
+         */
+        RegionSourceAccessPolicy.prototype.allowedViewAndAdd = $util.emptyArray;
+
+        /**
+         * RegionSourceAccessPolicy blockedAdd.
+         * @member {Array.<string>} blockedAdd
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @instance
+         */
+        RegionSourceAccessPolicy.prototype.blockedAdd = $util.emptyArray;
+
+        /**
+         * RegionSourceAccessPolicy blockedViewAndAdd.
+         * @member {Array.<string>} blockedViewAndAdd
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @instance
+         */
+        RegionSourceAccessPolicy.prototype.blockedViewAndAdd = $util.emptyArray;
+
+        /**
+         * Creates a new RegionSourceAccessPolicy instance using the specified properties.
+         * @function create
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @static
+         * @param {p2p.RegionSourceAccessPolicy.$Properties=} [properties] Properties to set
+         * @returns {p2p.RegionSourceAccessPolicy} RegionSourceAccessPolicy instance
+         * @type {{
+         *   (properties: p2p.RegionSourceAccessPolicy.$Shape): p2p.RegionSourceAccessPolicy & p2p.RegionSourceAccessPolicy.$Shape;
+         *   (properties?: p2p.RegionSourceAccessPolicy.$Properties): p2p.RegionSourceAccessPolicy;
+         * }}
+         */
+        RegionSourceAccessPolicy.create = function(properties) {
+            return new RegionSourceAccessPolicy(properties);
+        };
+
+        /**
+         * Encodes the specified RegionSourceAccessPolicy message. Does not implicitly {@link p2p.RegionSourceAccessPolicy.verify|verify} messages.
+         * @function encode
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @static
+         * @param {p2p.RegionSourceAccessPolicy.$Properties} message RegionSourceAccessPolicy message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        RegionSourceAccessPolicy.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.countryCode != null && $Object.hasOwnProperty.call(message, "countryCode") && message.countryCode !== "")
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.countryCode);
+            if (message.allowedAdd != null && message.allowedAdd.length)
+                for (let i = 0; i < message.allowedAdd.length; ++i)
+                    writer.uint32(/* id 2, wireType 2 =*/18).string(message.allowedAdd[i]);
+            if (message.allowedViewAndAdd != null && message.allowedViewAndAdd.length)
+                for (let i = 0; i < message.allowedViewAndAdd.length; ++i)
+                    writer.uint32(/* id 3, wireType 2 =*/26).string(message.allowedViewAndAdd[i]);
+            if (message.blockedAdd != null && message.blockedAdd.length)
+                for (let i = 0; i < message.blockedAdd.length; ++i)
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.blockedAdd[i]);
+            if (message.blockedViewAndAdd != null && message.blockedViewAndAdd.length)
+                for (let i = 0; i < message.blockedViewAndAdd.length; ++i)
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.blockedViewAndAdd[i]);
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified RegionSourceAccessPolicy message, length delimited. Does not implicitly {@link p2p.RegionSourceAccessPolicy.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @static
+         * @param {p2p.RegionSourceAccessPolicy.$Properties} message RegionSourceAccessPolicy message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        RegionSourceAccessPolicy.encodeDelimited = function(message, writer) {
+            return this.encode(message, (writer || $Writer.create()).fork()).ldelim();
+        };
+
+        /**
+         * Decodes a RegionSourceAccessPolicy message from the specified reader or buffer.
+         * @function decode
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {p2p.RegionSourceAccessPolicy & p2p.RegionSourceAccessPolicy.$Shape} RegionSourceAccessPolicy
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        RegionSourceAccessPolicy.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message, value;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.p2p.RegionSourceAccessPolicy();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 2)
+                            break;
+                        if ((value = reader.stringVerify()).length)
+                            message.countryCode = value;
+                        else
+                            delete message.countryCode;
+                        continue;
+                    }
+                case 2: {
+                        if (wireType !== 2)
+                            break;
+                        if (!(message.allowedAdd && message.allowedAdd.length))
+                            message.allowedAdd = [];
+                        message.allowedAdd.push(reader.stringVerify());
+                        continue;
+                    }
+                case 3: {
+                        if (wireType !== 2)
+                            break;
+                        if (!(message.allowedViewAndAdd && message.allowedViewAndAdd.length))
+                            message.allowedViewAndAdd = [];
+                        message.allowedViewAndAdd.push(reader.stringVerify());
+                        continue;
+                    }
+                case 4: {
+                        if (wireType !== 2)
+                            break;
+                        if (!(message.blockedAdd && message.blockedAdd.length))
+                            message.blockedAdd = [];
+                        message.blockedAdd.push(reader.stringVerify());
+                        continue;
+                    }
+                case 5: {
+                        if (wireType !== 2)
+                            break;
+                        if (!(message.blockedViewAndAdd && message.blockedViewAndAdd.length))
+                            message.blockedViewAndAdd = [];
+                        message.blockedViewAndAdd.push(reader.stringVerify());
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        /**
+         * Decodes a RegionSourceAccessPolicy message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {p2p.RegionSourceAccessPolicy & p2p.RegionSourceAccessPolicy.$Shape} RegionSourceAccessPolicy
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        RegionSourceAccessPolicy.decodeDelimited = function(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.size());
+        };
+
+        /**
+         * Verifies a RegionSourceAccessPolicy message.
+         * @function verify
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        RegionSourceAccessPolicy.verify = function (message, _depth) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                return "max depth exceeded";
+            if (message.countryCode != null && $Object.hasOwnProperty.call(message, "countryCode"))
+                if (!$util.isString(message.countryCode))
+                    return "countryCode: string expected";
+            if (message.allowedAdd != null && $Object.hasOwnProperty.call(message, "allowedAdd")) {
+                if (!$Array.isArray(message.allowedAdd))
+                    return "allowedAdd: array expected";
+                for (let i = 0; i < message.allowedAdd.length; ++i)
+                    if (!$util.isString(message.allowedAdd[i]))
+                        return "allowedAdd: string[] expected";
+            }
+            if (message.allowedViewAndAdd != null && $Object.hasOwnProperty.call(message, "allowedViewAndAdd")) {
+                if (!$Array.isArray(message.allowedViewAndAdd))
+                    return "allowedViewAndAdd: array expected";
+                for (let i = 0; i < message.allowedViewAndAdd.length; ++i)
+                    if (!$util.isString(message.allowedViewAndAdd[i]))
+                        return "allowedViewAndAdd: string[] expected";
+            }
+            if (message.blockedAdd != null && $Object.hasOwnProperty.call(message, "blockedAdd")) {
+                if (!$Array.isArray(message.blockedAdd))
+                    return "blockedAdd: array expected";
+                for (let i = 0; i < message.blockedAdd.length; ++i)
+                    if (!$util.isString(message.blockedAdd[i]))
+                        return "blockedAdd: string[] expected";
+            }
+            if (message.blockedViewAndAdd != null && $Object.hasOwnProperty.call(message, "blockedViewAndAdd")) {
+                if (!$Array.isArray(message.blockedViewAndAdd))
+                    return "blockedViewAndAdd: array expected";
+                for (let i = 0; i < message.blockedViewAndAdd.length; ++i)
+                    if (!$util.isString(message.blockedViewAndAdd[i]))
+                        return "blockedViewAndAdd: string[] expected";
+            }
+            return null;
+        };
+
+        /**
+         * Creates a RegionSourceAccessPolicy message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {p2p.RegionSourceAccessPolicy} RegionSourceAccessPolicy
+         */
+        RegionSourceAccessPolicy.fromObject = function (object, _depth) {
+            if (object instanceof $root.p2p.RegionSourceAccessPolicy)
+                return object;
+            if (!$util.isObject(object))
+                throw $TypeError(".p2p.RegionSourceAccessPolicy: object expected");
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let message = new $root.p2p.RegionSourceAccessPolicy();
+            if (object.countryCode != null)
+                if (typeof object.countryCode !== "string" || object.countryCode.length)
+                    message.countryCode = $String(object.countryCode);
+            if (object.allowedAdd) {
+                if (!$Array.isArray(object.allowedAdd))
+                    throw $TypeError(".p2p.RegionSourceAccessPolicy.allowedAdd: array expected");
+                message.allowedAdd = $Array(object.allowedAdd.length);
+                for (let i = 0; i < object.allowedAdd.length; ++i)
+                    message.allowedAdd[i] = $String(object.allowedAdd[i]);
+            }
+            if (object.allowedViewAndAdd) {
+                if (!$Array.isArray(object.allowedViewAndAdd))
+                    throw $TypeError(".p2p.RegionSourceAccessPolicy.allowedViewAndAdd: array expected");
+                message.allowedViewAndAdd = $Array(object.allowedViewAndAdd.length);
+                for (let i = 0; i < object.allowedViewAndAdd.length; ++i)
+                    message.allowedViewAndAdd[i] = $String(object.allowedViewAndAdd[i]);
+            }
+            if (object.blockedAdd) {
+                if (!$Array.isArray(object.blockedAdd))
+                    throw $TypeError(".p2p.RegionSourceAccessPolicy.blockedAdd: array expected");
+                message.blockedAdd = $Array(object.blockedAdd.length);
+                for (let i = 0; i < object.blockedAdd.length; ++i)
+                    message.blockedAdd[i] = $String(object.blockedAdd[i]);
+            }
+            if (object.blockedViewAndAdd) {
+                if (!$Array.isArray(object.blockedViewAndAdd))
+                    throw $TypeError(".p2p.RegionSourceAccessPolicy.blockedViewAndAdd: array expected");
+                message.blockedViewAndAdd = $Array(object.blockedViewAndAdd.length);
+                for (let i = 0; i < object.blockedViewAndAdd.length; ++i)
+                    message.blockedViewAndAdd[i] = $String(object.blockedViewAndAdd[i]);
+            }
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a RegionSourceAccessPolicy message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @static
+         * @param {p2p.RegionSourceAccessPolicy} message RegionSourceAccessPolicy
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        RegionSourceAccessPolicy.toObject = function (message, options, _depth) {
+            if (!options)
+                options = {};
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let object = {};
+            if (options.arrays || options.defaults) {
+                object.allowedAdd = [];
+                object.allowedViewAndAdd = [];
+                object.blockedAdd = [];
+                object.blockedViewAndAdd = [];
+            }
+            if (options.defaults)
+                object.countryCode = "";
+            if (message.countryCode != null && $Object.hasOwnProperty.call(message, "countryCode"))
+                object.countryCode = message.countryCode;
+            if (message.allowedAdd && message.allowedAdd.length) {
+                object.allowedAdd = $Array(message.allowedAdd.length);
+                for (let j = 0; j < message.allowedAdd.length; ++j)
+                    object.allowedAdd[j] = message.allowedAdd[j];
+            }
+            if (message.allowedViewAndAdd && message.allowedViewAndAdd.length) {
+                object.allowedViewAndAdd = $Array(message.allowedViewAndAdd.length);
+                for (let j = 0; j < message.allowedViewAndAdd.length; ++j)
+                    object.allowedViewAndAdd[j] = message.allowedViewAndAdd[j];
+            }
+            if (message.blockedAdd && message.blockedAdd.length) {
+                object.blockedAdd = $Array(message.blockedAdd.length);
+                for (let j = 0; j < message.blockedAdd.length; ++j)
+                    object.blockedAdd[j] = message.blockedAdd[j];
+            }
+            if (message.blockedViewAndAdd && message.blockedViewAndAdd.length) {
+                object.blockedViewAndAdd = $Array(message.blockedViewAndAdd.length);
+                for (let j = 0; j < message.blockedViewAndAdd.length; ++j)
+                    object.blockedViewAndAdd[j] = message.blockedViewAndAdd[j];
+            }
+            return object;
+        };
+
+        /**
+         * Converts this RegionSourceAccessPolicy to JSON.
+         * @function toJSON
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        RegionSourceAccessPolicy.prototype.toJSON = function() {
+            return RegionSourceAccessPolicy.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the type url for RegionSourceAccessPolicy
+         * @function getTypeUrl
+         * @memberof p2p.RegionSourceAccessPolicy
+         * @static
+         * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns {string} The type url
+         */
+        RegionSourceAccessPolicy.getTypeUrl = function(prefix) {
+            if (prefix === $undefined)
+                prefix = "type.googleapis.com";
+            return prefix + "/p2p.RegionSourceAccessPolicy";
+        };
+
+        return RegionSourceAccessPolicy;
     })();
 
     return p2p;

@@ -41,7 +41,7 @@ export function initializeConfiguredAccount(){return started??=(async()=>{
   }})}))
   await accountSession.start()
 })()}
-export const previewSourceNames=()=>[name],isPublicMetadataOnly=()=>false,canReadScenes=()=>true
+export const previewSourceNames=()=>[name],loadSourceNames=async()=>[name],sourceCatalogRevision={value:0,__v_isRef:true},isProductionReading=()=>false,isPublicMetadataOnly=()=>false,canReadScenes=()=>true
 export const loadSourceSummary=async()=>source,loadSource=async()=>({source,albums:[album]}),loadAlbum=async()=>({source,album,scenes})
 export const loadSourceIcon=image,loadAlbumCover=image,loadSceneThumbnail=image
 export async function loadSceneContent(scene,signal){await accountSession.authorizer()({kind:'scene',sourceAddress:name,packet:btoa(scene.identity),sceneIdentity:scene.identity,sceneIpfsHash:scene.ipfsHash},signal);return {layout:'stack',actions:[{id:'one',media:await image()}]}}
@@ -102,4 +102,44 @@ test('foreground expiry recovers the same wallet; a rejected purchase waits for 
   await read.click()
   await expect(page.locator('.reader-stage img')).toBeVisible()
   expect(await count('test-purchases')).toBe(1)
+})
+
+test('missing pinned reader resources are not reloaded or repurchased by the old page',async({page})=>{
+  const missing=fixtureModule.replace(
+    "import {accountSession,installAccountAdapter}",
+    "import {NativeAssetUnavailableError} from '/src/media/native-assets.ts';import {accountSession,installAccountAdapter}",
+  ).replace(
+    "return {layout:'stack',actions:[{id:'one',media:await image()}]}",
+    "throw new NativeAssetUnavailableError()",
+  )
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:missing}))
+  await page.addInitScript(()=>{
+    localStorage.setItem('otakuroom-language','en')
+    localStorage.setItem('test-page-loads',String(Number(localStorage.getItem('test-page-loads')??0)+1))
+  })
+  await page.goto('/album/view/fixture/scene/one')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  await expect(page.getByText('The reader resources for this page are unavailable.',{exact:false})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Read using coins'})).toHaveCount(0)
+  await page.locator('.reader-pagination a').first().click()
+  await expect(page.getByText('The reader resources for this page are unavailable.',{exact:false})).toBeVisible()
+  expect(await page.evaluate(()=>[localStorage.getItem('test-purchases'),localStorage.getItem('test-page-loads')])).toEqual(['1','1'])
+})
+
+test('missing lazy canvas after authorization stops the old reader instead of replaying purchase',async({page})=>{
+  const canvas=fixtureModule.replace(
+    "return {layout:'stack',actions:[{id:'one',media:await image()}]}",
+    "return {layout:'stack',actions:[{id:'one',canvas:{config:{},textures:[]}}]}",
+  )
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:canvas}))
+  await page.route('**/src/SharedCanvasReadOnly.vue*',route=>route.abort())
+  await page.addInitScript(()=>{
+    localStorage.setItem('otakuroom-language','en')
+    localStorage.setItem('test-page-loads',String(Number(localStorage.getItem('test-page-loads')??0)+1))
+  })
+  await page.goto('/album/view/fixture/scene/one')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  await expect(page.getByText('The reader resources for this page are unavailable.',{exact:false})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Read using coins'})).toHaveCount(0)
+  expect(await page.evaluate(()=>[localStorage.getItem('test-purchases'),localStorage.getItem('test-page-loads')])).toEqual(['1','1'])
 })

@@ -2,6 +2,10 @@
 export type AccountReceipt = { userId: string; signInId: string; coin: number }
 export type PurchaseRequest = {kind: 'scene' | 'attachment'; sourceAddress: string; packet: string; sceneIdentity: string; sceneIpfsHash: string}
 export type PurchaseReceipt = {key: string; coin: number; costCoin: number}
+/** A synchronous authorization guard refused before any purchase bytes were sent. */
+export class PurchaseBlockedBeforeSend extends Error {
+  constructor() { super('The current publication policy refused this purchase.') }
+}
 export type AccountErrorCode = 'unavailable' | 'invalid-receipt' | 'unknown-outcome' | 'not-signed-in' | 'not-enough-coin' | 'not-enough-voucher' | 'daily-limit' | number
 const knownCodes = new Set<unknown>(['unavailable','invalid-receipt','unknown-outcome','not-signed-in','not-enough-coin','not-enough-voucher','daily-limit'])
 function errorCode(error: unknown): AccountErrorCode {
@@ -15,7 +19,7 @@ export interface AccountAdapter {
   reauthenticate(installationId: string, signInId: string, userId: string): Promise<AccountReceipt>
   disconnect(): Promise<void>
   userDetail(signal?: AbortSignal): Promise<{coin:number}>
-  purchase(request: Pick<PurchaseRequest, 'kind'|'sourceAddress'|'packet'>, signal?: AbortSignal): Promise<PurchaseReceipt>
+  purchase(request: Pick<PurchaseRequest, 'kind'|'sourceAddress'|'packet'>, signal?: AbortSignal, beforeSend?: () => void): Promise<PurchaseReceipt>
 }
 export type AccountState = { status: 'idle' | 'connecting' | 'signed-out' | 'error' | 'creation-uncertain'; issue?: AccountErrorCode }
   | { status: 'signed-in'; userId: string; coin?: number; lastCost?:number; issue?: AccountErrorCode }
@@ -253,17 +257,21 @@ export class AccountSession {
     await this.options.exclusive(()=>this.refreshCurrentBalance(signal))
   }
 
-  authorizer() {
+  authorizer(check?: (request: PurchaseRequest) => void) {
     if (!this.activeAdapter || !this.activeIdentity || this.state.status!=='signed-in') throw new Error('Account is not signed in.')
     const generation=this.generation
-    return (request:PurchaseRequest,signal?:AbortSignal)=>this.purchase(request,signal,generation)
+    return (request:PurchaseRequest,signal?:AbortSignal)=>this.purchase(request,signal,generation,check)
   }
 
-  purchase(request:PurchaseRequest,signal?:AbortSignal,expectedGeneration=this.generation):Promise<string> {
+  purchase(request:PurchaseRequest,signal?:AbortSignal,expectedGeneration=this.generation,check?: (request: PurchaseRequest) => void):Promise<string> {
     return this.options.exclusive(async()=>{
       if (expectedGeneration!==this.generation) throw new Error('Account changed before authorization.')
       const current=await this.session()
       const {adapter,identity,state}=current
+      const guard = check && (() => {
+        try { signal?.throwIfAborted(); check(request) } catch { throw new PurchaseBlockedBeforeSend() }
+      })
+      guard?.()
       signal?.throwIfAborted()
       const target=JSON.stringify([identity.userId,request.sourceAddress,request.sceneIdentity,request.sceneIpfsHash,request.kind])
       if (target.length>1024) throw new Error('Invalid purchase target.')
@@ -282,18 +290,25 @@ export class AccountSession {
         this.publish({status:'signed-in',userId:identity.userId,issue:errorCode(error)})
         throw new Error('Account session unavailable.')
       }
+      guard?.()
       signal?.throwIfAborted()
       // Store the target (never key, packet or sign-in ID) before any purchase request.
       // No automatic retry is safe without a server idempotency contract.
       await this.persistent(()=>this.options.storage.setItem(pendingPurchasesKey,JSON.stringify([...pending,target])))
       let receipt:PurchaseReceipt
       try {
-        receipt=await adapter.purchase({kind:request.kind,sourceAddress:request.sourceAddress,packet:request.packet},signal)
+        guard?.()
+        const purchase={kind:request.kind,sourceAddress:request.sourceAddress,packet:request.packet}
+        receipt=guard ? await adapter.purchase(purchase,signal,guard) : await adapter.purchase(purchase,signal)
         if (!receipt || typeof receipt.key!=='string' || ![16,24,32].includes(new TextEncoder().encode(receipt.key).byteLength) ||
             !Number.isFinite(receipt.coin) || receipt.coin<0 || !Number.isFinite(receipt.costCoin) || receipt.costCoin<0) {
           throw new Error('Invalid purchase receipt.')
         }
       } catch(error) {
+        if (error instanceof PurchaseBlockedBeforeSend) {
+          try { await this.clearPending(target,pending) } catch { /* Preserve the marker on storage failure. */ }
+          throw error
+        }
         const code=errorCode(error)
         // The server emits these two session errors before entering either debit path.
         const denied=code===13000 || code===10004 || code==='not-enough-coin' || code==='not-enough-voucher' || code==='daily-limit'

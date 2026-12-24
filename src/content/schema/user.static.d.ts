@@ -2469,6 +2469,9 @@ export namespace p2p {
         /** Operation userServer. */
         userServer?: (p2p.UserServerConfig.$Properties|null);
 
+        /** Operation source. */
+        source?: (p2p.SourceConfig.$Properties|null);
+
         /**
          * Creates a new Operation instance using the specified properties.
          * @param [properties] Properties to set
@@ -2556,6 +2559,9 @@ export namespace p2p {
             /** Operation userServer */
             userServer?: (p2p.UserServerConfig.$Properties|null);
 
+            /** Operation source */
+            source?: (p2p.SourceConfig.$Properties|null);
+
             /** Unknown fields preserved while decoding when enabled */
             $unknowns?: Uint8Array[];
         }
@@ -2563,6 +2569,7 @@ export namespace p2p {
         /** Shape of an Operation. */
         type $Shape = {
           userServer?: p2p.UserServerConfig.$Shape|null;
+          source?: p2p.SourceConfig.$Shape|null;
           $unknowns?: Uint8Array[];
         };
     }
@@ -2700,6 +2707,288 @@ export namespace p2p {
         } & (
           ({ _peerId?: undefined; peerId?: null }|{ _peerId?: "peerId"; peerId: string })
         );
+    }
+
+    /**
+     * Properties of a SourceConfig.
+     * @deprecated Use p2p.SourceConfig.$Properties instead.
+     */
+    interface ISourceConfig extends p2p.SourceConfig.$Properties {
+    }
+
+    /** Represents a SourceConfig. */
+    class SourceConfig {
+
+        /**
+         * Constructs a new SourceConfig.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: p2p.SourceConfig.$Properties);
+
+        /** Unknown fields preserved while decoding when enabled */
+        $unknowns?: Uint8Array[];
+
+        /** SourceConfig official. */
+        official: string[];
+
+        /** SourceConfig great. */
+        great: string[];
+
+        /** SourceConfig blockedAdd. */
+        blockedAdd: string[];
+
+        /** SourceConfig blockedViewAndAdd. */
+        blockedViewAndAdd: string[];
+
+        /** SourceConfig regionAccessPolicies. */
+        regionAccessPolicies: p2p.RegionSourceAccessPolicy.$Properties[];
+
+        /**
+         * Creates a new SourceConfig instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns SourceConfig instance
+         */
+        static create(properties: p2p.SourceConfig.$Shape): p2p.SourceConfig & p2p.SourceConfig.$Shape;
+        static create(properties?: p2p.SourceConfig.$Properties): p2p.SourceConfig;
+
+        /**
+         * Encodes the specified SourceConfig message. Does not implicitly {@link p2p.SourceConfig.verify|verify} messages.
+         * @param message SourceConfig message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encode(message: p2p.SourceConfig.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified SourceConfig message, length delimited. Does not implicitly {@link p2p.SourceConfig.verify|verify} messages.
+         * @param message SourceConfig message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encodeDelimited(message: p2p.SourceConfig.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a SourceConfig message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns {p2p.SourceConfig & p2p.SourceConfig.$Shape} SourceConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): p2p.SourceConfig & p2p.SourceConfig.$Shape;
+
+        /**
+         * Decodes a SourceConfig message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns {p2p.SourceConfig & p2p.SourceConfig.$Shape} SourceConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): p2p.SourceConfig & p2p.SourceConfig.$Shape;
+
+        /**
+         * Verifies a SourceConfig message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a SourceConfig message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns SourceConfig
+         */
+        static fromObject(object: { [k: string]: any }): p2p.SourceConfig;
+
+        /**
+         * Creates a plain object from a SourceConfig message. Also converts values to other types if specified.
+         * @param message SourceConfig
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        static toObject(message: p2p.SourceConfig, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this SourceConfig to JSON.
+         * @returns JSON object
+         */
+        toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the type url for SourceConfig
+         * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns The type url
+         */
+        static getTypeUrl(prefix?: string): string;
+    }
+
+    namespace SourceConfig {
+
+        /** Properties of a SourceConfig. */
+        interface $Properties {
+
+            /** SourceConfig official */
+            official?: (string[]|null);
+
+            /** SourceConfig great */
+            great?: (string[]|null);
+
+            /** SourceConfig blockedAdd */
+            blockedAdd?: (string[]|null);
+
+            /** SourceConfig blockedViewAndAdd */
+            blockedViewAndAdd?: (string[]|null);
+
+            /** SourceConfig regionAccessPolicies */
+            regionAccessPolicies?: (p2p.RegionSourceAccessPolicy.$Properties[]|null);
+
+            /** Unknown fields preserved while decoding when enabled */
+            $unknowns?: Uint8Array[];
+        }
+
+        /** Shape of a SourceConfig. */
+        type $Shape = p2p.SourceConfig.$Properties;
+    }
+
+    /**
+     * Properties of a RegionSourceAccessPolicy.
+     * @deprecated Use p2p.RegionSourceAccessPolicy.$Properties instead.
+     */
+    interface IRegionSourceAccessPolicy extends p2p.RegionSourceAccessPolicy.$Properties {
+    }
+
+    /** Represents a RegionSourceAccessPolicy. */
+    class RegionSourceAccessPolicy {
+
+        /**
+         * Constructs a new RegionSourceAccessPolicy.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: p2p.RegionSourceAccessPolicy.$Properties);
+
+        /** Unknown fields preserved while decoding when enabled */
+        $unknowns?: Uint8Array[];
+
+        /** RegionSourceAccessPolicy countryCode. */
+        countryCode: string;
+
+        /** RegionSourceAccessPolicy allowedAdd. */
+        allowedAdd: string[];
+
+        /** RegionSourceAccessPolicy allowedViewAndAdd. */
+        allowedViewAndAdd: string[];
+
+        /** RegionSourceAccessPolicy blockedAdd. */
+        blockedAdd: string[];
+
+        /** RegionSourceAccessPolicy blockedViewAndAdd. */
+        blockedViewAndAdd: string[];
+
+        /**
+         * Creates a new RegionSourceAccessPolicy instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns RegionSourceAccessPolicy instance
+         */
+        static create(properties: p2p.RegionSourceAccessPolicy.$Shape): p2p.RegionSourceAccessPolicy & p2p.RegionSourceAccessPolicy.$Shape;
+        static create(properties?: p2p.RegionSourceAccessPolicy.$Properties): p2p.RegionSourceAccessPolicy;
+
+        /**
+         * Encodes the specified RegionSourceAccessPolicy message. Does not implicitly {@link p2p.RegionSourceAccessPolicy.verify|verify} messages.
+         * @param message RegionSourceAccessPolicy message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encode(message: p2p.RegionSourceAccessPolicy.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified RegionSourceAccessPolicy message, length delimited. Does not implicitly {@link p2p.RegionSourceAccessPolicy.verify|verify} messages.
+         * @param message RegionSourceAccessPolicy message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encodeDelimited(message: p2p.RegionSourceAccessPolicy.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a RegionSourceAccessPolicy message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns {p2p.RegionSourceAccessPolicy & p2p.RegionSourceAccessPolicy.$Shape} RegionSourceAccessPolicy
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): p2p.RegionSourceAccessPolicy & p2p.RegionSourceAccessPolicy.$Shape;
+
+        /**
+         * Decodes a RegionSourceAccessPolicy message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns {p2p.RegionSourceAccessPolicy & p2p.RegionSourceAccessPolicy.$Shape} RegionSourceAccessPolicy
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): p2p.RegionSourceAccessPolicy & p2p.RegionSourceAccessPolicy.$Shape;
+
+        /**
+         * Verifies a RegionSourceAccessPolicy message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a RegionSourceAccessPolicy message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns RegionSourceAccessPolicy
+         */
+        static fromObject(object: { [k: string]: any }): p2p.RegionSourceAccessPolicy;
+
+        /**
+         * Creates a plain object from a RegionSourceAccessPolicy message. Also converts values to other types if specified.
+         * @param message RegionSourceAccessPolicy
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        static toObject(message: p2p.RegionSourceAccessPolicy, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this RegionSourceAccessPolicy to JSON.
+         * @returns JSON object
+         */
+        toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the type url for RegionSourceAccessPolicy
+         * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns The type url
+         */
+        static getTypeUrl(prefix?: string): string;
+    }
+
+    namespace RegionSourceAccessPolicy {
+
+        /** Properties of a RegionSourceAccessPolicy. */
+        interface $Properties {
+
+            /** RegionSourceAccessPolicy countryCode */
+            countryCode?: (string|null);
+
+            /** RegionSourceAccessPolicy allowedAdd */
+            allowedAdd?: (string[]|null);
+
+            /** RegionSourceAccessPolicy allowedViewAndAdd */
+            allowedViewAndAdd?: (string[]|null);
+
+            /** RegionSourceAccessPolicy blockedAdd */
+            blockedAdd?: (string[]|null);
+
+            /** RegionSourceAccessPolicy blockedViewAndAdd */
+            blockedViewAndAdd?: (string[]|null);
+
+            /** Unknown fields preserved while decoding when enabled */
+            $unknowns?: Uint8Array[];
+        }
+
+        /** Shape of a RegionSourceAccessPolicy. */
+        type $Shape = p2p.RegionSourceAccessPolicy.$Properties;
     }
 }
 

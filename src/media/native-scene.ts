@@ -1,5 +1,6 @@
-// Private, explicitly isolated test build only. Public metadata never imports this adapter.
+// Only explicit native reading builds use this adapter.
 import { CID } from 'multiformats/cid'
+import { NativeAssetUnavailableError, nativeAssetUrl } from './native-assets'
 import type { CanvasConfig } from '@otakuroom/canvas-renderer'
 import type { NativeFrameReference } from './native-frame'
 import type { NetworkClient } from '../network/client'
@@ -71,15 +72,15 @@ function loadCodec(): Promise<NativeCodec> {
     codec = new Promise<NativeCodec>((resolve, reject) => {
       const script = document.createElement('script')
       // The app is served at its own origin; resolve against the build base, not the route.
-      script.src = new URL(`${import.meta.env.BASE_URL}_native-test/codec.js`, location.origin).href
+      script.src = nativeAssetUrl('codec.js')
       script.async = true
       script.onload = () => {
         const decode = window.decodeNativeTestScene
         const resolveAttachment = window.resolveNativeTestAttachment
-        if (!decode || !resolveAttachment) reject(new Error('Native test codec is unavailable.'))
+        if (!decode || !resolveAttachment) { script.remove(); reject(new NativeAssetUnavailableError()) }
         else resolve({decode,resolveAttachment})
       }
-      script.onerror = () => { script.remove(); reject(new Error('Native test codec could not be loaded.')) }
+      script.onerror = () => { script.remove(); reject(new NativeAssetUnavailableError()) }
       document.head.append(script)
     }).catch(error => { codec = undefined; throw error })
   }
@@ -115,9 +116,14 @@ export async function loadNativeScene(options: {
   signal?: AbortSignal;
 }): Promise<NativeReaderScene> {
   const {network,access,signal}=options
-  if (!isNativeSceneAccess(access)) throw new Error('Native test access requires verified scene provenance.')
+  if (!isNativeSceneAccess(access)) throw new Error('Native access requires verified scene provenance.')
   signal?.throwIfAborted()
   // No scene body is fetched before the server authorizes its exact opaque packet.
+  // Only an explicit production read checks its pinned decoder before
+  // authorizing a paid scene. No protected publication data is fetched here.
+  const readyCodec = import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true' ? await loadCodec() : undefined
+  signal?.throwIfAborted()
+  if (!isNativeSceneAccess(access)) throw new Error('Native access requires verified scene provenance.')
   const {sourceAddress,sceneIdentity,sceneIpfsHash}=access
   const context={sourceAddress,sceneIdentity,sceneIpfsHash}
   const key = await authorizedKey(options.authorize,{...context,kind:'scene',packet:access.sceneEncryptionData},signal)
@@ -140,7 +146,7 @@ export async function loadNativeScene(options: {
       : Promise.resolve(new Uint8Array()),
   ])
   signal?.throwIfAborted()
-  const codec = await loadCodec()
+  const codec = readyCodec ?? await loadCodec()
   signal?.throwIfAborted()
   let native: DecodedScene
   try {
@@ -294,7 +300,7 @@ function createImageReader(native:DecodedScene,network:Pick<PublicationNetwork,'
       cipher=base64Bytes(embedded)
     } else throw new Error('Native image stream is invalid.')
     signal?.throwIfAborted()
-    const {decodeNativeFrames}=await import('./native-frame')
+    const {decodeNativeFrames}=await import('./native-frame').catch(()=>{throw new NativeAssetUnavailableError()})
     return decodeNativeFrames(cipher,key,request.width,request.height,request.indexes,signal)
   }
   return async image=>{

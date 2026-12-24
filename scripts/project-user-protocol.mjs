@@ -26,7 +26,9 @@ const fields = {
   'user.BuySceneRequest':'sourceAddress sceneAccess sceneEncryptionData',
   'user.BuyAttachmentRequest':'sourceAddress useVoucher attachmentEncryptionData',
   'user.BuyResourceResponse':'coinInfo costCoin costVoucher encryptionKey errorNotEnoughCoin errorNotEnoughVoucher errorDailyLimitReached',
-  'p2p.Operation':'userServer', 'p2p.UserServerConfig':'peerId peerAddrs',
+  'p2p.Operation':'userServer source', 'p2p.UserServerConfig':'peerId peerAddrs',
+  'p2p.SourceConfig':'official great blockedAdd blockedViewAndAdd regionAccessPolicies',
+  'p2p.RegionSourceAccessPolicy':'countryCode allowedAdd allowedViewAndAdd blockedAdd blockedViewAndAdd',
 }
 const out = new Root()
 for (const [name,include] of Object.entries(fields)) {

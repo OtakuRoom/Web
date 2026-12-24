@@ -277,3 +277,28 @@ describe('account identity and authoritative wallet',()=>{
     expect(b.signIn).toHaveBeenCalledTimes(1)
   })
 })
+
+it('only clears this unwired purchase marker when the source is revoked during durable storage or transport opening',async()=>{
+  for(const phase of ['storage','stream'] as const){
+    const {make,adapter,storage,raw}=fixture(), base=adapter()
+    let allowed=true
+    const sent=vi.fn()
+    const a={...base,purchase:vi.fn(async(_request:unknown,_signal?:AbortSignal,guard?:()=>void)=>{
+      allowed=false;guard?.();sent()
+      return {key:'0123456789abcdef',coin:6,costCoin:1}
+    })}
+    const {session}=make(a);await session.start()
+    const key='otakuroom-pending-purchases-v1',previous='unrelated previous unknown purchase'
+    raw.set(key,JSON.stringify([previous]))
+    if(phase==='storage'){
+      const set=storage.setItem
+      storage.setItem=async(k,v)=>{await set(k,v);if(k===key && JSON.parse(v).length>1)allowed=false}
+    }
+    const authorize=session.authorizer(()=>{if(!allowed)throw Error('Source revoked')})
+    const target={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',packet:'AQID'}
+    await expect(authorize(target)).rejects.toThrow('policy refused')
+    expect(sent).not.toHaveBeenCalled()
+    expect(a.purchase).toHaveBeenCalledTimes(phase==='storage'?0:1)
+    expect(JSON.parse(raw.get(key)!)).toEqual([previous])
+  }
+})

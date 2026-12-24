@@ -13,6 +13,8 @@
     "test": "node --test scripts/sync-release-version.test.mjs && vitest run",
     "build": "node src/content/schema/generate.mjs --check && vue-tsc --noEmit && vite build",
     "build:native-test": "node native-scene-codec/build.mjs",
+    "build:native-production": "node native-scene-codec/build.mjs --production",
+    "test:native-production": "node native-scene-codec/test/production-artifact.mjs",
     "preview": "vite preview",
     "test:browser": "playwright test",
     "test:proto-sync": "node --test scripts/sync-proto.test.mjs"
@@ -22,6 +24,7 @@
     "@helia/ipns": "10.2.5",
     "@helia/libp2p": "2.2.1",
     "@helia/unixfs": "8.0.10",
+    "@ipld/dag-cbor": "11.0.0",
     "@libp2p/crypto": "5.2.2",
     "@libp2p/identify": "4.1.23",
     "@libp2p/kad-dht": "16.4.16",
