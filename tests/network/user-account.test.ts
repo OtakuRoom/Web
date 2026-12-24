@@ -3,7 +3,7 @@ import { peerIdFromString } from '@libp2p/peer-id'
 import { UserAccountClient } from '../../src/network/user-account'
 import { frameRequest, maxUserMessage, officialOperation, operationEndpoint, readReply } from '../../src/network/user-wire'
 
-import { version } from '../../package.json'
+import manifest from '../../package.json' with { type: 'json' }
 import { user, p2p } from '../../src/content/schema/user.static.js'
 
 const req=user.UserServerRequest
@@ -36,7 +36,7 @@ describe('normal UserServer account and purchase wire contract',()=>{
     await client.disconnect()
     const calls=request.mock.calls.map(([method,wire])=>[method,req.decode(wire).toJSON()])
     expect(calls.map(c=>c[0])).toEqual(['connect','sign_in','user_detail','buy_scene','buy_attachment','sign_out','disconnect'])
-    expect(calls[0][1]).toMatchObject({connectRequest:{clientVersion:version}})
+    expect(calls[0][1]).toMatchObject({connectRequest:{clientVersion:manifest.version}})
     expect(calls[1][1]).toMatchObject({deviceId:'device',clientId:'local-session',signInRequest:{}})
     expect(calls[2][1]).toMatchObject({userDetailRequest:{}})
     expect(calls[3][1]).toMatchObject({buySceneRequest:{sourceAddress:target.sourceAddress,sceneAccess:'BROWSE',sceneEncryptionData:target.packet}})

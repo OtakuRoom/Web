@@ -1,7 +1,7 @@
 import { validSignInId, type AccountAdapter, type AccountReceipt } from '../account/session'
 import { maxUserMessage, type UserChannel } from './user-wire'
 import { user } from '../content/schema/user.static.js'
-import { version } from '../../package.json'
+import manifest from '../../package.json' with { type: 'json' }
 
 type Method = keyof typeof fields
 const fields = {
@@ -82,7 +82,7 @@ export class UserAccountClient implements AccountAdapter {
     let session: Session
     try {
       session = {deviceId, channel:await this.network.openUserChannel()}
-      const connected = await rpc(session,'connect',{deviceName:'OtakuRoom Web',clientVersion:version})
+      const connected = await rpc(session,'connect',{deviceName:'OtakuRoom Web',clientVersion:manifest.version})
       if (!connected.clientId) throw new UserServiceError('invalid-receipt')
       session.clientId = connected.clientId
     } catch (error) {
