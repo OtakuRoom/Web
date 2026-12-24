@@ -12,6 +12,7 @@ export interface AccountAdapter {
   peerIdentity(): Promise<string>
   createTemporary(installationId: string): Promise<AccountReceipt>
   signIn(installationId: string, signInId: string): Promise<AccountReceipt>
+  reauthenticate(installationId: string, signInId: string, userId: string): Promise<AccountReceipt>
   disconnect(): Promise<void>
   userDetail(signal?: AbortSignal): Promise<{coin:number}>
   purchase(request: Pick<PurchaseRequest, 'kind'|'sourceAddress'|'packet'>, signal?: AbortSignal): Promise<PurchaseReceipt>
@@ -150,7 +151,7 @@ export class AccountSession {
       if (current?.phase === 'signed-out') { this.publish({ status: 'signed-out' }); return }
       if (current?.phase === 'saved') {
         if (this.state.status === 'signed-in' && this.activeIdentity?.signInId === current.account!.signInId &&
-            this.activeIdentity.userId === current.account!.userId) return
+            this.activeIdentity.userId === current.account!.userId) return this.refreshCurrentBalance()
         return this.connect(current, current.account!.signInId)
       }
       if (!this.options.adapter()) { this.publish({ status: 'error' }); return }
@@ -201,7 +202,7 @@ export class AccountSession {
       await this.disconnect()
       throw new Error('Account is not signed in.')
     }
-    return {adapter:this.activeAdapter,identity:this.activeIdentity,state:this.state}
+    return {adapter:this.activeAdapter,identity:this.activeIdentity,state:this.state,installationId:record.installationId}
   }
 
   private async pendingPurchases(): Promise<string[]> {
@@ -218,18 +219,38 @@ export class AccountSession {
     return this.options.storage.setItem(pendingPurchasesKey,JSON.stringify(pending.filter(x=>x!==target)))
   }
 
-  async refreshBalance(signal?:AbortSignal) {
-    await this.options.exclusive(async()=>{
-      const {adapter,identity,state}=await this.session()
+  private async currentBalance(current: Awaited<ReturnType<AccountSession['session']>>, signal?:AbortSignal) {
+    const {adapter,identity,installationId}=current
+    signal?.throwIfAborted()
+    let wallet:{coin:number}
+    try {
+      wallet=await adapter.userDetail(signal)
+    } catch(error) {
       signal?.throwIfAborted()
-      try {
-        const {coin}=await adapter.userDetail(signal)
-        if (!Number.isFinite(coin) || coin<0) throw new Error('Invalid wallet receipt.')
-        this.publish({...state,coin})
-      } catch (error) {
-        this.publish({status:'signed-in',userId:identity.userId,issue:errorCode(error)})
-      }
-    })
+      const code=errorCode(error)
+      if (code!==13000 && code!==10004 && code!==10000 && code!=='unavailable' && code!=='not-signed-in') throw error
+      const receipt=await adapter.reauthenticate(installationId,identity.signInId,identity.userId)
+      if (!receipt || receipt.userId!==identity.userId || receipt.signInId!==identity.signInId ||
+          !Number.isFinite(receipt.coin) || receipt.coin<0) throw new Error('Invalid account receipt.')
+      signal?.throwIfAborted()
+      wallet=await adapter.userDetail(signal)
+    }
+    if (!Number.isFinite(wallet.coin) || wallet.coin<0) throw new Error('Invalid wallet receipt.')
+    return wallet.coin
+  }
+
+  private async refreshCurrentBalance(signal?:AbortSignal) {
+    const current=await this.session()
+    try {
+      const coin=await this.currentBalance(current,signal)
+      this.publish({...current.state,coin,issue:undefined})
+    } catch(error) {
+      this.publish({status:'signed-in',userId:current.identity.userId,issue:errorCode(error)})
+    }
+  }
+
+  async refreshBalance(signal?:AbortSignal) {
+    await this.options.exclusive(()=>this.refreshCurrentBalance(signal))
   }
 
   authorizer() {
@@ -241,7 +262,8 @@ export class AccountSession {
   purchase(request:PurchaseRequest,signal?:AbortSignal,expectedGeneration=this.generation):Promise<string> {
     return this.options.exclusive(async()=>{
       if (expectedGeneration!==this.generation) throw new Error('Account changed before authorization.')
-      const {adapter,identity,state}=await this.session()
+      const current=await this.session()
+      const {adapter,identity,state}=current
       signal?.throwIfAborted()
       const target=JSON.stringify([identity.userId,request.sourceAddress,request.sceneIdentity,request.sceneIpfsHash,request.kind])
       if (target.length>1024) throw new Error('Invalid purchase target.')
@@ -253,7 +275,15 @@ export class AccountSession {
         throw new Error('Previous purchase outcome is unknown.')
       }
       if (pending.length>=512) throw new Error('Pending purchase limit reached.')
-      // Store the target (never key, packet or sign-in ID) before any request.
+      let coin:number
+      try {
+        coin=await this.currentBalance(current,signal)
+      } catch(error) {
+        this.publish({status:'signed-in',userId:identity.userId,issue:errorCode(error)})
+        throw new Error('Account session unavailable.')
+      }
+      signal?.throwIfAborted()
+      // Store the target (never key, packet or sign-in ID) before any purchase request.
       // No automatic retry is safe without a server idempotency contract.
       await this.persistent(()=>this.options.storage.setItem(pendingPurchasesKey,JSON.stringify([...pending,target])))
       let receipt:PurchaseReceipt
@@ -265,9 +295,10 @@ export class AccountSession {
         }
       } catch(error) {
         const code=errorCode(error)
-        const denied=code==='not-enough-coin' || code==='not-enough-voucher' || code==='daily-limit'
+        // The server emits these two session errors before entering either debit path.
+        const denied=code===13000 || code===10004 || code==='not-enough-coin' || code==='not-enough-voucher' || code==='daily-limit'
         if (denied) { try { await this.clearPending(target,pending) } catch { /* Fail closed if durable cleanup fails. */ } }
-        this.publish({status:'signed-in',userId:identity.userId,...(denied ? {coin:state.coin} : {}),issue:code})
+        this.publish({status:'signed-in',userId:identity.userId,...(denied ? {coin} : {}),issue:code})
         throw new Error(denied?'Purchase denied.':'Purchase outcome is unknown.')
       }
       try { await this.clearPending(target,pending) } catch { /* Preserve the durable marker on failed storage cleanup. */ }

@@ -24,7 +24,7 @@ const login = () => [
 
 describe('normal UserServer account and purchase wire contract',()=>{
   it('uses the same peer session and typed purchase receipts, with no telemetry or vouchers', async()=>{
-    const {client,request}=account([...login(),{userDetailResponse:{coinInfo:{coin:10.5}}},
+    const {client,request}=account([...login(),{pingResponse:{}},{userDetailResponse:{coinInfo:{coin:10.5}}},
       {buyResourceResponse:{coinInfo:{coin:8.5},costCoin:2,encryptionKey:'test-scene'}},
       {buyResourceResponse:{coinInfo:{coin:7.25},costCoin:1.25,encryptionKey:'test-attachment'}},
       {signOutResponse:{}},{disconnectResponse:{}}])
@@ -35,13 +35,15 @@ describe('normal UserServer account and purchase wire contract',()=>{
     expect(await client.purchase({...target,kind:'attachment'})).toEqual({key:'test-attachment',coin:7.25,costCoin:1.25})
     await client.disconnect()
     const calls=request.mock.calls.map(([method,wire])=>[method,req.decode(wire).toJSON()])
-    expect(calls.map(c=>c[0])).toEqual(['connect','sign_in','user_detail','buy_scene','buy_attachment','sign_out','disconnect'])
+    expect(calls.map(c=>c[0])).toEqual(['connect','sign_in','ping','user_detail','buy_scene','buy_attachment','sign_out','disconnect'])
     expect(calls[0][1]).toMatchObject({connectRequest:{clientVersion:manifest.version}})
     expect(calls[1][1]).toMatchObject({deviceId:'device',clientId:'local-session',signInRequest:{}})
-    expect(calls[2][1]).toMatchObject({userDetailRequest:{}})
-    expect(calls[3][1]).toMatchObject({buySceneRequest:{sourceAddress:target.sourceAddress,sceneAccess:'BROWSE',sceneEncryptionData:target.packet}})
-    expect((req.decode(request.mock.calls[4][1]) as unknown as {buyAttachmentRequest:{useVoucher:boolean}}).buyAttachmentRequest.useVoucher).toBe(false)
-    expect(calls[4][1]).toMatchObject({buyAttachmentRequest:{sourceAddress:target.sourceAddress,attachmentEncryptionData:target.packet}})
+    expect(calls[2][1]).toMatchObject({pingRequest:{}})
+    expect(req.decode(request.mock.calls[2][1]).pingRequest?.needUserInfo).toBe(false)
+    expect(calls[3][1]).toMatchObject({userDetailRequest:{}})
+    expect(calls[4][1]).toMatchObject({buySceneRequest:{sourceAddress:target.sourceAddress,sceneAccess:'BROWSE',sceneEncryptionData:target.packet}})
+    expect((req.decode(request.mock.calls[5][1]) as unknown as {buyAttachmentRequest:{useVoucher:boolean}}).buyAttachmentRequest.useVoucher).toBe(false)
+    expect(calls[5][1]).toMatchObject({buyAttachmentRequest:{sourceAddress:target.sourceAddress,attachmentEncryptionData:target.packet}})
   })
   it.each([[{errorNotEnoughCoin:true},'not-enough-coin'],[{errorDailyLimitReached:true},'daily-limit'],[{},'unknown-outcome']] as const)('rejects a non-successful purchase receipt',async(response,code)=>{
     const {client,request}=account([...login(),{buyResourceResponse:response}])
@@ -58,6 +60,35 @@ describe('normal UserServer account and purchase wire contract',()=>{
     await expect(client.peerIdentity()).rejects.toMatchObject({code:'unavailable',beforeSignIn:true})
     expect(openUserChannel).not.toHaveBeenCalled()
   })
+  it('reopens only the same saved peer and account without a remote logout or fresh wallet',async()=>{
+    const {client,request}=account([...login(),{errorCode:{code:13000}},
+      {connectResponse:{clientId:'fresh-session'}},
+      {signInResponse:{userId:'local-user',signInId,coinInfo:{coin:10.5}}},
+      {pingResponse:{}},{userDetailResponse:{coinInfo:{coin:10.5}}}])
+    await client.signIn('device',signInId)
+    await expect(client.userDetail()).rejects.toHaveProperty('code',13000)
+    await expect(client.reauthenticate('device',signInId,'local-user')).resolves.toMatchObject({userId:'local-user',signInId})
+    await expect(client.userDetail()).resolves.toEqual({coin:10.5})
+    const calls=request.mock.calls.map(([method,wire])=>[method,req.decode(wire).toJSON()])
+    expect(calls.map(c=>c[0])).toEqual(['connect','sign_in','ping','connect','sign_in','ping','user_detail'])
+    expect(calls[4][1]).toMatchObject({clientId:'fresh-session',signInRequest:{signInId}})
+    expect(calls[5][1]).toMatchObject({clientId:'fresh-session',pingRequest:{}})
+  })
+  it('refuses recovery for a changed authenticated peer or account receipt',async()=>{
+    const peerIdentity=vi.fn().mockResolvedValueOnce('peer-a').mockResolvedValueOnce('peer-b')
+    const replies=[...login()]
+    const request=vi.fn(async()=>res.encode(replies.shift()!).finish())
+    const client=new UserAccountClient({peerIdentity,openUserChannel:async()=>({request})})
+    await client.signIn('device',signInId)
+    await expect(client.reauthenticate('device',signInId,'local-user')).rejects.toMatchObject({code:'not-signed-in'})
+    expect(request).toHaveBeenCalledTimes(2)
+    const wrong=account([...login(),{connectResponse:{clientId:'fresh'}},
+      {signInResponse:{userId:'wrong-user',signInId,coinInfo:{coin:5}}}])
+    await wrong.client.signIn('device',signInId)
+    await expect(wrong.client.reauthenticate('device',signInId,'local-user')).rejects.toHaveProperty('code','unknown-outcome')
+    await expect(wrong.client.userDetail()).rejects.toHaveProperty('code','not-signed-in')
+    expect(wrong.request.mock.calls.map(c=>c[0])).toEqual(['connect','sign_in','connect','sign_in'])
+  })
   it('allows creation retry only after a proven pre-sign-in failure', async () => {
     const outdated = account([{errorCode:{code:11000}}])
     await expect(outdated.client.createTemporary('device')).rejects.toMatchObject({code:11000,beforeSignIn:true})
@@ -65,6 +96,12 @@ describe('normal UserServer account and purchase wire contract',()=>{
     const lost = account([{connectResponse:{clientId:'local'}}])
     await expect(lost.client.createTemporary('device')).rejects.toMatchObject({code:'unknown-outcome',beforeSignIn:false})
     expect(lost.request.mock.calls.map(c=>c[0])).toEqual(['connect','sign_in','disconnect'])
+  })
+  it('a contradictory purchase receipt is never a definite expired-session refusal',async()=>{
+    const {client,request}=account([...login(),{errorCode:{code:13000},buyResourceResponse:{coinInfo:{coin:8.5},costCoin:2,encryptionKey:'fixture'}}])
+    await client.signIn('device',signInId)
+    await expect(client.purchase({kind:'scene',sourceAddress:'signed-source',packet:'YQ=='})).rejects.toHaveProperty('code','unknown-outcome')
+    expect(request).toHaveBeenCalledTimes(3)
   })
   it('does not replay an unconfirmed debit or replace an invalid login with a new account',async()=>{
     const {client,request}=account(login())

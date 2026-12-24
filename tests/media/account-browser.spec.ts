@@ -18,6 +18,7 @@ async function prepare(page:Page) {
         if (installationId!==localStorage.getItem('test-device')) throw Error('Wrong fixture device')
         return {userId:signInId===id?'test-user':'test-second-user',signInId,coin:9}
       },
+      async reauthenticate(_installationId,signInId,userId) { return {userId,signInId,coin:9} },
       async disconnect() {},
       async userDetail(){return {coin:9}},
       async purchase(){throw Error('This browser test never makes a purchase')},

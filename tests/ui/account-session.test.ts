@@ -21,6 +21,7 @@ function fixture() {
     peerIdentity: vi.fn(async()=> 'fixture-authenticated-peer'),
     createTemporary: vi.fn(async()=>({userId:'user-a',signInId:id,coin:21.5})),
     signIn: vi.fn(async(_installationId:string, signInId:string)=>({userId:signInId===id?'user-a':'user-b',signInId,coin:3})),
+    reauthenticate: vi.fn(async(_installationId:string, signInId:string, userId:string)=>({userId,signInId,coin:7})),
     disconnect: vi.fn(async()=>{}),
     userDetail: vi.fn(async()=>({coin:7})),
     purchase: vi.fn(async()=>({key:'0123456789abcdef',coin:20,costCoin:1.5})),
@@ -162,6 +163,46 @@ describe('account identity and authoritative wallet',()=>{
     expect(next.state()?.status).toBe('creation-uncertain')
     expect(b.createTemporary).toHaveBeenCalledTimes(2)
     expect(JSON.parse(uncertain.raw.get(accountStorageKey)!)).toMatchObject({phase:'creating',creationPeerId:'fixture-authenticated-peer'})
+  })
+  it('recovers an expired saved wallet during foreground activity without replacing its identity or keys',async()=>{
+    const {make,adapter}=fixture()
+    const a=adapter(),first=make(a)
+    await first.session.start()
+    const authorize=first.session.authorizer()
+    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',packet:'packet'}
+    await authorize(scene)
+    a.userDetail.mockRejectedValueOnce(Object.assign(Error('Expired'),{code:13000}))
+    await first.session.refreshBalance()
+    expect(a.reauthenticate).toHaveBeenCalledExactlyOnceWith('local-installation',id,'user-a')
+    expect(a.createTemporary).toHaveBeenCalledTimes(1)
+    expect(a.disconnect).not.toHaveBeenCalled()
+    expect(await authorize(scene)).toBe('0123456789abcdef')
+    expect(a.purchase).toHaveBeenCalledTimes(1)
+    expect(await authorize({...scene,sceneIdentity:'two'})).toBe('0123456789abcdef')
+    expect(a.purchase).toHaveBeenCalledTimes(2)
+  })
+  it('never records a pending debit when foreground recovery fails before authorization',async()=>{
+    const {make,adapter,raw}=fixture()
+    const a=adapter(),first=make(a)
+    await first.session.start()
+    a.userDetail.mockRejectedValueOnce(Object.assign(Error('Expired'),{code:13000}))
+    a.reauthenticate.mockRejectedValueOnce(Object.assign(Error('Unavailable'),{code:'unavailable'}))
+    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',packet:'packet'}
+    await expect(first.session.purchase(scene)).rejects.toThrow()
+    expect(a.purchase).not.toHaveBeenCalled()
+    expect(raw.has('otakuroom-pending-purchases-v1')).toBe(false)
+    expect(a.createTemporary).toHaveBeenCalledTimes(1)
+  })
+  it.each([13000,10004])('a complete session denial %s never retries the debit automatically',async(code)=>{
+    const {make,adapter}=fixture()
+    const a=adapter(),first=make(a)
+    await first.session.start()
+    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',packet:'packet'}
+    a.purchase.mockRejectedValueOnce(Object.assign(Error('Session expired'),{code}))
+    await expect(first.session.purchase(scene)).rejects.toThrow('Purchase denied')
+    expect(a.purchase).toHaveBeenCalledTimes(1)
+    expect(await first.session.purchase(scene)).toBe('0123456789abcdef')
+    expect(a.purchase).toHaveBeenCalledTimes(2)
   })
   it('records server balance and cost with separate per-kind session caches without repeating a purchase',async()=>{
     const {make,adapter,raw}=fixture()

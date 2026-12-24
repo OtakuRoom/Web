@@ -16,14 +16,21 @@ let started
 export function initializeConfiguredAccount(){return started??=(async()=>{
   const req=user.UserServerRequest,res=user.UserServerResponse
   const response=body=>res.encode(body).finish()
+  const count=name=>localStorage.setItem(name,String(Number(localStorage.getItem(name)??0)+1))
   installAccountAdapter(new UserAccountClient({peerIdentity:async()=> 'fixture-authenticated-peer',openUserChannel:async()=>({request:async(method,wire)=>{
     const request=req.decode(wire)
     if(method==='connect') return response({connectResponse:{clientId:'fixture-client'}})
-    if(method==='sign_in') {const id=request.signInRequest.signInId||'x'.repeat(32); return response({signInResponse:{userId:id==='x'.repeat(32)?'test-user':'test-second-user',signInId:id,coinInfo:{coin:9}}})}
-    if(method==='sign_out') return response({signOutResponse:{}})
+    if(method==='sign_in') {count(request.signInRequest.signInId?'test-existing-sign-ins':'test-creations');const id=request.signInRequest.signInId||'x'.repeat(32); return response({signInResponse:{userId:id==='x'.repeat(32)?'test-user':'test-second-user',signInId:id,coinInfo:{coin:9}}})}
+    if(method==='sign_out') {count('test-logouts');return response({signOutResponse:{}})}
     if(method==='disconnect') return response({disconnectResponse:{}})
+    if(method==='ping') {
+      if(request.pingRequest.needUserInfo) throw Error('Unexpected reward-bearing ping');
+      if(localStorage.getItem('test-expired')==='yes') {localStorage.removeItem('test-expired');return response({errorCode:{code:13000}})}
+      return response({pingResponse:{}})
+    }
     if(method==='user_detail') return response({userDetailResponse:{coinInfo:{coin:7}}})
     if(method==='buy_scene'||method==='buy_attachment') {
+      if(localStorage.getItem('test-denied')==='yes') {localStorage.removeItem('test-denied');return response({errorCode:{code:10004}})}
       const n=Number(localStorage.getItem('test-purchases')??0);localStorage.setItem('test-purchases',String(n+1));
       const body=request.buySceneRequest??request.buyAttachmentRequest
       if(body.sourceAddress!==name || method==='buy_scene' && body.sceneAccess!==user.SceneAccess.Enum.BROWSE) throw Error('wrong source or mode')
@@ -75,4 +82,24 @@ test('only fresh reading gestures consume coins; history, reload and unknown tar
     await before({kind:'attachment',sourceAddress:'fixture',packet:'attachment',sceneIdentity:'one',sceneIpfsHash:'cid'}).then(()=>{throw Error('Old reader unexpectedly authorized')},()=>{})
   })
   expect(await count()).toBe(2)
+})
+
+
+test('foreground expiry recovers the same wallet; a rejected purchase waits for a new gesture',async({page})=>{
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  const count=(key:string)=>page.evaluate(key=>Number(localStorage.getItem(key)??0),key)
+  await page.goto('/album/view/fixture/scene/one')
+  const read=page.getByRole('button',{name:'Read using coins'})
+  await expect(read).toBeVisible()
+  await page.evaluate(()=>{localStorage.setItem('test-expired','yes');localStorage.setItem('test-denied','yes')})
+  await read.click()
+  await expect(read).toBeVisible()
+  await expect.poll(()=>count('test-existing-sign-ins')).toBe(1)
+  expect(await count('test-creations')).toBe(1)
+  expect(await count('test-logouts')).toBe(0)
+  expect(await count('test-purchases')).toBe(0)
+  await read.click()
+  await expect(page.locator('.reader-stage img')).toBeVisible()
+  expect(await count('test-purchases')).toBe(1)
 })

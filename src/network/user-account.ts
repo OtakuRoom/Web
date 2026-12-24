@@ -52,9 +52,18 @@ interface Session {
 async function rpc(session: Session, method: Method, body: object, signal?: AbortSignal): Promise<Body> {
   const [input, output] = fields[method]
   const payload = requestType.encode({ clientTimestamp: Date.now()/1000, deviceId:session.deviceId, clientId:session.clientId, [input]:body }).finish()
-  const raw = await session.channel.request(method,payload,signal)
+  let raw: Uint8Array
+  try {
+    raw = await session.channel.request(method,payload,signal)
+  } catch {
+    throw new UserServiceError('unavailable')
+  }
   const envelope = responseType.decode(raw) as unknown as {errorCode?: {code: number}; response?: string} & Record<string, Body>
-  if (envelope.errorCode) throw new UserServiceError(envelope.errorCode.code)
+  if (envelope.errorCode) {
+    // A contradictory error plus response is not a definite refusal.
+    if (envelope.response != null) throw new UserServiceError('invalid-receipt')
+    throw new UserServiceError(envelope.errorCode.code)
+  }
   if (envelope.response !== output) throw new UserServiceError('invalid-receipt')
   return envelope[output]
 }
@@ -64,6 +73,7 @@ export type PurchaseReceipt = {key: string; coin: number; costCoin: number}
 
 export class UserAccountClient implements AccountAdapter {
   private session?: Session
+  private authenticated?: {peerId:string;deviceId:string;userId:string}
   constructor(private readonly network: { openUserChannel(): Promise<UserChannel>; peerIdentity(): Promise<string> }) {}
   async peerIdentity(): Promise<string> {
     try {
@@ -77,10 +87,23 @@ export class UserAccountClient implements AccountAdapter {
     if (!validSignInId(id)) throw new UserServiceError('not-signed-in')
     return this.login(installationId, id)
   }
-  private async login(deviceId: string, existing?: string): Promise<AccountReceipt> {
+  async reauthenticate(deviceId: string, id: string, userId: string): Promise<AccountReceipt> {
+    const expected = this.authenticated
+    if (!expected || expected.deviceId!==deviceId || expected.userId!==userId || !validSignInId(id)) {
+      throw new UserServiceError('not-signed-in')
+    }
+    // A stale local channel can be discarded without logging out another tab
+    // sharing the same authenticated server peer.
+    this.session = undefined
+    return this.login(deviceId,id,expected)
+  }
+  private async login(deviceId: string, existing?: string, expected?: {peerId:string;userId:string}): Promise<AccountReceipt> {
     if (this.session || !deviceId) throw new UserServiceError('unavailable')
     let session: Session
+    let peerId: string
     try {
+      peerId=await this.peerIdentity()
+      if (expected && expected.peerId!==peerId) throw new UserServiceError('not-signed-in')
       session = {deviceId, channel:await this.network.openUserChannel()}
       const connected = await rpc(session,'connect',{deviceName:'OtakuRoom Web',clientVersion:manifest.version})
       if (!connected.clientId) throw new UserServiceError('invalid-receipt')
@@ -92,13 +115,17 @@ export class UserAccountClient implements AccountAdapter {
     this.session = session
     try {
       const r = await rpc(session,'sign_in',existing ? {signInId:existing} : {})
-      if (!r.userId || !validSignInId(r.signInId) || existing && existing !== r.signInId) throw new UserServiceError('invalid-receipt')
+      if (!r.userId || !validSignInId(r.signInId) || existing && existing !== r.signInId || expected && expected.userId!==r.userId) throw new UserServiceError('invalid-receipt')
       const receipt = {userId:r.userId,signInId:r.signInId,coin:coin(r)}
       if (this.session !== session) throw new UserServiceError('invalid-receipt')
       session.signedIn = true
+      this.authenticated={peerId,deviceId,userId:receipt.userId}
       return receipt
     } catch (error) {
-      if (this.session === session) await this.disconnect().catch(()=>{})
+      if (this.session === session) {
+        if (expected) this.session=undefined
+        else await this.disconnect().catch(()=>{})
+      }
       if (error instanceof UserServiceError && typeof error.code === 'number') throw error
       throw new UserServiceError('unknown-outcome')
     }
@@ -106,6 +133,7 @@ export class UserAccountClient implements AccountAdapter {
   async disconnect(): Promise<void> {
     const session = this.session
     this.session = undefined
+    this.authenticated=undefined
     if (!session) return
     try {
       if (session.signedIn) await rpc(session,'sign_out',{})
@@ -117,6 +145,9 @@ export class UserAccountClient implements AccountAdapter {
   }
   async userDetail(signal?: AbortSignal): Promise<{coin:number}> {
     const session = this.active()
+    // Refresh the expiration timer only during a foreground balance preflight.
+    // needUserInfo=false does not invoke the server's reward-bearing Ping path.
+    await rpc(session,'ping',{needUserInfo:false},signal)
     const balance = coin(await rpc(session,'user_detail',{},signal))
     if (session !== this.session) throw new UserServiceError('not-signed-in')
     return {coin:balance}
