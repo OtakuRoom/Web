@@ -50,6 +50,9 @@ export namespace user {
         /** UserServerRequest userDetailRequest. */
         userDetailRequest?: (user.UserDetailRequest.$Properties|null);
 
+        /** UserServerRequest exchangeRewardRequest. */
+        exchangeRewardRequest?: (user.ExchangeRewardRequest.$Properties|null);
+
         /** UserServerRequest buySceneRequest. */
         buySceneRequest?: (user.BuySceneRequest.$Properties|null);
 
@@ -57,7 +60,7 @@ export namespace user {
         buyAttachmentRequest?: (user.BuyAttachmentRequest.$Properties|null);
 
         /** UserServerRequest request. */
-        request?: ("connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"buySceneRequest"|"buyAttachmentRequest");
+        request?: ("connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"exchangeRewardRequest"|"buySceneRequest"|"buyAttachmentRequest");
 
         /**
          * Creates a new UserServerRequest instance using the specified properties.
@@ -170,6 +173,9 @@ export namespace user {
             /** UserServerRequest userDetailRequest */
             userDetailRequest?: (user.UserDetailRequest.$Properties|null);
 
+            /** UserServerRequest exchangeRewardRequest */
+            exchangeRewardRequest?: (user.ExchangeRewardRequest.$Properties|null);
+
             /** UserServerRequest buySceneRequest */
             buySceneRequest?: (user.BuySceneRequest.$Properties|null);
 
@@ -177,7 +183,7 @@ export namespace user {
             buyAttachmentRequest?: (user.BuyAttachmentRequest.$Properties|null);
 
             /** UserServerRequest request */
-            request?: ("connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"buySceneRequest"|"buyAttachmentRequest");
+            request?: ("connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"exchangeRewardRequest"|"buySceneRequest"|"buyAttachmentRequest");
 
             /** Unknown fields preserved while decoding when enabled */
             $unknowns?: Uint8Array[];
@@ -194,11 +200,12 @@ export namespace user {
           signOutRequest?: user.SignOutRequest.$Shape|null;
           pingRequest?: user.PingRequest.$Shape|null;
           userDetailRequest?: user.UserDetailRequest.$Shape|null;
+          exchangeRewardRequest?: user.ExchangeRewardRequest.$Shape|null;
           buySceneRequest?: user.BuySceneRequest.$Shape|null;
           buyAttachmentRequest?: user.BuyAttachmentRequest.$Shape|null;
           $unknowns?: Uint8Array[];
         } & (
-          ({ request?: undefined; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "connectRequest"; connectRequest: user.ConnectRequest.$Shape; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "disconnectRequest"; connectRequest?: null; disconnectRequest: user.DisconnectRequest.$Shape; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "signInRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest: user.SignInRequest.$Shape; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "signOutRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest: user.SignOutRequest.$Shape; pingRequest?: null; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "pingRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest: user.PingRequest.$Shape; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "userDetailRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest: user.UserDetailRequest.$Shape; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "buySceneRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; buySceneRequest: user.BuySceneRequest.$Shape; buyAttachmentRequest?: null }|{ request?: "buyAttachmentRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest: user.BuyAttachmentRequest.$Shape })
+          ({ request?: undefined; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "connectRequest"; connectRequest: user.ConnectRequest.$Shape; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "disconnectRequest"; connectRequest?: null; disconnectRequest: user.DisconnectRequest.$Shape; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "signInRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest: user.SignInRequest.$Shape; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "signOutRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest: user.SignOutRequest.$Shape; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "pingRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest: user.PingRequest.$Shape; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "userDetailRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest: user.UserDetailRequest.$Shape; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "exchangeRewardRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest: user.ExchangeRewardRequest.$Shape; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "buySceneRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest: user.BuySceneRequest.$Shape; buyAttachmentRequest?: null }|{ request?: "buyAttachmentRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest: user.BuyAttachmentRequest.$Shape })
         );
     }
 
@@ -245,11 +252,14 @@ export namespace user {
         /** UserServerResponse userDetailResponse. */
         userDetailResponse?: (user.UserDetailResponse.$Properties|null);
 
+        /** UserServerResponse exchangeRewardResponse. */
+        exchangeRewardResponse?: (user.ExchangeRewardResponse.$Properties|null);
+
         /** UserServerResponse buyResourceResponse. */
         buyResourceResponse?: (user.BuyResourceResponse.$Properties|null);
 
         /** UserServerResponse response. */
-        response?: ("connectResponse"|"disconnectResponse"|"signInResponse"|"signOutResponse"|"pingResponse"|"userDetailResponse"|"buyResourceResponse");
+        response?: ("connectResponse"|"disconnectResponse"|"signInResponse"|"signOutResponse"|"pingResponse"|"userDetailResponse"|"exchangeRewardResponse"|"buyResourceResponse");
 
         /**
          * Creates a new UserServerResponse instance using the specified properties.
@@ -359,11 +369,14 @@ export namespace user {
             /** UserServerResponse userDetailResponse */
             userDetailResponse?: (user.UserDetailResponse.$Properties|null);
 
+            /** UserServerResponse exchangeRewardResponse */
+            exchangeRewardResponse?: (user.ExchangeRewardResponse.$Properties|null);
+
             /** UserServerResponse buyResourceResponse */
             buyResourceResponse?: (user.BuyResourceResponse.$Properties|null);
 
             /** UserServerResponse response */
-            response?: ("connectResponse"|"disconnectResponse"|"signInResponse"|"signOutResponse"|"pingResponse"|"userDetailResponse"|"buyResourceResponse");
+            response?: ("connectResponse"|"disconnectResponse"|"signInResponse"|"signOutResponse"|"pingResponse"|"userDetailResponse"|"exchangeRewardResponse"|"buyResourceResponse");
 
             /** Unknown fields preserved while decoding when enabled */
             $unknowns?: Uint8Array[];
@@ -379,10 +392,11 @@ export namespace user {
           signOutResponse?: user.SignOutResponse.$Shape|null;
           pingResponse?: user.PingResponse.$Shape|null;
           userDetailResponse?: user.UserDetailResponse.$Shape|null;
+          exchangeRewardResponse?: user.ExchangeRewardResponse.$Shape|null;
           buyResourceResponse?: user.BuyResourceResponse.$Shape|null;
           $unknowns?: Uint8Array[];
         } & (
-          ({ response?: undefined; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; buyResourceResponse?: null }|{ response?: "connectResponse"; connectResponse: user.ConnectResponse.$Shape; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; buyResourceResponse?: null }|{ response?: "disconnectResponse"; connectResponse?: null; disconnectResponse: user.DisconnectResponse.$Shape; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; buyResourceResponse?: null }|{ response?: "signInResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse: user.SignInResponse.$Shape; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; buyResourceResponse?: null }|{ response?: "signOutResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse: user.SignOutResponse.$Shape; pingResponse?: null; userDetailResponse?: null; buyResourceResponse?: null }|{ response?: "pingResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse: user.PingResponse.$Shape; userDetailResponse?: null; buyResourceResponse?: null }|{ response?: "userDetailResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse: user.UserDetailResponse.$Shape; buyResourceResponse?: null }|{ response?: "buyResourceResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; buyResourceResponse: user.BuyResourceResponse.$Shape })
+          ({ response?: undefined; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "connectResponse"; connectResponse: user.ConnectResponse.$Shape; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "disconnectResponse"; connectResponse?: null; disconnectResponse: user.DisconnectResponse.$Shape; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "signInResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse: user.SignInResponse.$Shape; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "signOutResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse: user.SignOutResponse.$Shape; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "pingResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse: user.PingResponse.$Shape; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "userDetailResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse: user.UserDetailResponse.$Shape; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "exchangeRewardResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse: user.ExchangeRewardResponse.$Shape; buyResourceResponse?: null }|{ response?: "buyResourceResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse: user.BuyResourceResponse.$Shape })
         );
     }
 
@@ -1116,6 +1130,9 @@ export namespace user {
         /** SignInResponse coinInfo. */
         coinInfo?: (user.CoinInfo.$Properties|null);
 
+        /** SignInResponse rewardInfo. */
+        rewardInfo?: (user.RewardInfo.$Properties|null);
+
         /**
          * Creates a new SignInResponse instance using the specified properties.
          * @param [properties] Properties to set
@@ -1208,6 +1225,9 @@ export namespace user {
 
             /** SignInResponse coinInfo */
             coinInfo?: (user.CoinInfo.$Properties|null);
+
+            /** SignInResponse rewardInfo */
+            rewardInfo?: (user.RewardInfo.$Properties|null);
 
             /** Unknown fields preserved while decoding when enabled */
             $unknowns?: Uint8Array[];
@@ -1806,6 +1826,9 @@ export namespace user {
         /** UserDetailResponse coinInfo. */
         coinInfo?: (user.CoinInfo.$Properties|null);
 
+        /** UserDetailResponse rewardInfo. */
+        rewardInfo?: (user.RewardInfo.$Properties|null);
+
         /**
          * Creates a new UserDetailResponse instance using the specified properties.
          * @param [properties] Properties to set
@@ -1892,6 +1915,9 @@ export namespace user {
 
             /** UserDetailResponse coinInfo */
             coinInfo?: (user.CoinInfo.$Properties|null);
+
+            /** UserDetailResponse rewardInfo */
+            rewardInfo?: (user.RewardInfo.$Properties|null);
 
             /** Unknown fields preserved while decoding when enabled */
             $unknowns?: Uint8Array[];
@@ -2016,6 +2042,504 @@ export namespace user {
 
         /** Shape of a CoinInfo. */
         type $Shape = user.CoinInfo.$Properties;
+    }
+
+    /**
+     * Properties of a RewardInfo.
+     * @deprecated Use user.RewardInfo.$Properties instead.
+     */
+    interface IRewardInfo extends user.RewardInfo.$Properties {
+    }
+
+    /** Represents a RewardInfo. */
+    class RewardInfo {
+
+        /**
+         * Constructs a new RewardInfo.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: user.RewardInfo.$Properties);
+
+        /** Unknown fields preserved while decoding when enabled */
+        $unknowns?: Uint8Array[];
+
+        /** RewardInfo invitationCode. */
+        invitationCode: string;
+
+        /** RewardInfo invitedCount. */
+        invitedCount: number;
+
+        /** RewardInfo hasBoundInvitationCode. */
+        hasBoundInvitationCode: boolean;
+
+        /**
+         * Creates a new RewardInfo instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns RewardInfo instance
+         */
+        static create(properties: user.RewardInfo.$Shape): user.RewardInfo & user.RewardInfo.$Shape;
+        static create(properties?: user.RewardInfo.$Properties): user.RewardInfo;
+
+        /**
+         * Encodes the specified RewardInfo message. Does not implicitly {@link user.RewardInfo.verify|verify} messages.
+         * @param message RewardInfo message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encode(message: user.RewardInfo.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified RewardInfo message, length delimited. Does not implicitly {@link user.RewardInfo.verify|verify} messages.
+         * @param message RewardInfo message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encodeDelimited(message: user.RewardInfo.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a RewardInfo message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns {user.RewardInfo & user.RewardInfo.$Shape} RewardInfo
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): user.RewardInfo & user.RewardInfo.$Shape;
+
+        /**
+         * Decodes a RewardInfo message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns {user.RewardInfo & user.RewardInfo.$Shape} RewardInfo
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): user.RewardInfo & user.RewardInfo.$Shape;
+
+        /**
+         * Verifies a RewardInfo message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a RewardInfo message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns RewardInfo
+         */
+        static fromObject(object: { [k: string]: any }): user.RewardInfo;
+
+        /**
+         * Creates a plain object from a RewardInfo message. Also converts values to other types if specified.
+         * @param message RewardInfo
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        static toObject(message: user.RewardInfo, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this RewardInfo to JSON.
+         * @returns JSON object
+         */
+        toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the type url for RewardInfo
+         * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns The type url
+         */
+        static getTypeUrl(prefix?: string): string;
+    }
+
+    namespace RewardInfo {
+
+        /** Properties of a RewardInfo. */
+        interface $Properties {
+
+            /** RewardInfo invitationCode */
+            invitationCode?: (string|null);
+
+            /** RewardInfo invitedCount */
+            invitedCount?: (number|null);
+
+            /** RewardInfo hasBoundInvitationCode */
+            hasBoundInvitationCode?: (boolean|null);
+
+            /** Unknown fields preserved while decoding when enabled */
+            $unknowns?: Uint8Array[];
+        }
+
+        /** Shape of a RewardInfo. */
+        type $Shape = user.RewardInfo.$Properties;
+    }
+
+    /**
+     * Properties of a RewardEntity.
+     * @deprecated Use user.RewardEntity.$Properties instead.
+     */
+    interface IRewardEntity extends user.RewardEntity.$Properties {
+    }
+
+    /** Represents a RewardEntity. */
+    class RewardEntity {
+
+        /**
+         * Constructs a new RewardEntity.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: user.RewardEntity.$Properties);
+
+        /** Unknown fields preserved while decoding when enabled */
+        $unknowns?: Uint8Array[];
+
+        /** RewardEntity coin. */
+        coin: number;
+
+        /** RewardEntity voucher. */
+        voucher: number;
+
+        /**
+         * Creates a new RewardEntity instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns RewardEntity instance
+         */
+        static create(properties: user.RewardEntity.$Shape): user.RewardEntity & user.RewardEntity.$Shape;
+        static create(properties?: user.RewardEntity.$Properties): user.RewardEntity;
+
+        /**
+         * Encodes the specified RewardEntity message. Does not implicitly {@link user.RewardEntity.verify|verify} messages.
+         * @param message RewardEntity message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encode(message: user.RewardEntity.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified RewardEntity message, length delimited. Does not implicitly {@link user.RewardEntity.verify|verify} messages.
+         * @param message RewardEntity message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encodeDelimited(message: user.RewardEntity.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a RewardEntity message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns {user.RewardEntity & user.RewardEntity.$Shape} RewardEntity
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): user.RewardEntity & user.RewardEntity.$Shape;
+
+        /**
+         * Decodes a RewardEntity message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns {user.RewardEntity & user.RewardEntity.$Shape} RewardEntity
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): user.RewardEntity & user.RewardEntity.$Shape;
+
+        /**
+         * Verifies a RewardEntity message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a RewardEntity message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns RewardEntity
+         */
+        static fromObject(object: { [k: string]: any }): user.RewardEntity;
+
+        /**
+         * Creates a plain object from a RewardEntity message. Also converts values to other types if specified.
+         * @param message RewardEntity
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        static toObject(message: user.RewardEntity, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this RewardEntity to JSON.
+         * @returns JSON object
+         */
+        toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the type url for RewardEntity
+         * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns The type url
+         */
+        static getTypeUrl(prefix?: string): string;
+    }
+
+    namespace RewardEntity {
+
+        /** Properties of a RewardEntity. */
+        interface $Properties {
+
+            /** RewardEntity coin */
+            coin?: (number|null);
+
+            /** RewardEntity voucher */
+            voucher?: (number|null);
+
+            /** Unknown fields preserved while decoding when enabled */
+            $unknowns?: Uint8Array[];
+        }
+
+        /** Shape of a RewardEntity. */
+        type $Shape = user.RewardEntity.$Properties;
+    }
+
+    /**
+     * Properties of an ExchangeRewardRequest.
+     * @deprecated Use user.ExchangeRewardRequest.$Properties instead.
+     */
+    interface IExchangeRewardRequest extends user.ExchangeRewardRequest.$Properties {
+    }
+
+    /** Represents an ExchangeRewardRequest. */
+    class ExchangeRewardRequest {
+
+        /**
+         * Constructs a new ExchangeRewardRequest.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: user.ExchangeRewardRequest.$Properties);
+
+        /** Unknown fields preserved while decoding when enabled */
+        $unknowns?: Uint8Array[];
+
+        /** ExchangeRewardRequest invitationCode. */
+        invitationCode: string;
+
+        /**
+         * Creates a new ExchangeRewardRequest instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns ExchangeRewardRequest instance
+         */
+        static create(properties: user.ExchangeRewardRequest.$Shape): user.ExchangeRewardRequest & user.ExchangeRewardRequest.$Shape;
+        static create(properties?: user.ExchangeRewardRequest.$Properties): user.ExchangeRewardRequest;
+
+        /**
+         * Encodes the specified ExchangeRewardRequest message. Does not implicitly {@link user.ExchangeRewardRequest.verify|verify} messages.
+         * @param message ExchangeRewardRequest message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encode(message: user.ExchangeRewardRequest.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified ExchangeRewardRequest message, length delimited. Does not implicitly {@link user.ExchangeRewardRequest.verify|verify} messages.
+         * @param message ExchangeRewardRequest message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encodeDelimited(message: user.ExchangeRewardRequest.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes an ExchangeRewardRequest message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns {user.ExchangeRewardRequest & user.ExchangeRewardRequest.$Shape} ExchangeRewardRequest
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): user.ExchangeRewardRequest & user.ExchangeRewardRequest.$Shape;
+
+        /**
+         * Decodes an ExchangeRewardRequest message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns {user.ExchangeRewardRequest & user.ExchangeRewardRequest.$Shape} ExchangeRewardRequest
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): user.ExchangeRewardRequest & user.ExchangeRewardRequest.$Shape;
+
+        /**
+         * Verifies an ExchangeRewardRequest message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates an ExchangeRewardRequest message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns ExchangeRewardRequest
+         */
+        static fromObject(object: { [k: string]: any }): user.ExchangeRewardRequest;
+
+        /**
+         * Creates a plain object from an ExchangeRewardRequest message. Also converts values to other types if specified.
+         * @param message ExchangeRewardRequest
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        static toObject(message: user.ExchangeRewardRequest, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this ExchangeRewardRequest to JSON.
+         * @returns JSON object
+         */
+        toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the type url for ExchangeRewardRequest
+         * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns The type url
+         */
+        static getTypeUrl(prefix?: string): string;
+    }
+
+    namespace ExchangeRewardRequest {
+
+        /** Properties of an ExchangeRewardRequest. */
+        interface $Properties {
+
+            /** ExchangeRewardRequest invitationCode */
+            invitationCode?: (string|null);
+
+            /** Unknown fields preserved while decoding when enabled */
+            $unknowns?: Uint8Array[];
+        }
+
+        /** Shape of an ExchangeRewardRequest. */
+        type $Shape = user.ExchangeRewardRequest.$Properties;
+    }
+
+    /**
+     * Properties of an ExchangeRewardResponse.
+     * @deprecated Use user.ExchangeRewardResponse.$Properties instead.
+     */
+    interface IExchangeRewardResponse extends user.ExchangeRewardResponse.$Properties {
+    }
+
+    /** Represents an ExchangeRewardResponse. */
+    class ExchangeRewardResponse {
+
+        /**
+         * Constructs a new ExchangeRewardResponse.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: user.ExchangeRewardResponse.$Properties);
+
+        /** Unknown fields preserved while decoding when enabled */
+        $unknowns?: Uint8Array[];
+
+        /** ExchangeRewardResponse coinInfo. */
+        coinInfo?: (user.CoinInfo.$Properties|null);
+
+        /** ExchangeRewardResponse rewardInfo. */
+        rewardInfo?: (user.RewardInfo.$Properties|null);
+
+        /** ExchangeRewardResponse rewardEntities. */
+        rewardEntities: user.RewardEntity.$Properties[];
+
+        /**
+         * Creates a new ExchangeRewardResponse instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns ExchangeRewardResponse instance
+         */
+        static create(properties: user.ExchangeRewardResponse.$Shape): user.ExchangeRewardResponse & user.ExchangeRewardResponse.$Shape;
+        static create(properties?: user.ExchangeRewardResponse.$Properties): user.ExchangeRewardResponse;
+
+        /**
+         * Encodes the specified ExchangeRewardResponse message. Does not implicitly {@link user.ExchangeRewardResponse.verify|verify} messages.
+         * @param message ExchangeRewardResponse message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encode(message: user.ExchangeRewardResponse.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified ExchangeRewardResponse message, length delimited. Does not implicitly {@link user.ExchangeRewardResponse.verify|verify} messages.
+         * @param message ExchangeRewardResponse message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encodeDelimited(message: user.ExchangeRewardResponse.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes an ExchangeRewardResponse message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns {user.ExchangeRewardResponse & user.ExchangeRewardResponse.$Shape} ExchangeRewardResponse
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): user.ExchangeRewardResponse & user.ExchangeRewardResponse.$Shape;
+
+        /**
+         * Decodes an ExchangeRewardResponse message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns {user.ExchangeRewardResponse & user.ExchangeRewardResponse.$Shape} ExchangeRewardResponse
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): user.ExchangeRewardResponse & user.ExchangeRewardResponse.$Shape;
+
+        /**
+         * Verifies an ExchangeRewardResponse message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates an ExchangeRewardResponse message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns ExchangeRewardResponse
+         */
+        static fromObject(object: { [k: string]: any }): user.ExchangeRewardResponse;
+
+        /**
+         * Creates a plain object from an ExchangeRewardResponse message. Also converts values to other types if specified.
+         * @param message ExchangeRewardResponse
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        static toObject(message: user.ExchangeRewardResponse, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this ExchangeRewardResponse to JSON.
+         * @returns JSON object
+         */
+        toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the type url for ExchangeRewardResponse
+         * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns The type url
+         */
+        static getTypeUrl(prefix?: string): string;
+    }
+
+    namespace ExchangeRewardResponse {
+
+        /** Properties of an ExchangeRewardResponse. */
+        interface $Properties {
+
+            /** ExchangeRewardResponse coinInfo */
+            coinInfo?: (user.CoinInfo.$Properties|null);
+
+            /** ExchangeRewardResponse rewardInfo */
+            rewardInfo?: (user.RewardInfo.$Properties|null);
+
+            /** ExchangeRewardResponse rewardEntities */
+            rewardEntities?: (user.RewardEntity.$Properties[]|null);
+
+            /** Unknown fields preserved while decoding when enabled */
+            $unknowns?: Uint8Array[];
+        }
+
+        /** Shape of an ExchangeRewardResponse. */
+        type $Shape = user.ExchangeRewardResponse.$Properties;
     }
 
     /**
@@ -2599,6 +3123,15 @@ export namespace p2p {
         /** UserServerConfig peerAddrs. */
         peerAddrs: string[];
 
+        /** UserServerConfig inviterCoin. */
+        inviterCoin: number;
+
+        /** UserServerConfig inviteeCoin. */
+        inviteeCoin: number;
+
+        /** UserServerConfig inviterFeedbackDuration. */
+        inviterFeedbackDuration: number;
+
         /** UserServerConfig _peerId. */
         _peerId?: "peerId";
 
@@ -2692,6 +3225,15 @@ export namespace p2p {
             /** UserServerConfig peerAddrs */
             peerAddrs?: (string[]|null);
 
+            /** UserServerConfig inviterCoin */
+            inviterCoin?: (number|null);
+
+            /** UserServerConfig inviteeCoin */
+            inviteeCoin?: (number|null);
+
+            /** UserServerConfig inviterFeedbackDuration */
+            inviterFeedbackDuration?: (number|null);
+
             /** UserServerConfig _peerId */
             _peerId?: "peerId";
 
@@ -2703,6 +3245,9 @@ export namespace p2p {
         type $Shape = {
           peerId?: string|null;
           peerAddrs?: string[]|null;
+          inviterCoin?: number|null;
+          inviteeCoin?: number|null;
+          inviterFeedbackDuration?: number|null;
           $unknowns?: Uint8Array[];
         } & (
           ({ _peerId?: undefined; peerId?: null }|{ _peerId?: "peerId"; peerId: string })

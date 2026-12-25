@@ -1,10 +1,14 @@
 import { expect, test, type Page } from '@playwright/test'
 
-async function prepare(page:Page, url='/tests/media/fixtures/red.png') {
+async function prepare(page:Page, url='/tests/media/fixtures/red.png',withInvitations=false) {
   await page.goto(url)
-  await page.evaluate(async()=>{
+  await page.evaluate(async(withInvitations)=>{
     const account=await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
     const id='x'.repeat(32)
+    const reward=()=>{
+      const bound=localStorage.getItem('test-invite-bound')==='yes'
+      return {coin:bound?17:9,invitation:{code:'io2r'+'a'.repeat(26),invitedCount:0,bound}}
+    }
     account.installAccountAdapter({
       async peerIdentity(){return localStorage.getItem('test-peer')??'fixture-authenticated-peer'},
       async createTemporary(installationId) {
@@ -12,18 +16,26 @@ async function prepare(page:Page, url='/tests/media/fixtures/red.png') {
         localStorage.setItem('test-create-count',String(count+1))
         localStorage.setItem('test-device',installationId)
         if(count===0 && localStorage.getItem('test-lose-first')==='yes') throw Error('Simulated first receipt lost')
-        return {userId:'test-user',signInId:id,coin:5}
+        return {userId:'test-user',signInId:id,coin:5,...(withInvitations?{invitation:reward().invitation}:{})}
       },
       async signIn(installationId,signInId) {
         if (installationId!==localStorage.getItem('test-device')) throw Error('Wrong fixture device')
-        return {userId:signInId===id?'test-user':'test-second-user',signInId,coin:9}
+        return {userId:signInId===id?'test-user':'test-second-user',signInId,coin:9,...(withInvitations?reward():{})}
       },
       async reauthenticate(_installationId,signInId,userId) { return {userId,signInId,coin:9} },
       async disconnect() {},
-      async userDetail(){return {coin:9}},
+      async userDetail(){return withInvitations?reward():{coin:9}},
+      ...(withInvitations?{async exchangeInvitation(code:string){
+        if(code!=='io2r'+'b'.repeat(26)) throw Error('unexpected fixture code')
+        const n=Number(localStorage.getItem('test-invite-count')??0)+1
+        localStorage.setItem('test-invite-count',String(n))
+        if(n===1) throw Error('Lost fixture reply before commit.')
+        localStorage.setItem('test-invite-bound','yes')
+        return reward()
+      }}:{}),
       async purchase(){throw Error('This browser test never makes a purchase')},
     })
-  })
+  },withInvitations)
 }
 async function start(page:Page) {
   await page.evaluate(async()=>{
@@ -184,4 +196,39 @@ test('account recovery credential is revealed only on demand and forgotten when 
   expect(await noSecret()).toBe(true)
   await expect(value).toHaveCount(0)
   await second.close()
+})
+
+
+test('invitation UI requires explicit redemption and confirms unknown results without repeating or changing the code',async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await prepare(page,'/',true);await start(page)
+  const accountButton=page.getByRole('button',{name:/^Account ·/})
+  await accountButton.click()
+  const panel=page.getByRole('region',{name:'Invitation code'})
+  const input=panel.getByRole('textbox'),submit=panel.getByRole('button',{name:'Confirm redemption'})
+  const code='io2r'+'b'.repeat(26)
+  const count=()=>page.evaluate(()=>Number(localStorage.getItem('test-invite-count')??0))
+  await expect(panel.getByText('Current signed reward amounts unavailable.')).toBeVisible()
+  await page.evaluate(async()=>{
+    const {observeInvitationRules}=await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+    const {p2p}=await import('/src/content/schema/user.static.js' as string) as typeof import('../../src/content/schema/user.static.js')
+    observeInvitationRules(p2p.Operation.encode({userServer:{inviterCoin:7,inviteeCoin:8,inviterFeedbackDuration:3600}}).finish())
+  })
+  await expect(panel.getByText('Invitee / inviter coins: 8 / 7')).toBeVisible()
+  await input.fill(code);await submit.click()
+  await expect(panel.getByText(/last redemption result is unknown/)).toBeVisible()
+  await expect(input).toBeDisabled()
+  expect(await count()).toBe(1)
+  await prepare(page,'/',true);await start(page);await accountButton.click()
+  await expect(input).toBeDisabled()
+  expect(await count()).toBe(1)
+  await page.getByRole('button',{name:'Refresh balance'}).click()
+  await expect(panel.getByText(/explicitly submit the same code again/)).toBeVisible()
+  await input.fill('io2r'+'c'.repeat(26));await submit.click()
+  expect(await count()).toBe(1)
+  await input.fill(code);await submit.click()
+  await expect(panel.getByText('Invitation code already bound.')).toBeVisible()
+  await expect(accountButton).toContainText('17 Coins')
+  expect(await count()).toBe(2)
+  await expect(input).toHaveCount(0)
 })

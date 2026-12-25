@@ -53,6 +53,25 @@ describe('normal UserServer account and purchase wire contract',()=>{
     await expect(client.purchase({kind:'scene',sourceAddress:'signed-source',packet:'YQ=='})).rejects.toHaveProperty('code',code)
     expect(request).toHaveBeenCalledTimes(3)
   })
+  it('exchanges only a typed invitation code and validates the authoritative bound receipt',async()=>{
+    const own='io2r'+'a'.repeat(26), code='io2r'+'b'.repeat(26)
+    const rewardInfo={invitationCode:own,invitedCount:0,hasBoundInvitationCode:false}
+    const {client,request}=account([...login(),{pingResponse:{}},{userDetailResponse:{coinInfo:{coin:5},rewardInfo}},
+      {exchangeRewardResponse:{coinInfo:{coin:5},rewardInfo:{...rewardInfo,hasBoundInvitationCode:true},rewardEntities:[{}]}}])
+    await client.signIn('device',signInId)
+    expect(await client.userDetail()).toEqual({coin:5,invitation:{code:own,invitedCount:0,bound:false}})
+    expect(await client.exchangeInvitation(code)).toEqual({coin:5,invitation:{code:own,invitedCount:0,bound:true}})
+    const [method,bytes]=request.mock.calls[4]
+    expect(method).toBe('exchange_reward')
+    expect(req.decode(bytes).toJSON().exchangeRewardRequest).toEqual({invitationCode:code})
+    const attempted={invitationCode:code,adSmartLinks:['unapproved'],actionRewardId:'share'}
+    expect(user.ExchangeRewardRequest.decode(user.ExchangeRewardRequest.encode(attempted).finish()).toJSON()).toEqual({invitationCode:code})
+  })
+  it.each([{rewardEntities:[]},{rewardEntities:[{coin:1,voucher:2}]},{rewardEntities:[{coin:-1}]},{rewardEntities:[{coin:1},{coin:2}]}])('rejects a malformed invitation award',async({rewardEntities})=>{
+    const {client}=account([...login(),{exchangeRewardResponse:{coinInfo:{coin:7},rewardInfo:{invitationCode:'io2r'+'a'.repeat(26),hasBoundInvitationCode:true},rewardEntities}}])
+    await client.signIn('device',signInId)
+    await expect(client.exchangeInvitation('io2r'+'b'.repeat(26))).rejects.toMatchObject({code:'unknown-outcome'})
+  })
   it('obtains a local authenticated identity before making any account RPC', async () => {
     const openUserChannel=vi.fn()
     const peerIdentity=vi.fn().mockResolvedValueOnce('fixture-peer').mockRejectedValueOnce(Error('Unavailable storage'))

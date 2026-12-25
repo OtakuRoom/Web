@@ -2,7 +2,7 @@ import type { PublicationReader, PublicAlbum, PublicationSource, PublicScene } f
 import type { ReaderAction, SceneLayout } from './reader-state'
 import type { NetworkClient } from './network/client'
 import { canonicalSource } from './content/source-identity'
-import { accountSession, accountState, installAccountAdapter } from './account/browser'
+import { accountSession, accountState, installAccountAdapter, observeInvitationRules } from './account/browser'
 import { CID } from 'multiformats/cid'
 import { base36 } from 'multiformats/bases/base36'
 import { base32 } from 'multiformats/bases/base32'
@@ -92,7 +92,9 @@ function getNetwork() {
   if (!enabled) throw new Error('Preview network is not configured.')
   return network ??= import('./network/client').then(({NetworkClient})=>{
     const client = new NetworkClient(isolated ? {isolated:true,bootstrapAddresses,isolatedOperationName} : {})
-    if (productionConfigured) client.observeOperation(body=>{
+    if (accountConfigured) client.observeOperation(body=>{
+      observeInvitationRules(body)
+      if (!productionConfigured) return
       if (body === 'pending') {
         // Stop using the old policy immediately, but avoid resetting the reader
         // if the newly verified body preserves exactly the same source list.

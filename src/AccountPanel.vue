@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { locale } from './i18n'
+import InvitationPanel from './InvitationPanel.vue'
 import { accountRevision, accountSession, accountState } from './account/browser'
 import { validSignInId } from './account/session'
 
@@ -145,6 +146,7 @@ async function signOut() {
           <button v-if="recoveryId" type="button" class="secondary" :disabled="busy || recoveryPending" @click="copyRecovery">{{ t.copyRecovery }}</button>
           <p v-if="recoveryStatus" role="status">{{ t[recoveryStatus] }}</p>
         </div>
+        <InvitationPanel v-if="!switching" :disabled="busy || recoveryPending" />
         <button type="button" class="secondary" :disabled="busy" @click="refreshBalance">{{ t.refresh }}</button>
       </template>
       <p v-else role="status">{{ statusText }}</p>

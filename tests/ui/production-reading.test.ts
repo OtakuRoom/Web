@@ -148,7 +148,7 @@ it.each([true,false])('rechecks source after real account preflight reauthentica
   const state=shallowRef<import('../../src/account/session').AccountState>({status:'idle'})
   const session=new AccountSession({storage:{getItem:async key=>storage.get(key)??null,setItem:async(key,v)=>{storage.set(key,v)}},
     exclusive:action=>action(),newInstallationId:()=> 'synthetic-device',adapter:()=>account,onState:value=>{state.value=value}})
-  vi.doMock('../../src/account/browser',()=>({accountState:state,accountSession:session,installAccountAdapter:()=>{}}))
+  vi.doMock('../../src/account/browser',()=>({accountState:state,accountSession:session,installAccountAdapter:()=>{},observeInvitationRules:()=>{}}))
   vi.doMock('../../src/network/client',()=>({NetworkClient:function(){return network}}))
   const access={sourceAddress:first,sceneIdentity:'synthetic-scene',sceneIpfsHash:album,sceneEncryptionData:'AQID',sceneKind:0}
   vi.doMock('../../src/content/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access})}))

@@ -1,4 +1,5 @@
-import { PurchaseBlockedBeforeSend, validSignInId, type AccountAdapter, type AccountReceipt } from '../account/session'
+import { PurchaseBlockedBeforeSend, validSignInId, type AccountAdapter, type AccountReceipt, type Wallet, type InvitationReceipt } from '../account/session'
+import { validInvitationCode, type InvitationInfo } from '../account/invitation'
 import { maxUserMessage, type UserChannel } from './user-wire'
 import { user } from '../content/schema/user.static.js'
 import manifest from '../../package.json' with { type: 'json' }
@@ -11,6 +12,7 @@ const fields = {
   'disconnect': ['disconnectRequest', 'disconnectResponse'],
   'user_detail': ['userDetailRequest', 'userDetailResponse'],
   'ping': ['pingRequest', 'pingResponse'],
+  'exchange_reward': ['exchangeRewardRequest','exchangeRewardResponse'],
   'buy_scene': ['buySceneRequest', 'buyResourceResponse'],
   'buy_attachment': ['buyAttachmentRequest', 'buyResourceResponse'],
 } as const
@@ -30,6 +32,8 @@ interface Body {
   userId?: string
   signInId?: string
   coinInfo?: { coin: number }
+  rewardInfo?: {invitationCode:string; invitedCount:number; hasBoundInvitationCode:boolean}
+  rewardEntities?: {coin:number; voucher:number}[]
   costCoin?: number
   costVoucher?: number
   encryptionKey?: string
@@ -41,6 +45,16 @@ function coin(body: Body): number {
   const amount = body.coinInfo?.coin
   if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) throw new UserServiceError('invalid-receipt')
   return amount
+}
+function invitation(body:Body):InvitationInfo|undefined {
+  const info=body.rewardInfo
+  if (!info || !validInvitationCode(info.invitationCode) || !Number.isSafeInteger(info.invitedCount) ||
+      info.invitedCount<0 || typeof info.hasBoundInvitationCode!=='boolean') return undefined
+  return {code:info.invitationCode,invitedCount:info.invitedCount,bound:info.hasBoundInvitationCode}
+}
+function wallet(body:Body):Wallet {
+  const rewards=invitation(body)
+  return {coin:coin(body),...(rewards ? {invitation:rewards} : {})}
 }
 interface Session {
   channel: UserChannel
@@ -117,7 +131,7 @@ export class UserAccountClient implements AccountAdapter {
     try {
       const r = await rpc(session,'sign_in',existing ? {signInId:existing} : {})
       if (!r.userId || !validSignInId(r.signInId) || existing && existing !== r.signInId || expected && expected.userId!==r.userId) throw new UserServiceError('invalid-receipt')
-      const receipt = {userId:r.userId,signInId:r.signInId,coin:coin(r)}
+      const receipt = {userId:r.userId,signInId:r.signInId,...wallet(r)}
       if (this.session !== session) throw new UserServiceError('invalid-receipt')
       session.signedIn = true
       this.authenticated={peerId,deviceId,userId:receipt.userId}
@@ -144,14 +158,24 @@ export class UserAccountClient implements AccountAdapter {
     if (!this.session?.signedIn) throw new UserServiceError('not-signed-in')
     return this.session
   }
-  async userDetail(signal?: AbortSignal): Promise<{coin:number}> {
+  async userDetail(signal?: AbortSignal): Promise<Wallet> {
     const session = this.active()
     // Refresh the expiration timer only during a foreground balance preflight.
     // needUserInfo=false does not invoke the server's reward-bearing Ping path.
     await rpc(session,'ping',{needUserInfo:false},signal)
-    const balance = coin(await rpc(session,'user_detail',{},signal))
+    const balance = wallet(await rpc(session,'user_detail',{},signal))
     if (session !== this.session) throw new UserServiceError('not-signed-in')
-    return {coin:balance}
+    return balance
+  }
+  async exchangeInvitation(code:string,signal?:AbortSignal):Promise<InvitationReceipt> {
+    const session=this.active()
+    if (!validInvitationCode(code)) throw new UserServiceError(15000)
+    signal?.throwIfAborted()
+    const reply=await rpc(session,'exchange_reward',{invitationCode:code},signal)
+    const result=wallet(reply), rewards=reply.rewardEntities
+    if (session!==this.session || !result.invitation?.bound || rewards?.length!==1 ||
+        !Number.isFinite(rewards[0].coin) || rewards[0].coin<0 || rewards[0].voucher!==0) throw new UserServiceError('unknown-outcome')
+    return {...result,invitation:result.invitation}
   }
   async purchase(request: PurchaseRequest, signal?: AbortSignal, beforeSend?: () => void): Promise<PurchaseReceipt> {
     const session = this.active()

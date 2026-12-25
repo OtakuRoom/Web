@@ -31,9 +31,10 @@ export const user = $root.user = (() => {
          * @property {user.SignOutRequest.$Properties|null} [signOutRequest] UserServerRequest signOutRequest
          * @property {user.PingRequest.$Properties|null} [pingRequest] UserServerRequest pingRequest
          * @property {user.UserDetailRequest.$Properties|null} [userDetailRequest] UserServerRequest userDetailRequest
+         * @property {user.ExchangeRewardRequest.$Properties|null} [exchangeRewardRequest] UserServerRequest exchangeRewardRequest
          * @property {user.BuySceneRequest.$Properties|null} [buySceneRequest] UserServerRequest buySceneRequest
          * @property {user.BuyAttachmentRequest.$Properties|null} [buyAttachmentRequest] UserServerRequest buyAttachmentRequest
-         * @property {"connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"buySceneRequest"|"buyAttachmentRequest"} [request] UserServerRequest request
+         * @property {"connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"exchangeRewardRequest"|"buySceneRequest"|"buyAttachmentRequest"} [request] UserServerRequest request
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -57,11 +58,12 @@ export const user = $root.user = (() => {
          *   signOutRequest?: user.SignOutRequest.$Shape|null;
          *   pingRequest?: user.PingRequest.$Shape|null;
          *   userDetailRequest?: user.UserDetailRequest.$Shape|null;
+         *   exchangeRewardRequest?: user.ExchangeRewardRequest.$Shape|null;
          *   buySceneRequest?: user.BuySceneRequest.$Shape|null;
          *   buyAttachmentRequest?: user.BuyAttachmentRequest.$Shape|null;
          *   $unknowns?: Array.<Uint8Array>;
          * } & (
-         *   ({ request?: undefined; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "connectRequest"; connectRequest: user.ConnectRequest.$Shape; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "disconnectRequest"; connectRequest?: null; disconnectRequest: user.DisconnectRequest.$Shape; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "signInRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest: user.SignInRequest.$Shape; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "signOutRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest: user.SignOutRequest.$Shape; pingRequest?: null; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "pingRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest: user.PingRequest.$Shape; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "userDetailRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest: user.UserDetailRequest.$Shape; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "buySceneRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; buySceneRequest: user.BuySceneRequest.$Shape; buyAttachmentRequest?: null }|{ request?: "buyAttachmentRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; buySceneRequest?: null; buyAttachmentRequest: user.BuyAttachmentRequest.$Shape })
+         *   ({ request?: undefined; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "connectRequest"; connectRequest: user.ConnectRequest.$Shape; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "disconnectRequest"; connectRequest?: null; disconnectRequest: user.DisconnectRequest.$Shape; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "signInRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest: user.SignInRequest.$Shape; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "signOutRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest: user.SignOutRequest.$Shape; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "pingRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest: user.PingRequest.$Shape; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "userDetailRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest: user.UserDetailRequest.$Shape; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "exchangeRewardRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest: user.ExchangeRewardRequest.$Shape; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "buySceneRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest: user.BuySceneRequest.$Shape; buyAttachmentRequest?: null }|{ request?: "buyAttachmentRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest: user.BuyAttachmentRequest.$Shape })
          * )} user.UserServerRequest.$Shape
          */
 
@@ -153,6 +155,14 @@ export const user = $root.user = (() => {
         UserServerRequest.prototype.userDetailRequest = null;
 
         /**
+         * UserServerRequest exchangeRewardRequest.
+         * @member {user.ExchangeRewardRequest.$Properties|null|undefined} exchangeRewardRequest
+         * @memberof user.UserServerRequest
+         * @instance
+         */
+        UserServerRequest.prototype.exchangeRewardRequest = null;
+
+        /**
          * UserServerRequest buySceneRequest.
          * @member {user.BuySceneRequest.$Properties|null|undefined} buySceneRequest
          * @memberof user.UserServerRequest
@@ -173,12 +183,12 @@ export const user = $root.user = (() => {
 
         /**
          * UserServerRequest request.
-         * @member {"connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"buySceneRequest"|"buyAttachmentRequest"|undefined} request
+         * @member {"connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"exchangeRewardRequest"|"buySceneRequest"|"buyAttachmentRequest"|undefined} request
          * @memberof user.UserServerRequest
          * @instance
          */
         $Object.defineProperty(UserServerRequest.prototype, "request", {
-            get: $util.oneOfGetter($oneOfFields = ["connectRequest", "disconnectRequest", "signInRequest", "signOutRequest", "pingRequest", "userDetailRequest", "buySceneRequest", "buyAttachmentRequest"]),
+            get: $util.oneOfGetter($oneOfFields = ["connectRequest", "disconnectRequest", "signInRequest", "signOutRequest", "pingRequest", "userDetailRequest", "exchangeRewardRequest", "buySceneRequest", "buyAttachmentRequest"]),
             set: $util.oneOfSetter($oneOfFields)
         });
 
@@ -232,6 +242,8 @@ export const user = $root.user = (() => {
                 $root.user.ConnectRequest.encode(message.connectRequest, writer.uint32(/* id 17, wireType 2 =*/138).fork(), _depth + 1).ldelim();
             if (message.disconnectRequest != null && $Object.hasOwnProperty.call(message, "disconnectRequest"))
                 $root.user.DisconnectRequest.encode(message.disconnectRequest, writer.uint32(/* id 18, wireType 2 =*/146).fork(), _depth + 1).ldelim();
+            if (message.exchangeRewardRequest != null && $Object.hasOwnProperty.call(message, "exchangeRewardRequest"))
+                $root.user.ExchangeRewardRequest.encode(message.exchangeRewardRequest, writer.uint32(/* id 19, wireType 2 =*/154).fork(), _depth + 1).ldelim();
             if (message.buySceneRequest != null && $Object.hasOwnProperty.call(message, "buySceneRequest"))
                 $root.user.BuySceneRequest.encode(message.buySceneRequest, writer.uint32(/* id 20, wireType 2 =*/162).fork(), _depth + 1).ldelim();
             if (message.buyAttachmentRequest != null && $Object.hasOwnProperty.call(message, "buyAttachmentRequest"))
@@ -360,6 +372,13 @@ export const user = $root.user = (() => {
                             break;
                         message.userDetailRequest = $root.user.UserDetailRequest.decode(reader, reader.size(), $undefined, _depth + 1, message.userDetailRequest);
                         message.request = "userDetailRequest";
+                        continue;
+                    }
+                case 19: {
+                        if (wireType !== 2)
+                            break;
+                        message.exchangeRewardRequest = $root.user.ExchangeRewardRequest.decode(reader, reader.size(), $undefined, _depth + 1, message.exchangeRewardRequest);
+                        message.request = "exchangeRewardRequest";
                         continue;
                     }
                 case 20: {
@@ -492,6 +511,16 @@ export const user = $root.user = (() => {
                         return "userDetailRequest." + error;
                 }
             }
+            if (message.exchangeRewardRequest != null && $Object.hasOwnProperty.call(message, "exchangeRewardRequest")) {
+                if (properties.request === 1)
+                    return "request: multiple values";
+                properties.request = 1;
+                {
+                    let error = $root.user.ExchangeRewardRequest.verify(message.exchangeRewardRequest, _depth + 1);
+                    if (error)
+                        return "exchangeRewardRequest." + error;
+                }
+            }
             if (message.buySceneRequest != null && $Object.hasOwnProperty.call(message, "buySceneRequest")) {
                 if (properties.request === 1)
                     return "request: multiple values";
@@ -572,6 +601,11 @@ export const user = $root.user = (() => {
                     throw $TypeError(".user.UserServerRequest.userDetailRequest: object expected");
                 message.userDetailRequest = $root.user.UserDetailRequest.fromObject(object.userDetailRequest, _depth + 1);
             }
+            if (object.exchangeRewardRequest != null) {
+                if (!$util.isObject(object.exchangeRewardRequest))
+                    throw $TypeError(".user.UserServerRequest.exchangeRewardRequest: object expected");
+                message.exchangeRewardRequest = $root.user.ExchangeRewardRequest.fromObject(object.exchangeRewardRequest, _depth + 1);
+            }
             if (object.buySceneRequest != null) {
                 if (!$util.isObject(object.buySceneRequest))
                     throw $TypeError(".user.UserServerRequest.buySceneRequest: object expected");
@@ -643,6 +677,11 @@ export const user = $root.user = (() => {
                 if (options.oneofs)
                     object.request = "disconnectRequest";
             }
+            if (message.exchangeRewardRequest != null && $Object.hasOwnProperty.call(message, "exchangeRewardRequest")) {
+                object.exchangeRewardRequest = $root.user.ExchangeRewardRequest.toObject(message.exchangeRewardRequest, options, _depth + 1);
+                if (options.oneofs)
+                    object.request = "exchangeRewardRequest";
+            }
             if (message.buySceneRequest != null && $Object.hasOwnProperty.call(message, "buySceneRequest")) {
                 object.buySceneRequest = $root.user.BuySceneRequest.toObject(message.buySceneRequest, options, _depth + 1);
                 if (options.oneofs)
@@ -697,8 +736,9 @@ export const user = $root.user = (() => {
          * @property {user.SignOutResponse.$Properties|null} [signOutResponse] UserServerResponse signOutResponse
          * @property {user.PingResponse.$Properties|null} [pingResponse] UserServerResponse pingResponse
          * @property {user.UserDetailResponse.$Properties|null} [userDetailResponse] UserServerResponse userDetailResponse
+         * @property {user.ExchangeRewardResponse.$Properties|null} [exchangeRewardResponse] UserServerResponse exchangeRewardResponse
          * @property {user.BuyResourceResponse.$Properties|null} [buyResourceResponse] UserServerResponse buyResourceResponse
-         * @property {"connectResponse"|"disconnectResponse"|"signInResponse"|"signOutResponse"|"pingResponse"|"userDetailResponse"|"buyResourceResponse"} [response] UserServerResponse response
+         * @property {"connectResponse"|"disconnectResponse"|"signInResponse"|"signOutResponse"|"pingResponse"|"userDetailResponse"|"exchangeRewardResponse"|"buyResourceResponse"} [response] UserServerResponse response
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -721,10 +761,11 @@ export const user = $root.user = (() => {
          *   signOutResponse?: user.SignOutResponse.$Shape|null;
          *   pingResponse?: user.PingResponse.$Shape|null;
          *   userDetailResponse?: user.UserDetailResponse.$Shape|null;
+         *   exchangeRewardResponse?: user.ExchangeRewardResponse.$Shape|null;
          *   buyResourceResponse?: user.BuyResourceResponse.$Shape|null;
          *   $unknowns?: Array.<Uint8Array>;
          * } & (
-         *   ({ response?: undefined; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; buyResourceResponse?: null }|{ response?: "connectResponse"; connectResponse: user.ConnectResponse.$Shape; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; buyResourceResponse?: null }|{ response?: "disconnectResponse"; connectResponse?: null; disconnectResponse: user.DisconnectResponse.$Shape; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; buyResourceResponse?: null }|{ response?: "signInResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse: user.SignInResponse.$Shape; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; buyResourceResponse?: null }|{ response?: "signOutResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse: user.SignOutResponse.$Shape; pingResponse?: null; userDetailResponse?: null; buyResourceResponse?: null }|{ response?: "pingResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse: user.PingResponse.$Shape; userDetailResponse?: null; buyResourceResponse?: null }|{ response?: "userDetailResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse: user.UserDetailResponse.$Shape; buyResourceResponse?: null }|{ response?: "buyResourceResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; buyResourceResponse: user.BuyResourceResponse.$Shape })
+         *   ({ response?: undefined; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "connectResponse"; connectResponse: user.ConnectResponse.$Shape; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "disconnectResponse"; connectResponse?: null; disconnectResponse: user.DisconnectResponse.$Shape; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "signInResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse: user.SignInResponse.$Shape; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "signOutResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse: user.SignOutResponse.$Shape; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "pingResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse: user.PingResponse.$Shape; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "userDetailResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse: user.UserDetailResponse.$Shape; exchangeRewardResponse?: null; buyResourceResponse?: null }|{ response?: "exchangeRewardResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse: user.ExchangeRewardResponse.$Shape; buyResourceResponse?: null }|{ response?: "buyResourceResponse"; connectResponse?: null; disconnectResponse?: null; signInResponse?: null; signOutResponse?: null; pingResponse?: null; userDetailResponse?: null; exchangeRewardResponse?: null; buyResourceResponse: user.BuyResourceResponse.$Shape })
          * )} user.UserServerResponse.$Shape
          */
 
@@ -808,6 +849,14 @@ export const user = $root.user = (() => {
         UserServerResponse.prototype.userDetailResponse = null;
 
         /**
+         * UserServerResponse exchangeRewardResponse.
+         * @member {user.ExchangeRewardResponse.$Properties|null|undefined} exchangeRewardResponse
+         * @memberof user.UserServerResponse
+         * @instance
+         */
+        UserServerResponse.prototype.exchangeRewardResponse = null;
+
+        /**
          * UserServerResponse buyResourceResponse.
          * @member {user.BuyResourceResponse.$Properties|null|undefined} buyResourceResponse
          * @memberof user.UserServerResponse
@@ -820,12 +869,12 @@ export const user = $root.user = (() => {
 
         /**
          * UserServerResponse response.
-         * @member {"connectResponse"|"disconnectResponse"|"signInResponse"|"signOutResponse"|"pingResponse"|"userDetailResponse"|"buyResourceResponse"|undefined} response
+         * @member {"connectResponse"|"disconnectResponse"|"signInResponse"|"signOutResponse"|"pingResponse"|"userDetailResponse"|"exchangeRewardResponse"|"buyResourceResponse"|undefined} response
          * @memberof user.UserServerResponse
          * @instance
          */
         $Object.defineProperty(UserServerResponse.prototype, "response", {
-            get: $util.oneOfGetter($oneOfFields = ["connectResponse", "disconnectResponse", "signInResponse", "signOutResponse", "pingResponse", "userDetailResponse", "buyResourceResponse"]),
+            get: $util.oneOfGetter($oneOfFields = ["connectResponse", "disconnectResponse", "signInResponse", "signOutResponse", "pingResponse", "userDetailResponse", "exchangeRewardResponse", "buyResourceResponse"]),
             set: $util.oneOfSetter($oneOfFields)
         });
 
@@ -877,6 +926,8 @@ export const user = $root.user = (() => {
                 $root.user.ConnectResponse.encode(message.connectResponse, writer.uint32(/* id 17, wireType 2 =*/138).fork(), _depth + 1).ldelim();
             if (message.disconnectResponse != null && $Object.hasOwnProperty.call(message, "disconnectResponse"))
                 $root.user.DisconnectResponse.encode(message.disconnectResponse, writer.uint32(/* id 18, wireType 2 =*/146).fork(), _depth + 1).ldelim();
+            if (message.exchangeRewardResponse != null && $Object.hasOwnProperty.call(message, "exchangeRewardResponse"))
+                $root.user.ExchangeRewardResponse.encode(message.exchangeRewardResponse, writer.uint32(/* id 19, wireType 2 =*/154).fork(), _depth + 1).ldelim();
             if (message.buyResourceResponse != null && $Object.hasOwnProperty.call(message, "buyResourceResponse"))
                 $root.user.BuyResourceResponse.encode(message.buyResourceResponse, writer.uint32(/* id 20, wireType 2 =*/162).fork(), _depth + 1).ldelim();
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
@@ -991,6 +1042,13 @@ export const user = $root.user = (() => {
                             break;
                         message.userDetailResponse = $root.user.UserDetailResponse.decode(reader, reader.size(), $undefined, _depth + 1, message.userDetailResponse);
                         message.response = "userDetailResponse";
+                        continue;
+                    }
+                case 19: {
+                        if (wireType !== 2)
+                            break;
+                        message.exchangeRewardResponse = $root.user.ExchangeRewardResponse.decode(reader, reader.size(), $undefined, _depth + 1, message.exchangeRewardResponse);
+                        message.response = "exchangeRewardResponse";
                         continue;
                     }
                 case 20: {
@@ -1115,6 +1173,16 @@ export const user = $root.user = (() => {
                         return "userDetailResponse." + error;
                 }
             }
+            if (message.exchangeRewardResponse != null && $Object.hasOwnProperty.call(message, "exchangeRewardResponse")) {
+                if (properties.response === 1)
+                    return "response: multiple values";
+                properties.response = 1;
+                {
+                    let error = $root.user.ExchangeRewardResponse.verify(message.exchangeRewardResponse, _depth + 1);
+                    if (error)
+                        return "exchangeRewardResponse." + error;
+                }
+            }
             if (message.buyResourceResponse != null && $Object.hasOwnProperty.call(message, "buyResourceResponse")) {
                 if (properties.response === 1)
                     return "response: multiple values";
@@ -1184,6 +1252,11 @@ export const user = $root.user = (() => {
                     throw $TypeError(".user.UserServerResponse.userDetailResponse: object expected");
                 message.userDetailResponse = $root.user.UserDetailResponse.fromObject(object.userDetailResponse, _depth + 1);
             }
+            if (object.exchangeRewardResponse != null) {
+                if (!$util.isObject(object.exchangeRewardResponse))
+                    throw $TypeError(".user.UserServerResponse.exchangeRewardResponse: object expected");
+                message.exchangeRewardResponse = $root.user.ExchangeRewardResponse.fromObject(object.exchangeRewardResponse, _depth + 1);
+            }
             if (object.buyResourceResponse != null) {
                 if (!$util.isObject(object.buyResourceResponse))
                     throw $TypeError(".user.UserServerResponse.buyResourceResponse: object expected");
@@ -1246,6 +1319,11 @@ export const user = $root.user = (() => {
                 object.disconnectResponse = $root.user.DisconnectResponse.toObject(message.disconnectResponse, options, _depth + 1);
                 if (options.oneofs)
                     object.response = "disconnectResponse";
+            }
+            if (message.exchangeRewardResponse != null && $Object.hasOwnProperty.call(message, "exchangeRewardResponse")) {
+                object.exchangeRewardResponse = $root.user.ExchangeRewardResponse.toObject(message.exchangeRewardResponse, options, _depth + 1);
+                if (options.oneofs)
+                    object.response = "exchangeRewardResponse";
             }
             if (message.buyResourceResponse != null && $Object.hasOwnProperty.call(message, "buyResourceResponse")) {
                 object.buyResourceResponse = $root.user.BuyResourceResponse.toObject(message.buyResourceResponse, options, _depth + 1);
@@ -2925,6 +3003,7 @@ export const user = $root.user = (() => {
          * @property {string|null} [userId] SignInResponse userId
          * @property {string|null} [signInId] SignInResponse signInId
          * @property {user.CoinInfo.$Properties|null} [coinInfo] SignInResponse coinInfo
+         * @property {user.RewardInfo.$Properties|null} [rewardInfo] SignInResponse rewardInfo
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -2981,6 +3060,14 @@ export const user = $root.user = (() => {
         SignInResponse.prototype.coinInfo = null;
 
         /**
+         * SignInResponse rewardInfo.
+         * @member {user.RewardInfo.$Properties|null|undefined} rewardInfo
+         * @memberof user.SignInResponse
+         * @instance
+         */
+        SignInResponse.prototype.rewardInfo = null;
+
+        /**
          * Creates a new SignInResponse instance using the specified properties.
          * @function create
          * @memberof user.SignInResponse
@@ -3018,6 +3105,8 @@ export const user = $root.user = (() => {
                 $root.user.CoinInfo.encode(message.coinInfo, writer.uint32(/* id 6, wireType 2 =*/50).fork(), _depth + 1).ldelim();
             if (message.userId != null && $Object.hasOwnProperty.call(message, "userId") && message.userId !== "")
                 writer.uint32(/* id 7, wireType 2 =*/58).string(message.userId);
+            if (message.rewardInfo != null && $Object.hasOwnProperty.call(message, "rewardInfo"))
+                $root.user.RewardInfo.encode(message.rewardInfo, writer.uint32(/* id 10, wireType 2 =*/82).fork(), _depth + 1).ldelim();
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -3099,6 +3188,12 @@ export const user = $root.user = (() => {
                         message.coinInfo = $root.user.CoinInfo.decode(reader, reader.size(), $undefined, _depth + 1, message.coinInfo);
                         continue;
                     }
+                case 10: {
+                        if (wireType !== 2)
+                            break;
+                        message.rewardInfo = $root.user.RewardInfo.decode(reader, reader.size(), $undefined, _depth + 1, message.rewardInfo);
+                        continue;
+                    }
                 }
                 reader.skipType(wireType, _depth, tag);
                 if (!reader.discardUnknown) {
@@ -3158,6 +3253,11 @@ export const user = $root.user = (() => {
                 if (error)
                     return "coinInfo." + error;
             }
+            if (message.rewardInfo != null && $Object.hasOwnProperty.call(message, "rewardInfo")) {
+                let error = $root.user.RewardInfo.verify(message.rewardInfo, _depth + 1);
+                if (error)
+                    return "rewardInfo." + error;
+            }
             return null;
         };
 
@@ -3190,6 +3290,11 @@ export const user = $root.user = (() => {
                     throw $TypeError(".user.SignInResponse.coinInfo: object expected");
                 message.coinInfo = $root.user.CoinInfo.fromObject(object.coinInfo, _depth + 1);
             }
+            if (object.rewardInfo != null) {
+                if (!$util.isObject(object.rewardInfo))
+                    throw $TypeError(".user.SignInResponse.rewardInfo: object expected");
+                message.rewardInfo = $root.user.RewardInfo.fromObject(object.rewardInfo, _depth + 1);
+            }
             return message;
         };
 
@@ -3214,6 +3319,7 @@ export const user = $root.user = (() => {
                 object.signInId = "";
                 object.coinInfo = null;
                 object.userId = "";
+                object.rewardInfo = null;
             }
             if (message.signInId != null && $Object.hasOwnProperty.call(message, "signInId"))
                 object.signInId = message.signInId;
@@ -3221,6 +3327,8 @@ export const user = $root.user = (() => {
                 object.coinInfo = $root.user.CoinInfo.toObject(message.coinInfo, options, _depth + 1);
             if (message.userId != null && $Object.hasOwnProperty.call(message, "userId"))
                 object.userId = message.userId;
+            if (message.rewardInfo != null && $Object.hasOwnProperty.call(message, "rewardInfo"))
+                object.rewardInfo = $root.user.RewardInfo.toObject(message.rewardInfo, options, _depth + 1);
             return object;
         };
 
@@ -4511,6 +4619,7 @@ export const user = $root.user = (() => {
          * Properties of a UserDetailResponse.
          * @typedef {Object} user.UserDetailResponse.$Properties
          * @property {user.CoinInfo.$Properties|null} [coinInfo] UserDetailResponse coinInfo
+         * @property {user.RewardInfo.$Properties|null} [rewardInfo] UserDetailResponse rewardInfo
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -4551,6 +4660,14 @@ export const user = $root.user = (() => {
         UserDetailResponse.prototype.coinInfo = null;
 
         /**
+         * UserDetailResponse rewardInfo.
+         * @member {user.RewardInfo.$Properties|null|undefined} rewardInfo
+         * @memberof user.UserDetailResponse
+         * @instance
+         */
+        UserDetailResponse.prototype.rewardInfo = null;
+
+        /**
          * Creates a new UserDetailResponse instance using the specified properties.
          * @function create
          * @memberof user.UserDetailResponse
@@ -4584,6 +4701,8 @@ export const user = $root.user = (() => {
                 throw $Error("max depth exceeded");
             if (message.coinInfo != null && $Object.hasOwnProperty.call(message, "coinInfo"))
                 $root.user.CoinInfo.encode(message.coinInfo, writer.uint32(/* id 3, wireType 2 =*/26).fork(), _depth + 1).ldelim();
+            if (message.rewardInfo != null && $Object.hasOwnProperty.call(message, "rewardInfo"))
+                $root.user.RewardInfo.encode(message.rewardInfo, writer.uint32(/* id 6, wireType 2 =*/50).fork(), _depth + 1).ldelim();
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -4647,6 +4766,12 @@ export const user = $root.user = (() => {
                         message.coinInfo = $root.user.CoinInfo.decode(reader, reader.size(), $undefined, _depth + 1, message.coinInfo);
                         continue;
                     }
+                case 6: {
+                        if (wireType !== 2)
+                            break;
+                        message.rewardInfo = $root.user.RewardInfo.decode(reader, reader.size(), $undefined, _depth + 1, message.rewardInfo);
+                        continue;
+                    }
                 }
                 reader.skipType(wireType, _depth, tag);
                 if (!reader.discardUnknown) {
@@ -4700,6 +4825,11 @@ export const user = $root.user = (() => {
                 if (error)
                     return "coinInfo." + error;
             }
+            if (message.rewardInfo != null && $Object.hasOwnProperty.call(message, "rewardInfo")) {
+                let error = $root.user.RewardInfo.verify(message.rewardInfo, _depth + 1);
+                if (error)
+                    return "rewardInfo." + error;
+            }
             return null;
         };
 
@@ -4726,6 +4856,11 @@ export const user = $root.user = (() => {
                     throw $TypeError(".user.UserDetailResponse.coinInfo: object expected");
                 message.coinInfo = $root.user.CoinInfo.fromObject(object.coinInfo, _depth + 1);
             }
+            if (object.rewardInfo != null) {
+                if (!$util.isObject(object.rewardInfo))
+                    throw $TypeError(".user.UserDetailResponse.rewardInfo: object expected");
+                message.rewardInfo = $root.user.RewardInfo.fromObject(object.rewardInfo, _depth + 1);
+            }
             return message;
         };
 
@@ -4746,10 +4881,14 @@ export const user = $root.user = (() => {
             if (_depth > $util.recursionLimit)
                 throw $Error("max depth exceeded");
             let object = {};
-            if (options.defaults)
+            if (options.defaults) {
                 object.coinInfo = null;
+                object.rewardInfo = null;
+            }
             if (message.coinInfo != null && $Object.hasOwnProperty.call(message, "coinInfo"))
                 object.coinInfo = $root.user.CoinInfo.toObject(message.coinInfo, options, _depth + 1);
+            if (message.rewardInfo != null && $Object.hasOwnProperty.call(message, "rewardInfo"))
+                object.rewardInfo = $root.user.RewardInfo.toObject(message.rewardInfo, options, _depth + 1);
             return object;
         };
 
@@ -5054,6 +5193,1274 @@ export const user = $root.user = (() => {
         };
 
         return CoinInfo;
+    })();
+
+    user.RewardInfo = (function() {
+
+        /**
+         * Properties of a RewardInfo.
+         * @typedef {Object} user.RewardInfo.$Properties
+         * @property {string|null} [invitationCode] RewardInfo invitationCode
+         * @property {number|null} [invitedCount] RewardInfo invitedCount
+         * @property {boolean|null} [hasBoundInvitationCode] RewardInfo hasBoundInvitationCode
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of a RewardInfo.
+         * @memberof user
+         * @interface IRewardInfo
+         * @augments user.RewardInfo.$Properties
+         * @deprecated Use user.RewardInfo.$Properties instead.
+         */
+
+        /**
+         * Shape of a RewardInfo.
+         * @typedef {user.RewardInfo.$Properties} user.RewardInfo.$Shape
+         */
+
+        /**
+         * Constructs a new RewardInfo.
+         * @memberof user
+         * @classdesc Represents a RewardInfo.
+         * @constructor
+         * @param {user.RewardInfo.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const RewardInfo = function (properties) {
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * RewardInfo invitationCode.
+         * @member {string} invitationCode
+         * @memberof user.RewardInfo
+         * @instance
+         */
+        RewardInfo.prototype.invitationCode = "";
+
+        /**
+         * RewardInfo invitedCount.
+         * @member {number} invitedCount
+         * @memberof user.RewardInfo
+         * @instance
+         */
+        RewardInfo.prototype.invitedCount = 0;
+
+        /**
+         * RewardInfo hasBoundInvitationCode.
+         * @member {boolean} hasBoundInvitationCode
+         * @memberof user.RewardInfo
+         * @instance
+         */
+        RewardInfo.prototype.hasBoundInvitationCode = false;
+
+        /**
+         * Creates a new RewardInfo instance using the specified properties.
+         * @function create
+         * @memberof user.RewardInfo
+         * @static
+         * @param {user.RewardInfo.$Properties=} [properties] Properties to set
+         * @returns {user.RewardInfo} RewardInfo instance
+         * @type {{
+         *   (properties: user.RewardInfo.$Shape): user.RewardInfo & user.RewardInfo.$Shape;
+         *   (properties?: user.RewardInfo.$Properties): user.RewardInfo;
+         * }}
+         */
+        RewardInfo.create = function(properties) {
+            return new RewardInfo(properties);
+        };
+
+        /**
+         * Encodes the specified RewardInfo message. Does not implicitly {@link user.RewardInfo.verify|verify} messages.
+         * @function encode
+         * @memberof user.RewardInfo
+         * @static
+         * @param {user.RewardInfo.$Properties} message RewardInfo message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        RewardInfo.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.invitationCode != null && $Object.hasOwnProperty.call(message, "invitationCode") && message.invitationCode !== "")
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.invitationCode);
+            if (message.invitedCount != null && $Object.hasOwnProperty.call(message, "invitedCount") && message.invitedCount !== 0)
+                writer.uint32(/* id 2, wireType 0 =*/16).int32(message.invitedCount);
+            if (message.hasBoundInvitationCode != null && $Object.hasOwnProperty.call(message, "hasBoundInvitationCode") && message.hasBoundInvitationCode !== false)
+                writer.uint32(/* id 3, wireType 0 =*/24).bool(message.hasBoundInvitationCode);
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified RewardInfo message, length delimited. Does not implicitly {@link user.RewardInfo.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof user.RewardInfo
+         * @static
+         * @param {user.RewardInfo.$Properties} message RewardInfo message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        RewardInfo.encodeDelimited = function(message, writer) {
+            return this.encode(message, (writer || $Writer.create()).fork()).ldelim();
+        };
+
+        /**
+         * Decodes a RewardInfo message from the specified reader or buffer.
+         * @function decode
+         * @memberof user.RewardInfo
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {user.RewardInfo & user.RewardInfo.$Shape} RewardInfo
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        RewardInfo.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message, value;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.user.RewardInfo();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 2)
+                            break;
+                        if ((value = reader.stringVerify()).length)
+                            message.invitationCode = value;
+                        else
+                            delete message.invitationCode;
+                        continue;
+                    }
+                case 2: {
+                        if (wireType !== 0)
+                            break;
+                        if (value = reader.int32())
+                            message.invitedCount = value;
+                        else
+                            delete message.invitedCount;
+                        continue;
+                    }
+                case 3: {
+                        if (wireType !== 0)
+                            break;
+                        if (value = reader.bool())
+                            message.hasBoundInvitationCode = value;
+                        else
+                            delete message.hasBoundInvitationCode;
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        /**
+         * Decodes a RewardInfo message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof user.RewardInfo
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {user.RewardInfo & user.RewardInfo.$Shape} RewardInfo
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        RewardInfo.decodeDelimited = function(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.size());
+        };
+
+        /**
+         * Verifies a RewardInfo message.
+         * @function verify
+         * @memberof user.RewardInfo
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        RewardInfo.verify = function (message, _depth) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                return "max depth exceeded";
+            if (message.invitationCode != null && $Object.hasOwnProperty.call(message, "invitationCode"))
+                if (!$util.isString(message.invitationCode))
+                    return "invitationCode: string expected";
+            if (message.invitedCount != null && $Object.hasOwnProperty.call(message, "invitedCount"))
+                if (!$util.isInteger(message.invitedCount))
+                    return "invitedCount: integer expected";
+            if (message.hasBoundInvitationCode != null && $Object.hasOwnProperty.call(message, "hasBoundInvitationCode"))
+                if (typeof message.hasBoundInvitationCode !== "boolean")
+                    return "hasBoundInvitationCode: boolean expected";
+            return null;
+        };
+
+        /**
+         * Creates a RewardInfo message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof user.RewardInfo
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {user.RewardInfo} RewardInfo
+         */
+        RewardInfo.fromObject = function (object, _depth) {
+            if (object instanceof $root.user.RewardInfo)
+                return object;
+            if (!$util.isObject(object))
+                throw $TypeError(".user.RewardInfo: object expected");
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let message = new $root.user.RewardInfo();
+            if (object.invitationCode != null)
+                if (typeof object.invitationCode !== "string" || object.invitationCode.length)
+                    message.invitationCode = $String(object.invitationCode);
+            if (object.invitedCount != null)
+                if ($Number(object.invitedCount) !== 0)
+                    message.invitedCount = object.invitedCount | 0;
+            if (object.hasBoundInvitationCode != null)
+                if (object.hasBoundInvitationCode)
+                    message.hasBoundInvitationCode = $Boolean(object.hasBoundInvitationCode);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a RewardInfo message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof user.RewardInfo
+         * @static
+         * @param {user.RewardInfo} message RewardInfo
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        RewardInfo.toObject = function (message, options, _depth) {
+            if (!options)
+                options = {};
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let object = {};
+            if (options.defaults) {
+                object.invitationCode = "";
+                object.invitedCount = 0;
+                object.hasBoundInvitationCode = false;
+            }
+            if (message.invitationCode != null && $Object.hasOwnProperty.call(message, "invitationCode"))
+                object.invitationCode = message.invitationCode;
+            if (message.invitedCount != null && $Object.hasOwnProperty.call(message, "invitedCount"))
+                object.invitedCount = message.invitedCount;
+            if (message.hasBoundInvitationCode != null && $Object.hasOwnProperty.call(message, "hasBoundInvitationCode"))
+                object.hasBoundInvitationCode = message.hasBoundInvitationCode;
+            return object;
+        };
+
+        /**
+         * Converts this RewardInfo to JSON.
+         * @function toJSON
+         * @memberof user.RewardInfo
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        RewardInfo.prototype.toJSON = function() {
+            return RewardInfo.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the type url for RewardInfo
+         * @function getTypeUrl
+         * @memberof user.RewardInfo
+         * @static
+         * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns {string} The type url
+         */
+        RewardInfo.getTypeUrl = function(prefix) {
+            if (prefix === $undefined)
+                prefix = "type.googleapis.com";
+            return prefix + "/user.RewardInfo";
+        };
+
+        return RewardInfo;
+    })();
+
+    user.RewardEntity = (function() {
+
+        /**
+         * Properties of a RewardEntity.
+         * @typedef {Object} user.RewardEntity.$Properties
+         * @property {number|null} [coin] RewardEntity coin
+         * @property {number|null} [voucher] RewardEntity voucher
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of a RewardEntity.
+         * @memberof user
+         * @interface IRewardEntity
+         * @augments user.RewardEntity.$Properties
+         * @deprecated Use user.RewardEntity.$Properties instead.
+         */
+
+        /**
+         * Shape of a RewardEntity.
+         * @typedef {user.RewardEntity.$Properties} user.RewardEntity.$Shape
+         */
+
+        /**
+         * Constructs a new RewardEntity.
+         * @memberof user
+         * @classdesc Represents a RewardEntity.
+         * @constructor
+         * @param {user.RewardEntity.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const RewardEntity = function (properties) {
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * RewardEntity coin.
+         * @member {number} coin
+         * @memberof user.RewardEntity
+         * @instance
+         */
+        RewardEntity.prototype.coin = 0;
+
+        /**
+         * RewardEntity voucher.
+         * @member {number} voucher
+         * @memberof user.RewardEntity
+         * @instance
+         */
+        RewardEntity.prototype.voucher = 0;
+
+        /**
+         * Creates a new RewardEntity instance using the specified properties.
+         * @function create
+         * @memberof user.RewardEntity
+         * @static
+         * @param {user.RewardEntity.$Properties=} [properties] Properties to set
+         * @returns {user.RewardEntity} RewardEntity instance
+         * @type {{
+         *   (properties: user.RewardEntity.$Shape): user.RewardEntity & user.RewardEntity.$Shape;
+         *   (properties?: user.RewardEntity.$Properties): user.RewardEntity;
+         * }}
+         */
+        RewardEntity.create = function(properties) {
+            return new RewardEntity(properties);
+        };
+
+        /**
+         * Encodes the specified RewardEntity message. Does not implicitly {@link user.RewardEntity.verify|verify} messages.
+         * @function encode
+         * @memberof user.RewardEntity
+         * @static
+         * @param {user.RewardEntity.$Properties} message RewardEntity message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        RewardEntity.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.coin != null && $Object.hasOwnProperty.call(message, "coin") && !$Object.is(message.coin, 0))
+                writer.uint32(/* id 1, wireType 5 =*/13).float(message.coin);
+            if (message.voucher != null && $Object.hasOwnProperty.call(message, "voucher") && message.voucher !== 0)
+                writer.uint32(/* id 2, wireType 0 =*/16).int32(message.voucher);
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified RewardEntity message, length delimited. Does not implicitly {@link user.RewardEntity.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof user.RewardEntity
+         * @static
+         * @param {user.RewardEntity.$Properties} message RewardEntity message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        RewardEntity.encodeDelimited = function(message, writer) {
+            return this.encode(message, (writer || $Writer.create()).fork()).ldelim();
+        };
+
+        /**
+         * Decodes a RewardEntity message from the specified reader or buffer.
+         * @function decode
+         * @memberof user.RewardEntity
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {user.RewardEntity & user.RewardEntity.$Shape} RewardEntity
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        RewardEntity.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message, value;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.user.RewardEntity();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 5)
+                            break;
+                        if (!$Object.is(value = reader.float(), 0))
+                            message.coin = value;
+                        else
+                            delete message.coin;
+                        continue;
+                    }
+                case 2: {
+                        if (wireType !== 0)
+                            break;
+                        if (value = reader.int32())
+                            message.voucher = value;
+                        else
+                            delete message.voucher;
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        /**
+         * Decodes a RewardEntity message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof user.RewardEntity
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {user.RewardEntity & user.RewardEntity.$Shape} RewardEntity
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        RewardEntity.decodeDelimited = function(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.size());
+        };
+
+        /**
+         * Verifies a RewardEntity message.
+         * @function verify
+         * @memberof user.RewardEntity
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        RewardEntity.verify = function (message, _depth) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                return "max depth exceeded";
+            if (message.coin != null && $Object.hasOwnProperty.call(message, "coin"))
+                if (typeof message.coin !== "number")
+                    return "coin: number expected";
+            if (message.voucher != null && $Object.hasOwnProperty.call(message, "voucher"))
+                if (!$util.isInteger(message.voucher))
+                    return "voucher: integer expected";
+            return null;
+        };
+
+        /**
+         * Creates a RewardEntity message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof user.RewardEntity
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {user.RewardEntity} RewardEntity
+         */
+        RewardEntity.fromObject = function (object, _depth) {
+            if (object instanceof $root.user.RewardEntity)
+                return object;
+            if (!$util.isObject(object))
+                throw $TypeError(".user.RewardEntity: object expected");
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let message = new $root.user.RewardEntity();
+            if (object.coin != null)
+                if (!$Object.is($Number(object.coin), 0))
+                    message.coin = $Number(object.coin);
+            if (object.voucher != null)
+                if ($Number(object.voucher) !== 0)
+                    message.voucher = object.voucher | 0;
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a RewardEntity message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof user.RewardEntity
+         * @static
+         * @param {user.RewardEntity} message RewardEntity
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        RewardEntity.toObject = function (message, options, _depth) {
+            if (!options)
+                options = {};
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let object = {};
+            if (options.defaults) {
+                object.coin = 0;
+                object.voucher = 0;
+            }
+            if (message.coin != null && $Object.hasOwnProperty.call(message, "coin"))
+                object.coin = options.json && !$isFinite(message.coin) ? $String(message.coin) : message.coin;
+            if (message.voucher != null && $Object.hasOwnProperty.call(message, "voucher"))
+                object.voucher = message.voucher;
+            return object;
+        };
+
+        /**
+         * Converts this RewardEntity to JSON.
+         * @function toJSON
+         * @memberof user.RewardEntity
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        RewardEntity.prototype.toJSON = function() {
+            return RewardEntity.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the type url for RewardEntity
+         * @function getTypeUrl
+         * @memberof user.RewardEntity
+         * @static
+         * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns {string} The type url
+         */
+        RewardEntity.getTypeUrl = function(prefix) {
+            if (prefix === $undefined)
+                prefix = "type.googleapis.com";
+            return prefix + "/user.RewardEntity";
+        };
+
+        return RewardEntity;
+    })();
+
+    user.ExchangeRewardRequest = (function() {
+
+        /**
+         * Properties of an ExchangeRewardRequest.
+         * @typedef {Object} user.ExchangeRewardRequest.$Properties
+         * @property {string|null} [invitationCode] ExchangeRewardRequest invitationCode
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of an ExchangeRewardRequest.
+         * @memberof user
+         * @interface IExchangeRewardRequest
+         * @augments user.ExchangeRewardRequest.$Properties
+         * @deprecated Use user.ExchangeRewardRequest.$Properties instead.
+         */
+
+        /**
+         * Shape of an ExchangeRewardRequest.
+         * @typedef {user.ExchangeRewardRequest.$Properties} user.ExchangeRewardRequest.$Shape
+         */
+
+        /**
+         * Constructs a new ExchangeRewardRequest.
+         * @memberof user
+         * @classdesc Represents an ExchangeRewardRequest.
+         * @constructor
+         * @param {user.ExchangeRewardRequest.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const ExchangeRewardRequest = function (properties) {
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * ExchangeRewardRequest invitationCode.
+         * @member {string} invitationCode
+         * @memberof user.ExchangeRewardRequest
+         * @instance
+         */
+        ExchangeRewardRequest.prototype.invitationCode = "";
+
+        /**
+         * Creates a new ExchangeRewardRequest instance using the specified properties.
+         * @function create
+         * @memberof user.ExchangeRewardRequest
+         * @static
+         * @param {user.ExchangeRewardRequest.$Properties=} [properties] Properties to set
+         * @returns {user.ExchangeRewardRequest} ExchangeRewardRequest instance
+         * @type {{
+         *   (properties: user.ExchangeRewardRequest.$Shape): user.ExchangeRewardRequest & user.ExchangeRewardRequest.$Shape;
+         *   (properties?: user.ExchangeRewardRequest.$Properties): user.ExchangeRewardRequest;
+         * }}
+         */
+        ExchangeRewardRequest.create = function(properties) {
+            return new ExchangeRewardRequest(properties);
+        };
+
+        /**
+         * Encodes the specified ExchangeRewardRequest message. Does not implicitly {@link user.ExchangeRewardRequest.verify|verify} messages.
+         * @function encode
+         * @memberof user.ExchangeRewardRequest
+         * @static
+         * @param {user.ExchangeRewardRequest.$Properties} message ExchangeRewardRequest message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        ExchangeRewardRequest.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.invitationCode != null && $Object.hasOwnProperty.call(message, "invitationCode") && message.invitationCode !== "")
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.invitationCode);
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified ExchangeRewardRequest message, length delimited. Does not implicitly {@link user.ExchangeRewardRequest.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof user.ExchangeRewardRequest
+         * @static
+         * @param {user.ExchangeRewardRequest.$Properties} message ExchangeRewardRequest message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        ExchangeRewardRequest.encodeDelimited = function(message, writer) {
+            return this.encode(message, (writer || $Writer.create()).fork()).ldelim();
+        };
+
+        /**
+         * Decodes an ExchangeRewardRequest message from the specified reader or buffer.
+         * @function decode
+         * @memberof user.ExchangeRewardRequest
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {user.ExchangeRewardRequest & user.ExchangeRewardRequest.$Shape} ExchangeRewardRequest
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        ExchangeRewardRequest.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message, value;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.user.ExchangeRewardRequest();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 2)
+                            break;
+                        if ((value = reader.stringVerify()).length)
+                            message.invitationCode = value;
+                        else
+                            delete message.invitationCode;
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        /**
+         * Decodes an ExchangeRewardRequest message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof user.ExchangeRewardRequest
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {user.ExchangeRewardRequest & user.ExchangeRewardRequest.$Shape} ExchangeRewardRequest
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        ExchangeRewardRequest.decodeDelimited = function(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.size());
+        };
+
+        /**
+         * Verifies an ExchangeRewardRequest message.
+         * @function verify
+         * @memberof user.ExchangeRewardRequest
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        ExchangeRewardRequest.verify = function (message, _depth) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                return "max depth exceeded";
+            if (message.invitationCode != null && $Object.hasOwnProperty.call(message, "invitationCode"))
+                if (!$util.isString(message.invitationCode))
+                    return "invitationCode: string expected";
+            return null;
+        };
+
+        /**
+         * Creates an ExchangeRewardRequest message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof user.ExchangeRewardRequest
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {user.ExchangeRewardRequest} ExchangeRewardRequest
+         */
+        ExchangeRewardRequest.fromObject = function (object, _depth) {
+            if (object instanceof $root.user.ExchangeRewardRequest)
+                return object;
+            if (!$util.isObject(object))
+                throw $TypeError(".user.ExchangeRewardRequest: object expected");
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let message = new $root.user.ExchangeRewardRequest();
+            if (object.invitationCode != null)
+                if (typeof object.invitationCode !== "string" || object.invitationCode.length)
+                    message.invitationCode = $String(object.invitationCode);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from an ExchangeRewardRequest message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof user.ExchangeRewardRequest
+         * @static
+         * @param {user.ExchangeRewardRequest} message ExchangeRewardRequest
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        ExchangeRewardRequest.toObject = function (message, options, _depth) {
+            if (!options)
+                options = {};
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let object = {};
+            if (options.defaults)
+                object.invitationCode = "";
+            if (message.invitationCode != null && $Object.hasOwnProperty.call(message, "invitationCode"))
+                object.invitationCode = message.invitationCode;
+            return object;
+        };
+
+        /**
+         * Converts this ExchangeRewardRequest to JSON.
+         * @function toJSON
+         * @memberof user.ExchangeRewardRequest
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        ExchangeRewardRequest.prototype.toJSON = function() {
+            return ExchangeRewardRequest.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the type url for ExchangeRewardRequest
+         * @function getTypeUrl
+         * @memberof user.ExchangeRewardRequest
+         * @static
+         * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns {string} The type url
+         */
+        ExchangeRewardRequest.getTypeUrl = function(prefix) {
+            if (prefix === $undefined)
+                prefix = "type.googleapis.com";
+            return prefix + "/user.ExchangeRewardRequest";
+        };
+
+        return ExchangeRewardRequest;
+    })();
+
+    user.ExchangeRewardResponse = (function() {
+
+        /**
+         * Properties of an ExchangeRewardResponse.
+         * @typedef {Object} user.ExchangeRewardResponse.$Properties
+         * @property {user.CoinInfo.$Properties|null} [coinInfo] ExchangeRewardResponse coinInfo
+         * @property {user.RewardInfo.$Properties|null} [rewardInfo] ExchangeRewardResponse rewardInfo
+         * @property {Array.<user.RewardEntity.$Properties>|null} [rewardEntities] ExchangeRewardResponse rewardEntities
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of an ExchangeRewardResponse.
+         * @memberof user
+         * @interface IExchangeRewardResponse
+         * @augments user.ExchangeRewardResponse.$Properties
+         * @deprecated Use user.ExchangeRewardResponse.$Properties instead.
+         */
+
+        /**
+         * Shape of an ExchangeRewardResponse.
+         * @typedef {user.ExchangeRewardResponse.$Properties} user.ExchangeRewardResponse.$Shape
+         */
+
+        /**
+         * Constructs a new ExchangeRewardResponse.
+         * @memberof user
+         * @classdesc Represents an ExchangeRewardResponse.
+         * @constructor
+         * @param {user.ExchangeRewardResponse.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const ExchangeRewardResponse = function (properties) {
+            this.rewardEntities = [];
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * ExchangeRewardResponse coinInfo.
+         * @member {user.CoinInfo.$Properties|null|undefined} coinInfo
+         * @memberof user.ExchangeRewardResponse
+         * @instance
+         */
+        ExchangeRewardResponse.prototype.coinInfo = null;
+
+        /**
+         * ExchangeRewardResponse rewardInfo.
+         * @member {user.RewardInfo.$Properties|null|undefined} rewardInfo
+         * @memberof user.ExchangeRewardResponse
+         * @instance
+         */
+        ExchangeRewardResponse.prototype.rewardInfo = null;
+
+        /**
+         * ExchangeRewardResponse rewardEntities.
+         * @member {Array.<user.RewardEntity.$Properties>} rewardEntities
+         * @memberof user.ExchangeRewardResponse
+         * @instance
+         */
+        ExchangeRewardResponse.prototype.rewardEntities = $util.emptyArray;
+
+        /**
+         * Creates a new ExchangeRewardResponse instance using the specified properties.
+         * @function create
+         * @memberof user.ExchangeRewardResponse
+         * @static
+         * @param {user.ExchangeRewardResponse.$Properties=} [properties] Properties to set
+         * @returns {user.ExchangeRewardResponse} ExchangeRewardResponse instance
+         * @type {{
+         *   (properties: user.ExchangeRewardResponse.$Shape): user.ExchangeRewardResponse & user.ExchangeRewardResponse.$Shape;
+         *   (properties?: user.ExchangeRewardResponse.$Properties): user.ExchangeRewardResponse;
+         * }}
+         */
+        ExchangeRewardResponse.create = function(properties) {
+            return new ExchangeRewardResponse(properties);
+        };
+
+        /**
+         * Encodes the specified ExchangeRewardResponse message. Does not implicitly {@link user.ExchangeRewardResponse.verify|verify} messages.
+         * @function encode
+         * @memberof user.ExchangeRewardResponse
+         * @static
+         * @param {user.ExchangeRewardResponse.$Properties} message ExchangeRewardResponse message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        ExchangeRewardResponse.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.coinInfo != null && $Object.hasOwnProperty.call(message, "coinInfo"))
+                $root.user.CoinInfo.encode(message.coinInfo, writer.uint32(/* id 2, wireType 2 =*/18).fork(), _depth + 1).ldelim();
+            if (message.rewardInfo != null && $Object.hasOwnProperty.call(message, "rewardInfo"))
+                $root.user.RewardInfo.encode(message.rewardInfo, writer.uint32(/* id 3, wireType 2 =*/26).fork(), _depth + 1).ldelim();
+            if (message.rewardEntities != null && message.rewardEntities.length)
+                for (let i = 0; i < message.rewardEntities.length; ++i)
+                    $root.user.RewardEntity.encode(message.rewardEntities[i], writer.uint32(/* id 4, wireType 2 =*/34).fork(), _depth + 1).ldelim();
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified ExchangeRewardResponse message, length delimited. Does not implicitly {@link user.ExchangeRewardResponse.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof user.ExchangeRewardResponse
+         * @static
+         * @param {user.ExchangeRewardResponse.$Properties} message ExchangeRewardResponse message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        ExchangeRewardResponse.encodeDelimited = function(message, writer) {
+            return this.encode(message, (writer || $Writer.create()).fork()).ldelim();
+        };
+
+        /**
+         * Decodes an ExchangeRewardResponse message from the specified reader or buffer.
+         * @function decode
+         * @memberof user.ExchangeRewardResponse
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {user.ExchangeRewardResponse & user.ExchangeRewardResponse.$Shape} ExchangeRewardResponse
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        ExchangeRewardResponse.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message, value;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.user.ExchangeRewardResponse();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 2: {
+                        if (wireType !== 2)
+                            break;
+                        message.coinInfo = $root.user.CoinInfo.decode(reader, reader.size(), $undefined, _depth + 1, message.coinInfo);
+                        continue;
+                    }
+                case 3: {
+                        if (wireType !== 2)
+                            break;
+                        message.rewardInfo = $root.user.RewardInfo.decode(reader, reader.size(), $undefined, _depth + 1, message.rewardInfo);
+                        continue;
+                    }
+                case 4: {
+                        if (wireType !== 2)
+                            break;
+                        if (!(message.rewardEntities && message.rewardEntities.length))
+                            message.rewardEntities = [];
+                        message.rewardEntities.push($root.user.RewardEntity.decode(reader, reader.size(), $undefined, _depth + 1));
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        /**
+         * Decodes an ExchangeRewardResponse message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof user.ExchangeRewardResponse
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {user.ExchangeRewardResponse & user.ExchangeRewardResponse.$Shape} ExchangeRewardResponse
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        ExchangeRewardResponse.decodeDelimited = function(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.size());
+        };
+
+        /**
+         * Verifies an ExchangeRewardResponse message.
+         * @function verify
+         * @memberof user.ExchangeRewardResponse
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        ExchangeRewardResponse.verify = function (message, _depth) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                return "max depth exceeded";
+            if (message.coinInfo != null && $Object.hasOwnProperty.call(message, "coinInfo")) {
+                let error = $root.user.CoinInfo.verify(message.coinInfo, _depth + 1);
+                if (error)
+                    return "coinInfo." + error;
+            }
+            if (message.rewardInfo != null && $Object.hasOwnProperty.call(message, "rewardInfo")) {
+                let error = $root.user.RewardInfo.verify(message.rewardInfo, _depth + 1);
+                if (error)
+                    return "rewardInfo." + error;
+            }
+            if (message.rewardEntities != null && $Object.hasOwnProperty.call(message, "rewardEntities")) {
+                if (!$Array.isArray(message.rewardEntities))
+                    return "rewardEntities: array expected";
+                for (let i = 0; i < message.rewardEntities.length; ++i) {
+                    let error = $root.user.RewardEntity.verify(message.rewardEntities[i], _depth + 1);
+                    if (error)
+                        return "rewardEntities." + error;
+                }
+            }
+            return null;
+        };
+
+        /**
+         * Creates an ExchangeRewardResponse message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof user.ExchangeRewardResponse
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {user.ExchangeRewardResponse} ExchangeRewardResponse
+         */
+        ExchangeRewardResponse.fromObject = function (object, _depth) {
+            if (object instanceof $root.user.ExchangeRewardResponse)
+                return object;
+            if (!$util.isObject(object))
+                throw $TypeError(".user.ExchangeRewardResponse: object expected");
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let message = new $root.user.ExchangeRewardResponse();
+            if (object.coinInfo != null) {
+                if (!$util.isObject(object.coinInfo))
+                    throw $TypeError(".user.ExchangeRewardResponse.coinInfo: object expected");
+                message.coinInfo = $root.user.CoinInfo.fromObject(object.coinInfo, _depth + 1);
+            }
+            if (object.rewardInfo != null) {
+                if (!$util.isObject(object.rewardInfo))
+                    throw $TypeError(".user.ExchangeRewardResponse.rewardInfo: object expected");
+                message.rewardInfo = $root.user.RewardInfo.fromObject(object.rewardInfo, _depth + 1);
+            }
+            if (object.rewardEntities) {
+                if (!$Array.isArray(object.rewardEntities))
+                    throw $TypeError(".user.ExchangeRewardResponse.rewardEntities: array expected");
+                message.rewardEntities = $Array(object.rewardEntities.length);
+                for (let i = 0; i < object.rewardEntities.length; ++i) {
+                    if (!$util.isObject(object.rewardEntities[i]))
+                        throw $TypeError(".user.ExchangeRewardResponse.rewardEntities: object expected");
+                    message.rewardEntities[i] = $root.user.RewardEntity.fromObject(object.rewardEntities[i], _depth + 1);
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Creates a plain object from an ExchangeRewardResponse message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof user.ExchangeRewardResponse
+         * @static
+         * @param {user.ExchangeRewardResponse} message ExchangeRewardResponse
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        ExchangeRewardResponse.toObject = function (message, options, _depth) {
+            if (!options)
+                options = {};
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let object = {};
+            if (options.arrays || options.defaults)
+                object.rewardEntities = [];
+            if (options.defaults) {
+                object.coinInfo = null;
+                object.rewardInfo = null;
+            }
+            if (message.coinInfo != null && $Object.hasOwnProperty.call(message, "coinInfo"))
+                object.coinInfo = $root.user.CoinInfo.toObject(message.coinInfo, options, _depth + 1);
+            if (message.rewardInfo != null && $Object.hasOwnProperty.call(message, "rewardInfo"))
+                object.rewardInfo = $root.user.RewardInfo.toObject(message.rewardInfo, options, _depth + 1);
+            if (message.rewardEntities && message.rewardEntities.length) {
+                object.rewardEntities = $Array(message.rewardEntities.length);
+                for (let j = 0; j < message.rewardEntities.length; ++j)
+                    object.rewardEntities[j] = $root.user.RewardEntity.toObject(message.rewardEntities[j], options, _depth + 1);
+            }
+            return object;
+        };
+
+        /**
+         * Converts this ExchangeRewardResponse to JSON.
+         * @function toJSON
+         * @memberof user.ExchangeRewardResponse
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        ExchangeRewardResponse.prototype.toJSON = function() {
+            return ExchangeRewardResponse.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the type url for ExchangeRewardResponse
+         * @function getTypeUrl
+         * @memberof user.ExchangeRewardResponse
+         * @static
+         * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns {string} The type url
+         */
+        ExchangeRewardResponse.getTypeUrl = function(prefix) {
+            if (prefix === $undefined)
+                prefix = "type.googleapis.com";
+            return prefix + "/user.ExchangeRewardResponse";
+        };
+
+        return ExchangeRewardResponse;
     })();
 
     user.BuySceneRequest = (function() {
@@ -6560,6 +7967,9 @@ export const p2p = $root.p2p = (() => {
          * @typedef {Object} p2p.UserServerConfig.$Properties
          * @property {string|null} [peerId] UserServerConfig peerId
          * @property {Array.<string>|null} [peerAddrs] UserServerConfig peerAddrs
+         * @property {number|null} [inviterCoin] UserServerConfig inviterCoin
+         * @property {number|null} [inviteeCoin] UserServerConfig inviteeCoin
+         * @property {number|null} [inviterFeedbackDuration] UserServerConfig inviterFeedbackDuration
          * @property {"peerId"} [_peerId] UserServerConfig _peerId
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
@@ -6577,6 +7987,9 @@ export const p2p = $root.p2p = (() => {
          * @typedef {{
          *   peerId?: string|null;
          *   peerAddrs?: Array.<string>|null;
+         *   inviterCoin?: number|null;
+         *   inviteeCoin?: number|null;
+         *   inviterFeedbackDuration?: number|null;
          *   $unknowns?: Array.<Uint8Array>;
          * } & (
          *   ({ _peerId?: undefined; peerId?: null }|{ _peerId?: "peerId"; peerId: string })
@@ -6614,6 +8027,30 @@ export const p2p = $root.p2p = (() => {
          * @instance
          */
         UserServerConfig.prototype.peerAddrs = $util.emptyArray;
+
+        /**
+         * UserServerConfig inviterCoin.
+         * @member {number} inviterCoin
+         * @memberof p2p.UserServerConfig
+         * @instance
+         */
+        UserServerConfig.prototype.inviterCoin = 0;
+
+        /**
+         * UserServerConfig inviteeCoin.
+         * @member {number} inviteeCoin
+         * @memberof p2p.UserServerConfig
+         * @instance
+         */
+        UserServerConfig.prototype.inviteeCoin = 0;
+
+        /**
+         * UserServerConfig inviterFeedbackDuration.
+         * @member {number} inviterFeedbackDuration
+         * @memberof p2p.UserServerConfig
+         * @instance
+         */
+        UserServerConfig.prototype.inviterFeedbackDuration = 0;
 
         // OneOf field names bound to virtual getters and setters
         let $oneOfFields;
@@ -6666,6 +8103,12 @@ export const p2p = $root.p2p = (() => {
                     writer.uint32(/* id 1, wireType 2 =*/10).string(message.peerAddrs[i]);
             if (message.peerId != null && $Object.hasOwnProperty.call(message, "peerId"))
                 writer.uint32(/* id 2, wireType 2 =*/18).string(message.peerId);
+            if (message.inviterCoin != null && $Object.hasOwnProperty.call(message, "inviterCoin") && !$Object.is(message.inviterCoin, 0))
+                writer.uint32(/* id 120, wireType 5 =*/965).float(message.inviterCoin);
+            if (message.inviteeCoin != null && $Object.hasOwnProperty.call(message, "inviteeCoin") && !$Object.is(message.inviteeCoin, 0))
+                writer.uint32(/* id 121, wireType 5 =*/973).float(message.inviteeCoin);
+            if (message.inviterFeedbackDuration != null && $Object.hasOwnProperty.call(message, "inviterFeedbackDuration") && message.inviterFeedbackDuration !== 0)
+                writer.uint32(/* id 122, wireType 0 =*/976).int32(message.inviterFeedbackDuration);
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -6703,7 +8146,7 @@ export const p2p = $root.p2p = (() => {
                 _depth = 0;
             if (_depth > $Reader.recursionLimit)
                 throw $Error("max depth exceeded");
-            let end, message;
+            let end, message, value;
             if (length === $undefined)
                 end = reader.len;
             else {
@@ -6736,6 +8179,33 @@ export const p2p = $root.p2p = (() => {
                         if (!(message.peerAddrs && message.peerAddrs.length))
                             message.peerAddrs = [];
                         message.peerAddrs.push(reader.stringVerify());
+                        continue;
+                    }
+                case 120: {
+                        if (wireType !== 5)
+                            break;
+                        if (!$Object.is(value = reader.float(), 0))
+                            message.inviterCoin = value;
+                        else
+                            delete message.inviterCoin;
+                        continue;
+                    }
+                case 121: {
+                        if (wireType !== 5)
+                            break;
+                        if (!$Object.is(value = reader.float(), 0))
+                            message.inviteeCoin = value;
+                        else
+                            delete message.inviteeCoin;
+                        continue;
+                    }
+                case 122: {
+                        if (wireType !== 0)
+                            break;
+                        if (value = reader.int32())
+                            message.inviterFeedbackDuration = value;
+                        else
+                            delete message.inviterFeedbackDuration;
                         continue;
                     }
                 }
@@ -6799,6 +8269,15 @@ export const p2p = $root.p2p = (() => {
                     if (!$util.isString(message.peerAddrs[i]))
                         return "peerAddrs: string[] expected";
             }
+            if (message.inviterCoin != null && $Object.hasOwnProperty.call(message, "inviterCoin"))
+                if (typeof message.inviterCoin !== "number")
+                    return "inviterCoin: number expected";
+            if (message.inviteeCoin != null && $Object.hasOwnProperty.call(message, "inviteeCoin"))
+                if (typeof message.inviteeCoin !== "number")
+                    return "inviteeCoin: number expected";
+            if (message.inviterFeedbackDuration != null && $Object.hasOwnProperty.call(message, "inviterFeedbackDuration"))
+                if (!$util.isInteger(message.inviterFeedbackDuration))
+                    return "inviterFeedbackDuration: integer expected";
             return null;
         };
 
@@ -6829,6 +8308,15 @@ export const p2p = $root.p2p = (() => {
                 for (let i = 0; i < object.peerAddrs.length; ++i)
                     message.peerAddrs[i] = $String(object.peerAddrs[i]);
             }
+            if (object.inviterCoin != null)
+                if (!$Object.is($Number(object.inviterCoin), 0))
+                    message.inviterCoin = $Number(object.inviterCoin);
+            if (object.inviteeCoin != null)
+                if (!$Object.is($Number(object.inviteeCoin), 0))
+                    message.inviteeCoin = $Number(object.inviteeCoin);
+            if (object.inviterFeedbackDuration != null)
+                if ($Number(object.inviterFeedbackDuration) !== 0)
+                    message.inviterFeedbackDuration = object.inviterFeedbackDuration | 0;
             return message;
         };
 
@@ -6851,6 +8339,11 @@ export const p2p = $root.p2p = (() => {
             let object = {};
             if (options.arrays || options.defaults)
                 object.peerAddrs = [];
+            if (options.defaults) {
+                object.inviterCoin = 0;
+                object.inviteeCoin = 0;
+                object.inviterFeedbackDuration = 0;
+            }
             if (message.peerAddrs && message.peerAddrs.length) {
                 object.peerAddrs = $Array(message.peerAddrs.length);
                 for (let j = 0; j < message.peerAddrs.length; ++j)
@@ -6861,6 +8354,12 @@ export const p2p = $root.p2p = (() => {
                 if (options.oneofs)
                     object._peerId = "peerId";
             }
+            if (message.inviterCoin != null && $Object.hasOwnProperty.call(message, "inviterCoin"))
+                object.inviterCoin = options.json && !$isFinite(message.inviterCoin) ? $String(message.inviterCoin) : message.inviterCoin;
+            if (message.inviteeCoin != null && $Object.hasOwnProperty.call(message, "inviteeCoin"))
+                object.inviteeCoin = options.json && !$isFinite(message.inviteeCoin) ? $String(message.inviteeCoin) : message.inviteeCoin;
+            if (message.inviterFeedbackDuration != null && $Object.hasOwnProperty.call(message, "inviterFeedbackDuration"))
+                object.inviterFeedbackDuration = message.inviterFeedbackDuration;
             return object;
         };
 
