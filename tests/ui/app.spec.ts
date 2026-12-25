@@ -3,7 +3,8 @@ import { test, expect } from '@playwright/test'
 test('opens native links and fails closed without test configuration', async ({ page }) => {
   await page.addInitScript(() => { localStorage.setItem('otakuroom-language', 'en') })
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'Your next story awaits.' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Browse' })).toBeVisible()
+  await page.locator('.share-link summary').click()
   await page.getByLabel('OtakuRoom share link').fill('https://evil.test/album/view/a')
   await page.getByRole('button', { name: 'Open link' }).click()
   await expect(page.getByRole('alert')).toBeVisible()
@@ -18,14 +19,50 @@ test('opens native links and fails closed without test configuration', async ({ 
 })
 
 test('the four languages select and persist without horizontal scrolling', async ({ page }) => {
-  await page.addInitScript(() => { localStorage.setItem('otakuroom-language', 'en') })
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'languages', { value: ['en-US'] })
+    Object.defineProperty(navigator, 'language', { value: 'en-US' })
+  })
   await page.goto('/')
+  const selector = page.locator('select').filter({ has: page.locator('option[value="cn"]') })
   for (const [locale, lang] of [['cn','zh-Hans'],['tw','zh-Hant'],['ja','ja'],['en','en']]) {
-    await page.locator('select').selectOption(locale)
+    await selector.selectOption(locale)
     await expect(page.locator('html')).toHaveAttribute('lang', lang)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth))
   }
+  await selector.selectOption('tw')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'zh-Hant')
+  await page.reload()
+  await expect(selector).toHaveValue('tw')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'zh-Hant')
 })
+
+const languageCases = [
+  { languages: ['zh-Hans-HK'], language: 'zh-Hant-HK', lang: 'zh-Hans', locale: 'cn' },
+  { languages: ['zh-Hant-CN'], language: 'zh-CN', lang: 'zh-Hant', locale: 'tw' },
+  { languages: ['zh-HK'], language: 'en-US', lang: 'zh-Hant', locale: 'tw' },
+  { languages: ['zh-MO'], language: 'en-US', lang: 'zh-Hant', locale: 'tw' },
+  { languages: ['zh-CN'], language: 'en-US', lang: 'zh-Hans', locale: 'cn' },
+  { languages: ['fr-FR', 'ja-JP'], language: 'fr-FR', lang: 'ja', locale: 'ja' },
+  { languages: ['en-GB', 'ja-JP'], language: 'en-GB', lang: 'en', locale: 'en' },
+  { languages: ['fr-FR', 'de-DE'], language: 'fr-FR', lang: 'en', locale: 'en' },
+  { languages: ['not_a_tag', 'ja-JP'], language: 'not_a_tag', lang: 'ja', locale: 'ja' },
+  { languages: [], language: 'ja-JP', lang: 'ja', locale: 'ja' },
+  { languages: undefined, language: 'zh-TW', lang: 'zh-Hant', locale: 'tw' },
+  { languages: [], language: '', lang: 'en', locale: 'en' },
+]
+for (const [index, languageCase] of languageCases.entries()) {
+  test(`browser language preference ${index + 1}: ${languageCase.lang}`, async ({ page }) => {
+    await page.addInitScript(({ languages, language }) => {
+      Object.defineProperty(navigator, 'languages', { value: languages })
+      Object.defineProperty(navigator, 'language', { value: language })
+      localStorage.setItem('otakuroom-language', 'unsupported')
+    }, languageCase)
+    await page.goto('/')
+    await expect(page.locator('html')).toHaveAttribute('lang', languageCase.lang)
+    await expect(page.locator('select').filter({ has: page.locator('option[value="cn"]') })).toHaveValue(languageCase.locale)
+  })
+}
 
 test('unconfigured account cannot create a wallet or put sign-in ID into navigation', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'en'))

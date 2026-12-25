@@ -13,20 +13,26 @@ for (const path of ['user/common.proto','user/user_server.proto','common/enums.p
   parse(execFileSync('git',['-C',dir,'show',revision+':'+path],{encoding:'utf8'}),root)
 }
 const fields = {
-  'user.UserServerRequest':'clientTimestamp deviceId clientId connectRequest disconnectRequest signInRequest signOutRequest pingRequest userDetailRequest buySceneRequest buyAttachmentRequest',
-  'user.UserServerResponse':'serverTimestamp errorCode connectResponse disconnectResponse signInResponse signOutResponse pingResponse userDetailResponse buyResourceResponse',
+  'user.UserServerRequest':'clientTimestamp deviceId clientId connectRequest disconnectRequest signInRequest signOutRequest pingRequest userDetailRequest exchangeRewardRequest buySceneRequest buyAttachmentRequest',
+  'user.UserServerResponse':'serverTimestamp errorCode connectResponse disconnectResponse signInResponse signOutResponse pingResponse userDetailResponse exchangeRewardResponse buyResourceResponse',
   'user.ServerErrorCode':'code',
   'user.ConnectRequest':'clientVersion deviceName packageType', 'user.ConnectResponse':'clientId',
   'user.DisconnectRequest':'', 'user.DisconnectResponse':'',
-  'user.SignInRequest':'signInId', 'user.SignInResponse':'userId signInId coinInfo',
+  'user.SignInRequest':'signInId', 'user.SignInResponse':'userId signInId coinInfo rewardInfo',
   'user.SignOutRequest':'', 'user.SignOutResponse':'',
   'user.PingRequest':'needUserInfo', 'user.PingResponse':'coinInfo',
-  'user.UserDetailRequest':'', 'user.UserDetailResponse':'coinInfo',
+  'user.UserDetailRequest':'', 'user.UserDetailResponse':'coinInfo rewardInfo',
   'user.CoinInfo':'coin',
+  'user.RewardInfo':'invitationCode invitedCount hasBoundInvitationCode',
+  'user.RewardEntity':'coin voucher',
+  'user.ExchangeRewardRequest':'invitationCode',
+  'user.ExchangeRewardResponse':'coinInfo rewardInfo rewardEntities',
   'user.BuySceneRequest':'sourceAddress sceneAccess sceneEncryptionData',
   'user.BuyAttachmentRequest':'sourceAddress useVoucher attachmentEncryptionData',
   'user.BuyResourceResponse':'coinInfo costCoin costVoucher encryptionKey errorNotEnoughCoin errorNotEnoughVoucher errorDailyLimitReached',
-  'p2p.Operation':'userServer', 'p2p.UserServerConfig':'peerId peerAddrs',
+  'p2p.Operation':'userServer source', 'p2p.UserServerConfig':'peerId peerAddrs inviterCoin inviteeCoin inviterFeedbackDuration',
+  'p2p.SourceConfig':'official great blockedAdd blockedViewAndAdd regionAccessPolicies',
+  'p2p.RegionSourceAccessPolicy':'countryCode allowedAdd allowedViewAndAdd blockedAdd blockedViewAndAdd',
 }
 const out = new Root()
 for (const [name,include] of Object.entries(fields)) {

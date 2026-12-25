@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, shallowRef, watch } from "vue"
+import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, shallowRef, watch, type Component } from "vue"
 import { t } from "./i18n"
 import { attachmentParentKeys, attachmentRows, moveAction, presentation, rightToLeft, visualMedia, type ReaderAction, type ReadingDirection, type SceneLayout } from "./reader-state"
 
@@ -11,12 +11,15 @@ const props = defineProps<{
   title: string
   initialAction?: "first" | "last"
 }>()
-// Private native builds can mount the shared renderer. Public directory builds
+// Authorized native builds can mount the shared renderer. Public directory builds
 // never import its WebGL runtime.
-const SharedCanvasReadOnly = import.meta.env.VITE_NATIVE_CODEC_TEST === 'true'
-  ? defineAsyncComponent(() => import('./SharedCanvasReadOnly.vue'))
+const emit = defineEmits<{ navigateScene: [offset: -1 | 1, initialAction?: "first" | "last"]; back: []; assetsUnavailable: [] }>()
+const SharedCanvasReadOnly = import.meta.env.VITE_NATIVE_CODEC_TEST === 'true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true'
+  ? defineAsyncComponent<Component>(() => import('./SharedCanvasReadOnly.vue').then(module=>module.default).catch(() => {
+    emit('assetsUnavailable')
+    return {render:()=>null}
+  }))
   : undefined
-const emit = defineEmits<{ navigateScene: [offset: -1 | 1, initialAction?: "first" | "last"]; back: [] }>()
 const root = ref<HTMLElement>()
 const stage = ref<HTMLElement>()
 const thumbnails = ref<HTMLElement>()
@@ -133,7 +136,10 @@ function toggleSlides() {
 function reveal() {
   controls.value = true
   clearTimeout(hideTimer)
-  if (full.value) hideTimer = setTimeout(() => { controls.value = false }, 2500)
+  if (full.value) hideTimer = setTimeout(() => {
+    // Keep keyboard-focused controls in the DOM; pointer use still auto-hides.
+    if (!root.value?.querySelector('.reader-head :focus-visible, .reader-footer :focus-visible')) controls.value = false
+  }, 2500)
 }
 function fullscreenChanged() {
   full.value = document.fullscreenElement === root.value
@@ -220,9 +226,13 @@ onUnmounted(() => {
 <template>
   <section ref="root" class="scene-reader" :class="{ full, 'tools-hidden': full && !controls }" tabindex="0" @keydown="keydown" @pointermove="reveal" @focusin="reveal">
     <header class="reader-head">
-      <button type="button" class="reader-button" @click="emit('back')" :title="t.back">‹ {{ t.back }}</button>
-      <div class="reader-title"><strong>{{ title }}</strong><span>{{ sceneIndex + 1 }} / {{ sceneCount }} · {{ t.scene }}</span></div>
-      <button type="button" class="reader-button" @click="toggleFull" :title="full ? t.exitFullscreen : t.fullscreen">{{ full ? '↙' : '↗' }} {{ full ? t.exitFullscreen : t.fullscreen }}</button>
+      <button type="button" class="reader-button" @click="emit('back')" :title="t.back" :aria-label="t.back">
+        <span aria-hidden="true">‹</span><span class="reader-head-label">{{ t.back }}</span>
+      </button>
+      <div class="reader-title"><h1>{{ title }}</h1><span>{{ sceneIndex + 1 }} / {{ sceneCount }} · {{ t.scene }}</span></div>
+      <button type="button" class="reader-button" @click="toggleFull" :title="full ? t.exitFullscreen : t.fullscreen" :aria-label="full ? t.exitFullscreen : t.fullscreen">
+        <span aria-hidden="true">{{ full ? '↙' : '↗' }}</span><span class="reader-head-label">{{ full ? t.exitFullscreen : t.fullscreen }}</span>
+      </button>
     </header>
     <div class="reader-frame" :class="{ attachments: layout === 'attachment' }">
       <aside v-if="layout === 'attachment'" class="attachment-list" :aria-label="t.attachmentFiles">
@@ -251,12 +261,13 @@ onUnmounted(() => {
           <!-- The only HTML sink receives the strict passive-document sanitizer output. -->
           <div v-else-if="action.html !== undefined" class="reader-rich" v-html="action.html"></div>
           <pre v-else-if="action.text !== undefined" class="reader-text">{{ action.text }}</pre>
-          <div v-else class="reader-message" role="status">{{ !action.media || action.media.size > 2 * 1024 * 1024 ? t.previewUnavailable : t.loading }}</div>
+          <div v-else class="reader-message" role="status">{{ !action.media || action.media.size > 2 * 1024 * 1024 ? t.previewUnavailable : t.loadingContent }}</div>
         </article>
       </div>
       <button v-if="full && !controls" type="button" class="restore-tools" @click="reveal" :aria-label="t.restoreControls">⋯</button>
     </div>
     </div>
+    <div class="reader-slideshow-notice" role="status">{{ playingSlides ? t.slideshowCoinNotice : '' }}</div>
     <footer class="reader-footer">
       <div v-if="actions.length > 1 && layout !== 'attachment'" ref="thumbnails" class="reader-thumbnails">
         <button v-for="(action, index) in displayed" :key="action.id" type="button" class="reader-thumb" :aria-pressed="focus === index" :aria-label="`${t.actions} ${index + 1}`" @click="select(index)">
@@ -265,14 +276,14 @@ onUnmounted(() => {
         </button>
       </div>
       <div class="reader-controls">
-        <button type="button" class="reader-button" :disabled="sceneIndex <= 0" @click="navigateScene(-1)" :title="t.previous">«</button>
+        <button type="button" class="reader-button" :disabled="sceneIndex <= 0" @click="navigateScene(-1)" :title="t.previous" :aria-label="t.previous">«</button>
         <button type="button" v-if="layout !== 'attachment'" class="reader-button" :disabled="!canPrevious" @click="step(-1)" :aria-label="t.previousAction">‹</button>
         <input v-if="actions.length > 1 && layout !== 'attachment'" type="range" min="0" :max="actions.length - 1" :value="focus" :aria-label="t.actions" @input="select(Number(($event.target as HTMLInputElement).value))" />
         <span v-if="layout !== 'attachment'" class="reader-progress">{{ actions.length ? focus + 1 : 0 }} / {{ actions.length }}</span>
         <button type="button" v-if="layout !== 'attachment'" class="reader-button" :disabled="!canNext" @click="step(1)" :aria-label="t.nextAction">›</button>
-        <button type="button" class="reader-button" :disabled="sceneIndex + 1 >= sceneCount" @click="navigateScene(1)" :title="t.next">»</button>
-        <select v-if="isTiled" v-model="direction" :aria-label="t.read">
-          <option value="auto">{{ t.automaticDirection }}</option><option value="left">→</option><option value="right">←</option><option value="single">▯</option><option value="cascade">↓</option>
+        <button type="button" class="reader-button" :disabled="sceneIndex + 1 >= sceneCount" @click="navigateScene(1)" :title="t.next" :aria-label="t.next">»</button>
+        <select v-if="isTiled" v-model="direction" :aria-label="t.readingDirection">
+          <option value="auto">{{ t.automaticDirection }}</option><option value="left">{{ t.leftToRight }}</option><option value="right">{{ t.rightToLeft }}</option><option value="single">{{ t.singlePage }}</option><option value="cascade">{{ t.verticalReading }}</option>
         </select>
         <template v-if="isImageLayout">
           <button type="button" class="reader-button" @click="setZoom(zoom - .25)" :disabled="zoom <= 1" :aria-label="t.zoomOut">−</button>
@@ -286,23 +297,26 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.scene-reader { position: relative; display: flex; flex-direction: column; background: #0c0a10; color: #f2edf5; border: 1px solid #39323e; border-radius: 14px; overflow: hidden; min-height: 380px; height: min(82vh, 950px); }
-.scene-reader.full { position: fixed; inset: 0; height: 100dvh; z-index: 1000; border: 0; border-radius: 0; background: #000; }
-.scene-reader:fullscreen { height: 100dvh; }
+.scene-reader { position: relative; display: flex; flex-direction: column; background: #0c0a10; color: #f2edf5; border: 1px solid #39323e; border-radius: 14px; overflow: hidden; min-height: 380px; height: min(82dvh, 950px); }
+.scene-reader.full { position: fixed; inset: 0; min-height: 0; height: 100dvh; z-index: 1000; border: 0; border-radius: 0; background: #000; }
+.scene-reader:fullscreen { min-height: 0; height: 100dvh; }
 .reader-head, .reader-footer { background: #201b25ee; padding: .6rem .75rem; flex-shrink: 0; z-index: 1; }
 .reader-head { display: flex; align-items: center; gap: .6rem; justify-content: space-between; }
+.reader-head .reader-button { flex: 0 1 auto; min-width: 0; max-width: 43%; overflow-wrap: anywhere; gap: .25rem; }
+.scene-reader.full .reader-head { padding-top: max(.6rem, env(safe-area-inset-top)); }
+.scene-reader.full .reader-footer { padding-bottom: max(.6rem, env(safe-area-inset-bottom)); }
 .reader-title { min-width: 0; display: flex; flex-direction: column; flex: 1; text-align: center; overflow: hidden; }
-.reader-title strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.reader-title h1 { font-size: 1rem; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .reader-title span { opacity: .65; font-size: .75rem; }
 .reader-button, select { border: 1px solid #554b5c; background: #2d2633; color: inherit; border-radius: 7px; padding: .45rem .6rem; font: inherit; cursor: pointer; }
 .reader-button:disabled { opacity: .32; cursor: default; }
-.reader-frame { flex: 1; min-height: 0; display: flex; }
+.reader-frame { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .reader-frame.attachments { gap: 1px; background: #39323e; }
 .attachment-list { flex: 0 0 min(32%, 230px); min-width: 0; overflow: auto; padding: .55rem; background: #201b25; }
 .attachment-list strong { display: block; font-size: .85rem; margin: .35rem .4rem .55rem; }
 .attachment-row { display: flex; align-items: start; gap: .45rem; width: 100%; padding: .45rem; border: 1px solid transparent; background: transparent; color: inherit; text-align: start; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
 .attachment-row[aria-current="true"] { background: #342a3c; border-color: #9d7795; border-radius: 5px; }
-.reader-stage { background: #0c0a10; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; position: relative; }
+.reader-stage { background: #0c0a10; flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; position: relative; }
 .reader-stage.interactive { touch-action: none; }
 .reader-actions-view { display: flex; margin: 0 auto; justify-content: center; align-items: center; }
 .reader-actions-view.multiply { gap: 2px; }
@@ -328,10 +342,35 @@ onUnmounted(() => {
 .reader-thumb[aria-pressed="true"] { border: 2px solid #e1a9ed; }
 .reader-thumb img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .reader-thumb span { position: absolute; bottom: 0; right: 0; padding: 0 .3rem; font-size: .7rem; background: #000b; }
+.reader-slideshow-notice:not(:empty) { flex-shrink: 0; padding: .45rem .75rem; background: #201b25ee; color: #eed8a3; font-size: .85rem; text-align: center; }
 .reader-controls { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .4rem; }
 .reader-controls input { width: min(20vw, 160px); min-width: 55px; }
+.reader-controls select { max-width: min(100%, 15rem); }
 .reader-progress { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: .85rem; }
 .tools-hidden .reader-head, .tools-hidden .reader-footer { display: none; }
-.restore-tools { position: fixed; bottom: 1rem; right: 1rem; background: #312c37aa; color: white; border: 1px solid #fff5; border-radius: 12px; padding: .4rem .8rem; }
-@media (max-width: 600px) { .reader-frame.attachments { flex-direction: column; } .attachment-list { flex: 0 0 min(32%, 160px); min-height: 0; } .scene-reader { height: 76dvh; } .reader-head { padding: .45rem; } .reader-head .reader-button { font-size: .78rem; } .reader-footer { padding: .4rem; } .reader-button, select { padding: .38rem .46rem; } .reader-controls { gap: .25rem; } }
+.restore-tools { position: fixed; top: max(1rem, env(safe-area-inset-top)); right: max(1rem, env(safe-area-inset-right)); background: #312c37aa; color: white; border: 1px solid #fff5; border-radius: 12px; padding: .4rem .8rem; }
+@media (max-width: 600px) {
+  .reader-frame.attachments { flex-direction: column; }
+  .attachment-list { flex: 0 0 min(32%, 160px); min-height: 0; }
+  .scene-reader { height: 76dvh; }
+  .reader-head { padding: .45rem; }
+  .reader-head .reader-button { flex: 0 0 44px; min-height: 44px; font-size: 1.3rem; }
+  .reader-head-label { display: none; }
+  .reader-title h1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .reader-title span { white-space: nowrap; }
+  .reader-footer { padding: .4rem; }
+  .reader-button, select { padding: .38rem .46rem; min-height: 40px; }
+  .reader-controls { gap: .25rem; }
+  .reader-controls .reader-button { min-width: 40px; }
+}
+@media (max-width: 620px) and (orientation: portrait) {
+  .scene-reader:not(.full) { flex: 1 1 0; height: auto; min-height: 0; }
+}
+@media (max-height: 480px) {
+  .scene-reader { min-height: 0; }
+  .reader-head, .reader-footer { padding: .4rem; }
+  .reader-thumbnails { margin-bottom: .25rem; }
+  .reader-thumb { height: 36px; flex-basis: 52px; }
+  .reader-frame.attachments { flex-direction: row; }
+}
 </style>

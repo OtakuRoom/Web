@@ -12,7 +12,14 @@ declarations after reviewing the explicit allowlist. Only
 objects in the local Git database at `source-revision.txt` are read; the script
 does not fetch a repository or copy the source files. Field numbers, message
 types, enum values and the request/response union tags come from the original.
-Do not add fields for OAuth, admin operations, application telemetry or rewards.
+Do not add fields for OAuth, admin operations, application telemetry, ad/share or action rewards. The only exchange method exposed is an explicit invitation-code redemption.
+
+The Operation projection includes the three signed invitation rule fields (inviter coin, invitee coin and feedback duration) and the existing public source policy:
+official and featured addresses, global add/view blocks, and the corresponding
+regional allowed/blocked lists. It does not expose unrelated Operation settings
+or account management fields. The production catalog reads the same fixed
+signed publisher; the separate isolated test publisher override never enables
+production reading.
 
 An account connection resolves the native app’s fixed Operation IPNS publisher,
 then dials a certificate-pinned WebTransport address for the advertised peer.

@@ -70,7 +70,7 @@ export interface PublicScene {
   thumbnailSize?: ImageDimensions;
 }
 
-/** Opaque packet and native directory bound only to an explicitly selected test source. */
+/** Opaque packet bound to a verified scene and its authorized source. */
 export interface NativeSceneAccess {
   sourceAddress: string;
   sceneIdentity: string;
@@ -82,10 +82,16 @@ export interface NativeTestReaderOptions {
   nativeTestSourceNames: readonly string[];
   decodeScenePackets: (bytes: Uint8Array) => ReadonlyMap<string, string>;
 }
-const nativeTestAccesses = new WeakSet<NativeSceneAccess>();
+/** Production uses the current signed catalog, not a build-time test allowlist. */
+export interface NativeProductionReaderOptions {
+  sourceAllowed: (name: string) => boolean;
+  decodeScenePackets: (bytes: Uint8Array) => ReadonlyMap<string, string>;
+}
+export type NativeReaderOptions = NativeTestReaderOptions | NativeProductionReaderOptions;
+const verifiedNativeAccesses = new WeakMap<NativeSceneAccess, () => boolean>();
 
 export function isNativeSceneAccess(value: NativeSceneAccess): boolean {
-  return nativeTestAccesses.has(value);
+  return verifiedNativeAccesses.get(value)?.() ?? false;
 }
 
 interface AlbumWire {
@@ -214,20 +220,30 @@ export class PublicationReader {
   private readonly verifiedSources = new WeakSet<PublicationSource>();
   private readonly sourceIcons = new WeakMap<PublicationSource, Blob>();
   private readonly verifiedAlbums = new WeakSet<PublicAlbum>();
-  private readonly verifiedScenes = new WeakSet<PublicScene>();
+  private readonly verifiedScenes = new WeakMap<PublicScene, string>();
   private readonly nativeAccesses = new WeakMap<PublicScene, NativeSceneAccess>();
   private readonly nativeTestSources: ReadonlySet<string>;
+  private readonly productionSourceAllowed?: (name: string) => boolean;
   private readonly decodeScenePackets?: NativeTestReaderOptions['decodeScenePackets'];
 
-  constructor(private readonly network: PublicationNetwork, nativeTest?: NativeTestReaderOptions) {
-    this.nativeTestSources = new Set(nativeTest?.nativeTestSourceNames.map(canonicalSource) ?? []);
-    this.decodeScenePackets = nativeTest?.decodeScenePackets;
+  constructor(private readonly network: PublicationNetwork, native?: NativeReaderOptions) {
+    this.nativeTestSources = new Set(native && 'nativeTestSourceNames' in native ? native.nativeTestSourceNames.map(canonicalSource) : []);
+    this.productionSourceAllowed = native && 'sourceAllowed' in native ? native.sourceAllowed : undefined;
+    this.decodeScenePackets = native?.decodeScenePackets;
+  }
+
+  private requireSource(name: string) {
+    if (this.productionSourceAllowed && !this.productionSourceAllowed(name)) {
+      throw new Error('Source is not in the current signed catalog.');
+    }
   }
 
   async readSource(sourceName: string, signal?: AbortSignal): Promise<PublicationSource> {
     sourceName = canonicalSource(sourceName);
+    this.requireSource(sourceName);
     const signedPath = await this.network.resolveName(sourceName, { signal });
     const bytes = await this.network.readFile(signedPath, { maxBytes: maxMetadataBytes, signal });
+    this.requireSource(sourceName);
     const source = sourceType.toObject(sourceType.decode(bytes), { arrays: true });
     const sourceTagIds = tagIds(source.tagIds);
     if (sourceTagIds.includes(restrictedTagId)) throw new Error('Source is restricted.');
@@ -278,12 +294,14 @@ export class PublicationReader {
 
   /** The icon is embedded in the current signed Source itself. */
   readSourceIcon(source: PublicationSource): Blob | undefined {
+    this.requireSource(source.sourceName);
     return this.sourceIcons.get(source);
   }
 
   /** Reads only standalone public album metadata images, never scene bodies. */
   async readAlbumCover(album: PublicAlbum, signal?: AbortSignal): Promise<Blob | undefined> {
     if (!this.verifiedAlbums.has(album)) throw new Error('Album must be verified before reading its cover.');
+    this.requireSource(album.sourceName);
     for (const name of ['crop_thumbnail', 'thumbnail']) {
       signal?.throwIfAborted();
       try {
@@ -295,12 +313,15 @@ export class PublicationReader {
         if (image) return image;
       } catch {
         signal?.throwIfAborted();
+      } finally {
+        this.requireSource(album.sourceName);
       }
     }
     return undefined;
   }
 
   async readAlbums(source: PublicationSource, metaIpfsHash: string, signal?: AbortSignal): Promise<PublicAlbum[]> {
+    this.requireSource(source.sourceName);
     const manifest = source.manifests.find((entry) => entry.metaIpfsHash === metaIpfsHash);
     if (!this.verifiedSources.has(source) || !manifest) {
       throw new Error('Manifest is not part of a verified publication.');
@@ -322,6 +343,7 @@ export class PublicationReader {
     const ratings = allowed.length && manifest.extendIpfsHash
       ? await this.readAlbumRatings(manifest.extendIpfsHash, signal)
       : new Map<string, PublishedAlbumRating>();
+    this.requireSource(source.sourceName);
     const result: PublicAlbum[] = [];
     for (const {album,systemTagIds} of allowed) {
       const entry: PublicAlbum = Object.freeze({
@@ -380,7 +402,9 @@ export class PublicationReader {
 
   /** Only the native publicly displayed thumbnail frame, not any protected asset values. */
   async readSceneThumbnail(scene: PublicScene, signal?: AbortSignal): Promise<Blob | undefined> {
-    if (!this.verifiedScenes.has(scene)) throw new Error('Scene must be verified before reading its thumbnail.');
+    const sourceName = this.verifiedScenes.get(scene);
+    if (!sourceName) throw new Error('Scene must be verified before reading its thumbnail.');
+    this.requireSource(sourceName);
     const network = this.network;
     if (!network.readFileRange) return undefined;
     const range = network.readFileRange.bind(network);
@@ -388,6 +412,7 @@ export class PublicationReader {
     try {
       const bytes = await readThumbnailFrame((offset, length) => {
         signal?.throwIfAborted();
+        this.requireSource(sourceName);
         return range(path, {offset, length, signal});
       });
       signal?.throwIfAborted();
@@ -396,20 +421,25 @@ export class PublicationReader {
     } catch {
       signal?.throwIfAborted();
       return undefined;
+    } finally {
+      this.requireSource(sourceName);
     }
   }
 
   createNativeSceneAccess(scene: PublicScene): NativeSceneAccess {
     const access = this.nativeAccesses.get(scene);
-    if (!access) throw new Error('Native access is unavailable outside the verified test source.');
+    if (!access) throw new Error('Native access is unavailable outside a verified authorized source.');
+    this.requireSource(access.sourceAddress);
     return access;
   }
 
   async readScenes(album: PublicAlbum, signal?: AbortSignal): Promise<PublicScene[]> {
     if (!this.verifiedAlbums.has(album)) throw new Error('Album must be verified before reading its scenes.');
+    this.requireSource(album.sourceName);
     const bytes = await this.network.readFile(`/ipfs/${album.ipfsHash}/scene_meta_list`, { maxBytes: maxMetadataBytes, signal });
     const scenes = scenesType.toObject(scenesType.decode(bytes), { defaults: true, arrays: true }).scenes as Record<string, unknown>[];
-    const packets = this.nativeTestSources.has(album.sourceName)
+    this.requireSource(album.sourceName);
+    const packets = (this.productionSourceAllowed || this.nativeTestSources.has(album.sourceName))
       ? this.decodeScenePackets?.(bytes) : undefined;
     const identities = new Set<string>();
     return scenes.map((scene) => {
@@ -432,11 +462,11 @@ export class PublicationReader {
         actionNum: numberField(scene.actionNum),
         ...(thumbnailSize ? {thumbnailSize} : {}),
       });
-      this.verifiedScenes.add(entry);
+      this.verifiedScenes.set(entry, album.sourceName);
       const packet = packets?.get(identity);
       if ([0, 1, 2, 3].includes(kind) && packet) {
         const access = Object.freeze({sourceAddress: album.sourceName, sceneIdentity: entry.identity, sceneEncryptionData: packet, sceneIpfsHash: entry.ipfsHash, sceneKind: entry.kind});
-        nativeTestAccesses.add(access);
+        verifiedNativeAccesses.set(access, () => this.productionSourceAllowed?.(access.sourceAddress) ?? true);
         this.nativeAccesses.set(entry, access);
       }
       return entry;
@@ -444,6 +474,6 @@ export class PublicationReader {
   }
 }
 
-export function createPublicationReader(network: PublicationNetwork, nativeTest?: NativeTestReaderOptions): PublicationReader {
-  return new PublicationReader(network, nativeTest);
+export function createPublicationReader(network: PublicationNetwork, native?: NativeReaderOptions): PublicationReader {
+  return new PublicationReader(network, native);
 }

@@ -1,0 +1,202 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { p2p, user } from '../../src/content/schema/user.static.js'
+import { encode } from '@ipld/dag-cbor'
+import { CID } from 'multiformats/cid'
+import { sha256 } from 'multiformats/hashes/sha2'
+import { shallowRef } from 'vue'
+
+const first = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
+const second = 'k51qzi5uqu5diawzktwy3wpi6urg11uya4ykceva88yde9j44fzcalo4nspjga'
+const album = 'bafybeidb5ab6uyemabuut4zlmmzpbbmdd5vnbopnp6wriwrlqmavplglky'
+const signal = () => new AbortController().signal
+const policy = (source:p2p.ISourceConfig) => p2p.Operation.encode({source}).finish()
+
+function productionEnv() {
+  for(const key of ['VITE_NATIVE_CODEC_TEST','VITE_PREVIEW_ISOLATED','VITE_PUBLIC_METADATA_ONLY','VITE_PREVIEW_SOURCES','VITE_PREVIEW_PEERS','VITE_PREVIEW_SERVER','VITE_TEST_OPERATION']) vi.stubEnv(key,'')
+  vi.stubEnv('VITE_NATIVE_CODEC_PRODUCTION','true')
+}
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.doUnmock('../../src/network/client'); vi.doUnmock('../../src/content/publications'); vi.doUnmock('../../src/account/browser'); vi.doUnmock('../../src/media/native-scene'); vi.resetModules() })
+
+describe('formal production reading mode', () => {
+  it.each([
+    ['VITE_NATIVE_CODEC_TEST','true'],
+    ['VITE_PREVIEW_ISOLATED','true'],
+    ['VITE_PUBLIC_METADATA_ONLY','true'],
+    ['VITE_PREVIEW_SOURCES',first],
+    ['VITE_TEST_OPERATION',first],
+    ['VITE_PREVIEW_PEERS','/ip4/127.0.0.1/udp/1'],
+    ['VITE_PREVIEW_SERVER','http://127.0.0.1:1234'],
+  ])('does not permit a production build with conflicting %s', async (key,value) => {
+    productionEnv()
+    vi.stubEnv(key,value)
+    const content = await import('../../src/browse-content')
+    expect(content.isProductionReading()).toBe(false)
+    expect(content.canReadScenes()).toBe(false)
+    expect(await content.loadSourceNames(signal(),true)).toEqual([])
+  })
+
+  it('displays only signed policy candidates, rejects an explicit blocked source and drops stale policy on failure', async () => {
+    productionEnv()
+    const readOperation=vi.fn(async()=>policy({official:[first],great:[second],blockedAdd:[second]}))
+    const readSource=vi.fn(async (sourceName:string)=>({sourceName,manifests:[{metaIpfsHash:'manifest'}]}))
+    const readAlbums=vi.fn(async()=>[{ipfsHash:album}])
+    const readScenes=vi.fn(async()=>[])
+    vi.doMock('../../src/network/client',()=>({NetworkClient:class {
+      constructor(options:unknown){expect(options).toEqual({})}
+      observer?: (body:Uint8Array | undefined)=>void
+      observeOperation(fn: (body:Uint8Array | undefined)=>void){this.observer=fn}
+      async readOperation(){
+        try {const result=await readOperation();this.observer?.(result);return result}
+        catch(error){this.observer?.(undefined);throw error}
+      }
+    }}))
+    vi.doMock('../../src/content/publications',()=>({createPublicationReader:(_network:unknown,options:{sourceAllowed:(s:string)=>boolean})=>{
+      expect(options.sourceAllowed(first)).toBe(true)
+      return {readSource,readAlbums,readScenes}
+    }}))
+    const content=await import('../../src/browse-content')
+    expect(content.isProductionReading()).toBe(true)
+    expect(content.canReadScenes()).toBe(true)
+    expect(content.previewSourceNames()).toEqual([])
+    expect(await content.loadSourceNames(signal(),true)).toEqual([first])
+    await expect(content.loadSourceSummary(first,signal())).resolves.toMatchObject({sourceName:first})
+    await expect(content.loadSourceSummary(second,signal())).rejects.toThrow('catalog')
+    await expect(content.loadAlbum(album,second,signal())).rejects.toThrow('catalog')
+    expect(readSource).toHaveBeenCalledTimes(1)
+    readOperation.mockResolvedValueOnce(policy({official:[first,second],blockedViewAndAdd:[first]}))
+    expect(await content.loadSourceNames(signal(),true)).toEqual([second])
+    expect(content.sourceCatalogRevision.value).toBe(1)
+    await expect(content.loadSourceSummary(first,signal())).rejects.toThrow('catalog')
+    readOperation.mockRejectedValueOnce(new Error('Expired or invalid signed Operation'))
+    await expect(content.loadSourceNames(signal(),true)).rejects.toThrow('Expired or invalid')
+    expect(content.previewSourceNames()).toEqual([])
+    expect(content.sourceCatalogRevision.value).toBe(2)
+    readOperation.mockResolvedValueOnce(policy({official:[second],blockedViewAndAdd:[second]}))
+    await expect(content.loadAlbum(album,undefined,signal())).rejects.toThrow('not listed')
+    expect(readSource).toHaveBeenCalledTimes(1)
+  })
+})
+
+it('uses a single verified Operation for all source groups and hides the catalog during a replacement',async()=>{
+  productionEnv()
+  let observe!: (body:Uint8Array|'pending'|undefined)=>void
+  const readOperation=vi.fn(async()=>{const body=policy({official:[first],great:[first,second]});observe(body);return body})
+  vi.doMock('../../src/network/client',()=>({NetworkClient:class {
+    observeOperation(fn:typeof observe){observe=fn}
+    readOperation=readOperation
+  }}))
+  const content=await import('../../src/browse-content')
+  expect(await content.loadSourceNames(signal(),true)).toEqual([first,second])
+  expect(content.previewSourceNames('official')).toEqual([first])
+  expect(content.previewSourceNames('great')).toEqual([second])
+  expect(readOperation).toHaveBeenCalledTimes(1)
+
+  observe('pending')
+  expect(content.previewSourceNames()).toEqual([])
+  expect(content.previewSourceNames('official')).toEqual([])
+  expect(content.previewSourceNames('great')).toEqual([])
+  // Regrouping without a change to the eligible source list does not interrupt the reader.
+  observe(policy({official:[first,second]}))
+  expect(content.previewSourceNames('official')).toEqual([first,second])
+  expect(content.previewSourceNames('great')).toEqual([])
+  expect(content.sourceCatalogRevision.value).toBe(0)
+
+  observe(policy({official:[first],great:[second],blockedViewAndAdd:[first]}))
+  expect(content.previewSourceNames('official')).toEqual([])
+  expect(content.previewSourceNames('great')).toEqual([second])
+  expect(content.sourceCatalogRevision.value).toBe(1)
+  observe(undefined)
+  expect(content.previewSourceNames()).toEqual([])
+  expect(content.previewSourceNames('great')).toEqual([])
+})
+
+it.each([true,false])('rechecks source after real account preflight reauthentication reads the next verified Operation (revoked: %s)',async revoked=>{
+  productionEnv()
+  const {NetworkClient:Real}=await vi.importActual<typeof import('../../src/network/client')>('../../src/network/client')
+  const {AccountSession}=await import('../../src/account/session')
+  const {UserAccountClient}=await import('../../src/network/user-account')
+  const paths=await Promise.all(['old','new'].map(async label=>'/ipfs/'+CID.createV1(0x55,await sha256.digest(new TextEncoder().encode(label))).toString()))
+  const old=policy({official:[first]})
+  const next=policy({official:[first],blockedViewAndAdd:revoked?[first]:[]})
+  let index=0, expire=false
+  const network=new Real()
+  // The Helia seam supplies already-validated signed record data; the real
+  // Kubo test separately verifies signatures and rejects replayed old records.
+  Object.assign(network,{start:async()=>{},peerIdentity:async()=> 'synthetic-peer',
+    names:{resolve:async function*(){yield {record:{data:encode({Sequence:BigInt(index+1)})},value:paths[index]}}},
+    readFile:async(path:string)=>path===paths[0]?old:next})
+  const wire:string[]=[]
+  const encodeReply=(response:object)=>user.UserServerResponse.encode(response).finish()
+  Object.assign(network,{openUserChannel:async()=>{
+    await network.readOperation()
+    return {request:async(method:string,_packet:Uint8Array,_signal?:AbortSignal,guard?:()=>void)=>{
+      guard?.()
+      wire.push(method)
+      if(method==='connect')return encodeReply({connectResponse:{clientId:'session-'+index}})
+      if(method==='sign_in')return encodeReply({signInResponse:{userId:'synthetic-user',signInId:'x'.repeat(32),coinInfo:{coin:100}}})
+      if(method==='ping'){
+        if(expire){expire=false;index=1;return encodeReply({errorCode:{code:13000}})}
+        return encodeReply({pingResponse:{}})
+      }
+      if(method==='user_detail')return encodeReply({userDetailResponse:{coinInfo:{coin:100}}})
+      if(method==='buy_scene')return encodeReply({buyResourceResponse:{encryptionKey:'0123456789abcdef',coinInfo:{coin:99},costCoin:1,costVoucher:0}})
+      throw Error('Unexpected RPC')
+    }}
+  }})
+  const account=new UserAccountClient(network)
+  const storage=new Map<string,string>()
+  const state=shallowRef<import('../../src/account/session').AccountState>({status:'idle'})
+  const session=new AccountSession({storage:{getItem:async key=>storage.get(key)??null,setItem:async(key,v)=>{storage.set(key,v)}},
+    exclusive:action=>action(),newInstallationId:()=> 'synthetic-device',adapter:()=>account,onState:value=>{state.value=value}})
+  vi.doMock('../../src/account/browser',()=>({accountState:state,accountSession:session,installAccountAdapter:()=>{},observeInvitationRules:()=>{}}))
+  vi.doMock('../../src/network/client',()=>({NetworkClient:function(){return network}}))
+  const access={sourceAddress:first,sceneIdentity:'synthetic-scene',sceneIpfsHash:album,sceneEncryptionData:'AQID',sceneKind:0}
+  vi.doMock('../../src/content/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access})}))
+  const protectedBody=vi.fn()
+  vi.doMock('../../src/media/native-scene',()=>({decodeScenePackets:()=>new Map(),loadNativeScene:async({authorize}:{authorize: (request:import('../../src/account/session').PurchaseRequest)=>Promise<string>})=>{
+    await authorize({kind:'scene',sourceAddress:first,sceneIdentity:access.sceneIdentity,sceneIpfsHash:album,packet:'AQID'})
+    protectedBody()
+    return {layout:'stack',actions:[]}
+  }}))
+  const content=await import('../../src/browse-content')
+  await content.initializeConfiguredAccount()
+  expect(await content.loadSourceNames(signal(),true)).toEqual([first])
+  expect(state.value).toMatchObject({status:'signed-in',coin:100})
+  expire=true
+  const result=content.loadSceneContent({} as Parameters<typeof content.loadSceneContent>[0],signal())
+  if(revoked){
+    await expect(result).rejects.toThrow('policy refused')
+    expect(wire.filter(x=>x==='buy_scene')).toHaveLength(0)
+    expect(protectedBody).not.toHaveBeenCalled()
+    expect(content.previewSourceNames()).toEqual([])
+    expect(storage.has('otakuroom-pending-purchases-v1')).toBe(false)
+  }else{
+    await expect(result).resolves.toMatchObject({layout:'stack'})
+    expect(wire.filter(x=>x==='buy_scene')).toHaveLength(1)
+    expect(protectedBody).toHaveBeenCalledTimes(1)
+    expect(content.previewSourceNames()).toEqual([first])
+  }
+  expect(wire.filter(x=>x==='sign_in')).toHaveLength(2)
+})
+
+it('does not clear a newer catalog when an older concurrent read fails after its replacement',async()=>{
+  productionEnv()
+  let observe!: (body:Uint8Array)=>void
+  let rejectOld!: (reason:Error)=>void
+  const readOperation=vi.fn(async()=>{const body=policy({official:[first]});observe(body);return body})
+  vi.doMock('../../src/network/client',()=>({NetworkClient:class {
+    observeOperation(fn:typeof observe){observe=fn}
+    readOperation=readOperation
+  }}))
+  const content=await import('../../src/browse-content')
+  expect(await content.loadSourceNames(signal(),true)).toEqual([first])
+  readOperation.mockImplementationOnce(()=>new Promise((_,reject)=>{rejectOld=reject}))
+  const old=content.loadSourceNames(signal(),true)
+  await vi.waitFor(()=>expect(readOperation).toHaveBeenCalledTimes(2))
+  // A concurrent account Operation read has already verified and published B.
+  observe(policy({official:[second]}))
+  const failure=expect(old).rejects.toThrow('Operation changed during the read')
+  rejectOld(Error('Operation changed during the read'));await failure
+  expect(content.previewSourceNames()).toEqual([second])
+  expect(await content.loadSourceNames(signal())).toEqual([second])
+})

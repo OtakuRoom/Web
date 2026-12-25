@@ -1,4 +1,4 @@
-Native scene private test compiler dependency notices.
+Native scene compiler dependency notices (isolated and production builds).
 PACKAGE: args
 
 --- LICENSE ---

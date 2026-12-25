@@ -20,6 +20,9 @@ importers:
       '@helia/unixfs':
         specifier: 8.0.10
         version: 8.0.10
+      '@ipld/dag-cbor':
+        specifier: 11.0.0
+        version: 11.0.0
       '@libp2p/crypto':
         specifier: 5.2.2
         version: 5.2.2

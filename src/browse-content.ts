@@ -2,11 +2,14 @@ import type { PublicationReader, PublicAlbum, PublicationSource, PublicScene } f
 import type { ReaderAction, SceneLayout } from './reader-state'
 import type { NetworkClient } from './network/client'
 import { canonicalSource } from './content/source-identity'
-import { accountSession, accountState, installAccountAdapter } from './account/browser'
+import { accountSession, accountState, installAccountAdapter, observeInvitationRules } from './account/browser'
 import { CID } from 'multiformats/cid'
 import { base36 } from 'multiformats/bases/base36'
 import { base32 } from 'multiformats/bases/base32'
 import { base58btc } from 'multiformats/bases/base58'
+import { shallowRef } from 'vue'
+import { catalogSources, decodeSourcePolicy, type CatalogSources } from './content/source-policy'
+import { NativeAssetUnavailableError } from './media/native-assets'
 
 const allowedSources = [...new Set<string>((import.meta.env.VITE_PREVIEW_SOURCES ?? '').split(',').flatMap((value: string) => {
   try { return [canonicalSource(value.trim())] } catch { return [] }
@@ -18,21 +21,90 @@ let isolatedOperationName: string|undefined
 try { if (isolated && import.meta.env.VITE_TEST_OPERATION) isolatedOperationName=canonicalSource(import.meta.env.VITE_TEST_OPERATION) } catch { /* invalid fixture */ }
 const isolatedConfigured=isolated && !!isolatedOperationName && bootstrapAddresses.length>0 &&
   bootstrapAddresses.every(peer=>/^\/ip4\/127\.0\.0\.1\//.test(peer))
-const accountConfigured=!publicMetadataOnly && allowedSources.length>0 && (!isolated || isolatedConfigured)
-const enabled=allowedSources.length>0 && (publicMetadataOnly ? !isolated : accountConfigured)
-const nativeReaderConfigured=accountConfigured && import.meta.env.VITE_NATIVE_CODEC_TEST==='true' && isolatedConfigured
+// Production is a separate distribution mode, never a way to enable the isolated fixture.
+const productionRequested = import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true'
+const testRequested = import.meta.env.VITE_NATIVE_CODEC_TEST === 'true'
+const productionConfigured = productionRequested && !testRequested && !isolated && !publicMetadataOnly &&
+  !import.meta.env.VITE_TEST_OPERATION && !import.meta.env.VITE_PREVIEW_SOURCES && !import.meta.env.VITE_PREVIEW_SERVER && !bootstrapAddresses.length
+const previewConfigured = !productionRequested && (!isolated || isolatedConfigured)
+const accountConfigured = productionConfigured ||
+  (previewConfigured && !publicMetadataOnly && allowedSources.length > 0)
+const enabled = productionConfigured ||
+  (previewConfigured && allowedSources.length > 0 && (publicMetadataOnly ? !isolated : accountConfigured))
+const nativeReaderConfigured = productionConfigured || (accountConfigured && testRequested && isolatedConfigured)
 
-export function previewSourceNames(): readonly string[] { return enabled ? allowedSources : [] }
+const signedCatalog = shallowRef<CatalogSources>()
+let catalogInitialized = false
+const catalogUsable = shallowRef(false)
+let catalogRefresh: Promise<readonly string[]> | undefined
+export const sourceCatalogRevision = shallowRef(0)
+export function isProductionReading(): boolean { return productionConfigured }
+export function previewSourceNames(group: keyof CatalogSources = 'all'): readonly string[] {
+  if (!enabled) return []
+  if (!productionConfigured) return group === 'all' ? allowedSources : []
+  if (!catalogUsable.value || !signedCatalog.value) return []
+  return signedCatalog.value[group]
+}
 export function isPublicMetadataOnly(): boolean { return enabled && publicMetadataOnly }
 export function canReadScenes(): boolean { return nativeReaderConfigured }
+
+function updateCatalog(sources: CatalogSources | undefined) {
+  const changed = JSON.stringify(signedCatalog.value?.all) !== JSON.stringify(sources?.all)
+  signedCatalog.value = sources
+  catalogUsable.value = sources !== undefined
+  if (catalogInitialized && changed) sourceCatalogRevision.value++
+  catalogInitialized = true
+}
+
+// The App's location lookup falls back to "Unknown". Do not invent a browser
+// country from locale/timezone or query an unapproved third-party service.
+export async function loadSourceNames(signal: AbortSignal, refresh = false): Promise<readonly string[]> {
+  signal.throwIfAborted()
+  if (!productionConfigured) return previewSourceNames()
+  if (catalogUsable.value && !refresh) return previewSourceNames()
+  catalogRefresh ??= (async () => {
+    try {
+      await (await getNetwork()).readOperation()
+      if (!catalogUsable.value) throw Error('No current verified source catalog.')
+      return previewSourceNames()
+    } finally {
+      // NetworkClient's observer owns invalidation. This request may have
+      // failed because a newer verified Operation already replaced its head.
+      catalogRefresh = undefined
+    }
+  })()
+  const result = await catalogRefresh
+  signal.throwIfAborted()
+  return result
+}
+
+function sourceAllowed(name: string) {
+  return previewSourceNames().includes(name)
+}
+
+function requireCurrentSource(name: string) {
+  if (productionConfigured && !sourceAllowed(name)) throw Error('Source is not in the current signed catalog.')
+}
 
 let network: Promise<NetworkClient>|undefined
 let reader: Promise<PublicationReader>|undefined
 function getNetwork() {
   if (!enabled) throw new Error('Preview network is not configured.')
-  return network ??= import('./network/client').then(({NetworkClient})=>new NetworkClient(isolated ? {
-    isolated:true,bootstrapAddresses,isolatedOperationName,
-  } : {})).catch(error=>{ network=undefined; throw error })
+  return network ??= import('./network/client').then(({NetworkClient})=>{
+    const client = new NetworkClient(isolated ? {isolated:true,bootstrapAddresses,isolatedOperationName} : {})
+    if (accountConfigured) client.observeOperation(body=>{
+      observeInvitationRules(body)
+      if (!productionConfigured) return
+      if (body === 'pending') {
+        // Stop using the old policy immediately, but avoid resetting the reader
+        // if the newly verified body preserves exactly the same source list.
+        catalogUsable.value = false
+      } else {
+        updateCatalog(body ? catalogSources(decodeSourcePolicy(body), 'Unknown') : undefined)
+      }
+    })
+    return client
+  }).catch(error=>{ network=undefined; throw error })
 }
 let initializingAccount:Promise<void>|undefined
 export function initializeConfiguredAccount() {
@@ -51,9 +123,10 @@ async function getReader() {
     if (!enabled) throw new Error('Preview network is not configured.')
     reader = Promise.all([getNetwork(),import('./content/publications')])
       .then(async ([client,publication])=>{
-        if (import.meta.env.VITE_NATIVE_CODEC_TEST==='true' && nativeReaderConfigured) {
+        if ((import.meta.env.VITE_NATIVE_CODEC_TEST==='true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION==='true') && nativeReaderConfigured) {
           const {decodeScenePackets}=await import('./media/native-scene')
-          return publication.createPublicationReader(client,{nativeTestSourceNames:allowedSources,decodeScenePackets})
+          return publication.createPublicationReader(client,productionConfigured
+            ? {sourceAllowed,decodeScenePackets} : {nativeTestSourceNames:allowedSources,decodeScenePackets})
         }
         return publication.createPublicationReader(client)
       }).catch(error=>{reader=undefined; throw error })
@@ -64,7 +137,8 @@ async function getReader() {
 export async function loadSourceSummary(name: string, signal: AbortSignal) {
   signal.throwIfAborted()
   const identity = canonicalSource(name.trim())
-  if (!enabled || !allowedSources.includes(identity)) throw new Error('Source is not in the configured preview allowlist.')
+  await loadSourceNames(signal)
+  if (!enabled || !sourceAllowed(identity)) throw new Error('Source is not in the allowed catalog.')
   const client = await getReader()
   signal.throwIfAborted()
   return client.readSource(identity, signal)
@@ -98,7 +172,8 @@ export async function loadAlbum(cid: string, sourceHint: string | undefined, sig
   const decodeCID = base36.decoder.or(base32.decoder).or(base58btc.decoder)
   const target = CID.parse(cid, decodeCID).toV1()
   const hasHint = sourceHint !== undefined
-  const candidates = hasHint ? [sourceHint] : allowedSources
+  const catalog = await loadSourceNames(signal)
+  const candidates = hasHint ? [sourceHint] : catalog
   let incomplete = false
   for (const name of candidates) {
     signal.throwIfAborted()
@@ -121,21 +196,43 @@ export async function loadAlbum(cid: string, sourceHint: string | undefined, sig
       return { source, album, scenes }
     }
   }
-  if (incomplete) throw new Error('Could not check all authorized preview sources.')
-  throw new Error('Album is not listed in an authorized preview source.')
+  if (incomplete) throw new Error('Could not check all authorized sources.')
+  throw new Error('Album is not listed in an authorized source.')
 }
 
 export interface SceneContent { layout: SceneLayout; actions: readonly ReaderAction[] }
 
 export async function loadSceneContent(scene: PublicScene, signal: AbortSignal): Promise<SceneContent> {
   signal.throwIfAborted()
-  if (import.meta.env.VITE_NATIVE_CODEC_TEST!=='true' || !nativeReaderConfigured) throw new Error('Scene access is not configured for this build.')
-  const [{loadNativeScene},client,transport]=await Promise.all([import('./media/native-scene'),getReader(),getNetwork()])
+  if ((import.meta.env.VITE_NATIVE_CODEC_TEST!=='true' && import.meta.env.VITE_NATIVE_CODEC_PRODUCTION!=='true') || !nativeReaderConfigured) {
+    throw new Error('Scene access is not configured for this build.')
+  }
+  if (productionConfigured) await loadSourceNames(signal, true)
+  const [{loadNativeScene},client,transport]=await Promise.all([import('./media/native-scene').catch(()=>{throw new NativeAssetUnavailableError()}),getReader(),getNetwork()])
   signal.throwIfAborted()
   if (accountState.value.status!=='signed-in') throw new Error('Account is not signed in.')
   const access=client.createNativeSceneAccess(scene)
-  return loadNativeScene({network:transport,access,authorize:accountSession.authorizer(),
-    signal:AbortSignal.any([signal,AbortSignal.timeout(60_000)])})
+  const authorize = accountSession.authorizer(productionConfigured ? request=>requireCurrentSource(request.sourceAddress) : undefined)
+  const currentNetwork = productionConfigured ? {
+    readFile: (...args: Parameters<NetworkClient['readFile']>) => {
+      requireCurrentSource(access.sourceAddress)
+      return transport.readFile(...args)
+    },
+    listDirectory: (...args: Parameters<NetworkClient['listDirectory']>) => {
+      requireCurrentSource(access.sourceAddress)
+      return transport.listDirectory(...args)
+    },
+  } : transport
+  return loadNativeScene({network:currentNetwork,access,authorize: async (request, requestSignal) => {
+    if (productionConfigured) {
+      // Scene access was just refreshed above; attachments are a separate decision.
+      if (request.kind === 'attachment') await loadSourceNames(requestSignal ?? signal, true)
+      requireCurrentSource(request.sourceAddress)
+    }
+    const key = await authorize(request, requestSignal)
+    requireCurrentSource(request.sourceAddress)
+    return key
+  },signal:AbortSignal.any([signal,AbortSignal.timeout(60_000)])})
 }
 
 export type SourceView = Awaited<ReturnType<typeof loadSource>>

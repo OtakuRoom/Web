@@ -2,6 +2,7 @@ import { withBitswap } from '@helia/bitswap'
 import { ipns } from '@helia/ipns'
 import { libp2pDefaults, withLibp2pLight } from '@helia/libp2p'
 import { unixfs } from '@helia/unixfs'
+import { decode as decodeDagCbor } from '@ipld/dag-cbor'
 import { identify, identifyPush } from '@libp2p/identify'
 import { ping } from '@libp2p/ping'
 import { kadDHT, passthroughMapper } from '@libp2p/kad-dht'
@@ -89,6 +90,12 @@ export class NetworkClient {
   private identity?: ReturnType<typeof loadPeerIdentity>
   private readonly options: NetworkOptions
   private lifetime = new AbortController()
+  private operationHead?: { sequence: bigint; path: string }
+  private operationObserver?: (body: Uint8Array | 'pending' | undefined) => void
+
+  observeOperation(observer: (body: Uint8Array | 'pending' | undefined) => void) {
+    this.operationObserver = observer
+  }
 
   constructor(options: NetworkOptions = {}) {
     this.options = options
@@ -159,11 +166,58 @@ export class NetworkClient {
     return AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(30_000), ...(signal ? [signal] : [])])
   }
 
+  /** Resolve the fixed signed Operation (the isolated override is test-only). */
+  async readOperation(signal?: AbortSignal): Promise<Uint8Array> {
+    let attempted: typeof this.operationHead
+    try {
+      const publisher = this.options.isolated ? this.options.isolatedOperationName ?? officialOperation : officialOperation
+      signal?.throwIfAborted()
+      await this.start()
+      const bounded = this.signal(signal)
+      // Only the fixed publisher's first, validated IPNS record is authoritative.
+      // The sequence in the signed DAG-CBOR data, not the optional protobuf field,
+      // works for both V2-only and V1+V2 records.
+      for await (const { record, value } of this.names.resolve(publisher.replace(/^\/ipns\//,''), {
+        signal: bounded, nocache: true, validate: true,
+      })) {
+        bounded.throwIfAborted()
+        if (!record.data || !value.startsWith('/ipfs/')) throw Error('Operation must directly identify IPFS content.')
+        const raw = decodeDagCbor<{Sequence?: unknown}>(record.data).Sequence
+        const sequence = typeof raw === 'bigint' ? raw :
+          typeof raw === 'number' && Number.isSafeInteger(raw) ? BigInt(raw) : undefined
+        if (sequence === undefined || sequence < 0n || sequence > (1n << 64n) - 1n) {
+          throw Error('Operation sequence is invalid.')
+        }
+        const target = parseIpfsPath(value)
+        const path = '/ipfs/' + target.cid.toV1().toString() + (target.path ? '/' + target.path : '')
+        const seen = this.operationHead
+        if (seen && (sequence < seen.sequence || (sequence === seen.sequence && path !== seen.path))) {
+          throw Error('Operation conflicts with a previously verified record.')
+        }
+        // Never lower the in-memory watermark, even if fetching the new body fails.
+        if (!seen || sequence > seen.sequence) {
+          this.operationHead = { sequence, path }
+          this.operationObserver?.('pending')
+        }
+        attempted = this.operationHead
+        const bytes = await this.readFile(path, { maxBytes: 1024 * 1024, signal: bounded })
+        if (this.operationHead !== attempted) {
+          throw Error('Operation changed during the read.')
+        }
+        this.operationObserver?.(bytes)
+        return bytes
+      }
+      throw Error('No verified Operation record was found.')
+    } catch (error) {
+      // An older in-flight read must not invalidate a newer validated result.
+      if (!attempted || attempted === this.operationHead) this.operationObserver?.(undefined)
+      throw error
+    }
+  }
+
   /** Resolve the signed Operation and pin this account session to one authenticated WT connection. */
   async openUserChannel(): Promise<UserChannel> {
-    const publisher = this.options.isolated ? this.options.isolatedOperationName ?? officialOperation : officialOperation
-    const path = await this.resolveName(publisher)
-    const { peer, addresses } = operationEndpoint(await this.readFile(path, { maxBytes: 1024 * 1024 }))
+    const { peer, addresses } = operationEndpoint(await this.readOperation())
     const signal = this.signal()
     // A Bitswap connection to the same peer over TCP/relay is not a Web account connection.
     const reusable = this.node.libp2p.getConnections(peer).find(c => c.status === 'open' && addresses.some(a => a.equals(c.remoteAddr)))
@@ -173,12 +227,17 @@ export class NetworkClient {
       throw Error('User server transport identity mismatch.')
     }
     return {
-      request: async (method, bytes, abort) => {
+      request: async (method, bytes, abort, beforeSend) => {
         const signal = this.signal(abort)
-        const stream = await connection.newStream(userProtocol, { signal })
+        beforeSend?.()
+        const stream = await connection.newStream(userProtocol, { signal }).catch(error => {
+          beforeSend?.() // a failed stream open cannot have sent this request
+          throw error
+        })
         const cancel = () => stream.abort(new Error('User request cancelled.'))
         signal.addEventListener('abort', cancel, { once: true })
         try {
+          beforeSend?.()
           signal.throwIfAborted()
           if (!stream.send(frameRequest(method, bytes))) await stream.onDrain({ signal })
           await stream.close({ signal }) // finish the request; the response half remains readable

@@ -1,4 +1,4 @@
-// Private native-format test bridge. Bundled exclusively by build:native-test.
+// Native-format bridge, bundled by explicit isolated or production codec builds.
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:typed_data';
@@ -74,7 +74,7 @@ JSString _decode(
     'attachment',
   ].contains(layout)) {
     throw UnsupportedError(
-      'Unsupported native scene layout in this test reader.',
+      'Unsupported native scene layout in this reader.',
     );
   }
   final actions = descriptor['actions'] as List<dynamic>;

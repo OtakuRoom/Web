@@ -1,9 +1,14 @@
 import { shallowRef } from 'vue'
 import { AccountSession, accountStorageKey, type AccountAdapter, type AccountState } from './session'
 import { accountStorage } from './storage'
+import { decodeInvitationRules, type InvitationRules } from './invitation'
 
 export const accountState = shallowRef<AccountState>({ status: 'idle' })
 export const accountRevision=shallowRef(0)
+export const invitationRules=shallowRef<InvitationRules>()
+export function observeInvitationRules(body:Uint8Array|'pending'|undefined) {
+  invitationRules.value=body && body!=='pending' ? decodeInvitationRules(body) : undefined
+}
 let adapter: AccountAdapter | undefined
 export function installAccountAdapter(value: AccountAdapter) { adapter = value }
 

@@ -29,7 +29,7 @@ const tagOptions = computed(() => {
   for (const entry of props.entries) {
     for (const id of entry.album.systemTagIds) {
       if (id === 100) continue
-      const name = t.value.categoryLabels[id] ?? (id === 1000 ? t.value.attachment : id === 1001 ? t.value.video : id === 200 ? 'English' : id === 201 ? '中文' : String(id))
+      const name = t.value.categoryLabels[id] ?? (id === 1000 ? t.value.attachment : id === 1001 ? t.value.video : id === 200 ? t.value.englishTag : id === 201 ? t.value.chineseTag : String(id))
       options.set(systemTag(id), name)
     }
     for (const key of entry.album.customTagKeys) {

@@ -46,6 +46,192 @@ describe('account identity and authoritative wallet',()=>{
     expect(b.signIn).toHaveBeenLastCalledWith('local-installation',id)
     expect(b.createTemporary).not.toHaveBeenCalled()
   })
+  it('reveals only the current persisted identity on demand, never introducing it into state',async()=>{
+    const {make,adapter}=fixture()
+    const a=adapter(), first=make(a), second=make(adapter())
+    await expect(first.session.revealSignInId('user-a')).rejects.toThrow('not signed in')
+    await first.session.start()
+    expect(await first.session.revealSignInId('user-a')===id).toBe(true)
+    await expect(first.session.revealSignInId('user-b')).rejects.toThrow('Account changed')
+    expect(JSON.stringify(first.states).includes(id)).toBe(false)
+    expect(a.createTemporary).toHaveBeenCalledTimes(1)
+    expect(a.signIn).not.toHaveBeenCalled()
+    await second.session.start()
+    await second.session.signIn(otherId)
+    // A stale tab cannot reveal the previous local credential before receiving its broadcast.
+    await expect(first.session.revealSignInId('user-a')).rejects.toThrow('not signed in')
+    expect(await second.session.revealSignInId('user-b')===otherId).toBe(true)
+    await second.session.signOut()
+    await expect(second.session.revealSignInId('user-b')).rejects.toThrow('not signed in')
+  })
+  it('serializes clipboard writes against account replacement and rejects a stale tab',async()=>{
+    const {make,adapter,raw}=fixture()
+    const first=make(adapter()), secondAdapter=adapter(), second=make(secondAdapter)
+    await first.session.start()
+    await second.session.start()
+    let release:()=>void=()=>{}, started:()=>void=()=>{}
+    const wait=new Promise<void>(resolve=>{release=resolve})
+    const copying=new Promise<void>(resolve=>{started=resolve})
+    const writer=vi.fn(async(value:string)=>{
+      expect(value===id).toBe(true)
+      started()
+      await wait
+    })
+    const copy=first.session.copySignInId('user-a',id,writer)
+    await copying
+    const replace=second.session.signIn(otherId)
+    await Promise.resolve()
+    expect(secondAdapter.signIn).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(raw.get(accountStorageKey)!).account.signInId===id).toBe(true)
+    release()
+    await copy
+    expect(await replace).toBe(true)
+    // The first tab still has its old UI state; the replacement notification is delayed.
+    expect(first.state()?.status).toBe('signed-in')
+    await expect(first.session.copySignInId('user-a',id,writer)).rejects.toThrow('not signed in')
+    expect(writer).toHaveBeenCalledTimes(1)
+    const anotherWriter=vi.fn(async()=>{})
+    await expect(second.session.copySignInId('user-b',id,anotherWriter)).rejects.toThrow('Account changed')
+    expect(anotherWriter).not.toHaveBeenCalled()
+  })
+  it.each(['reveal','copy'])('does not %s a credential after its pending request was cancelled',async(mode)=>{
+    const {make,adapter,storage}=fixture()
+    const {session}=make(adapter())
+    await session.start()
+    const read=storage.getItem
+    let release:()=>void=()=>{}, started:()=>void=()=>{}
+    const wait=new Promise<void>(resolve=>{release=resolve})
+    const reading=new Promise<void>(resolve=>{started=resolve})
+    storage.getItem=async key=>{started();await wait;return read(key)}
+    const controller=new AbortController(), writer=vi.fn(async()=>{})
+    const result=mode==='reveal'
+      ? session.revealSignInId('user-a',controller.signal)
+      : session.copySignInId('user-a',id,writer,controller.signal)
+    await reading
+    controller.abort()
+    release()
+    await expect(result).rejects.toMatchObject({name:'AbortError'})
+    expect(writer).not.toHaveBeenCalled()
+  })
+  it('persists an uncertain invitation independently of purchases and never automatically sends it again',async()=>{
+    const {make,adapter,raw}=fixture()
+    const own='io2r'+'a'.repeat(26), code='io2r'+'b'.repeat(26), different='io2r'+'c'.repeat(26)
+    let bound=false, coin=21.5
+    const wallet=()=>({coin,invitation:{code:own,invitedCount:0,bound}})
+    const exchangeInvitation=vi.fn(async(_code:string)=>{
+      return {...wallet(),invitation:{...wallet().invitation,bound:true}}
+    })
+    const base=adapter()
+    const a={...base,
+      createTemporary:async()=>({userId:'user-a',signInId:id,...wallet()}),
+      signIn:async()=>({userId:'user-a',signInId:id,...wallet()}),
+      userDetail:async()=>wallet(),exchangeInvitation}
+    const first=make(a)
+    await first.session.start()
+    const purchaseKey='otakuroom-pending-purchases-v1'
+    raw.set(purchaseKey,JSON.stringify(['old purchase']))
+    exchangeInvitation.mockRejectedValueOnce(Object.assign(Error('Database outcome unknown'),{code:10001}))
+    expect(await first.session.redeemInvitation('user-a',code)).toBe('unknown-outcome')
+    expect(first.state()).toMatchObject({invitationUncertain:true})
+    const marker='otakuroom-pending-invitations-v1'
+    expect(JSON.parse(raw.get(marker)!)).toEqual([['user-a',{code,attempt:expect.any(String)}]])
+    const reload=make(a)
+    await reload.session.start()
+    await reload.session.start()
+    expect(reload.state()).toMatchObject({invitationUncertain:true})
+    expect(reload.state()).not.toHaveProperty('invitationRetryAllowed')
+    expect(await reload.session.redeemInvitation('user-a',code)).toBe('unknown-outcome')
+    expect(exchangeInvitation).toHaveBeenCalledTimes(1)
+    await reload.session.refreshBalance()
+    expect(reload.state()).toMatchObject({invitationUncertain:true,invitationRetryAllowed:true})
+    expect(await reload.session.redeemInvitation('user-a',different)).toBe('unknown-outcome')
+    expect(exchangeInvitation).toHaveBeenCalledTimes(1)
+    expect(await reload.session.redeemInvitation('wrong-user',code)).toBe('unavailable')
+    expect(exchangeInvitation).toHaveBeenCalledTimes(1)
+    for (const reason of [13000,15000]) {
+      exchangeInvitation.mockRejectedValueOnce(Object.assign(Error('Definite refusal'),{code:reason}))
+      expect(await reload.session.redeemInvitation('user-a',code)).toBe('unknown-outcome')
+      expect(JSON.parse(raw.get(marker)!)).toEqual([['user-a',{code,attempt:expect.any(String)}]])
+      expect(reload.state()).toMatchObject({invitationUncertain:true})
+      expect(reload.state()).not.toHaveProperty('invitationRetryAllowed')
+      expect(await reload.session.redeemInvitation('user-a',different)).toBe('unknown-outcome')
+      await reload.session.refreshBalance()
+    }
+    expect(exchangeInvitation).toHaveBeenCalledTimes(3)
+    exchangeInvitation.mockImplementationOnce(async()=>{
+      bound=true; coin=31.5
+      return {...wallet(),invitation:{...wallet().invitation,bound:true}}
+    })
+    expect(await reload.session.redeemInvitation('user-a',code)).toBe('redeemed')
+    expect(reload.state()).toMatchObject({coin:31.5,invitation:{bound:true}})
+    expect(JSON.parse(raw.get(marker)!)).toEqual([])
+    expect(JSON.parse(raw.get(purchaseKey)!)).toEqual(['old purchase'])
+    expect(await reload.session.redeemInvitation('user-a',code)).toBe('already-bound')
+    expect(exchangeInvitation).toHaveBeenCalledTimes(4)
+  })
+  it('consumes a per-attempt retry permission across tabs before sending again',async()=>{
+    const {make,adapter,raw}=fixture()
+    const own='io2r'+'a'.repeat(26),code='io2r'+'b'.repeat(26)
+    const wallet={coin:21.5,invitation:{code:own,invitedCount:0,bound:false}}
+    const exchangeInvitation=vi.fn(async()=>{throw Object.assign(Error('Database unknown'),{code:10001})})
+    const a={...adapter(),createTemporary:async()=>({userId:'user-a',signInId:id,...wallet}),
+      signIn:async()=>({userId:'user-a',signInId:id,...wallet}),userDetail:async()=>wallet,exchangeInvitation}
+    const first=make(a),second=make(a)
+    await first.session.start()
+    expect(await first.session.redeemInvitation('user-a',code)).toBe('unknown-outcome')
+    await second.session.start()
+    await first.session.refreshBalance()
+    await second.session.refreshBalance()
+    expect(first.state()).toMatchObject({invitationRetryAllowed:true})
+    expect(second.state()).toMatchObject({invitationRetryAllowed:true})
+    const marker='otakuroom-pending-invitations-v1'
+    const attempt=JSON.parse(raw.get(marker)!)[0][1].attempt
+    expect(await second.session.redeemInvitation('user-a',code)).toBe('unknown-outcome')
+    expect(exchangeInvitation).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(raw.get(marker)!)[0][1]).toMatchObject({code})
+    expect(JSON.parse(raw.get(marker)!)[0][1].attempt===attempt).toBe(false)
+    expect(first.state()).toMatchObject({invitationRetryAllowed:true})
+    expect(await first.session.redeemInvitation('user-a',code)).toBe('unknown-outcome')
+    expect(exchangeInvitation).toHaveBeenCalledTimes(2)
+    expect(first.state()).not.toHaveProperty('invitationRetryAllowed')
+    await first.session.refreshBalance()
+    expect(await first.session.redeemInvitation('user-a',code)).toBe('unknown-outcome')
+    expect(exchangeInvitation).toHaveBeenCalledTimes(3)
+  })
+  it('a contradictory successful invitation receipt for a different own code remains unknown',async()=>{
+    const {make,adapter,raw}=fixture()
+    const own='io2r'+'a'.repeat(26),code='io2r'+'b'.repeat(26)
+    const wallet={coin:21.5,invitation:{code:own,invitedCount:0,bound:false}}
+    const a={...adapter(),createTemporary:async()=>({userId:'user-a',signInId:id,...wallet}),userDetail:async()=>wallet,
+      exchangeInvitation:async()=>({coin:31.5,invitation:{code:'io2r'+'c'.repeat(26),invitedCount:0,bound:true}})}
+    const {session,state}=make(a);await session.start()
+    expect(await session.redeemInvitation('user-a',code)).toBe('unknown-outcome')
+    expect(JSON.parse(raw.get('otakuroom-pending-invitations-v1')!)).toEqual([['user-a',{code,attempt:expect.any(String)}]])
+    expect(state()).toMatchObject({invitation:{code:own,bound:false},invitationUncertain:true})
+  })
+  it('does not exchange when an older server omits authoritative invitation info',async()=>{
+    const {make,adapter}=fixture()
+    const exchangeInvitation=vi.fn(async()=>{throw Error('must never call')})
+    const {session,state}=make({...adapter(),exchangeInvitation})
+    await session.start()
+    expect(await session.redeemInvitation('user-a','io2r'+'b'.repeat(26))).toBe('unavailable')
+    expect(exchangeInvitation).not.toHaveBeenCalled()
+    expect(state()).toMatchObject({status:'signed-in',coin:7})
+  })
+  it('reconciles a lost successful invitation only from foreground server state',async()=>{
+    const {make,adapter,raw}=fixture()
+    const own='io2r'+'a'.repeat(26),code='io2r'+'b'.repeat(26)
+    let bound=false
+    const wallet=()=>({coin:bound?31.5:21.5,invitation:{code:own,invitedCount:0,bound}})
+    const exchangeInvitation=vi.fn(async()=>{bound=true;throw Error('Lost response')})
+    const a={...adapter(),createTemporary:async()=>({userId:'user-a',signInId:id,...wallet()}),userDetail:async()=>wallet(),exchangeInvitation}
+    const {session,state}=make(a);await session.start()
+    expect(await session.redeemInvitation('user-a',code)).toBe('unknown-outcome')
+    await session.refreshBalance()
+    expect(state()).toMatchObject({coin:31.5,invitation:{bound:true}})
+    expect(JSON.parse(raw.get('otakuroom-pending-invitations-v1')!)).toEqual([])
+    expect(exchangeInvitation).toHaveBeenCalledTimes(1)
+  })
   it('recovers a lost creation receipt once with the same authenticated peer and restores the original wallet',async()=>{
     const {make,adapter,raw}=fixture()
     const a=adapter(); a.createTemporary.mockRejectedValueOnce(new Error('Timeout'))
@@ -276,4 +462,29 @@ describe('account identity and authoritative wallet',()=>{
     expect(b.createTemporary).not.toHaveBeenCalled()
     expect(b.signIn).toHaveBeenCalledTimes(1)
   })
+})
+
+it('only clears this unwired purchase marker when the source is revoked during durable storage or transport opening',async()=>{
+  for(const phase of ['storage','stream'] as const){
+    const {make,adapter,storage,raw}=fixture(), base=adapter()
+    let allowed=true
+    const sent=vi.fn()
+    const a={...base,purchase:vi.fn(async(_request:unknown,_signal?:AbortSignal,guard?:()=>void)=>{
+      allowed=false;guard?.();sent()
+      return {key:'0123456789abcdef',coin:6,costCoin:1}
+    })}
+    const {session}=make(a);await session.start()
+    const key='otakuroom-pending-purchases-v1',previous='unrelated previous unknown purchase'
+    raw.set(key,JSON.stringify([previous]))
+    if(phase==='storage'){
+      const set=storage.setItem
+      storage.setItem=async(k,v)=>{await set(k,v);if(k===key && JSON.parse(v).length>1)allowed=false}
+    }
+    const authorize=session.authorizer(()=>{if(!allowed)throw Error('Source revoked')})
+    const target={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',packet:'AQID'}
+    await expect(authorize(target)).rejects.toThrow('policy refused')
+    expect(sent).not.toHaveBeenCalled()
+    expect(a.purchase).toHaveBeenCalledTimes(phase==='storage'?0:1)
+    expect(JSON.parse(raw.get(key)!)).toEqual([previous])
+  }
 })

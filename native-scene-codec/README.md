@@ -1,4 +1,4 @@
-# Native scene reader (explicit isolated tests only)
+# Native scene reader
 
 This standalone Dart module uses the native client's Hive CE fork at
 `5404701576ae04530beaae9fc0e02ada02a200b3`, encrypt 5.0.1, and Dart SDK 3.13.7.
@@ -11,11 +11,11 @@ project; this does not open the private App repository. Do not evolve the
 snapshot separately from its native source. The legacy
 format is a compatibility requirement, not an authorization mechanism.
 
-The separate build command requires an explicit private isolated fixture
-source, loopback transport and authorization service. It asks the trusted
-test UserServer for consent before reading a self-authored scene. Only
-the server can authorize the access packet. The normal/public build does
-not compile or publish this bridge or enable it for public metadata.
+Production reading uses the same reviewed codec and independently verifies
+server authorization before reading protected data. The production build
+requires the corresponding source package and rejects isolated test or
+preview parameters; the ordinary metadata build compiles neither reader.
+See [LIBAV-NOTICE.md](LIBAV-NOTICE.md) for distribution and replacement details.
 
 The isolated fixtures exercise the application's native scene layout and
 serialization: image action sequences, plain/Markdown/HTML text, original
@@ -29,22 +29,42 @@ packet before the protected directory is resolved or any file read. Unregistered
 packets, unsupported formats and unavailable renderers fail without substituting
 a background image or other unrelated media.
 
-The tested material is self-created and has no audio track. These are
-isolated compatibility checks, not authorization for real published or
-previously purchased content, a promise of all native formats, or a public
-release. See [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for the Dart
-lockfile dependencies and [LIBAV-NOTICE.md](LIBAV-NOTICE.md) for the pinned
-LibAV build and corresponding source obligations.
+The tested material is self-created and has no audio track. Isolated
+compatibility checks do not themselves authorize real content or establish
+that a production service has been deployed.
 
-For an explicit self-authored codec fixture, set `VITE_NATIVE_CODEC_TEST=true`, `VITE_PREVIEW_ISOLATED=true`,
-`VITE_PREVIEW_SOURCES` to the fixture IPNS name, `VITE_PREVIEW_PEERS` to the
-isolated loopback WebTransport peer(s), and `VITE_TEST_OPERATION` to the self-owned
-fixture Operation IPNS name. The reader requires a real authenticated test account
-and normal scene/attachment purchase receipts; no anonymous route grants access. Then use `corepack pnpm build:native-test` from the Web
-root, with `OTAKU_NATIVE_DART` pointing to the pinned Dart executable if it is
-not the default. Never configure it with protected or production resources.
-The explicit build output includes LibAV runtime files; do not distribute
-that output without meeting their separate license obligations.
+For an explicit self-authored codec fixture, set `VITE_NATIVE_CODEC_TEST=true`,
+`VITE_PREVIEW_ISOLATED=true`, `VITE_PREVIEW_SOURCES` to the fixture IPNS name,
+`VITE_PREVIEW_PEERS` to the isolated loopback WebTransport peer(s), and
+`VITE_TEST_OPERATION` to the self-owned fixture Operation IPNS name. The reader
+requires a real authenticated test account and valid scene/attachment purchase
+receipts. Run `corepack pnpm build:native-test`. Never distribute this output.
+
+To prepare a production artifact, run `corepack pnpm build:native-production`.
+The builder retrieves and verifies the fixed source-only GitHub Release assets
+listed in the notice. To build from an already verified local source cache, set
+`OTAKU_LIBAV_SOURCE_DIR` to the directory containing the four source archives.
+These source downloads happen during the build, not in the viewer. The wrapper enables
+the production mode itself, includes the source archives and notices, and
+rejects test/preview overrides. The output uses `_native-production/<asset-hash>/`,
+where the SHA-256 identity covers every prepared file and its relative path,
+including the Dart codec, LibAV files, sources and notices. Vite embeds that
+path in the associated application JavaScript at build time. It is separate
+from the isolated `_native-test` directory. Use `OTAKU_NATIVE_DART` if the pinned
+Dart SDK is not on PATH. For an existing package cache, set
+`OTAKU_NATIVE_OFFLINE=true` to resolve the locked Dart dependencies offline.
+
+Deploy the whole versioned directory and the Vite content-hashed assets before
+replacing `index.html`. Serve versioned assets with
+`Cache-Control: public, max-age=31536000, immutable`; serve HTML and any mutable
+entry manifests with `Cache-Control: no-cache`. Keep the previous version's
+directory and chunks available for already-open tabs and rollback. Never
+overwrite an immutable URL. An unavailable old version requires reopening the
+page manually, not replaying purchases or automatically refreshing an uncertain
+account operation.
+
+The Dart SDK 3.13.7 license is copied to `DART-SDK-LICENSE.txt`, with the
+Dart lockfile dependency notices in `THIRD_PARTY_NOTICES.txt`.
 
 The public renderer does not package the three original App built-in textures.
 The Web client refuses scenes referring to unavailable built-in art without

@@ -5,6 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createFixtureNetwork } from './fixture'
 import { createServer, type ViteDevServer } from 'vite'
+import { p2p } from '../../src/content/schema/user.static.js'
 
 const text = 'isolated OtakuRoom browser Bitswap fixture\n'
 
@@ -21,6 +22,13 @@ test('real browser reads and discovers blocks from ordinary isolated Kubo peers,
     await writeFile(join(fixture, 'range.bin'), large)
     const cid = await network.addPath(fixture)
     const name = await network.publishName(cid)
+    const operationName = await network.generateKey('operation-fixture')
+    const operationFile = join(root, 'operation.pb')
+    const publishOperation = async (source:p2p.ISourceConfig) => {
+      await writeFile(operationFile,p2p.Operation.encode({source}).finish())
+      await network.publishName(await network.addFile(operationFile),'operation-fixture')
+    }
+    await publishOperation({official:[network.sourceName]})
     server = await createServer({
       cacheDir: join(root, 'vite-cache'),
       optimizeDeps: { entries: ['tests/network/browser.html'] },
@@ -44,6 +52,9 @@ test('real browser reads and discovers blocks from ordinary isolated Kubo peers,
       await network.publishName(next)
       return '/ipfs/' + next
     })
+    await page.exposeFunction('revokeOperationSource', async () => {
+      await publishOperation({official:[network.sourceName],blockedViewAndAdd:[network.sourceName]})
+    })
     await page.exposeFunction('verifyRemoteIdentity', async (peer: string) => {
       const response = await fetch(network.providerApiUrl + '/api/v0/swarm/peers', {
         method: 'POST', signal: AbortSignal.timeout(5000),
@@ -53,14 +64,33 @@ test('real browser reads and discovers blocks from ordinary isolated Kubo peers,
       return Peers.some(item => item.Peer === peer)
     })
     const unavailable = CID.createV1(0x55, await sha256.digest(new TextEncoder().encode('unpublished fixture'))).toString()
-    const result = await page.evaluate(async ({ bootstrapAddress, cid, name, unavailable }) => {
+    const result = await page.evaluate(async ({ bootstrapAddress, cid, name, unavailable, operationName }) => {
       const NetworkClient = (window as unknown as {NetworkClient: typeof import('../../src/network/client').NetworkClient}).NetworkClient
-      const client = new NetworkClient({ isolated: true, bootstrapAddresses: [bootstrapAddress] })
+      const client = new NetworkClient({ isolated: true, bootstrapAddresses: [bootstrapAddress], isolatedOperationName:operationName })
       try {
         const publicPeer = await client.peerIdentity()
         if (client.connectedPeers !== 0) throw Error('Identity read unexpectedly connected to a peer.')
         await client.start()
         const before = client.connectedPeers
+        const operationCatalog = (window as unknown as {operationCatalog:(bytes:Uint8Array)=>readonly string[]}).operationCatalog
+        // Replay a previously validated signed record to model a stale routing view.
+        type Resolved = { record: { data?: Uint8Array }; value: string }
+        type Resolver = (name:string,options:unknown)=>AsyncGenerator<Resolved>
+        const names = (client as unknown as {names:{resolve:Resolver}}).names
+        const resolve = names.resolve.bind(names)
+        const records: Resolved[] = []
+        names.resolve = async function*(name,options) {
+          for await (const result of resolve(name,options)) { records.push(result); yield result }
+        }
+        const sourceBefore=operationCatalog(await client.readOperation())
+        await (window as unknown as {revokeOperationSource():Promise<void>}).revokeOperationSource()
+        const sourceAfter=operationCatalog(await client.readOperation())
+        const [older] = records
+        if (records.length !== 2 || !older?.record.data || older.value===records[1].value) throw Error('Missing distinct signed records')
+        names.resolve = async function*(){yield older}
+        const rollbackRejected = await client.readOperation().then(()=>false, error=>String(error).includes('previously verified'))
+        names.resolve = resolve
+        const currentAfterReplay=operationCatalog(await client.readOperation())
         const bytes = await client.readFile('/ipfs/' + cid + '/sample.txt', { maxBytes: 1024 })
         // A local remote observes the authenticated peer; not merely the key in storage.
         const peerObserved = await (window as unknown as {verifyRemoteIdentity(peer:string):Promise<boolean>}).verifyRemoteIdentity(publicPeer)
@@ -89,13 +119,17 @@ test('real browser reads and discovers blocks from ordinary isolated Kubo peers,
         const pendingRange = client.readFileRange(unavailable, { offset: 0, length: 16, signal: rangedAbort.signal })
         setTimeout(() => rangedAbort.abort(), 100)
         const rangeAbort = await pendingRange.then(() => false, () => rangedAbort.signal.aborted)
-        return { peerObserved, text: new TextDecoder().decode(bytes), entries: entries.map((e: {name: string}) => e.name),
+        return { sourceBefore, sourceAfter, rollbackRejected, currentAfterReplay, peerObserved, text: new TextDecoder().decode(bytes), entries: entries.map((e: {name: string}) => e.name),
           target, updatedExpected, updatedTarget, updatedText: new TextDecoder().decode(updatedBytes), before, after: client.connectedPeers, limitRejected, abortRejected, missingRejected, inFlightAbort,
           range: Array.from(range), short: Array.from(short), atEnd: atEnd.length, beyond: beyond.length, invalidRange, oversizedRange, rangeAbort }
       } finally {
         await client.stop()
       }
-    }, { bootstrapAddress: network.bootstrapAddress, cid, name, unavailable })
+    }, { bootstrapAddress: network.bootstrapAddress, cid, name, unavailable, operationName })
+    expect(result.sourceBefore).toEqual([network.sourceName])
+    expect(result.sourceAfter).toEqual([])
+    expect(result.rollbackRejected).toBe(true)
+    expect(result.currentAfterReplay).toEqual([])
     expect(result.peerObserved).toBe(true)
     expect(result.text).toBe(text)
     expect(result.entries.sort()).toEqual(['range.bin', 'sample.txt'])

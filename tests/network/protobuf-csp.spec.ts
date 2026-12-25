@@ -28,8 +28,7 @@ try {
   const operationBytes=p2p.Operation.encode({userServer:{peerId:peer,peerAddrs:[wt]}}).finish()
   const operation=operationEndpoint(operationBytes)
   const network=new NetworkClient({isolated:true})
-  network.resolveName=async()=>'/ipfs/fixture'
-  network.readFile=async()=>operationBytes
+  network.readOperation=async()=>operationBytes
   const streamProtocols=[]
   let nativeOnly=false
   network.node={libp2p:{getConnections:()=>[],dial:async()=>({
