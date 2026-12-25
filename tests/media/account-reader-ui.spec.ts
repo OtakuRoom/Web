@@ -185,6 +185,10 @@ for(const outcome of ['success','denied','unknown']){
       await expect(page.getByRole('button',{name:'Slideshow'})).toHaveAttribute('aria-pressed','false')
     }else{
       await expect(page.getByText(outcome==='denied'?'Not enough coins.':'The previous purchase could not be confirmed. It will not be repeated automatically.',{exact:true})).toBeVisible()
+      if (outcome==='denied') {
+        await expect(page.getByText('Check or refresh your balance in Account, or return to the album.')).toBeVisible()
+        await expect(page.getByRole('link',{name:'Back to album'})).toBeVisible()
+      }
     }
     await page.clock.runFor(12000)
     expect(await page.evaluate(()=>[localStorage.getItem('test-purchases'),localStorage.getItem('test-wallet')])).toEqual(['2',outcome==='denied'?'8':'7'])
@@ -215,6 +219,14 @@ test('short landscape fullscreen keeps reader controls and the slideshow warning
     await page.getByRole('button', { name:'Full screen' }).click()
     await expect(reader).toHaveClass(/\bfull\b/)
     await expect.poll(() => page.evaluate(() => document.fullscreenElement?.classList.contains('scene-reader'))).toBe(true)
+    await reader.focus()
+    await page.keyboard.press('Tab')
+    const back = reader.getByRole('button', {name:'Back to album'})
+    await expect(back).toBeFocused()
+    await page.clock.runFor(2800)
+    await expect(back).toBeFocused()
+    await expect(back).toBeVisible()
+    await expect(reader.getByRole('button', {name:'Next scene'})).toBeVisible()
     await page.getByLabel('Reading direction').selectOption('left')
     await page.getByRole('button', { name:'Slideshow' }).click()
     await expect(warning).toBeVisible()
@@ -284,6 +296,104 @@ test('official and featured source filters work on the same public catalog in br
   await official.click()
   await expect(albums).toHaveCount(1)
   await expect(albums).toContainText('Test album')
+})
+
+test('catalog retry preserves the current filter and does not confuse failure with an empty result', async ({page}) => {
+  const fixture = groupedFixture.replace('loadSource=async address=>address===otherName?',
+    "loadSource=async address=>address===otherName && localStorage.getItem('test-catalog-fail')==='yes'?Promise.reject(Error('Fixture source unavailable')):address===otherName?")
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>{localStorage.setItem('otakuroom-language','en');localStorage.setItem('test-catalog-fail','yes')})
+  await page.goto('/search')
+  const filter = page.getByRole('searchbox',{name:'Search albums'})
+  const missing = page.getByText('Some sources could not be loaded.')
+  const empty = page.getByText('No matching results.')
+  await expect(missing).toBeVisible()
+  await filter.fill('zzzzzz')
+  await expect(empty).toHaveCount(0)
+  await page.evaluate(()=>localStorage.removeItem('test-catalog-fail'))
+  await page.getByRole('button',{name:'Retry',exact:true}).click()
+  await expect(filter).toHaveValue('zzzzzz')
+  await expect(missing).toHaveCount(0)
+  await expect(empty).toBeVisible()
+  await filter.fill('')
+  await expect(page.locator('.album-grid .gallery-card')).toHaveCount(2)
+})
+
+test('compact scene actions retain precise favorites, App links and unobstructed thumbnail retries', async ({page}) => {
+  const fixture = groupedFixture.replace('loadSceneThumbnail=image', 'loadSceneThumbnail=async()=>undefined')
+    .replace('coinInfo:{coin:9}', 'coinInfo:{coin:101}').replace('coinInfo:{coin:8}', 'coinInfo:{coin:100}')
+    .replace("layout:'stack',actions:[{id:'one',media:await image()}]", "layout:'tileLeft',actions:[{id:'one',media:await image()},{id:'two',media:await image()}]")
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  const source='k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
+  const scene='/album/view/fixture/scene/one?source='+source
+  const count=()=>page.evaluate(()=>Number(localStorage.getItem('test-purchases')??0))
+  const save=page.getByRole('button',{name:'Save to favorites'})
+  const remove=page.getByRole('button',{name:'Remove from favorites'})
+  const app=page.getByRole('link',{name:'Open in OtakuRoom'})
+  await page.setViewportSize({width:320,height:800})
+  await page.goto(scene)
+  await expect(save).toBeVisible()
+  await expect(app).toHaveAttribute('href','https://go.otakuroom.net/album/view/fixture')
+  await save.click()
+  await expect(remove).toHaveAttribute('aria-pressed','true')
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('otakuroom-favorites')!))).toEqual([{path:scene,title:'Test album · Scene one'}])
+  expect(await count()).toBe(0)
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  await expect(page.locator('.reader-stage img').first()).toBeVisible()
+  await expect(app).toHaveAttribute('href','https://go.otakuroom.net/album/view/fixture')
+  await expect(remove).toBeVisible()
+  const language=page.locator('.language select')
+  for (const locale of ['en','ja']) {
+    await language.selectOption(locale)
+    for (const width of [320,390]) {
+      await page.setViewportSize({width,height:800})
+      await page.evaluate(()=>window.scrollTo(0,0))
+      const geometry=await page.locator('.scene-reader').evaluate(root=>{
+        const bounds=(selector:string)=>root.querySelector(selector)!.getBoundingClientRect()
+        const title=root.querySelector('.reader-title h1')!
+        const progress=root.querySelector('.reader-title span')!
+        const nav=document.querySelector('.site-nav')!.getBoundingClientRect()
+        const tools=[...root.querySelectorAll('.reader-controls > button:not(:disabled),.reader-controls > input,.reader-controls > select')]
+        return {
+          stageY:bounds('.reader-stage').top, stageHeight:bounds('.reader-stage').height,
+          footerVisible:bounds('.reader-footer').bottom<=nav.top+1,
+          titleVisible:title.scrollWidth<=title.clientWidth+1 && title.clientWidth>120,
+          progressSingleLine:progress.getBoundingClientRect().height<=parseFloat(getComputedStyle(progress).fontSize)*1.6,
+          toolsReachable:tools.every(tool=>{
+            const rect=tool.getBoundingClientRect()
+            return tool.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))
+          })
+        }
+      })
+      expect(geometry.stageY).toBeLessThan(240)
+      expect(geometry.stageHeight).toBeGreaterThan(200)
+      expect(geometry).toMatchObject({footerVisible:true,titleVisible:true,progressSingleLine:true,toolsReachable:true})
+    }
+  }
+  await language.selectOption('en')
+  await remove.click()
+  await expect(save).toHaveAttribute('aria-pressed','false')
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('otakuroom-favorites')!))).toEqual([])
+  await save.click()
+  await page.getByRole('link',{name:'Favorites',exact:true}).click()
+  await page.getByRole('link',{name:'Test album · Scene one'}).click()
+  await expect(page).toHaveURL(scene)
+  await expect(page.getByRole('button',{name:'Read using coins'})).toBeVisible()
+  expect(await count()).toBe(1)
+  await page.goto('/album/view/fixture?source='+source)
+  const artwork=page.locator('.scene-grid .card-artwork').first()
+  await expect(artwork.getByRole('button',{name:/Retry/})).toBeVisible()
+  for (const width of [320,390]) {
+    await page.setViewportSize({width,height:800})
+    const geometry=await artwork.evaluate(element=>{
+      const label=element.querySelector('.artwork-placeholder span')!.getBoundingClientRect()
+      const retry=element.querySelector('button')!.getBoundingClientRect()
+      const card=element.getBoundingClientRect()
+      return {separated:label.bottom<=retry.top,usable:retry.height>=44&&retry.top>=card.top&&retry.bottom<=card.bottom}
+    })
+    expect(geometry).toEqual({separated:true,usable:true})
+  }
 })
 
 test('continue reading saves only a successful scene for its account and returns to the manual read action',async({page})=>{

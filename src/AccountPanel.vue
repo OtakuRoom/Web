@@ -19,6 +19,17 @@ const switching = ref(false)
 const pending = ref(false)
 const route = useRoute()
 const trigger = ref<HTMLButtonElement>()
+const popoverTop=ref(72)
+let headerResize:ResizeObserver|undefined
+function positionPopover() {
+  const anchor=trigger.value
+  if (anchor) popoverTop.value=Math.ceil((anchor.closest('header')??anchor).getBoundingClientRect().bottom)+8
+}
+function togglePanel() {
+  if (!open.value) positionPopover()
+  open.value=!open.value
+  closeSwitch()
+}
 const recoveryId = ref<string>()
 const recoveryPending = ref(false)
 const recoveryStatus = ref<'recoveryUnavailable' | 'copied' | 'copyFailed'>()
@@ -38,11 +49,17 @@ function closeOnEscape(event:KeyboardEvent) {
 watch([open, switching, accountRevision], clearRecovery, { flush: 'sync' })
 watch(() => route.fullPath, closePanel, { flush: 'sync' })
 onMounted(() => {
+  const header=trigger.value?.closest('header')
+  if (header) {
+    headerResize=new ResizeObserver(positionPopover)
+    headerResize.observe(header)
+  }
   document.addEventListener('visibilitychange', clearWhenHidden)
   document.addEventListener('keydown', closeOnEscape)
   window.addEventListener('pagehide', clearRecovery)
 })
 onBeforeUnmount(() => {
+  headerResize?.disconnect()
   clearRecovery()
   document.removeEventListener('visibilitychange', clearWhenHidden)
   document.removeEventListener('keydown', closeOnEscape)
@@ -115,10 +132,10 @@ async function retry() {
   pending.value = true
   try { await accountSession.start() } finally { pending.value = false }
 }
-async function refreshBalance() {
+async function refreshBalance(signal?:AbortSignal) {
   if (busy.value) return
   pending.value=true
-  try { await accountSession.refreshBalance() } catch { /* Account may have changed. */ } finally { pending.value=false }
+  try { await accountSession.refreshBalance(signal) } catch { /* Account may have changed. */ } finally { pending.value=false }
 }
 async function signOut() {
   if (busy.value) return
@@ -129,25 +146,28 @@ async function signOut() {
 </script>
 
 <template>
-  <div class="account-panel">
-    <button ref="trigger" class="secondary compact" type="button" :aria-expanded="open" @click="open = !open; closeSwitch()">
+  <div class="account-panel" :style="{'--account-popover-top':popoverTop+'px'}">
+    <button ref="trigger" class="secondary compact" type="button" :aria-expanded="open" @click="togglePanel">
       {{ t.account }}<template v-if="accountState.status === 'signed-in' && accountState.coin !== undefined"> · {{ accountState.coin }} {{ t.coin }}</template>
     </button>
     <section v-if="open" class="account-popover" :aria-label="t.account">
       <template v-if="accountState.status === 'signed-in'">
-        <p>{{ accountState.coin === undefined ? t.balanceUnknown : `${accountState.coin} ${t.coin}` }}</p>
-        <p v-if="accountState.lastCost !== undefined">{{ t.lastCost }}: {{ accountState.lastCost }} {{ t.coin }}</p>
+        <div class="account-wallet">
+          <strong>{{ accountState.coin === undefined ? t.balanceUnknown : `${accountState.coin} ${t.coin}` }}</strong>
+          <button v-if="switching || !accountState.invitationUncertain" type="button" class="secondary" :disabled="busy" @click="refreshBalance()">{{ t.refresh }}</button>
+          <p v-if="accountState.lastCost !== undefined">{{ t.lastCost }}: {{ accountState.lastCost }} {{ t.coin }}</p>
+        </div>
         <p>{{ t.userId }}: <code>{{ accountState.userId }}</code></p>
         <div v-if="!switching" class="account-recovery">
           <p>{{ t.recovery }}</p>
           <code class="recovery-value">{{ recoveryId ?? '••••••••' }}</code>
           <p class="recovery-hint">{{ t.recoveryHint }}</p>
-          <button type="button" class="secondary" :disabled="busy || recoveryPending" @click="showRecovery">{{ recoveryId ? t.hideRecovery : t.showRecovery }}</button>
-          <button v-if="recoveryId" type="button" class="secondary" :disabled="busy || recoveryPending" @click="copyRecovery">{{ t.copyRecovery }}</button>
+          <div class="account-actions">
+            <button type="button" class="secondary" :disabled="busy || recoveryPending" @click="showRecovery">{{ recoveryId ? t.hideRecovery : t.showRecovery }}</button>
+            <button v-if="recoveryId" type="button" class="secondary" :disabled="busy || recoveryPending" @click="copyRecovery">{{ t.copyRecovery }}</button>
+          </div>
           <p v-if="recoveryStatus" role="status">{{ t[recoveryStatus] }}</p>
         </div>
-        <InvitationPanel v-if="!switching" :disabled="busy || recoveryPending" />
-        <button type="button" class="secondary" :disabled="busy" @click="refreshBalance">{{ t.refresh }}</button>
       </template>
       <p v-else role="status">{{ statusText }}</p>
       <p v-if="issueText" role="status">{{ issueText }}</p>
@@ -157,24 +177,30 @@ async function signOut() {
         <button type="submit" :disabled="busy || !validSignInId(input)">{{ t.submit }}</button>
         <button type="button" class="secondary" @click="closeSwitch">{{ t.cancel }}</button>
       </form>
-      <template v-else>
+      <div v-else class="account-actions">
         <button type="button" class="secondary" :disabled="busy" @click="switching = true">{{ t.switch }}</button>
         <button v-if="(accountState.status === 'error' || accountState.status === 'creation-uncertain')" type="button" class="secondary" :disabled="busy" @click="retry">{{ t.retry }}</button>
         <button v-if="accountState.status === 'signed-in'" type="button" class="secondary" :disabled="busy" @click="signOut">{{ t.signOut }}</button>
-      </template>
+      </div>
+      <InvitationPanel v-if="!switching && accountState.status==='signed-in'" :disabled="busy || recoveryPending" :refresh-label="t.refresh" :refresh-balance="refreshBalance" />
     </section>
   </div>
 </template>
 
 <style scoped>
 .account-panel { position: relative; }
-.account-popover { position: absolute; z-index: 15; top: calc(100% + .5rem); right: 0; width: min(300px, 90vw); padding: 1rem; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 12px; display: grid; gap: .65rem; box-shadow: 0 8px 28px #0005; }
+.account-popover { position: absolute; z-index: 15; top: calc(100% + .5rem); right: 0; width: min(380px, 90vw); padding: 1rem; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 12px; display: grid; gap: .65rem; box-shadow: 0 8px 28px #0005; }
 .account-popover form, .account-recovery { display: grid; gap: .5rem; }
 .account-popover { max-height: calc(100dvh - 5.5rem); overflow: auto; overflow-wrap: anywhere; }
-.account-recovery { border-block: 1px solid var(--line); padding-block: .55rem; }
+.account-wallet { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; padding-block-end:.6rem; border-block-end:1px solid var(--line); }
+.account-wallet strong { font-size:1.2rem; flex:1 1 auto; }
+.account-wallet p { flex-basis:100%; font-size:.85rem; }
+.account-actions { display:flex; flex-wrap:wrap; gap:.45rem; }
+.account-popover :deep(button), .account-popover :deep(input), .account-panel > button { min-height:44px; }
+.account-recovery { display:grid; gap:.35rem; }
 .recovery-value { user-select: all; }
 .recovery-hint { font-size: .82rem; }
 @media(max-width: 900px) {
-  .account-popover { position: fixed; inset-inline: 1rem; top: 4.5rem; width: auto; max-height: calc(100dvh - 5.5rem); }
+  .account-popover { position: fixed; inset-inline: 1rem; top: var(--account-popover-top); width: auto; max-height: calc(100dvh - var(--account-popover-top) - 1rem); }
 }
 </style>

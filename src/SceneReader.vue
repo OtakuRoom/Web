@@ -136,7 +136,10 @@ function toggleSlides() {
 function reveal() {
   controls.value = true
   clearTimeout(hideTimer)
-  if (full.value) hideTimer = setTimeout(() => { controls.value = false }, 2500)
+  if (full.value) hideTimer = setTimeout(() => {
+    // Keep keyboard-focused controls in the DOM; pointer use still auto-hides.
+    if (!root.value?.querySelector('.reader-head :focus-visible, .reader-footer :focus-visible')) controls.value = false
+  }, 2500)
 }
 function fullscreenChanged() {
   full.value = document.fullscreenElement === root.value
@@ -223,9 +226,13 @@ onUnmounted(() => {
 <template>
   <section ref="root" class="scene-reader" :class="{ full, 'tools-hidden': full && !controls }" tabindex="0" @keydown="keydown" @pointermove="reveal" @focusin="reveal">
     <header class="reader-head">
-      <button type="button" class="reader-button" @click="emit('back')" :title="t.back">‹ {{ t.back }}</button>
-      <div class="reader-title"><strong>{{ title }}</strong><span>{{ sceneIndex + 1 }} / {{ sceneCount }} · {{ t.scene }}</span></div>
-      <button type="button" class="reader-button" @click="toggleFull" :title="full ? t.exitFullscreen : t.fullscreen">{{ full ? '↙' : '↗' }} {{ full ? t.exitFullscreen : t.fullscreen }}</button>
+      <button type="button" class="reader-button" @click="emit('back')" :title="t.back" :aria-label="t.back">
+        <span aria-hidden="true">‹</span><span class="reader-head-label">{{ t.back }}</span>
+      </button>
+      <div class="reader-title"><h1>{{ title }}</h1><span>{{ sceneIndex + 1 }} / {{ sceneCount }} · {{ t.scene }}</span></div>
+      <button type="button" class="reader-button" @click="toggleFull" :title="full ? t.exitFullscreen : t.fullscreen" :aria-label="full ? t.exitFullscreen : t.fullscreen">
+        <span aria-hidden="true">{{ full ? '↙' : '↗' }}</span><span class="reader-head-label">{{ full ? t.exitFullscreen : t.fullscreen }}</span>
+      </button>
     </header>
     <div class="reader-frame" :class="{ attachments: layout === 'attachment' }">
       <aside v-if="layout === 'attachment'" class="attachment-list" :aria-label="t.attachmentFiles">
@@ -254,7 +261,7 @@ onUnmounted(() => {
           <!-- The only HTML sink receives the strict passive-document sanitizer output. -->
           <div v-else-if="action.html !== undefined" class="reader-rich" v-html="action.html"></div>
           <pre v-else-if="action.text !== undefined" class="reader-text">{{ action.text }}</pre>
-          <div v-else class="reader-message" role="status">{{ !action.media || action.media.size > 2 * 1024 * 1024 ? t.previewUnavailable : t.loading }}</div>
+          <div v-else class="reader-message" role="status">{{ !action.media || action.media.size > 2 * 1024 * 1024 ? t.previewUnavailable : t.loadingContent }}</div>
         </article>
       </div>
       <button v-if="full && !controls" type="button" class="restore-tools" @click="reveal" :aria-label="t.restoreControls">⋯</button>
@@ -269,12 +276,12 @@ onUnmounted(() => {
         </button>
       </div>
       <div class="reader-controls">
-        <button type="button" class="reader-button" :disabled="sceneIndex <= 0" @click="navigateScene(-1)" :title="t.previous">«</button>
+        <button type="button" class="reader-button" :disabled="sceneIndex <= 0" @click="navigateScene(-1)" :title="t.previous" :aria-label="t.previous">«</button>
         <button type="button" v-if="layout !== 'attachment'" class="reader-button" :disabled="!canPrevious" @click="step(-1)" :aria-label="t.previousAction">‹</button>
         <input v-if="actions.length > 1 && layout !== 'attachment'" type="range" min="0" :max="actions.length - 1" :value="focus" :aria-label="t.actions" @input="select(Number(($event.target as HTMLInputElement).value))" />
         <span v-if="layout !== 'attachment'" class="reader-progress">{{ actions.length ? focus + 1 : 0 }} / {{ actions.length }}</span>
         <button type="button" v-if="layout !== 'attachment'" class="reader-button" :disabled="!canNext" @click="step(1)" :aria-label="t.nextAction">›</button>
-        <button type="button" class="reader-button" :disabled="sceneIndex + 1 >= sceneCount" @click="navigateScene(1)" :title="t.next">»</button>
+        <button type="button" class="reader-button" :disabled="sceneIndex + 1 >= sceneCount" @click="navigateScene(1)" :title="t.next" :aria-label="t.next">»</button>
         <select v-if="isTiled" v-model="direction" :aria-label="t.readingDirection">
           <option value="auto">{{ t.automaticDirection }}</option><option value="left">{{ t.leftToRight }}</option><option value="right">{{ t.rightToLeft }}</option><option value="single">{{ t.singlePage }}</option><option value="cascade">{{ t.verticalReading }}</option>
         </select>
@@ -295,11 +302,11 @@ onUnmounted(() => {
 .scene-reader:fullscreen { min-height: 0; height: 100dvh; }
 .reader-head, .reader-footer { background: #201b25ee; padding: .6rem .75rem; flex-shrink: 0; z-index: 1; }
 .reader-head { display: flex; align-items: center; gap: .6rem; justify-content: space-between; }
-.reader-head .reader-button { flex: 0 1 auto; min-width: 0; max-width: 43%; overflow-wrap: anywhere; }
+.reader-head .reader-button { flex: 0 1 auto; min-width: 0; max-width: 43%; overflow-wrap: anywhere; gap: .25rem; }
 .scene-reader.full .reader-head { padding-top: max(.6rem, env(safe-area-inset-top)); }
 .scene-reader.full .reader-footer { padding-bottom: max(.6rem, env(safe-area-inset-bottom)); }
 .reader-title { min-width: 0; display: flex; flex-direction: column; flex: 1; text-align: center; overflow: hidden; }
-.reader-title strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.reader-title h1 { font-size: 1rem; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .reader-title span { opacity: .65; font-size: .75rem; }
 .reader-button, select { border: 1px solid #554b5c; background: #2d2633; color: inherit; border-radius: 7px; padding: .45rem .6rem; font: inherit; cursor: pointer; }
 .reader-button:disabled { opacity: .32; cursor: default; }
@@ -347,11 +354,17 @@ onUnmounted(() => {
   .attachment-list { flex: 0 0 min(32%, 160px); min-height: 0; }
   .scene-reader { height: 76dvh; }
   .reader-head { padding: .45rem; }
-  .reader-head .reader-button { font-size: .78rem; }
+  .reader-head .reader-button { flex: 0 0 44px; min-height: 44px; font-size: 1.3rem; }
+  .reader-head-label { display: none; }
+  .reader-title h1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .reader-title span { white-space: nowrap; }
   .reader-footer { padding: .4rem; }
   .reader-button, select { padding: .38rem .46rem; min-height: 40px; }
   .reader-controls { gap: .25rem; }
   .reader-controls .reader-button { min-width: 40px; }
+}
+@media (max-width: 620px) and (orientation: portrait) {
+  .scene-reader:not(.full) { flex: 1 1 0; height: auto; min-height: 0; }
 }
 @media (max-height: 480px) {
   .scene-reader { min-height: 0; }

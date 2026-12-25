@@ -3,7 +3,8 @@ import { test, expect } from '@playwright/test'
 test('opens native links and fails closed without test configuration', async ({ page }) => {
   await page.addInitScript(() => { localStorage.setItem('otakuroom-language', 'en') })
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'Your next story awaits.' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Browse' })).toBeVisible()
+  await page.locator('.share-link summary').click()
   await page.getByLabel('OtakuRoom share link').fill('https://evil.test/album/view/a')
   await page.getByRole('button', { name: 'Open link' }).click()
   await expect(page.getByRole('alert')).toBeVisible()

@@ -91,7 +91,9 @@ function openLink() {
 }
 function favorite() {
   if (!libraryPath.value) return
-  toggleFavorite({ path: libraryPath.value, title: sourceView.value?.source.name || albumView.value?.album.name || String(route.params.name ?? route.params.cid ?? '') })
+  const title = sourceView.value?.source.name || albumView.value?.album.name || String(route.params.name ?? route.params.cid ?? '')
+  const scene = route.name === 'scene' ? albumView.value?.scenes[currentSceneIndex.value] : undefined
+  toggleFavorite({ path: libraryPath.value, title: scene ? title + ' · ' + (scene.bookmark || t.value.scene + ' ' + (currentSceneIndex.value + 1)) : title })
 }
 function albumLink(cid: string, source: string) {
   return { name: 'album', params: { cid }, query: { source } }
@@ -228,11 +230,13 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     lastAlbumQueries.set(previous[0], albumQuery.value)
     if (lastAlbumQueries.size > 24) lastAlbumQueries.delete(lastAlbumQueries.keys().next().value!)
   }
-  if (current !== previous?.[0]) sourceGroup.value = 'all'
-  albumQuery.value = lastAlbumQueries.get(current) ?? emptyAlbumQuery()
-  filter.value = ''
-  sceneKind.value = null
-  descriptionExpanded.value = false
+  if (current !== previous?.[0]) {
+    sourceGroup.value = 'all'
+    albumQuery.value = lastAlbumQueries.get(current) ?? emptyAlbumQuery()
+    filter.value = ''
+    sceneKind.value = null
+    descriptionExpanded.value = false
+  }
   sourceView.value = undefined
   albumView.value = undefined
   failed.value = false
@@ -283,21 +287,20 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
 
 <template>
   <section v-if="route.name === 'home'" class="home-view">
-    <div class="hero">
-      <div>
-        <div class="eyebrow">OTAKUROOM / WEB</div>
-        <h1>{{ t.homeTitle }}</h1>
-        <p>{{ t.homeIntro }}</p>
-      </div>
-      <form class="link-form" @submit.prevent="openLink">
-        <label for="share-input">{{ t.linkLabel }}</label>
-        <div class="link-form-row">
-          <input id="share-input" v-model="input" type="text" autocomplete="off" spellcheck="false"
-            :placeholder="t.linkLabel" :aria-invalid="invalid" @input="invalid = false" />
-          <button type="submit">{{ t.open }}</button>
-        </div>
-        <p v-if="invalid" role="alert" class="error">{{ t.invalid }}</p>
-      </form>
+    <div class="home-intro">
+      <h1>{{ t.browse }}</h1>
+      <details class="share-link">
+        <summary>{{ t.linkLabel }}</summary>
+        <form class="link-form" @submit.prevent="openLink">
+          <label class="sr-only" for="share-input">{{ t.linkLabel }}</label>
+          <div class="link-form-row">
+            <input id="share-input" v-model="input" type="text" autocomplete="off" spellcheck="false"
+              :placeholder="t.linkLabel" :aria-invalid="invalid" @input="invalid = false" />
+            <button type="submit">{{ t.open }}</button>
+          </div>
+          <p v-if="invalid" role="alert" class="error">{{ t.invalid }}</p>
+        </form>
+      </details>
     </div>
 
     <p v-if="metadataOnly" class="mode-banner" role="status">{{ t.metadataOnly }}</p>
@@ -333,7 +336,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
         </RouterLink>
       </li>
     </ul>
-    <div v-else class="empty-state"><p>{{ loading ? t.loading : failed ? t.sourceUnavailable : homeFilter || sourceGroup !== 'all' ? t.noResults : t.noItems }}</p><small>{{ t.publicOnly }}</small></div>
+    <div v-else class="empty-state" role="status"><p>{{ loading ? t.loading : failed ? t.sourceUnavailable : homeFilter || sourceGroup !== 'all' ? t.noResults : t.noItems }}</p></div>
   </section>
 
   <section v-else-if="route.name === 'search'" class="directory-view">
@@ -348,8 +351,9 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
       <button v-if="filteredAlbums.length" class="secondary compact" @click="randomAlbum">{{ t.randomAlbum }}</button>
     </div>
     <div v-if="loading" class="panel loading-panel" role="status"><span class="spinner" aria-hidden="true"></span>{{ t.loading }}</div>
-    <div v-if="failed || failedSources" class="panel" role="status"><p>{{ failed ? t.sourceUnavailable : t.partialCatalog }}</p><button class="secondary compact" @click="reload++">{{ t.retry }}</button></div>
-    <AlbumGrid v-if="filteredAlbums.length || !loading" :entries="filteredAlbums" show-source />
+    <div v-else-if="failed || failedSources" class="panel" role="status"><p>{{ failed ? t.sourceUnavailable : t.partialCatalog }}</p><button class="secondary compact" @click="reload++">{{ t.retry }}</button></div>
+    <AlbumGrid v-if="filteredAlbums.length || (!loading && !failed && !failedSources)" :entries="filteredAlbums"
+      :empty-text="albumEntries.length || sourceGroup !== 'all' ? t.noResults : t.noItems" show-source />
   </section>
 
   <section v-else-if="route.name === 'favorites' || route.name === 'history'" class="directory-view">
@@ -362,14 +366,14 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
       <ul class="saved-list"><li><RouterLink :to="continuation.path">{{ continuation.title }} <span aria-hidden="true">›</span></RouterLink></li></ul>
     </template>
     <input v-model="filter" :placeholder="t.search" :aria-label="t.search" class="list-filter" />
-    <div v-if="localItems.length === 0" class="empty-state"><p>{{ t.noItems }}</p></div>
+    <div v-if="localItems.length === 0" class="empty-state" role="status"><p>{{ filter ? t.noResults : t.noItems }}</p></div>
     <ul v-else class="saved-list">
       <li v-for="item in localItems" :key="item.path"><RouterLink :to="item.path">{{ item.title }} <span aria-hidden="true">›</span></RouterLink></li>
     </ul>
   </section>
 
   <section v-else-if="contentRoute && path" class="directory-view">
-    <nav class="breadcrumbs" :aria-label="t.browse">
+    <nav v-if="route.name !== 'scene' || !albumView" class="breadcrumbs" :aria-label="t.browse">
       <RouterLink to="/">{{ t.sourceLibrary }}</RouterLink>
       <span aria-hidden="true">›</span>
       <RouterLink v-if="albumView" :to="{ name: 'source', params: { name: albumView.source.sourceName } }">{{ albumView.source.name }}</RouterLink>
@@ -380,7 +384,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     </nav>
 
     <p v-if="metadataOnly" class="mode-banner" role="status">{{ t.metadataOnly }}</p>
-    <header class="publication-heading">
+    <header v-if="route.name !== 'scene' || !albumView" class="publication-heading">
       <CardArtwork v-if="sourceView" :key="sourceView.source.signedPath" kind="source" :label="sourceView.source.name"
         :load="() => loadSourceIcon(sourceView!.source)" />
       <div class="publication-info">
@@ -410,7 +414,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
       <div class="section-heading"><h2>{{ t.albums }} <span class="section-count">{{ filteredAlbums.length }}</span></h2>
         <button v-if="filteredAlbums.length" class="secondary compact" @click="randomAlbum">{{ t.randomAlbum }}</button>
       </div>
-      <AlbumGrid :entries="filteredAlbums" />
+      <AlbumGrid :entries="filteredAlbums" :empty-text="albumEntries.length ? t.noResults : t.noItems" />
     </template>
 
     <template v-else-if="albumView && route.name !== 'scene'">
@@ -428,20 +432,25 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
           </CardArtwork>
           <RouterLink :to="sceneLink(scene.identity)" class="gallery-link" @click.capture="markRead(scene.identity,$event)">
             <div class="card-meta"><strong>{{ scene.bookmark || t.scene + ' ' + (index + 1) }}</strong>
-              <span>{{ t.sceneKinds[scene.kind] ?? t.scene }} · {{ scene.actionNum }} {{ t.actions }} · {{ t.read }} <span aria-hidden="true">›</span></span>
+              <span class="card-detail"><span>{{ t.sceneKinds[scene.kind] ?? t.scene }}</span><span>{{ scene.actionNum }} {{ t.actions }}</span></span>
             </div>
           </RouterLink>
         </li>
       </ul>
-      <div v-else class="empty-state"><p>{{ t.noItems }}</p></div>
+      <div v-else class="empty-state" role="status"><p>{{ filter || sceneKind !== null ? t.noResults : t.noItems }}</p></div>
     </template>
 
     <template v-else-if="albumView">
+      <div class="actions scene-actions">
+        <button v-if="currentSceneIndex >= 0" class="secondary" :aria-pressed="saved" @click="favorite">{{ saved ? t.unsave : t.save }}</button>
+        <a v-if="native" :href="native" class="button secondary">{{ t.openClient }}</a>
+      </div>
       <SceneReader v-if="sceneContent && currentSceneIndex >= 0 && accountState.status==='signed-in'"
         :actions="sceneContent.actions" :layout="sceneContent.layout" :scene-index="currentSceneIndex" :scene-count="albumView.scenes.length"
         :title="albumView.scenes[currentSceneIndex]?.bookmark || albumView.album.name" :initial-action="initialAction"
         @navigate-scene="navigateScene" @back="backToAlbum" @assets-unavailable="handleAssetsUnavailable" />
       <template v-else>
+      <h1 class="reader-page-title">{{ albumView.scenes[currentSceneIndex]?.bookmark || albumView.album.name }}</h1>
       <div class="reader-toolbar">
         <RouterLink :to="albumLink(albumView.album.ipfsHash, albumView.source.sourceName)" class="button secondary">{{ t.back }}</RouterLink>
         <span v-if="currentSceneIndex >= 0" class="reader-count">{{ currentSceneIndex + 1 }} / {{ albumView.scenes.length }}</span>
@@ -452,11 +461,12 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
       </div>
       <div class="panel" role="status">
         <template v-if="readerEnabled && currentSceneIndex >= 0">
-          <p v-if="reading">{{ t.loading }}</p>
+          <p v-if="reading">{{ t.loadingContent }}</p>
           <template v-else>
             <p v-if="accountState.status !== 'signed-in'">{{ t.readerSignIn }}</p>
             <template v-else>
               <p v-if="readFailed || assetsUnavailable">{{ accountState.issue === 'unknown-outcome' ? t.purchaseUncertain : assetsUnavailable ? t.readerAssetsUnavailable : accountState.issue === 'not-enough-coin' ? t.notEnoughCoin : t.previewUnavailable }}</p>
+              <p v-if="readFailed && !assetsUnavailable && accountState.issue === 'not-enough-coin'" class="balance-hint">{{ t.refreshBalanceHint }}</p>
               <button v-if="!assetsUnavailable" type="button" @click="readCurrentScene">{{ t.readWithCoins }}</button>
             </template>
           </template>
