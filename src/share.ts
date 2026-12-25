@@ -1,5 +1,9 @@
+import { CID } from 'multiformats/cid'
+import { canonicalSource } from './content/source-identity'
+
 const shareHost = 'go.otakuroom.net'
 const appHost = 'app.otakuroom.net'
+const webHost = 'web.otakuroom.net'
 const address = /^[a-zA-Z0-9_-]{1,160}$/
 
 export function parseShare(value: string): string | null {
@@ -7,7 +11,7 @@ export function parseShare(value: string): string | null {
     const input = value.trim()
     if (!input || (!input.startsWith('/') && !input.startsWith('https://'))) return null
     const url = new URL(input, 'https://' + appHost)
-    if (url.protocol !== 'https:' || ![shareHost, appHost].includes(url.hostname) ||
+    if (url.protocol !== 'https:' || ![shareHost, appHost, webHost].includes(url.hostname) ||
         url.username || url.password || url.port) return null
     if (input.startsWith('//')) return null
     const parts = url.pathname.split('/').filter(Boolean)
@@ -15,7 +19,7 @@ export function parseShare(value: string): string | null {
     if (!(parts.length === 3 && ['source', 'album'].includes(parts[0])) &&
         !(parts.length === 5 && parts[0] === 'album' && parts[3] === 'scene' && address.test(parts[4]))) return null
     const query = new URLSearchParams()
-    if (url.hostname === appHost && parts[0] === 'album' && url.searchParams.has('source')) {
+    if ([appHost, webHost].includes(url.hostname) && parts[0] === 'album' && url.searchParams.has('source')) {
       const sources = url.searchParams.getAll('source')
       const source = sources[0].replace(/^\/ipns\//, '')
       if (sources.length !== 1 || !address.test(source)) return null
@@ -36,4 +40,44 @@ export function nativeShare(path: string): string | undefined {
   const parts = parsed.pathname.split('/')
   if (parts.length === 6 && parts[4] === 'scene') parsed.pathname = parts.slice(0, 4).join('/')
   return parsed.href
+}
+
+export type PublicShareTarget =
+  | { kind: 'source'; sourceName: string }
+  | { kind: 'album'; sourceName: string; albumCid: string }
+  | { kind: 'scene'; sourceName: string; albumCid: string; sceneIdentity: string }
+
+/** The caller supplies the currently verified publication, not the browser URL or account. */
+export function publicShareUrl(target: PublicShareTarget, allowedSources: readonly string[]): string | undefined {
+  try {
+    const source = canonicalSource(target.sourceName)
+    if (!address.test(source) || !allowedSources.includes(source)) return undefined
+    if (target.kind === 'source') return new URL('/source/view/' + source, 'https://' + webHost).href
+    if (target.kind !== 'album' && target.kind !== 'scene') return undefined
+    const cid = CID.parse(target.albumCid)
+    if (![0x55, 0x70].includes(cid.code) || cid.multihash.code !== 0x12 || cid.multihash.digest.length !== 32) return undefined
+    const url = new URL('/album/view/' + cid.toV1().toString(), 'https://' + webHost)
+    if (target.kind === 'scene') {
+      if (!address.test(target.sceneIdentity)) return undefined
+      url.pathname += '/scene/' + target.sceneIdentity
+    }
+    url.searchParams.set('source', source)
+    return url.href
+  } catch {
+    return undefined
+  }
+}
+
+/** These are user-activated compose links, not embedded social scripts or reward callbacks. */
+export function socialShareLinks(target: PublicShareTarget, allowedSources: readonly string[]) {
+  const url = publicShareUrl(target, allowedSources)
+  if (!url) return undefined
+  const x = new URL('https://twitter.com/intent/tweet')
+  const telegram = new URL('https://t.me/share/url')
+  // Meta's account-free legacy share link is best-effort; copying the link always remains available.
+  const facebook = new URL('https://www.facebook.com/sharer/sharer.php')
+  x.searchParams.set('url', url)
+  telegram.searchParams.set('url', url)
+  facebook.searchParams.set('u', url)
+  return { url, x: x.href, telegram: telegram.href, facebook: facebook.href }
 }

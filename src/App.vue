@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { locale, localeOptions, t } from './i18n'
 import AccountPanel from './AccountPanel.vue'
 import { initializeConfiguredAccount } from './browse-content'
+const route = useRoute()
+const browsingDetail = computed(() => ['source', 'album', 'scene'].includes(String(route.name)))
 onMounted(() => { void initializeConfiguredAccount() })
 </script>
 
@@ -19,9 +22,11 @@ onMounted(() => { void initializeConfiguredAccount() })
     </div>
   </header>
   <nav class="site-nav" :aria-label="t.browse">
-    <RouterLink to="/">
+    <RouterLink to="/" custom v-slot="{ href, navigate, isExactActive }">
+      <a :href="href" @click="navigate" :aria-current="isExactActive ? 'page' : browsingDetail ? 'location' : undefined">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><path d="M3 10h18M10 10v11" /></svg>
       <span>{{ t.browse }}</span>
+      </a>
     </RouterLink>
     <RouterLink to="/search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>
