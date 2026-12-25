@@ -598,16 +598,18 @@ test('focused short reader retains accessible controls and shares only the visib
   await expect(reader).toBeFocused()
   await page.keyboard.press('ArrowRight')
   await expect(reader.locator('.reader-progress')).toHaveText('2 / 2')
-  for(const [width,height] of [[667,375],[844,390]]) {
+  for(const [width,height] of [[320,700],[390,844],[667,375],[844,390]]) {
     await page.setViewportSize({width,height})
-    await expect(page.locator('.site-header')).toBeHidden()
-    await expect(page.locator('.site-nav')).toBeHidden()
+    if(height<=480) {
+      await expect(page.locator('.site-header')).toBeHidden()
+      await expect(page.locator('.site-nav')).toBeHidden()
+    }
     const geometry=await reader.evaluate(root=>{
-      const controls=[...root.querySelectorAll('.reader-head > button,.reader-options>summary,.reader-controls>button:not(:disabled),.reader-controls>input,.reader-controls>select')]
+      const controls=[...root.querySelectorAll('.reader-head > button,.reader-options>summary,.reader-thumb,.reader-controls>button:not(:disabled),.reader-controls>input,.reader-controls>select')]
       return {stage:root.querySelector('.reader-stage')!.getBoundingClientRect().height,
         reachable:controls.every(e=>{const r=e.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&
           r.left>=0&&r.right<=innerWidth&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}),
-        touch:controls.filter(e=>e.tagName==='BUTTON'||e.tagName==='SUMMARY').every(e=>{const r=e.getBoundingClientRect();return r.height>=44&&r.width>=44})}
+        touch:controls.every(e=>{const r=e.getBoundingClientRect();return r.height>=44&&r.width>=44})}
     })
     console.log('Short reader stage:',width,height,geometry.stage)
     expect(geometry.stage).toBeGreaterThan(150)

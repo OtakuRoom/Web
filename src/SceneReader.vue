@@ -388,13 +388,13 @@ onUnmounted(() => {
   .reader-footer { padding: .4rem; }
   .reader-button, select { padding: .38rem .46rem; min-height: 40px; }
   .reader-controls { gap: .25rem; }
-  .reader-controls .reader-button { min-width: 40px; }
 }
 @media (max-width: 620px) and (orientation: portrait), (max-height: 480px) {
   .scene-reader:not(.full) { flex: 1 1 0; height: auto; min-height: 0; }
 }
 @media (max-width: 620px), (pointer: coarse), (max-height: 480px) {
-  .reader-button, .reader-controls select { min-width: 44px; min-height: 44px; }
+  .reader-button, .reader-controls select, .reader-controls input { min-width: 44px; min-height: 44px; }
+  .reader-controls input { min-width: 55px; }
 }
 @media (max-height: 480px) {
   .scene-reader { min-height: 0; }
@@ -402,7 +402,7 @@ onUnmounted(() => {
   .reader-controls { gap: .25rem; }
   .reader-controls input { width: clamp(55px, 10vw, 85px); }
   .reader-thumbnails { margin-bottom: .25rem; }
-  .reader-thumb { height: 36px; flex-basis: 52px; }
+  .reader-thumb { height: 44px; flex-basis: 52px; }
   .reader-frame.attachments { flex-direction: row; }
 }
 </style>
