@@ -11,6 +11,7 @@ import { multiaddr } from '@multiformats/multiaddr'
 import { createHeliaLight } from 'helia/light'
 import { CID } from 'multiformats/cid'
 import { peerIdFromPrivateKey } from '@libp2p/peer-id'
+import { startProjectPeering } from './project-peers'
 import { loadPeerIdentity } from './peer-identity'
 import { officialOperation, operationEndpoint, frameRequest, readReply, userProtocol, type UserChannel } from './user-wire'
 
@@ -87,6 +88,7 @@ export class NetworkClient {
   private fs!: ReturnType<typeof unixfs>
   private names!: ReturnType<typeof ipns>
   private starting?: Promise<void>
+  private waitForPin?: ReturnType<typeof startProjectPeering>
   private identity?: ReturnType<typeof loadPeerIdentity>
   private readonly options: NetworkOptions
   private lifetime = new AbortController()
@@ -139,6 +141,7 @@ export class NetworkClient {
         this.names = ipns(this.node)
       }
       await this.node.start()
+      if (!this.options.isolated) this.waitForPin = startProjectPeering(this.node.libp2p, this.lifetime.signal)
       const addresses = this.options.bootstrapAddresses ?? []
       const results = await Promise.allSettled(addresses.map(address =>
         this.node.libp2p.dial(multiaddr(address), {
@@ -157,6 +160,7 @@ export class NetworkClient {
 
   async stop(): Promise<void> {
     this.lifetime.abort()
+    this.waitForPin = undefined
     await this.starting?.catch(() => {})
     await this.node?.stop()
     this.starting = undefined
@@ -200,6 +204,7 @@ export class NetworkClient {
           this.operationObserver?.('pending')
         }
         attempted = this.operationHead
+        await this.waitForPin?.(bounded)
         const bytes = await this.readFile(path, { maxBytes: 1024 * 1024, signal: bounded })
         if (this.operationHead !== attempted) {
           throw Error('Operation changed during the read.')

@@ -28,8 +28,14 @@ export function operationEndpoint(bytes: Uint8Array) {
   if (peer.type === 'url' || (userServer.peerId && peer.equals(peerIdFromString(userServer.peerId)))) {
     throw Error('Expected an independent Web user server peer.')
   }
+  const addresses = webTransportAddresses(peer, userServer.webPeerAddrs ?? [])
+  if (!addresses.length) throw Error('The Web user server has no browser WebTransport address.')
+  return { peer, addresses }
+}
+
+export function webTransportAddresses(peer: ReturnType<typeof peerIdFromString>, values: (string | Multiaddr)[]) {
   const addresses: Multiaddr[] = []
-  for (const value of userServer.webPeerAddrs ?? []) {
+  for (const value of values) {
     try {
       const addr = multiaddr(value)
       const parts = addr.getComponents()
@@ -44,8 +50,7 @@ export function operationEndpoint(bytes: Uint8Array) {
       addresses.push(suffix ? addr : addr.encapsulate('/p2p/' + peer.toString()))
     } catch { /* Ignore unsupported advertisements, never weaken the transport. */ }
   }
-  if (!addresses.length) throw Error('The Web user server has no browser WebTransport address.')
-  return { peer, addresses }
+  return addresses
 }
 
 export function frameRequest(method: string, bytes: Uint8Array): Uint8Array {

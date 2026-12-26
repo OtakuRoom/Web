@@ -173,6 +173,15 @@ not inline scripts. Native media requiring LibAV WebAssembly must add only
 `'wasm-unsafe-eval'` to `script-src` when that separately authorized native
 build is actually served; never add JavaScript `'unsafe-eval'`.
 
+On public networks the browser looks up the App's official Pin peer by ID at
+startup and tries up to six direct WebTransport addresses with two certificate
+hashes each. After a disconnect the browser checks for fresh addresses,
+limiting Pin lookups to one per 30 seconds. Each project anchor can add one
+background peer for block discovery. Operation reads wait up to
+five seconds for Pin before continuing with normal Bitswap discovery. Public
+bootstrap peers, IPNS verification and CID checks remain in place. Isolated
+fixtures skip both project lookups.
+
 The local Vite preview can exercise this same HTTP header by setting
 `OTAKU_TEST_CSP=true`. For an isolated native test build, set
 `VITE_NATIVE_CODEC_TEST=true` on the preview command. For production native
