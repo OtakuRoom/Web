@@ -15,3 +15,30 @@ export function nativeAssetUrl(file: string): string {
   if (url.origin !== location.origin) throw new NativeAssetUnavailableError()
   return url.href
 }
+
+// A caller can stop waiting without cancelling a shared module/script load.
+// If a per-call decoder finishes late, dispose it rather than retaining it.
+export function waitForNativeAsset<T>(pending: Promise<T>, signal?: AbortSignal, discard?: (value: T) => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    let waiting = true
+    const finish = () => {
+      if (!waiting) return false
+      waiting = false
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
+      return true
+    }
+    const unavailable = () => { if (finish()) reject(new NativeAssetUnavailableError()) }
+    const abort = () => { if (finish()) reject(signal!.reason) }
+    const timer = setTimeout(unavailable, 30_000)
+    signal?.addEventListener('abort', abort, { once: true })
+    if (signal?.aborted) abort()
+    pending.then(value => {
+      if (finish()) resolve(value)
+      else {
+        // No caller can consume a late per-call decoder.
+        try { discard?.(value) } catch { /* Best-effort disposal. */ }
+      }
+    }, unavailable)
+  })
+}

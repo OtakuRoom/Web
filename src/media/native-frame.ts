@@ -1,7 +1,7 @@
 // Use the same-origin FFmpeg MOV demuxer only after the server authorizes
 // this exact scene. WebCodecs owns VP9 decoding.
 import type LibAV from '@libav.js/variant-webcodecs'
-import { NativeAssetUnavailableError, nativeAssetUrl } from './native-assets'
+import { nativeAssetUrl, waitForNativeAsset } from './native-assets'
 
 const libraryFile='libav-6.11.9.0.2-webcodecs.mjs'
 const maxFrames=4096
@@ -54,12 +54,11 @@ export async function decodeNativeFrames(
   }
   signal?.throwIfAborted()
   const url=nativeAssetUrl('libav/'+libraryFile)
-  const libav=await (async()=>{
-    try {
-      const library=await import(/* @vite-ignore */ url) as typeof LibAV
-      return await library.LibAV({noworker:true,nothreads:true})
-    } catch { throw new NativeAssetUnavailableError() }
-  })()
+  const library = await waitForNativeAsset(import(/* @vite-ignore */ url), signal) as typeof LibAV
+  signal?.throwIfAborted()
+  const libav = await waitForNativeAsset(Promise.resolve().then(() => library.LibAV({
+    noworker: true, nothreads: true,
+  })), signal, instance => instance.terminate())
   let context=0,pkt=0
   let decoder:VideoDecoder|undefined
   const abort=()=>{ if (decoder?.state==='configured') decoder.reset() }

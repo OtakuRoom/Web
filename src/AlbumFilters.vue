@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { t, locale } from './i18n'
 import { categories, emptyAlbumQuery, systemTag, sourceTag, albumRank, type AlbumEntry, type AlbumQuery, type TagMode } from './album-query'
 import { parseSourceFilter } from './album-tags'
@@ -13,6 +13,15 @@ const props = defineProps<{
 const model = defineModel<AlbumQuery>({ required: true })
 const tagToAdd = ref('')
 const tagMode = ref<TagMode>('required')
+const rangeHintId = useId()
+const invalidRange = computed(() => model.value.minScenes > 0 && model.value.maxScenes > 0 &&
+  model.value.minScenes > model.value.maxScenes)
+const hasActiveFilters = computed(() => {
+  const query = model.value
+  return !!query.name || query.category !== null || query.sort !== 'relevance' || query.minRating > 1 ||
+    query.minScenes > 0 || query.maxScenes > 0 ||
+    [query.sources, query.required, query.any, query.excluded].some(values => values.length)
+})
 const localeIndex = { en: '0', cn: '1', tw: '2', ja: '3' } as const
 const modes = ['required', 'any', 'excluded'] as const
 const modeName = computed(() => ({ required: t.value.requiredTags, any: t.value.anyTags, excluded: t.value.excludedTags }))
@@ -95,6 +104,7 @@ function toggleSource(address: string) {
     <div class="category-tabs" :aria-label="t.category">
       <button type="button" class="chip" :aria-pressed="model.category === null" @click="model.category = null">{{ t.all }}</button>
       <button v-for="category in categories" :key="category" type="button" class="chip" :aria-pressed="model.category === category" @click="model.category = category">{{ t.categoryLabels[category] }}</button>
+      <button v-if="hasActiveFilters" type="button" class="secondary compact" @click="model = emptyAlbumQuery()">{{ t.clearFilters }}</button>
     </div>
     <div v-if="presets.length" class="category-tabs preset-tabs" :aria-label="t.presets">
       <span>{{ t.presets }}</span>
@@ -114,9 +124,12 @@ function toggleSource(address: string) {
             <option v-for="rating in [1,2,3,4,5]" :key="rating" :value="rating">{{ rating === 1 ? t.unlimited : rating + ' ★' }}</option>
           </select>
         </label>
-        <label>{{ t.minScenes }} <input v-model.number="model.minScenes" type="number" min="0" step="1" :placeholder="t.unlimited" /></label>
-        <label>{{ t.maxScenes }} <input v-model.number="model.maxScenes" type="number" min="0" step="1" :placeholder="t.unlimited" /></label>
+        <label>{{ t.minScenes }} <input v-model.number="model.minScenes" type="number" min="0" step="1" :placeholder="t.unlimited"
+          :aria-invalid="invalidRange || undefined" :aria-describedby="invalidRange ? rangeHintId : undefined" /></label>
+        <label>{{ t.maxScenes }} <input v-model.number="model.maxScenes" type="number" min="0" step="1" :placeholder="t.unlimited"
+          :aria-invalid="invalidRange || undefined" :aria-describedby="invalidRange ? rangeHintId : undefined" /></label>
       </div>
+      <p v-if="invalidRange" :id="rangeHintId" class="error" role="alert">{{ t.invalidSceneRange }}</p>
       <div v-if="tagOptions.size" class="tag-picker">
         <label><span class="sr-only">{{ t.tag }}</span><select v-model="tagToAdd">
           <option value="">{{ t.tag }}</option>
@@ -134,7 +147,6 @@ function toggleSource(address: string) {
           </button>
         </template>
       </div>
-      <button type="button" class="secondary compact" @click="model = emptyAlbumQuery()">{{ t.clearFilters }}</button>
     </details>
   </div>
 </template>
