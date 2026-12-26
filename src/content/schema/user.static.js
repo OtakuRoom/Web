@@ -8125,10 +8125,10 @@ export const p2p = $root.p2p = (() => {
             if (message.peerId != null && $Object.hasOwnProperty.call(message, "peerId"))
                 writer.uint32(/* id 2, wireType 2 =*/18).string(message.peerId);
             if (message.webPeerId != null && $Object.hasOwnProperty.call(message, "webPeerId"))
-                writer.uint32(/* id 4, wireType 2 =*/34).string(message.webPeerId);
+                writer.uint32(/* id 3, wireType 2 =*/26).string(message.webPeerId);
             if (message.webPeerAddrs != null && message.webPeerAddrs.length)
                 for (let i = 0; i < message.webPeerAddrs.length; ++i)
-                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.webPeerAddrs[i]);
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.webPeerAddrs[i]);
             if (message.inviterCoin != null && $Object.hasOwnProperty.call(message, "inviterCoin") && !$Object.is(message.inviterCoin, 0))
                 writer.uint32(/* id 120, wireType 5 =*/965).float(message.inviterCoin);
             if (message.inviteeCoin != null && $Object.hasOwnProperty.call(message, "inviteeCoin") && !$Object.is(message.inviteeCoin, 0))
@@ -8199,14 +8199,14 @@ export const p2p = $root.p2p = (() => {
                         message._peerId = "peerId";
                         continue;
                     }
-                case 4: {
+                case 3: {
                         if (wireType !== 2)
                             break;
                         message.webPeerId = reader.stringVerify();
                         message._webPeerId = "webPeerId";
                         continue;
                     }
-                case 5: {
+                case 4: {
                         if (wireType !== 2)
                             break;
                         if (!(message.webPeerAddrs && message.webPeerAddrs.length))

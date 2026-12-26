@@ -80,11 +80,9 @@ message UserServerConfig {
   optional string peer_id = 2;     // Peer ID of the user server.
   repeated string peer_addrs = 1; // List of user server addresses.
 
-  reserved 3; // Previously encoded a nested Web endpoint.
-
   // Set both fields together for a separate Web peer, or omit both.
-  optional string web_peer_id = 4;
-  repeated string web_peer_addrs = 5;
+  optional string web_peer_id = 3;
+  repeated string web_peer_addrs = 4;
 
   // Buy scene cost tiers
   repeated float scene_cost_tiers = 20; // index: action num, value: coin cost
