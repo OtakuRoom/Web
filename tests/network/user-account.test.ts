@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { peerIdFromString } from '@libp2p/peer-id'
+import { base64url } from 'multiformats/bases/base64'
+import { create } from 'multiformats/hashes/digest'
 import { UserAccountClient } from '../../src/network/user-account'
 import { AccountSession } from '../../src/account/session'
 import { frameRequest, maxUserMessage, officialOperation, operationEndpoint, readReply } from '../../src/network/user-wire'
@@ -180,14 +182,38 @@ describe('stream framing and signed Operation endpoint selection',()=>{
     await expect(readReply(parts([0,5,0,0]))).rejects.toThrow('Oversized')
     expect(()=>frameRequest('x',new Uint8Array(maxUserMessage+1))).toThrow()
   })
-  it('accepts only WebTransport+certificate hashes tied to the advertised peer',()=>{
-    const op=p2p.Operation
-    const peer=peerIdFromString(officialOperation.split('/').pop()!).toString()
-    const other=peerIdFromString('k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6').toString()
-    const wt='/ip4/127.0.0.1/udp/41001/quic-v1/webtransport'
-    const hashed=wt+'/certhash/uEiAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
-    const encode=(peerAddrs:string[])=>op.encode({userServer:{peerId:peer,peerAddrs}}).finish()
-    expect(operationEndpoint(encode([hashed])).addresses[0].toString()).toBe(hashed+'/p2p/'+peer)
-    expect(()=>operationEndpoint(encode([wt,hashed+'/p2p/'+other,'/ip4/127.0.0.1/tcp/41001']))).toThrow('no browser')
+  const native=peerIdFromString(officialOperation.split('/').pop()!)
+  const peer='12D3KooWBA3FCXd5bLFGejGJZDpLgUZotC2tgetbRSn6NPGUQaoL'
+  const wt='/ip4/127.0.0.1/udp/41001/quic-v1/webtransport'
+  const pin=(fill:number,code=0x12,length=32)=>'/certhash/'+base64url.encode(create(code,new Uint8Array(length).fill(fill)).bytes)
+  const hashed=wt+pin(1)+pin(2)
+  const encode=(webPeerAddrs:string[],webPeerId=peer)=>p2p.Operation.encode({
+    userServer:{peerId:native.toString(),webPeerId,webPeerAddrs},
+  }).finish()
+
+  it('dials only direct Web addresses and binds a missing suffix to the advertised Web peer',()=>{
+    const ipv6=hashed.replace('/ip4/127.0.0.1','/ip6/::1')+'/p2p/'+peer
+    const dns=hashed.replace('/ip4/127.0.0.1','/dns4/user.example')
+    const endpoint=operationEndpoint(encode([wt,hashed,hashed+'/p2p/'+native,ipv6,dns]))
+    expect(endpoint.peer.toString()).toBe(peer)
+    expect(endpoint.addresses.map(a=>a.toString())).toEqual([hashed+'/p2p/'+peer,ipv6,dns+'/p2p/'+peer])
+  })
+  it('rejects missing, invalid and native identities, including a different encoding of the same peer',()=>{
+    expect(()=>operationEndpoint(p2p.Operation.encode({}).finish())).toThrow('No Web')
+    expect(()=>operationEndpoint(encode([]))).toThrow('no browser')
+    for(const id of ['', 'bad peer',native.toString(),native.toCID().toString()]) {
+      expect(()=>operationEndpoint(encode([hashed],id))).toThrow()
+    }
+  })
+  it('rejects relays, non-WebTransport, wrong peers and invalid rotation pins',()=>{
+    for(const invalid of [
+      '/ip4/127.0.0.1/tcp/41001',wt.replace('/webtransport',''),hashed+'/p2p/'+native,
+      hashed+'/p2p/'+native+'/p2p-circuit/p2p/'+peer,hashed+'/http',hashed.replace('/41001/','/0/'),
+      hashed.replace('/41001/','/NaN/'),hashed.replace('/41001/','/65536/'),
+      hashed.replace('/ip4/127.0.0.1','/dns/host@proxy.invalid'),
+      hashed.replace('/ip4/127.0.0.1','/dns/host..invalid'),
+      wt,wt+pin(1),wt+pin(1)+pin(1),hashed+pin(3),wt+pin(1)+'/certhash/not-a-hash',
+      wt+pin(1)+pin(2,0x13),wt+pin(1)+pin(2,0x12,31),
+    ]) expect(()=>operationEndpoint(encode([invalid])),invalid).toThrow('no browser')
   })
 })

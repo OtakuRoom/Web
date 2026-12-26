@@ -25,9 +25,14 @@ message Advertisement {
 
   string note = 10;
   AdvertisementMedia display_media = 11;
+  // Optional visitor-facing Markdown for entry Source advertisements; note stays editor-only.
+  string promotion_markdown = 12;
 }
 
 message AdvertisementMedia {
   string ipfs_hash = 1;
   string file_name = 2;
+  // Display dimensions after rotation, used to reserve layout before loading.
+  uint32 width = 3;
+  uint32 height = 4;
 }

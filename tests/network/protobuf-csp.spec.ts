@@ -24,8 +24,10 @@ let evalBlocked=false
 try { new Function('return 1')() } catch (error) { evalBlocked=error instanceof EvalError }
 try {
   const peer='12D3KooWJzf2LNWqqmKcKzEhnFRrbit2GnZnjD2B2UmBfEusWdG6'
-  const wt='/ip4/127.0.0.1/udp/41001/quic-v1/webtransport/certhash/uEiAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
-  const operationBytes=p2p.Operation.encode({userServer:{peerId:peer,peerAddrs:[wt]}}).finish()
+  const wt='/ip4/127.0.0.1/udp/41001/quic-v1/webtransport/certhash/uEiDMHvzk-J0XPTmoTjwhuTNeVOv8xcSqLX0dxz-jDOOHcQ/certhash/uEiBfI0Ud4GMHlWnEuo9GrJYIvUjAzJaWc1BsN6PLNAtwnQ'
+  const operationBytes=p2p.Operation.encode({
+    userServer:{peerId:'12D3KooWBA3FCXd5bLFGejGJZDpLgUZotC2tgetbRSn6NPGUQaoL',webPeerId:peer,webPeerAddrs:[wt]},
+  }).finish()
   const operation=operationEndpoint(operationBytes)
   const network=new NetworkClient({isolated:true})
   network.readOperation=async()=>operationBytes

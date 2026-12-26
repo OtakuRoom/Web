@@ -3120,8 +3120,11 @@ export namespace p2p {
         /** UserServerConfig peerId. */
         peerId?: (string|null);
 
-        /** UserServerConfig peerAddrs. */
-        peerAddrs: string[];
+        /** UserServerConfig webPeerId. */
+        webPeerId?: (string|null);
+
+        /** UserServerConfig webPeerAddrs. */
+        webPeerAddrs: string[];
 
         /** UserServerConfig inviterCoin. */
         inviterCoin: number;
@@ -3134,6 +3137,9 @@ export namespace p2p {
 
         /** UserServerConfig _peerId. */
         _peerId?: "peerId";
+
+        /** UserServerConfig _webPeerId. */
+        _webPeerId?: "webPeerId";
 
         /**
          * Creates a new UserServerConfig instance using the specified properties.
@@ -3222,8 +3228,11 @@ export namespace p2p {
             /** UserServerConfig peerId */
             peerId?: (string|null);
 
-            /** UserServerConfig peerAddrs */
-            peerAddrs?: (string[]|null);
+            /** UserServerConfig webPeerId */
+            webPeerId?: (string|null);
+
+            /** UserServerConfig webPeerAddrs */
+            webPeerAddrs?: (string[]|null);
 
             /** UserServerConfig inviterCoin */
             inviterCoin?: (number|null);
@@ -3237,6 +3246,9 @@ export namespace p2p {
             /** UserServerConfig _peerId */
             _peerId?: "peerId";
 
+            /** UserServerConfig _webPeerId */
+            _webPeerId?: "webPeerId";
+
             /** Unknown fields preserved while decoding when enabled */
             $unknowns?: Uint8Array[];
         }
@@ -3244,13 +3256,16 @@ export namespace p2p {
         /** Narrowed shape of a UserServerConfig. */
         type $Shape = {
           peerId?: string|null;
-          peerAddrs?: string[]|null;
+          webPeerId?: string|null;
+          webPeerAddrs?: string[]|null;
           inviterCoin?: number|null;
           inviteeCoin?: number|null;
           inviterFeedbackDuration?: number|null;
           $unknowns?: Uint8Array[];
         } & (
           ({ _peerId?: undefined; peerId?: null }|{ _peerId?: "peerId"; peerId: string })
+        ) & (
+          ({ _webPeerId?: undefined; webPeerId?: null }|{ _webPeerId?: "webPeerId"; webPeerId: string })
         );
     }
 

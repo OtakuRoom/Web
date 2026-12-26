@@ -1,8 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { parse, Root } from 'protobufjs'
+import { createHeliaLight } from 'helia/light'
+import { createIPNSRecord, IPNSEntry, ipns, RecordsFailedValidationError } from '@helia/ipns'
+import { peerIdFromString } from '@libp2p/peer-id'
+import { multiaddr } from '@multiformats/multiaddr'
 import { encode } from '@ipld/dag-cbor'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { NetworkClient } from '../../src/network/client'
+import { UserAccountClient } from '../../src/network/user-account'
+import { decodeInvitationRules } from '../../src/account/invitation'
 import { officialOperation, operationEndpoint } from '../../src/network/user-wire'
 import { p2p } from '../../src/content/schema/user.static.js'
 
@@ -75,10 +83,82 @@ it('publishes no eligible source body while a newer signed head is pending, clea
   expect(observe).toHaveBeenLastCalledWith(new TextEncoder().encode(paths[1]))
 })
 
+const native='12D3KooWJzf2LNWqqmKcKzEhnFRrbit2GnZnjD2B2UmBfEusWdG6'
+const peer='12D3KooWBA3FCXd5bLFGejGJZDpLgUZotC2tgetbRSn6NPGUQaoL'
+const wt='/ip4/127.0.0.1/udp/47815/quic-v1/webtransport/certhash/uEiDMHvzk-J0XPTmoTjwhuTNeVOv8xcSqLX0dxz-jDOOHcQ/certhash/uEiBfI0Ud4GMHlWnEuo9GrJYIvUjAzJaWc1BsN6PLNAtwnQ'
+const webFields={webPeerId:peer,webPeerAddrs:[wt]}
+const endpoint=p2p.Operation.encode({userServer:{peerId:native,...webFields}}).finish()
+
+it('keeps native invitation rules but cannot dial legacy addresses, even when they advertise WebTransport',async()=>{
+  // Encode with the full test snapshot so the legacy address is really on the wire.
+  const root=new Root()
+  for(const file of ['../media/fixtures/operation-enums.proto','../../src/content/schema/p2p/common.proto','../media/fixtures/operation.proto']) {
+    parse(readFileSync(new URL(file,import.meta.url),'utf8'),root)
+  }
+  const op=root.lookupType('p2p.Operation')
+  const userServer={peerId:native,peerAddrs:[wt+'/p2p/'+native],inviterCoin:7,inviteeCoin:3,inviterFeedbackDuration:3600}
+  const legacy=op.encode({userServer}).finish()
+  const updated=op.encode({userServer:{...userServer,...webFields}}).finish()
+  for(const bytes of [legacy,updated]) {
+    expect(decodeInvitationRules(bytes)).toEqual({inviterCoin:7,inviteeCoin:3,feedbackDuration:3600})
+    expect(p2p.Operation.decode(bytes).userServer).not.toHaveProperty('peerAddrs')
+  }
+  expect(operationEndpoint(updated).addresses.map(a=>a.toString())).toEqual([wt+'/p2p/'+peer])
+  const f=clientFixture()
+  const dial=vi.fn(),getConnections=vi.fn()
+  Object.assign(f.client,{peerIdentity:async()=>'local-device',node:{libp2p:{dial,getConnections}}})
+  for(const body of [legacy,op.encode({userServer:{...userServer,webPeerId:peer}}).finish(),
+    op.encode({userServer:{...userServer,webPeerAddrs:[wt]}}).finish()]) {
+    f.readFile.mockResolvedValue(Uint8Array.from(body))
+    await expect(new UserAccountClient(f.client).createTemporary('device')).rejects.toMatchObject({code:'unavailable',beforeSignIn:true})
+  }
+  expect(getConnections).not.toHaveBeenCalled()
+  expect(dial).not.toHaveBeenCalled()
+})
+
+it('validates real in-memory IPNS signatures and rejects rollback before looking for Web connections',async()=>{
+  const memory=createHeliaLight()
+  const key=await memory.keychain.generateKey('fixture')
+  const cid=CID.createV1(0x55,await sha256.digest(endpoint))
+  const sign=(sequence:number)=>createIPNSRecord(key,cid,sequence,60000,{v1Compatible:false})
+  let record=await sign(2)
+  const names=ipns(memory,{routers:[{get:async()=>IPNSEntry.encode(record),put:async()=>{throw Error('offline only')}}]})
+  const client=new NetworkClient({isolated:true,isolatedOperationName:key.publicKey.toCID().toString()})
+  const readFile=vi.fn(async()=>endpoint)
+  const dial=vi.fn(async(addresses:unknown[])=>({remotePeer:peerIdFromString(peer),remoteAddr:addresses[0]}))
+  Object.assign(client,{start:async()=>{},names,readFile,node:{libp2p:{getConnections:()=>[],dial}}})
+  try {
+    await client.openUserChannel()
+    expect(dial.mock.calls[0][0].map(String)).toEqual([wt+'/p2p/'+peer])
+    expect(dial).toHaveBeenCalledWith(expect.any(Array),expect.objectContaining({force:true}))
+    record=await sign(3)
+    record.signatureV2![0]^=1
+    await expect(client.openUserChannel()).rejects.toThrow(RecordsFailedValidationError)
+    record=await sign(1)
+    await expect(client.openUserChannel()).rejects.toThrow('previously verified')
+    expect(readFile).toHaveBeenCalledTimes(1)
+    expect(dial).toHaveBeenCalledTimes(1)
+  } finally { await memory.stop() }
+})
+
+it('closes connections with the wrong authenticated peer or certificate address before opening a stream',async()=>{
+  const f=clientFixture()
+  f.readFile.mockResolvedValue(Uint8Array.from(endpoint))
+  const remoteAddr=multiaddr(wt+'/p2p/'+peer)
+  const wrongAddr=multiaddr(wt.replace('uEiDM','uEiBM')+'/p2p/'+peer)
+  for(const remote of [{remotePeer:peerIdFromString(native),remoteAddr},{remotePeer:peerIdFromString(peer),remoteAddr:wrongAddr}]) {
+    const connection={...remote,close:vi.fn(),newStream:vi.fn()}
+    const dial=vi.fn(async()=>connection)
+    Object.assign(f.client,{node:{libp2p:{getConnections:()=>[{...connection,status:'open',remoteAddr:wrongAddr}],dial}}})
+    await expect(f.client.openUserChannel()).rejects.toThrow('transport identity mismatch')
+    expect(dial).toHaveBeenCalledTimes(1)
+    expect(connection.close).toHaveBeenCalledTimes(1)
+    expect(connection.newStream).not.toHaveBeenCalled()
+  }
+})
+
 it('rechecks authorization on the actual UserChannel immediately before stream.send',async()=>{
   const f=clientFixture()
-  const peer='12D3KooWBA3FCXd5bLFGejGJZDpLgUZotC2tgetbRSn6NPGUQaoL'
-  const endpoint=p2p.Operation.encode({userServer:{peerId:peer,peerAddrs:['/ip4/127.0.0.1/udp/47815/quic-v1/webtransport/certhash/uEiBhWTLVHOsd9r0GnVLaGPxF7Gcw09XRpaNKMaplaeHtXg']}}).finish()
   const {peer:remotePeer,addresses}=operationEndpoint(endpoint)
   f.readFile.mockResolvedValue(endpoint as Uint8Array<ArrayBuffer>)
   let allowed=true

@@ -17,6 +17,8 @@ message Tag {
 message SourceAdvertisementConfig {
   bool enabled = 1;
   repeated Advertisement advertisements = 2;
+  // Only entry advertisements use this minimum visible duration, from zero to five seconds.
+  int32 minimum_view_seconds = 3;
 }
 
 // Referred by the source address.
@@ -32,9 +34,6 @@ message Source {
   map<string, Tag> tags = 9;
   repeated int32 tag_ids = 5; // System tag ids.
   repeated album.Filter filters = 6;
-
-  // Comment
-  int32 comment_store_index = 3;
 
   // Manifests.
   repeated album.Manifest manifests = 20;
@@ -52,6 +51,6 @@ message Source {
   SourceAdvertisementConfig entry_source_advertisement = 53;
   SourceAdvertisementConfig scene_list_advertisement = 54;
 
-  reserved 52;
-  reserved "advertisements";
+  reserved 3, 52;
+  reserved "comment_store_index", "advertisements";
 }
