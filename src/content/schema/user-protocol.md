@@ -23,7 +23,11 @@ production reading.
 
 An account connection resolves the fixed Operation IPNS publisher and uses
 only the paired `user_server.web_peer_id` and `user_server.web_peer_addrs`.
-Each direct WebTransport address carries two distinct SHA-256 certificate pins.
+New connections prefer WSS (`/wss` or `/tls/ws`, with a DNS name or explicit
+TLS SNI) and may try WebTransport before sending a request. WSS requires
+a browser-trusted certificate. Mixed records allow up to two WSS attempts
+before WebTransport. Each WebTransport address carries two
+distinct SHA-256 certificate pins. Both transports authenticate the peer.
 The browser adds a missing `/p2p` suffix and rejects a conflicting one.
 The projection keeps the native peer ID to reject a shared identity and
 omits the native addresses. Invitation rules stay on `user_server`.
@@ -31,7 +35,7 @@ Older records without a Web endpoint leave accounts unavailable.
 There is no HTTP or guest fallback. The server must accept the actual Web client version.
 Integration tests can select their own signed Operation only on a loopback-only
 network. All Web account and coin operations use the dedicated
-`/otaku-room/user-web/1.0.0` stream over WebTransport with the existing
+`/otaku-room/user-web/1.0.0` stream over WSS or WebTransport with the existing
 UserServer Protobuf messages and business rules. The native App uses its
 separate protocol; the Web client never falls back to it.
 

@@ -27,7 +27,7 @@ or uncertain account creation never creates a different account. An interrupted
 initial sign-in can be recovered only when the current authenticated PeerId
 matches the strictly persisted creation marker; older or changed identities
 are never retried as a new wallet. Accounts use the dedicated UserServer Web
-protocol over authenticated WebTransport from the fixed official signed
+protocol over authenticated WSS or WebTransport from the fixed official signed
 Operation. The browser dials only the independent peer specified by
 `user_server.web_peer_id` and `user_server.web_peer_addrs`. Without a valid
 Web endpoint, sign-in never proceeds and no account is created. Opening a scene by a
@@ -47,7 +47,7 @@ anonymous access route remains.
 服务端认证回执为准；网页版不提供分享赚金币，也不引入新的定价、充值或兑换券机制。
 服务不可用或消费结果不确定时，不会擅自创建另一账户或自动重试未知结果的购买。
 网页版只连接签名 Operation 中 `user_server.web_peer_id` 和 `user_server.web_peer_addrs` 指定的独立节点。
-缺少有效 Web 端点时，账户服务暂不可用，不会连接原生应用的账户节点。
+新连接优先选择 WSS，连接失败时可在发送请求前尝试 WebTransport。缺少有效 Web 端点时，账户服务暂不可用，不会连接原生应用的账户节点。
 直接打开阅读链接或刷新页面需要明确的阅读操作。启动幻灯播放时提示后续未解锁场景可能扣除金币。默认构建仅能展示配置允许的公开目录，
 不含原生媒体解码器；正式阅读构建从固定签名 Operation 读取来源并正常授权阅读，
 与自有素材的隔离测试构建严格分离，不存在匿名免费阅读入口。
@@ -164,8 +164,8 @@ Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'
 ```
 
 The dynamic TLS `https:`/`wss:` connect destinations are necessary for ordinary
-P2P peers, including WebTransport endpoints announced by the fixed signed
-Operation; the protocol still verifies the remote peer and certificate hash.
+P2P peers. WSS uses browser TLS verification and WebTransport uses certificate
+hashes. Both authenticate the libp2p peer with Noise.
 This broad TLS connection policy is not an exfiltration sandbox. No loopback
 hostname or development server is whitelisted in the production policy.
 Blob URLs hold validated images or media; Vue/renderer use inline *styles*,
@@ -173,9 +173,12 @@ not inline scripts. Native media requiring LibAV WebAssembly must add only
 `'wasm-unsafe-eval'` to `script-src` when that separately authorized native
 build is actually served; never add JavaScript `'unsafe-eval'`.
 
-On public networks the browser looks up the App's official Pin peer by ID at
-startup and tries up to six direct WebTransport addresses with two certificate
-hashes each. After a disconnect the browser checks for fresh addresses,
+The public browser node uses only secure WebSockets (WSS) and WebTransport.
+It looks up the App's official Pin peer by ID at startup and tries up to six
+direct addresses, preferring WSS. Pin and account WebTransport addresses
+require two distinct SHA-256 certificate hashes. When both transports are
+advertised, the browser tries at most two WSS routes to leave time for
+WebTransport. After a disconnect the browser checks for fresh addresses,
 limiting Pin lookups to one per 30 seconds. Each project anchor can add one
 background peer for block discovery. Operation reads wait up to
 five seconds for Pin before continuing with normal Bitswap discovery. Public
@@ -193,7 +196,7 @@ only `'wasm-unsafe-eval'` added to `script-src 'self'`; do not add JavaScript
 `'unsafe-eval'`. Serve the separately packaged library, its notices and
 corresponding source archives at their same-origin paths. These build and
 preview commands do not change any production service. Verify real deployment
-headers, authenticated WebTransport and authorized reading before launch.
+headers, both authenticated transports and authorized reading before launch.
 
 部署正式版本时须使用 HTTPS，并配置上述内容安全策略；本地测试参数不会修改
 生产服务。完整原生媒体测试仅限合法、自有的授权素材及隔离服务，不能据此声称

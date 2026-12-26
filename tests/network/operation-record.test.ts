@@ -157,6 +157,25 @@ it('closes connections with the wrong authenticated peer or certificate address 
   }
 })
 
+it('offers signed WSS then WT in one dial and never replays a sent purchase after losing the reply',async()=>{
+  const f=clientFixture()
+  const wss='/dns4/user.example/tcp/443/tls/ws'
+  const bytes=p2p.Operation.encode({userServer:{...webFields,webPeerAddrs:[wt,wss]}}).finish()
+  f.readFile.mockResolvedValue(Uint8Array.from(bytes))
+  const {peer:remotePeer,addresses}=operationEndpoint(bytes)
+  const stream={send:vi.fn(()=>true),close:vi.fn(),abort:vi.fn(),async *[Symbol.asyncIterator](){throw Error('reply lost')}}
+  const newStream=vi.fn(async()=>stream)
+  const dial=vi.fn(async()=>({remotePeer,remoteAddr:addresses[1],newStream}))
+  const unsigned=multiaddr('/dns4/other.example/tcp/443/wss/p2p/'+peer)
+  Object.assign(f.client,{node:{libp2p:{getConnections:()=>[{status:'open',remotePeer,remoteAddr:unsigned}],dial}}})
+  const channel=await f.client.openUserChannel()
+  await expect(channel.request('buy_scene',Uint8Array.of(1))).rejects.toThrow('reply lost')
+  expect(dial).toHaveBeenCalledOnce()
+  expect(dial).toHaveBeenCalledWith([wss,wt].map(a=>multiaddr(a+'/p2p/'+peer)),expect.objectContaining({force:true}))
+  expect(newStream).toHaveBeenCalledOnce()
+  expect(stream.send).toHaveBeenCalledOnce()
+})
+
 it('rechecks authorization on the actual UserChannel immediately before stream.send',async()=>{
   const f=clientFixture()
   const {peer:remotePeer,addresses}=operationEndpoint(endpoint)

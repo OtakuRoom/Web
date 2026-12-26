@@ -3,6 +3,7 @@ import { NetworkClient } from '../../src/network/client'
 import { describe, expect, it, vi } from 'vitest'
 import { peerIdFromString } from '@libp2p/peer-id'
 import { multiaddr } from '@multiformats/multiaddr'
+import { denyPublicDial } from '../../src/network/browser-addresses'
 import { startProjectPeering } from '../../src/network/project-peers'
 
 const pin = peerIdFromString('12D3KooWFhSEiH4U5EzsEXgAuVkvhnG4V4QSDi8rFpRqFwAh997J')
@@ -44,6 +45,29 @@ describe('browser project peering', () => {
     expect(f.merge).toHaveBeenCalledWith(pin, {tags: {'otakuroom-pin': {value: 100}}})
   })
 
+  it('keeps WebTransport candidates when secure WebSocket announcements fill the budget', async () => {
+    const f = fixture()
+    const sockets = Array.from({length: 7}, (_, i) => multiaddr('/dns4/pin' + i + '.example/tcp/443/tls/ws'))
+    f.findPeer.mockResolvedValue({id: pin, multiaddrs: [...sockets, addr(1)]})
+    await f.start()(f.lifetime.signal)
+    expect(f.dial).toHaveBeenCalledOnce()
+    expect(f.dial.mock.calls[0][0].map(String)).toEqual(
+      [sockets[0], sockets[1], addr(1)].map(a => a + '/p2p/' + pin))
+    expect(f.merge).toHaveBeenCalledOnce()
+  })
+
+  it('restricts ordinary public dials to WSS and WT without imposing account peer or pin-pair rules', () => {
+    const tcp = '/dns4/provider.example/tcp/4001'
+    const onePin = '/dns4/provider.example/udp/4001/quic-v1/webtransport' + first
+    for (const route of [tcp + '/tls/ws', tcp + '/wss', onePin, onePin + second]) {
+      expect(denyPublicDial(multiaddr(route + '/p2p/' + other))).toBe(false)
+    }
+    for (const route of [tcp, tcp + '/ws', tcp + '/tls/sni/bad..name/ws', tcp + '/wss/p2p/' + other + '/p2p-circuit',
+      '/ip4/127.0.0.1/tcp/443/tls/sni/user.example/ws', wt, '/dns4/provider.example/udp/4001/quic-v1']) {
+      expect(denyPublicDial(multiaddr(route)), route).toBe(true)
+    }
+  })
+
   it('never keeps an unverified routing result, remote peer or certificate address', async () => {
     for (const failure of ['routing', 'identity', 'certificate']) {
       const f = fixture()
@@ -73,25 +97,26 @@ describe('browser project peering', () => {
     expect(f.merge).not.toHaveBeenCalled()
   })
 
-  it('rediscovers rotated Pin addresses once after disconnect, without reusing a WebSocket', async () => {
+  it('keeps a live secure Pin connection and rediscovers WSS before WT after disconnect', async () => {
     vi.useFakeTimers()
     const f = fixture()
     try {
       const ws = multiaddr('/dns4/example.org/tcp/443/tls/ws/p2p/' + pin)
       f.getConnections.mockReturnValue([{status: 'open', remoteAddr: ws}])
       await f.start()(f.lifetime.signal)
-      expect(f.dial).toHaveBeenCalledWith([addr(1).encapsulate('/p2p/' + pin)], expect.objectContaining({force: true}))
-      f.findPeer.mockResolvedValue({id: pin, multiaddrs: [ws, addr(2)]})
+      expect(f.findPeer).not.toHaveBeenCalled()
+      f.getConnections.mockReturnValue([])
+      f.findPeer.mockResolvedValue({id: pin, multiaddrs: [addr(2), ws, ws, multiaddr('/dns4/example.org/tcp/443/ws')]})
       const disconnect = () => f.events.dispatchEvent(new CustomEvent('connection:close', {detail: {remotePeer: pin}}))
       disconnect()
       disconnect()
       await vi.advanceTimersByTimeAsync(30_000)
-      expect(f.dial).toHaveBeenCalledTimes(2)
-      expect(f.dial.mock.calls[1][0].map(String)).toEqual([addr(2) + '/p2p/' + pin])
+      expect(f.dial).toHaveBeenCalledOnce()
+      expect(f.dial).toHaveBeenCalledWith([ws, addr(2).encapsulate('/p2p/' + pin)], expect.objectContaining({force: true}))
       disconnect()
       f.lifetime.abort()
       await vi.advanceTimersByTimeAsync(60_000)
-      expect(f.findPeer).toHaveBeenCalledTimes(2)
+      expect(f.findPeer).toHaveBeenCalledOnce()
     } finally { vi.useRealTimers() }
   })
 
@@ -140,7 +165,7 @@ describe('browser project peering', () => {
       for (let i = 0; i < 100; i++) { count++; yield {id: other, multiaddrs: []} }
     }).mockImplementationOnce(async function* () {
       yield {id: pin, multiaddrs: [addr(3)]}
-      yield {id: other, multiaddrs: [addr(4)]}
+      yield {id: other, multiaddrs: [multiaddr(host + '/webtransport' + first)]}
     })
     f.dial.mockImplementation(async ([remoteAddr]) => ({status: 'open', remotePeer: other, remoteAddr, close: vi.fn()}))
     await f.start()(f.lifetime.signal)
