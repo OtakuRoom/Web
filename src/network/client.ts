@@ -1,7 +1,7 @@
 import { withBitswap } from '@helia/bitswap'
 import { ipns } from '@helia/ipns'
 import { libp2pDefaults, withLibp2pLight } from '@helia/libp2p'
-import { unixfs } from '@helia/unixfs'
+import { unixfs, type Stats } from '@helia/unixfs'
 import { decode as decodeDagCbor } from '@ipld/dag-cbor'
 import { identify, identifyPush } from '@libp2p/identify'
 import { ping } from '@libp2p/ping'
@@ -95,6 +95,7 @@ export class NetworkClient {
   private identity?: ReturnType<typeof loadPeerIdentity>
   private readonly options: NetworkOptions
   private lifetime = new AbortController()
+  private readonly rangeRoots = new Map<string, Promise<Stats>>()
   private operationHead?: { sequence: bigint; path: string }
   private operationObserver?: (body: Uint8Array | 'pending' | undefined) => void
 
@@ -163,6 +164,7 @@ export class NetworkClient {
 
   async stop(): Promise<void> {
     this.lifetime.abort()
+    this.rangeRoots.clear()
     this.waitForPin = undefined
     await this.starting?.catch(() => {})
     await this.node?.stop()
@@ -275,6 +277,35 @@ export class NetworkClient {
     return this.read(value, { maxBytes: length, signal: options.signal }, { offset, length })
   }
 
+  // Bitswap shares wants by CID. Unmounting a card must not cancel a root
+  // request just as the reader starts looking up that same directory.
+  private async waitForRangeRoot(cid: CID, signal: AbortSignal, start = false) {
+    signal.throwIfAborted()
+    const key = cid.toV1().toString()
+    let pending = this.rangeRoots.get(key)
+    if (!pending && start) {
+      const shared = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(8_000)])
+      pending = this.fs.stat(cid, { signal: shared }).finally(async () => {
+        // Bitswap removes cancelled wants on a debounced send, not at abort.
+        if (shared.aborted) await new Promise(resolve => setTimeout(resolve, 100))
+        if (this.rangeRoots.get(key) === pending) this.rangeRoots.delete(key)
+      })
+      this.rangeRoots.set(key, pending)
+    }
+    if (!pending) return
+    await new Promise<void>(resolve => {
+      const done = () => {
+        signal.removeEventListener('abort', done)
+        resolve()
+      }
+      signal.addEventListener('abort', done, { once: true })
+      pending.then(done, done)
+    })
+    signal.throwIfAborted()
+    // A failed thumbnail is not a failure of the authorized directory read.
+    if (start) await pending
+  }
+
   private async read(value: string, options: ReadOptions, range?: { offset: number; length: number }): Promise<Uint8Array> {
     const { cid, path } = parseIpfsPath(value)
     options.signal?.throwIfAborted()
@@ -283,6 +314,8 @@ export class NetworkClient {
     const signal = this.signal(options.signal)
     if (range) {
       // Non-extended UnixFS stat reads the root metadata, not the contents of skipped blocks.
+      if (path && range.offset === 0) await this.waitForRangeRoot(cid, signal, true)
+      signal.throwIfAborted()
       const stat = await this.fs.stat(cid, { path, signal })
       signal.throwIfAborted()
       if (stat.type === 'directory') throw new Error('IPFS path is not a file')
@@ -336,6 +369,8 @@ export class NetworkClient {
     await this.start()
     const entries: DirectoryEntry[] = []
     const signal = this.signal(options.signal)
+    await this.waitForRangeRoot(cid, signal)
+    signal.throwIfAborted()
     for await (const entry of this.fs.ls(cid, { path, signal })) {
       signal.throwIfAborted()
       if (entries.length >= maxEntries) throw new RangeError('IPFS directory exceeds entry limit')

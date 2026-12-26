@@ -236,6 +236,39 @@ describe('explicit native fixture authorization',()=>{
       vi.unstubAllGlobals();
     }
   });
+  it('recovers a stalled directory once without replaying authorization or retrying cancellation',async()=>{
+    const {network,sourceName,manifestCid,sceneCid}=await fixture();
+    const reader=new PublicationReader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
+    const [album]=await reader.readAlbums(await reader.readSource(sourceName),manifestCid);
+    const [scene]=await reader.readScenes(album);
+    const access=reader.createNativeSceneAccess(scene);
+    const authorize=vi.fn(async()=> '0123456789abcdef');
+    const timeout=new AbortController();
+    let cancelledWant=false;
+    const listDirectory=vi.fn(async (_path:string,{signal}:{signal?:AbortSignal}={})=>{
+      if (cancelledWant) throw Error('Reused cancelled Bitswap want');
+      if (!timeout.signal.aborted) {
+        timeout.abort(new DOMException('Timed out','TimeoutError'));
+        cancelledWant=true;
+        setTimeout(()=>{cancelledWant=false},10);
+      }
+      signal?.throwIfAborted();
+      return [];
+    });
+    const options={network:{...network,listDirectory},authorize,access};
+    const nativeTimeout=AbortSignal.timeout.bind(AbortSignal);
+    const timer=vi.spyOn(AbortSignal,'timeout').mockImplementation(ms=>ms<30_000?timeout.signal:nativeTimeout(ms));
+    try {
+      await expect(loadNativeScene(options)).rejects.toThrow('Invalid native scene box directory');
+      expect(authorize).toHaveBeenCalledOnce();
+      expect(listDirectory.mock.calls.map(([path])=>path)).toEqual(Array(2).fill(`/ipfs/${sceneCid}`));
+      const cancel=new AbortController();
+      listDirectory.mockImplementationOnce(async()=>{setTimeout(()=>cancel.abort(),10);throw timeout.signal.reason});
+      await expect(loadNativeScene({...options,signal:cancel.signal})).rejects.toThrow();
+      expect(listDirectory).toHaveBeenCalledTimes(3);
+      expect(network.readFile).toHaveBeenCalledTimes(3);
+    } finally { timer.mockRestore() }
+  });
   it('accepts an absent material box only when the authorized directory proves it',async()=>{
     vi.resetModules();
     const image=new Blob([new Uint8Array([1,2,3])],{type:'image/png'});
@@ -263,7 +296,7 @@ describe('explicit native fixture authorization',()=>{
       network.listDirectory.mockResolvedValueOnce([entry('sharing_box.hive'),entry(name)]);
       network.readFile.mockResolvedValueOnce(sharing).mockResolvedValueOnce(cipher);
       const result=await load(options);
-      expect(network.listDirectory).toHaveBeenCalledExactlyOnceWith(root,{signal:undefined});
+      expect(network.listDirectory).toHaveBeenCalledExactlyOnceWith(root,{signal:expect.any(AbortSignal)});
       expect(network.readFile.mock.calls.slice(3).map(([path])=>path)).toEqual([`${root}/sharing_box.hive`,`${root}/${name}`]);
       expect(decode).toHaveBeenCalledWith(sharing,new Uint8Array(),'0123456789abcdef');
       expect(decodeFrames).toHaveBeenCalledWith(cipher,'0123456789abcdef',64,64,new Set([0]),undefined);
