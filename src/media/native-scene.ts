@@ -138,7 +138,18 @@ export async function loadNativeScene(options: {
   const root = `/ipfs/${access.sceneIpfsHash}`
   // Some original scenes store all visual streams as independent files.
   // Only a complete root listing proves that the optional material box is absent.
-  const directory = await network.listDirectory(root,{signal})
+  // Retry only a stalled, read-only listing within the original 30s budget.
+  // Authorization above and any later file reads must never be replayed.
+  const deadline = AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])])
+  const first = AbortSignal.timeout(10_000)
+  const directory = await network.listDirectory(root,{signal:AbortSignal.any([deadline,first])}).catch(async error => {
+    deadline.throwIfAborted()
+    if (!first.aborted) throw error
+    // Let Bitswap flush its cancelled want before requesting the same CID.
+    await new Promise(resolve => setTimeout(resolve, 100))
+    deadline.throwIfAborted()
+    return network.listDirectory(root,{signal:deadline})
+  })
   signal?.throwIfAborted()
   const sharingBoxes=directory.filter(entry=>entry.name==='sharing_box.hive')
   const dataBoxes=directory.filter(entry=>entry.name==='data_box.hive')
