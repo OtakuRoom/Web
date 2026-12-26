@@ -1,4 +1,6 @@
 import {expect,test} from '@playwright/test'
+import { CID } from 'multiformats/cid'
+import { sha256 } from 'multiformats/hashes/sha2'
 
 // Replace only publication/network access in this browser test. The real Vue
 // routing, scene reader, AccountSession, Web Locks and IndexedDB are unchanged.
@@ -341,8 +343,11 @@ test('compact scene actions retain precise favorites, App links and unobstructed
   expect(await count()).toBe(0)
   await page.getByRole('button',{name:'Read using coins'}).click()
   await expect(page.locator('.reader-stage img').first()).toBeVisible()
+  const options=page.locator('.reader-options > summary')
+  await options.click()
   await expect(app).toHaveAttribute('href','https://go.otakuroom.net/album/view/fixture')
   await expect(remove).toBeVisible()
+  await options.click()
   const language=page.locator('.language select')
   for (const locale of ['en','ja']) {
     await language.selectOption(locale)
@@ -372,10 +377,12 @@ test('compact scene actions retain precise favorites, App links and unobstructed
     }
   }
   await language.selectOption('en')
+  await options.click()
   await remove.click()
   await expect(save).toHaveAttribute('aria-pressed','false')
   expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('otakuroom-favorites')!))).toEqual([])
   await save.click()
+  await options.click()
   await page.getByRole('link',{name:'Favorites',exact:true}).click()
   await page.getByRole('link',{name:'Test album · Scene one'}).click()
   await expect(page).toHaveURL(scene)
@@ -487,3 +494,145 @@ for(const outcome of ['failed','cancelled']){
     expect(await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith('otakuroom-last-read-v1:')).length)).toBe(0)
   })
 }
+
+test('clear active album filters without opening advanced and explain an inconsistent scene range',async({page})=>{
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/search')
+  await expect(page.getByRole('link',{name:/Test album/})).toBeVisible()
+  const search=page.locator('.catalog-search input')
+  const clear=page.getByRole('button',{name:'Clear filters'})
+  await search.fill('zzzzzzzzzzzz')
+  await expect(page.getByText('No matching results.')).toBeVisible()
+  await expect(page.locator('.advanced-filters')).not.toHaveAttribute('open')
+  await expect(clear).toBeVisible()
+  await clear.click()
+  await expect(page.getByRole('link',{name:/Test album/})).toBeVisible()
+  await page.locator('.advanced-filters summary').click()
+  const minimum=page.getByRole('spinbutton',{name:'Minimum scenes'})
+  const maximum=page.getByRole('spinbutton',{name:'Maximum scenes'})
+  await minimum.fill('10')
+  await maximum.fill('2')
+  await expect(page.getByRole('alert')).toHaveText('Minimum scenes cannot exceed maximum scenes.')
+  await expect(minimum).toHaveAttribute('aria-invalid','true')
+  await expect(maximum).toHaveAttribute('aria-invalid','true')
+  await clear.click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('link',{name:/Test album/})).toBeVisible()
+})
+
+test('return from reading to the same album scene filters without carrying them to another album',async({page})=>{
+  const fixture=fixtureModule.replace('albums:[album]','albums:[album,{...album,identity:"other",ipfsHash:"other",name:"Second album"}]')
+    .replace('loadAlbum=async()=>({source,album,scenes})','loadAlbum=async(cid)=>({source,album:cid==="other"?{...album,identity:"other",ipfsHash:"other",name:"Second album"}:album,scenes})')
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture')
+  await page.getByRole('button',{name:'Image',exact:true}).click()
+  const query=page.locator('.list-filter[type=search]')
+  await query.fill('Scene one')
+  await expect(page.locator('.scene-grid li')).toHaveCount(1)
+  await page.getByRole('link',{name:/Scene one/}).click()
+  await expect(page.locator('.reader-stage img')).toBeVisible()
+  await page.getByRole('button',{name:'Back to album'}).click()
+  await expect(query).toHaveValue('Scene one')
+  await expect(page.getByRole('button',{name:'Image',exact:true})).toHaveAttribute('aria-pressed','true')
+  await expect(page.locator('.scene-grid li')).toHaveCount(1)
+  await page.locator('.breadcrumbs').getByRole('link',{name:'Test source'}).click()
+  await page.getByRole('link',{name:/Second album/}).click()
+  await expect(query).toHaveValue('')
+  await expect(page.getByRole('button',{name:'All',exact:true})).toHaveAttribute('aria-pressed','true')
+  await expect(page.locator('.scene-grid li')).toHaveCount(2)
+})
+
+test('global search presents fast sources while preserving catalog order and ignoring a late old search',async({page})=>{
+  const fixture=fixtureModule
+    .replace('previewSourceNames=()=>[name],loadSourceNames=async()=>[name]','previewSourceNames=()=>["slow","fast","fail"],loadSourceNames=async()=>["slow","fast","fail"]')
+    .replace('loadSource=async()=>({source,albums:[album]})', `loadSource=async(address)=>{
+      const generation=localStorage.getItem("fixture-generation")??"old"
+      if(address==="slow") await new Promise(resolve=>{window.fixtureRelease??={};window.fixtureRelease[generation]=resolve})
+      if(address==="fail") throw Error("Synthetic source failure")
+      const names=address==="fast"?["Alpha "+generation,"Beta "+generation]:["Slow "+generation]
+      return {source:{...source,sourceName:address,name:address},albums:names.map((name,i)=>({...album,identity:address+generation+i,ipfsHash:address+generation+i,sourceName:address,name}))}
+    }`)
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/search')
+  const cards=page.locator('.album-grid .card-meta strong')
+  const query=page.locator('.catalog-search input')
+  await expect(cards).toHaveText(['Alpha old','Beta old'])
+  await expect(page.locator('.loading-panel')).toBeVisible()
+  await query.fill('Beta old')
+  await expect(cards.first()).toHaveText('Beta old')
+  await expect(query).toBeFocused()
+  await page.getByRole('link',{name:'Browse',exact:true}).first().click()
+  await page.evaluate(()=>localStorage.setItem('fixture-generation','new'))
+  await page.getByRole('link',{name:'Search albums',exact:true}).click()
+  await query.fill('')
+  await expect(cards).toHaveText(['Alpha new','Beta new'])
+  const release=(which:string)=>page.evaluate(which=>{
+    (window as unknown as {fixtureRelease:Record<string,()=>void>}).fixtureRelease[which]()
+  },which)
+  await release('old')
+  await expect(cards).toHaveText(['Alpha new','Beta new'])
+  await release('new')
+  await expect(cards).toHaveText(['Slow new','Alpha new','Beta new'])
+  await expect(page.getByText('Some sources could not be loaded.')).toBeVisible()
+})
+
+test('focused short reader retains accessible controls and shares only the visible public scene',async({page})=>{
+  const source='k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
+  const cid=CID.createV1(0x55,await sha256.digest(new TextEncoder().encode('synthetic public album'))).toString()
+  const fixture=groupedFixture.replace("ipfsHash:'fixture'","ipfsHash:'"+cid+"'")
+    .replaceAll('actionNum:1','actionNum:2')
+    .replace("actions:[{id:'one',media:await image()}]","actions:[{id:'one',media:await image()},{id:'two',media:await image()}]")
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>{
+    localStorage.setItem('otakuroom-language','en')
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async(value:string)=>localStorage.setItem('test-copy',value)}})
+  })
+  await page.setViewportSize({width:667,height:375})
+  await page.goto('/album/view/'+cid+'/scene/one?source='+source)
+  await expect(page.locator('.site-header')).toBeVisible()
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  const reader=page.locator('.scene-reader')
+  await expect(reader).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(reader.locator('.reader-progress')).toHaveText('2 / 2')
+  for(const [width,height] of [[320,700],[390,844],[667,375],[844,390]]) {
+    await page.setViewportSize({width,height})
+    if(height<=480) {
+      await expect(page.locator('.site-header')).toBeHidden()
+      await expect(page.locator('.site-nav')).toBeHidden()
+    }
+    const geometry=await reader.evaluate(root=>{
+      const controls=[...root.querySelectorAll('.reader-head > button,.reader-options>summary,.reader-thumb,.reader-controls>button:not(:disabled),.reader-controls>input,.reader-controls>select')]
+      return {stage:root.querySelector('.reader-stage')!.getBoundingClientRect().height,
+        reachable:controls.every(e=>{const r=e.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&
+          r.left>=0&&r.right<=innerWidth&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}),
+        touch:controls.every(e=>{const r=e.getBoundingClientRect();return r.height>=44&&r.width>=44})}
+    })
+    console.log('Short reader stage:',width,height,geometry.stage)
+    expect(geometry.stage).toBeGreaterThan(150)
+    expect(geometry).toMatchObject({reachable:true,touch:true})
+  }
+  const options=reader.locator('.reader-options>summary')
+  const share=reader.locator('.publication-share>summary')
+  await options.click()
+  await share.click()
+  const expected='https://web.otakuroom.net/album/view/'+cid+'/scene/one?source='+source
+  await page.getByRole('button',{name:'Copy link'}).click()
+  expect(await page.evaluate(()=>localStorage.getItem('test-copy'))).toBe(expected)
+  const x=await page.getByRole('link',{name:'X',exact:true}).getAttribute('href')
+  expect(new URL(x!).searchParams.get('url')).toBe(expected)
+  await share.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(reader.locator('.reader-progress')).toHaveText('2 / 2')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(options).toBeFocused()
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+  await page.getByRole('button',{name:'Back to album'}).click()
+  await expect(page.locator('.site-header')).toBeVisible()
+  await expect(page.locator('.site-nav')).toBeVisible()
+  await expect(page.getByRole('link',{name:'Browse',exact:true}).first()).toHaveAttribute('aria-current','location')
+})

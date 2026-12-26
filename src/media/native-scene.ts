@@ -1,6 +1,6 @@
 // Only explicit native reading builds use this adapter.
 import { CID } from 'multiformats/cid'
-import { NativeAssetUnavailableError, nativeAssetUrl } from './native-assets'
+import { NativeAssetUnavailableError, nativeAssetUrl, waitForNativeAsset } from './native-assets'
 import type { CanvasConfig } from '@otakuroom/canvas-renderer'
 import type { NativeFrameReference } from './native-frame'
 import type { NetworkClient } from '../network/client'
@@ -67,24 +67,31 @@ declare global {
 }
 
 let codec: Promise<NativeCodec> | undefined
-function loadCodec(): Promise<NativeCodec> {
+function loadCodec(signal?: AbortSignal): Promise<NativeCodec> {
+  signal?.throwIfAborted()
   if (!codec) {
-    codec = new Promise<NativeCodec>((resolve, reject) => {
-      const script = document.createElement('script')
-      // The app is served at its own origin; resolve against the build base, not the route.
-      script.src = nativeAssetUrl('codec.js')
-      script.async = true
+    const script = document.createElement('script')
+    // The app is served at its own origin; resolve against the build base, not the route.
+    script.src = nativeAssetUrl('codec.js')
+    script.async = true
+    const loaded = new Promise<NativeCodec>((resolve, reject) => {
       script.onload = () => {
         const decode = window.decodeNativeTestScene
         const resolveAttachment = window.resolveNativeTestAttachment
-        if (!decode || !resolveAttachment) { script.remove(); reject(new NativeAssetUnavailableError()) }
+        if (!decode || !resolveAttachment) reject(new NativeAssetUnavailableError())
         else resolve({decode,resolveAttachment})
       }
-      script.onerror = () => { script.remove(); reject(new NativeAssetUnavailableError()) }
+      script.onerror = () => reject(new NativeAssetUnavailableError())
       document.head.append(script)
-    }).catch(error => { codec = undefined; throw error })
+    })
+    // Bound the shared script itself, independently of any caller's cancellation.
+    codec = waitForNativeAsset(loaded).catch(error => {
+      script.remove()
+      codec = undefined
+      throw error
+    }).finally(() => { script.onload = script.onerror = null })
   }
-  return codec
+  return waitForNativeAsset(codec, signal)
 }
 
 function imageBlob(bytes: Uint8Array): Blob {
@@ -121,7 +128,7 @@ export async function loadNativeScene(options: {
   // No scene body is fetched before the server authorizes its exact opaque packet.
   // Only an explicit production read checks its pinned decoder before
   // authorizing a paid scene. No protected publication data is fetched here.
-  const readyCodec = import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true' ? await loadCodec() : undefined
+  const readyCodec = import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true' ? await loadCodec(signal) : undefined
   signal?.throwIfAborted()
   if (!isNativeSceneAccess(access)) throw new Error('Native access requires verified scene provenance.')
   const {sourceAddress,sceneIdentity,sceneIpfsHash}=access
@@ -146,7 +153,7 @@ export async function loadNativeScene(options: {
       : Promise.resolve(new Uint8Array()),
   ])
   signal?.throwIfAborted()
-  const codec = readyCodec ?? await loadCodec()
+  const codec = readyCodec ?? await loadCodec(signal)
   signal?.throwIfAborted()
   let native: DecodedScene
   try {
@@ -300,7 +307,7 @@ function createImageReader(native:DecodedScene,network:Pick<PublicationNetwork,'
       cipher=base64Bytes(embedded)
     } else throw new Error('Native image stream is invalid.')
     signal?.throwIfAborted()
-    const {decodeNativeFrames}=await import('./native-frame').catch(()=>{throw new NativeAssetUnavailableError()})
+    const {decodeNativeFrames}=await waitForNativeAsset(import('./native-frame'), signal)
     return decodeNativeFrames(cipher,key,request.width,request.height,request.indexes,signal)
   }
   return async image=>{

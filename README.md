@@ -186,3 +186,27 @@ headers, authenticated WebTransport and authorized reading before launch.
 部署正式版本时须使用 HTTPS，并配置上述内容安全策略；本地测试参数不会修改
 生产服务。完整原生媒体测试仅限合法、自有的授权素材及隔离服务，不能据此声称
 线上已开放完整阅读能力。
+
+### Production Pages deployment
+
+The public canonical origin is `https://web.otakuroom.net`. After the existing
+validation workflow passes on this repository's `main`, its production job
+publishes the **same tested native-production dist** to the existing Direct
+Upload project `otakuroom-web` with a locked Wrangler. It does not publish pull
+requests or previews. The preparation step adds the canonical-only CSP, exact
+versioned-asset cache rules and static asset 404s; SPA routes retain their index
+fallback. The manifest sits outside the uploaded directory.
+
+Before the first production run, configure the protected GitHub
+`web-production` environment for `main` only with
+`CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` secrets (the target's
+Cloudflare account, Cloudflare Pages Edit, no DNS permission) and
+`CLOUDFLARE_PAGES_PRODUCTION_BRANCH` variable matching the existing Pages
+project. Keep the existing aliases/preview protections; they are not modified
+by this workflow. Do not place credentials in the repository. A failed or
+unverified publishing run is not a successful deployment; inspect the exact
+Pages deployment before any retry. To revert, temporarily disable this
+workflow's publishing job or environment access and use the Pages rollback
+control to the previous verified production deployment. A page that was
+already open may require reloading if its old versioned asset is no longer
+available; an unknown account or debit must never be replayed automatically.

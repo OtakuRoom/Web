@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, shallowRef, watch, type Component } from "vue"
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from "vue"
 import { t } from "./i18n"
 import { attachmentParentKeys, attachmentRows, moveAction, presentation, rightToLeft, visualMedia, type ReaderAction, type ReadingDirection, type SceneLayout } from "./reader-state"
 
@@ -28,6 +28,14 @@ const focus = ref(0)
 const zoom = ref(1)
 const full = ref(false)
 const controls = ref(true)
+const options = ref<HTMLDetailsElement>()
+function closeOptions(event: KeyboardEvent) {
+  if (!options.value?.open) return
+  event.stopPropagation()
+  event.preventDefault()
+  options.value.open = false
+  options.value.querySelector('summary')?.focus()
+}
 const playingSlides = ref(false)
 const expandedFolders = ref(new Set<string>())
 const files = computed(() => attachmentRows(props.actions, expandedFolders.value))
@@ -138,7 +146,7 @@ function reveal() {
   clearTimeout(hideTimer)
   if (full.value) hideTimer = setTimeout(() => {
     // Keep keyboard-focused controls in the DOM; pointer use still auto-hides.
-    if (!root.value?.querySelector('.reader-head :focus-visible, .reader-footer :focus-visible')) controls.value = false
+    if (!options.value?.open && !root.value?.querySelector('.reader-head :focus-visible, .reader-footer :focus-visible')) controls.value = false
   }, 2500)
 }
 function fullscreenChanged() {
@@ -157,6 +165,7 @@ async function toggleFull() {
 }
 function keydown(event: KeyboardEvent) {
   const key = event.key
+  if (key !== "Escape" && (event.target as Element | null)?.closest(".reader-options")) return
   if (key !== "Escape" && (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLVideoElement)) return
   if (key === "Escape" && full.value) void toggleFull()
   else if (key === "ArrowRight" && props.layout !== "attachment") step(rtl.value ? -1 : 1)
@@ -216,6 +225,11 @@ function speed(event: Event) {
   if (video) video.playbackRate = Number(target.value)
 }
 if (typeof document !== "undefined") document.addEventListener("fullscreenchange", fullscreenChanged)
+// The reader mounts only after an explicit read succeeds. Do not steal focus
+// if the user has already moved to another control while content loads.
+onMounted(() => {
+  if (document.activeElement === document.body) root.value?.focus({ preventScroll: true })
+})
 onUnmounted(() => {
   generation++; clearURLs(); stopSlides(); clearTimeout(hideTimer)
   document.removeEventListener("fullscreenchange", fullscreenChanged)
@@ -224,12 +238,16 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section ref="root" class="scene-reader" :class="{ full, 'tools-hidden': full && !controls }" tabindex="0" @keydown="keydown" @pointermove="reveal" @focusin="reveal">
+  <section ref="root" class="scene-reader" :class="{ full, 'tools-hidden': full && !controls }" tabindex="0" :aria-label="title" @keydown="keydown" @pointermove="reveal" @focusin="reveal">
     <header class="reader-head">
       <button type="button" class="reader-button" @click="emit('back')" :title="t.back" :aria-label="t.back">
         <span aria-hidden="true">‹</span><span class="reader-head-label">{{ t.back }}</span>
       </button>
       <div class="reader-title"><h1>{{ title }}</h1><span>{{ sceneIndex + 1 }} / {{ sceneCount }} · {{ t.scene }}</span></div>
+      <details v-if="$slots.options" ref="options" class="reader-options" @keydown.esc="closeOptions">
+        <summary class="reader-button" :aria-label="t.readerOptions" :title="t.readerOptions">⋯</summary>
+        <div class="reader-options-panel"><slot name="options" /></div>
+      </details>
       <button type="button" class="reader-button" @click="toggleFull" :title="full ? t.exitFullscreen : t.fullscreen" :aria-label="full ? t.exitFullscreen : t.fullscreen">
         <span aria-hidden="true">{{ full ? '↙' : '↗' }}</span><span class="reader-head-label">{{ full ? t.exitFullscreen : t.fullscreen }}</span>
       </button>
@@ -298,6 +316,7 @@ onUnmounted(() => {
 
 <style scoped>
 .scene-reader { position: relative; display: flex; flex-direction: column; background: #0c0a10; color: #f2edf5; border: 1px solid #39323e; border-radius: 14px; overflow: hidden; min-height: 380px; height: min(82dvh, 950px); }
+.scene-reader:focus-visible { outline: 2px solid #f2b5dd; outline-offset: -2px; }
 .scene-reader.full { position: fixed; inset: 0; min-height: 0; height: 100dvh; z-index: 1000; border: 0; border-radius: 0; background: #000; }
 .scene-reader:fullscreen { min-height: 0; height: 100dvh; }
 .reader-head, .reader-footer { background: #201b25ee; padding: .6rem .75rem; flex-shrink: 0; z-index: 1; }
@@ -310,6 +329,14 @@ onUnmounted(() => {
 .reader-title span { opacity: .65; font-size: .75rem; }
 .reader-button, select { border: 1px solid #554b5c; background: #2d2633; color: inherit; border-radius: 7px; padding: .45rem .6rem; font: inherit; cursor: pointer; }
 .reader-button:disabled { opacity: .32; cursor: default; }
+.reader-options { position: relative; flex: 0 0 auto; }
+.reader-head .reader-options > summary { display: flex; align-items: center; justify-content: center; list-style: none; width: 44px; min-height: 44px; max-width: none; }
+.reader-options > summary::-webkit-details-marker { display: none; }
+.reader-options > summary:focus-visible { outline: 2px solid #f2b5dd; outline-offset: 2px; }
+.reader-options-panel { position: absolute; top: calc(100% + .35rem); inset-inline-end: 0; z-index: 3; width: min(240px, 75vw); max-height: min(55dvh, 360px); overflow: auto; padding: .65rem; border: 1px solid #554b5c; border-radius: 9px; background: #201b25; box-shadow: 0 4px 18px #0006; }
+.reader-options-panel :deep(.actions) { flex-direction: column; align-items: stretch; }
+.reader-options-panel :deep(.actions > button), .reader-options-panel :deep(.actions > a), .reader-options-panel :deep(.publication-share > summary) { min-height: 44px; }
+
 .reader-frame { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .reader-frame.attachments { gap: 1px; background: #39323e; }
 .attachment-list { flex: 0 0 min(32%, 230px); min-width: 0; overflow: auto; padding: .55rem; background: #201b25; }
@@ -353,7 +380,7 @@ onUnmounted(() => {
   .reader-frame.attachments { flex-direction: column; }
   .attachment-list { flex: 0 0 min(32%, 160px); min-height: 0; }
   .scene-reader { height: 76dvh; }
-  .reader-head { padding: .45rem; }
+  .reader-head { padding: .4rem; gap: .35rem; }
   .reader-head .reader-button { flex: 0 0 44px; min-height: 44px; font-size: 1.3rem; }
   .reader-head-label { display: none; }
   .reader-title h1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -361,16 +388,21 @@ onUnmounted(() => {
   .reader-footer { padding: .4rem; }
   .reader-button, select { padding: .38rem .46rem; min-height: 40px; }
   .reader-controls { gap: .25rem; }
-  .reader-controls .reader-button { min-width: 40px; }
 }
-@media (max-width: 620px) and (orientation: portrait) {
+@media (max-width: 620px) and (orientation: portrait), (max-height: 480px) {
   .scene-reader:not(.full) { flex: 1 1 0; height: auto; min-height: 0; }
+}
+@media (max-width: 620px), (pointer: coarse), (max-height: 480px) {
+  .reader-button, .reader-controls select, .reader-controls input { min-width: 44px; min-height: 44px; }
+  .reader-controls input { min-width: 55px; }
 }
 @media (max-height: 480px) {
   .scene-reader { min-height: 0; }
   .reader-head, .reader-footer { padding: .4rem; }
+  .reader-controls { gap: .25rem; }
+  .reader-controls input { width: clamp(55px, 10vw, 85px); }
   .reader-thumbnails { margin-bottom: .25rem; }
-  .reader-thumb { height: 36px; flex-basis: 52px; }
+  .reader-thumb { height: 44px; flex-basis: 52px; }
   .reader-frame.attachments { flex-direction: row; }
 }
 </style>
