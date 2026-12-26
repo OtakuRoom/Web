@@ -6,6 +6,7 @@ import { decode as decodeDagCbor } from '@ipld/dag-cbor'
 import { identify, identifyPush } from '@libp2p/identify'
 import { ping } from '@libp2p/ping'
 import { kadDHT, passthroughMapper } from '@libp2p/kad-dht'
+import { webSockets } from '@libp2p/websockets'
 import { webTransport } from '@libp2p/webtransport'
 import { multiaddr } from '@multiformats/multiaddr'
 import { createHeliaLight } from 'helia/light'
@@ -13,6 +14,7 @@ import { CID } from 'multiformats/cid'
 import { peerIdFromPrivateKey } from '@libp2p/peer-id'
 import { startProjectPeering } from './project-peers'
 import { loadPeerIdentity } from './peer-identity'
+import { denyPublicDial } from './browser-addresses'
 import { officialOperation, operationEndpoint, frameRequest, readReply, userProtocol, type UserChannel } from './user-wire'
 
 export interface NetworkOptions {
@@ -79,7 +81,8 @@ function newNode(options: NetworkOptions, privateKey: Awaited<ReturnType<typeof 
     ...defaults,
     privateKey,
     addresses: { listen: [] },
-    transports: [webTransport(), ...defaults.transports],
+    transports: [webSockets(), webTransport()],
+    connectionGater: { denyDialMultiaddr: denyPublicDial },
   }))
 }
 
@@ -220,11 +223,12 @@ export class NetworkClient {
     }
   }
 
-  /** Resolve the signed Operation and pin this account session to one authenticated WT connection. */
+  /** Resolve the signed Operation and pin this account session to one authenticated Web connection. */
   async openUserChannel(): Promise<UserChannel> {
     const { peer, addresses } = operationEndpoint(await this.readOperation())
     const signal = this.signal()
-    // A Bitswap connection to the same peer over TCP/relay is not a Web account connection.
+    // Only reuse signed addresses. libp2p tries WSS before WT in one bounded
+    // dial, before any account stream is opened or request bytes are sent.
     const reusable = this.node.libp2p.getConnections(peer).find(c => c.status === 'open' && addresses.some(a => a.equals(c.remoteAddr)))
     const connection = reusable ?? await this.node.libp2p.dial(addresses, { force: true, signal })
     if (!connection.remotePeer.equals(peer) || !addresses.some(a => a.equals(connection.remoteAddr))) {

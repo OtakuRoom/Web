@@ -30,6 +30,8 @@
     "@libp2p/kad-dht": "16.4.16",
     "@libp2p/peer-id": "6.0.20",
     "@libp2p/ping": "3.1.22",
+    "@libp2p/utils": "7.4.9",
+    "@libp2p/websockets": "10.1.31",
     "@libp2p/webtransport": "6.0.52",
     "@multiformats/multiaddr": "13.0.3",
     "@otakuroom/canvas-renderer": "https://github.com/OtakuRoom/canvas-renderer/releases/download/v1.0.2/otakuroom-canvas-renderer-1.0.2.tgz",

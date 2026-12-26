@@ -38,6 +38,12 @@ importers:
       '@libp2p/ping':
         specifier: 3.1.22
         version: 3.1.22
+      '@libp2p/utils':
+        specifier: 7.4.9
+        version: 7.4.9
+      '@libp2p/websockets':
+        specifier: 10.1.31
+        version: 10.1.31
       '@libp2p/webtransport':
         specifier: 6.0.52
         version: 6.0.52

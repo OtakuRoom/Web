@@ -205,8 +205,31 @@ describe('stream framing and signed Operation endpoint selection',()=>{
       expect(()=>operationEndpoint(encode([hashed],id))).toThrow()
     }
   })
-  it('rejects relays, non-WebTransport, wrong peers and invalid rotation pins',()=>{
+  it('prefers TLS WebSockets on the same Web peer and still accepts WT-only records',()=>{
+    const tls='/dns4/user.example/tcp/443/tls/ws'
+    const wss='/dns/user.example/tcp/8443/wss/p2p/'+peer
+    const sni='/ip4/192.0.2.1/tcp/443/tls/sni/user.example/ws'
+    const bind=(addr:string)=>addr+'/p2p/'+peer
+    expect(operationEndpoint(encode([hashed,tls,sni])).addresses.map(String))
+      .toEqual([bind(tls),bind(sni),bind(hashed)])
+    expect(operationEndpoint(encode([wss])).addresses.map(String)).toEqual([wss])
+    expect(operationEndpoint(encode([hashed])).addresses.map(String)).toEqual([bind(hashed)])
+  })
+
+  it('reserves time for WT even when five distinct WSS dials could consume the whole account timeout',()=>{
+    const routes=Array.from({length:5},(_,i)=>'/dns4/user'+i+'.example/tcp/443/wss')
+    const mixed=operationEndpoint(encode([routes[0],...routes,hashed,hashed]))
+    expect(mixed.addresses.map(String)).toEqual([routes[0],routes[1],hashed].map(a=>a+'/p2p/'+peer))
+    expect(operationEndpoint(encode(routes)).addresses).toHaveLength(5)
+  })
+
+  it('rejects insecure or malformed WebSockets, relays, wrong peers and invalid rotation pins',()=>{
+    const tcp='/dns4/user.example/tcp/443'
     for(const invalid of [
+      tcp+'/ws',tcp+'/tls',tcp+'/wss/p2p/'+native,tcp+'/tls/ws/p2p/'+native+'/p2p-circuit/p2p/'+peer,
+      tcp+'/wss/http',tcp+'/tls/sni/bad..name/ws',tcp+'/tls/sni/user@host.example/ws',
+      '/dns/host@proxy.example/tcp/443/wss','/dns/127.0.0.1/tcp/443/tls/ws',
+      '/dns/user.example/tcp/0/wss','/dns/localhost/tcp/443/tls/ws','/ip4/127.0.0.1/tcp/443/ws',
       '/ip4/127.0.0.1/tcp/41001',wt.replace('/webtransport',''),hashed+'/p2p/'+native,
       hashed+'/p2p/'+native+'/p2p-circuit/p2p/'+peer,hashed+'/http',hashed.replace('/41001/','/0/'),
       hashed.replace('/41001/','/NaN/'),hashed.replace('/41001/','/65536/'),

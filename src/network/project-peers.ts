@@ -2,7 +2,7 @@ import type { HeliaWithLibp2p } from '@helia/libp2p/light'
 import { peerIdFromString } from '@libp2p/peer-id'
 import type { Multiaddr } from '@multiformats/multiaddr'
 import { CID } from 'multiformats/cid'
-import { webTransportAddresses } from './user-wire'
+import { browserAddresses } from './browser-addresses'
 
 // The App's project bootstrap and discovery anchors. Addresses and certificates rotate.
 const pin = peerIdFromString('12D3KooWFhSEiH4U5EzsEXgAuVkvhnG4V4QSDi8rFpRqFwAh997J')
@@ -16,8 +16,7 @@ type Network = Pick<HeliaWithLibp2p['libp2p'], 'peerRouting' | 'contentRouting' 
 function routes(peer: typeof pin, addresses: Multiaddr[]) {
   // Submit the complete bounded list once. libp2p coalesces separate calls
   // for the same peer and enforces the timeout of each address in its queue.
-  const valid = webTransportAddresses(peer, addresses.slice(0, 50))
-  return [...new Map(valid.map(a => [a.toString(), a])).values()].slice(0, 6)
+  return browserAddresses(peer, addresses.slice(0, 50), peer.equals(pin)).slice(0, 6)
 }
 
 async function connect(network: Network, peer: typeof pin, candidates: Multiaddr[], signal: AbortSignal) {
@@ -63,11 +62,11 @@ export function startProjectPeering(network: Network, lifetime: AbortSignal) {
   let retryAfter = 0
   function warm() {
     if (pending || lifetime.aborted || Date.now() < retryAfter) return
-    if (network.getConnections(pin).some(c => c.status === 'open' && webTransportAddresses(pin, [c.remoteAddr]).length)) return
+    if (network.getConnections(pin).some(c => c.status === 'open' && browserAddresses(pin, [c.remoteAddr]).length)) return
     retryAfter = Date.now() + 30_000
     pending = connectPin(network, lifetime).catch(() => { /* Public routing remains available. */ }).finally(() => { pending = undefined })
   }
-  // A peer may have other open connections. Recheck the actual WT route when
+  // A peer may have other open connections. Recheck the actual secure route when
   // a connection closes, respecting the same retry budget as Operation reads.
   let retry: ReturnType<typeof setTimeout> | undefined
   network.addEventListener('connection:close', ({detail}) => {
