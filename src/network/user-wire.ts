@@ -1,5 +1,8 @@
 import { peerIdFromString } from '@libp2p/peer-id'
 import { multiaddr, type Multiaddr } from '@multiformats/multiaddr'
+import { base64url } from 'multiformats/bases/base64'
+import { decode as decodeMultihash } from 'multiformats/hashes/digest'
+import { sha256 } from 'multiformats/hashes/sha2'
 import { p2p } from '../content/schema/user.static.js'
 
 export const userProtocol = '/otaku-room/user-web/1.0.0'
@@ -7,24 +10,41 @@ export const userProtocol = '/otaku-room/user-web/1.0.0'
 export const officialOperation = '/ipns/k51qzi5uqu5djoqaebkzgrn2c2j1zzystvbiaubc5uvqtk0wfe489wt3kwx0r9'
 export const maxUserMessage = 256 * 1024
 
+function validCertificatePin(value: string) {
+  const hash = decodeMultihash(base64url.decode(value))
+  return hash.code === sha256.code && hash.size === 32 && hash.bytes.length === 34 &&
+    base64url.encode(hash.bytes) === value
+}
+
+function validDnsName(value: string) {
+  const name = value.replace(/\.$/, '')
+  return name.length <= 253 && name.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+}
+
 export function operationEndpoint(bytes: Uint8Array) {
-  const op = p2p.Operation.decode(bytes) as unknown as {
-    userServer?: { peerId?: string; peerAddrs?: string[] }
+  const { userServer } = p2p.Operation.decode(bytes)
+  if (!userServer?.webPeerId) throw Error('No Web user server is advertised.')
+  const peer = peerIdFromString(userServer.webPeerId)
+  if (peer.type === 'url' || (userServer.peerId && peer.equals(peerIdFromString(userServer.peerId)))) {
+    throw Error('Expected an independent Web user server peer.')
   }
-  if (!op.userServer?.peerId) throw Error('No authenticated user server is advertised.')
-  const peer = peerIdFromString(op.userServer.peerId)
   const addresses: Multiaddr[] = []
-  for (const value of op.userServer.peerAddrs ?? []) {
+  for (const value of userServer.webPeerAddrs ?? []) {
     try {
       const addr = multiaddr(value)
       const parts = addr.getComponents()
-      if (!/^(ip4|ip6|dns|dns4|dns6),udp,quic-v1,webtransport(,certhash)+(,p2p)?$/.test(parts.map(p => p.name).join(','))) continue
-      const end = parts.at(-1)!
-      if (end.name === 'p2p' && peerIdFromString(end.value!).toString() !== peer.toString()) continue
-      addresses.push(end.name === 'p2p' ? addr : addr.encapsulate('/p2p/' + peer.toString()))
+      if (!/^(ip4|ip6|dns|dns4|dns6),udp,quic-v1,webtransport,certhash,certhash(,p2p)?$/.test(parts.map(p => p.name).join(','))) continue
+      const [host, udp, , , current, next, suffix] = parts
+      const port = Number(udp.value)
+      if (!Number.isInteger(port) || port < 1 || port > 65535) continue
+      if (host.name.startsWith('dns') && !validDnsName(host.value!)) continue
+      // Both pins for certificate rotation must be distinct SHA-256 multihashes.
+      if (current.value === next.value || !validCertificatePin(current.value!) || !validCertificatePin(next.value!)) continue
+      if (suffix && !peer.equals(peerIdFromString(suffix.value!))) continue
+      addresses.push(suffix ? addr : addr.encapsulate('/p2p/' + peer.toString()))
     } catch { /* Ignore unsupported advertisements, never weaken the transport. */ }
   }
-  if (!addresses.length) throw Error('The user server has no browser WebTransport address.')
+  if (!addresses.length) throw Error('The Web user server has no browser WebTransport address.')
   return { peer, addresses }
 }
 

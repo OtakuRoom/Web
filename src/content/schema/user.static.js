@@ -7966,11 +7966,13 @@ export const p2p = $root.p2p = (() => {
          * Properties of a UserServerConfig.
          * @typedef {Object} p2p.UserServerConfig.$Properties
          * @property {string|null} [peerId] UserServerConfig peerId
-         * @property {Array.<string>|null} [peerAddrs] UserServerConfig peerAddrs
+         * @property {string|null} [webPeerId] UserServerConfig webPeerId
+         * @property {Array.<string>|null} [webPeerAddrs] UserServerConfig webPeerAddrs
          * @property {number|null} [inviterCoin] UserServerConfig inviterCoin
          * @property {number|null} [inviteeCoin] UserServerConfig inviteeCoin
          * @property {number|null} [inviterFeedbackDuration] UserServerConfig inviterFeedbackDuration
          * @property {"peerId"} [_peerId] UserServerConfig _peerId
+         * @property {"webPeerId"} [_webPeerId] UserServerConfig _webPeerId
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -7986,13 +7988,16 @@ export const p2p = $root.p2p = (() => {
          * Narrowed shape of a UserServerConfig.
          * @typedef {{
          *   peerId?: string|null;
-         *   peerAddrs?: Array.<string>|null;
+         *   webPeerId?: string|null;
+         *   webPeerAddrs?: Array.<string>|null;
          *   inviterCoin?: number|null;
          *   inviteeCoin?: number|null;
          *   inviterFeedbackDuration?: number|null;
          *   $unknowns?: Array.<Uint8Array>;
          * } & (
          *   ({ _peerId?: undefined; peerId?: null }|{ _peerId?: "peerId"; peerId: string })
+         * ) & (
+         *   ({ _webPeerId?: undefined; webPeerId?: null }|{ _webPeerId?: "webPeerId"; webPeerId: string })
          * )} p2p.UserServerConfig.$Shape
          */
 
@@ -8005,7 +8010,7 @@ export const p2p = $root.p2p = (() => {
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
         const UserServerConfig = function (properties) {
-            this.peerAddrs = [];
+            this.webPeerAddrs = [];
             if (properties)
                 for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
@@ -8021,12 +8026,20 @@ export const p2p = $root.p2p = (() => {
         UserServerConfig.prototype.peerId = null;
 
         /**
-         * UserServerConfig peerAddrs.
-         * @member {Array.<string>} peerAddrs
+         * UserServerConfig webPeerId.
+         * @member {string|null|undefined} webPeerId
          * @memberof p2p.UserServerConfig
          * @instance
          */
-        UserServerConfig.prototype.peerAddrs = $util.emptyArray;
+        UserServerConfig.prototype.webPeerId = null;
+
+        /**
+         * UserServerConfig webPeerAddrs.
+         * @member {Array.<string>} webPeerAddrs
+         * @memberof p2p.UserServerConfig
+         * @instance
+         */
+        UserServerConfig.prototype.webPeerAddrs = $util.emptyArray;
 
         /**
          * UserServerConfig inviterCoin.
@@ -8067,6 +8080,17 @@ export const p2p = $root.p2p = (() => {
         });
 
         /**
+         * UserServerConfig _webPeerId.
+         * @member {"webPeerId"|undefined} _webPeerId
+         * @memberof p2p.UserServerConfig
+         * @instance
+         */
+        $Object.defineProperty(UserServerConfig.prototype, "_webPeerId", {
+            get: $util.oneOfGetter($oneOfFields = ["webPeerId"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        /**
          * Creates a new UserServerConfig instance using the specified properties.
          * @function create
          * @memberof p2p.UserServerConfig
@@ -8098,11 +8122,13 @@ export const p2p = $root.p2p = (() => {
                 _depth = 0;
             if (_depth > $util.recursionLimit)
                 throw $Error("max depth exceeded");
-            if (message.peerAddrs != null && message.peerAddrs.length)
-                for (let i = 0; i < message.peerAddrs.length; ++i)
-                    writer.uint32(/* id 1, wireType 2 =*/10).string(message.peerAddrs[i]);
             if (message.peerId != null && $Object.hasOwnProperty.call(message, "peerId"))
                 writer.uint32(/* id 2, wireType 2 =*/18).string(message.peerId);
+            if (message.webPeerId != null && $Object.hasOwnProperty.call(message, "webPeerId"))
+                writer.uint32(/* id 4, wireType 2 =*/34).string(message.webPeerId);
+            if (message.webPeerAddrs != null && message.webPeerAddrs.length)
+                for (let i = 0; i < message.webPeerAddrs.length; ++i)
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.webPeerAddrs[i]);
             if (message.inviterCoin != null && $Object.hasOwnProperty.call(message, "inviterCoin") && !$Object.is(message.inviterCoin, 0))
                 writer.uint32(/* id 120, wireType 5 =*/965).float(message.inviterCoin);
             if (message.inviteeCoin != null && $Object.hasOwnProperty.call(message, "inviteeCoin") && !$Object.is(message.inviteeCoin, 0))
@@ -8173,12 +8199,19 @@ export const p2p = $root.p2p = (() => {
                         message._peerId = "peerId";
                         continue;
                     }
-                case 1: {
+                case 4: {
                         if (wireType !== 2)
                             break;
-                        if (!(message.peerAddrs && message.peerAddrs.length))
-                            message.peerAddrs = [];
-                        message.peerAddrs.push(reader.stringVerify());
+                        message.webPeerId = reader.stringVerify();
+                        message._webPeerId = "webPeerId";
+                        continue;
+                    }
+                case 5: {
+                        if (wireType !== 2)
+                            break;
+                        if (!(message.webPeerAddrs && message.webPeerAddrs.length))
+                            message.webPeerAddrs = [];
+                        message.webPeerAddrs.push(reader.stringVerify());
                         continue;
                     }
                 case 120: {
@@ -8262,12 +8295,17 @@ export const p2p = $root.p2p = (() => {
                 if (!$util.isString(message.peerId))
                     return "peerId: string expected";
             }
-            if (message.peerAddrs != null && $Object.hasOwnProperty.call(message, "peerAddrs")) {
-                if (!$Array.isArray(message.peerAddrs))
-                    return "peerAddrs: array expected";
-                for (let i = 0; i < message.peerAddrs.length; ++i)
-                    if (!$util.isString(message.peerAddrs[i]))
-                        return "peerAddrs: string[] expected";
+            if (message.webPeerId != null && $Object.hasOwnProperty.call(message, "webPeerId")) {
+                properties._webPeerId = 1;
+                if (!$util.isString(message.webPeerId))
+                    return "webPeerId: string expected";
+            }
+            if (message.webPeerAddrs != null && $Object.hasOwnProperty.call(message, "webPeerAddrs")) {
+                if (!$Array.isArray(message.webPeerAddrs))
+                    return "webPeerAddrs: array expected";
+                for (let i = 0; i < message.webPeerAddrs.length; ++i)
+                    if (!$util.isString(message.webPeerAddrs[i]))
+                        return "webPeerAddrs: string[] expected";
             }
             if (message.inviterCoin != null && $Object.hasOwnProperty.call(message, "inviterCoin"))
                 if (typeof message.inviterCoin !== "number")
@@ -8301,12 +8339,14 @@ export const p2p = $root.p2p = (() => {
             let message = new $root.p2p.UserServerConfig();
             if (object.peerId != null)
                 message.peerId = $String(object.peerId);
-            if (object.peerAddrs) {
-                if (!$Array.isArray(object.peerAddrs))
-                    throw $TypeError(".p2p.UserServerConfig.peerAddrs: array expected");
-                message.peerAddrs = $Array(object.peerAddrs.length);
-                for (let i = 0; i < object.peerAddrs.length; ++i)
-                    message.peerAddrs[i] = $String(object.peerAddrs[i]);
+            if (object.webPeerId != null)
+                message.webPeerId = $String(object.webPeerId);
+            if (object.webPeerAddrs) {
+                if (!$Array.isArray(object.webPeerAddrs))
+                    throw $TypeError(".p2p.UserServerConfig.webPeerAddrs: array expected");
+                message.webPeerAddrs = $Array(object.webPeerAddrs.length);
+                for (let i = 0; i < object.webPeerAddrs.length; ++i)
+                    message.webPeerAddrs[i] = $String(object.webPeerAddrs[i]);
             }
             if (object.inviterCoin != null)
                 if (!$Object.is($Number(object.inviterCoin), 0))
@@ -8338,21 +8378,26 @@ export const p2p = $root.p2p = (() => {
                 throw $Error("max depth exceeded");
             let object = {};
             if (options.arrays || options.defaults)
-                object.peerAddrs = [];
+                object.webPeerAddrs = [];
             if (options.defaults) {
                 object.inviterCoin = 0;
                 object.inviteeCoin = 0;
                 object.inviterFeedbackDuration = 0;
             }
-            if (message.peerAddrs && message.peerAddrs.length) {
-                object.peerAddrs = $Array(message.peerAddrs.length);
-                for (let j = 0; j < message.peerAddrs.length; ++j)
-                    object.peerAddrs[j] = message.peerAddrs[j];
-            }
             if (message.peerId != null && $Object.hasOwnProperty.call(message, "peerId")) {
                 object.peerId = message.peerId;
                 if (options.oneofs)
                     object._peerId = "peerId";
+            }
+            if (message.webPeerId != null && $Object.hasOwnProperty.call(message, "webPeerId")) {
+                object.webPeerId = message.webPeerId;
+                if (options.oneofs)
+                    object._webPeerId = "webPeerId";
+            }
+            if (message.webPeerAddrs && message.webPeerAddrs.length) {
+                object.webPeerAddrs = $Array(message.webPeerAddrs.length);
+                for (let j = 0; j < message.webPeerAddrs.length; ++j)
+                    object.webPeerAddrs[j] = message.webPeerAddrs[j];
             }
             if (message.inviterCoin != null && $Object.hasOwnProperty.call(message, "inviterCoin"))
                 object.inviterCoin = options.json && !$isFinite(message.inviterCoin) ? $String(message.inviterCoin) : message.inviterCoin;

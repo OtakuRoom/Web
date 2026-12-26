@@ -15,7 +15,7 @@ ffmpeg -f lavfi -i 'color=c=red:s=32x32:r=2:d=1' \
 ```
 
 The two test-only definitions (operation and common enums) are copied verbatim from OtakuRoomProto
-`a7895ecfbb02faa5d7f0a04392d9603e87e5fcea`. It generates a temporary
+`0f564b9df497016e33cea9457d135fb78c5656d3`. It generates a temporary
 synthetic policy only, not any production setting. The current native publication runner is described in `../../native/README.md`.
 
 `generate-thumbnails.py` creates the three synthetic JPEGs (source avatar,
