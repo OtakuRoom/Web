@@ -175,6 +175,7 @@ main:has(> :is(.home-view, .search-view, .album-view, .source-view)) { width: mi
 .favorite-row .remove-favorite:hover { background: var(--line); }
 .scene-actions { justify-content: flex-end; margin-bottom: .5rem; }
 .scene-actions > button, .scene-actions > .button { min-height: 44px; padding: .45rem .65rem; }
+.scene-grid .gallery-card:focus-visible,
 .scene-grid .gallery-card:has(.gallery-link[aria-current]) { outline: 3px solid var(--accent); outline-offset: 2px; }
 .reading-cost { font-size: .8rem; margin: .4rem 0 .65rem; color: var(--muted); }
 .reader-page-title { font-size: clamp(1.2rem, 2.3vw, 1.65rem); }

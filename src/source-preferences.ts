@@ -51,10 +51,14 @@ export function buildCatalog(policy: SourcePolicy, countryCode: string): Catalog
 
 // Storage events update other tabs after a write. Serialize the whole read/modify/write
 // so a concurrent edit cannot overwrite a newer list with a stale snapshot.
-async function editSources<T>(edit: () => T): Promise<T> {
-  const scope = abortScope(5_000)
-  try { return await navigator.locks.request(key, { signal: scope.signal }, edit) }
-  finally { scope.dispose() }
+async function editSources<T>(edit: () => T, signal?: AbortSignal): Promise<T> {
+  const scope = abortScope(5_000, signal)
+  try {
+    return await navigator.locks.request(key, { signal: scope.signal }, () => {
+      scope.signal.throwIfAborted()
+      return edit()
+    })
+  } finally { scope.dispose() }
 }
 
 // A recommendation can be saved like a manually added source. Only official
@@ -64,7 +68,8 @@ export function canSubscribe(address: string, policy: SourcePolicy | undefined, 
     policy.great.includes(address) && canListSource(policy, address, countryCode)
 }
 
-async function editPreference(source: string, add: boolean, check?: (address: string) => 'blocked' | 'duplicate' | undefined):
+async function editPreference(source: string, add: boolean,
+    check?: (address: string) => 'blocked' | 'duplicate' | undefined, signal?: AbortSignal):
   Promise<'saved' | 'duplicate' | 'invalid' | 'blocked' | 'storage'> {
   if (fixed.value) return 'blocked'
   let address: string
@@ -85,21 +90,21 @@ async function editPreference(source: string, add: boolean, check?: (address: st
       else localStorage.removeItem(key)
       publish(next)
       return 'saved'
-    })
-  } catch { return 'storage' }
+    }, signal)
+  } catch { return signal?.aborted ? 'blocked' : 'storage' }
 }
 
 export function setSubscription(source: string, subscribe: boolean, policy: MaybeRef<SourcePolicy | undefined>, countryCode = 'Unknown') {
   return editPreference(source, subscribe, address => canSubscribe(address, unref(policy), countryCode) ? undefined : 'blocked')
 }
 
-export async function addSource(source: string, policy: MaybeRef<SourcePolicy | undefined>, countryCode: string):
+export async function addSource(source: string, policy: MaybeRef<SourcePolicy | undefined>, countryCode: string, signal?: AbortSignal):
   Promise<'added' | 'duplicate' | 'invalid' | 'blocked' | 'storage'> {
   const result = await editPreference(source, true, address => {
     const current = unref(policy)
     if (!current || !canListSource(current, address, countryCode)) return 'blocked'
     if (current.official.includes(address)) return 'duplicate'
-  })
+  }, signal)
   return result === 'saved' ? 'added' : result
 }
 

@@ -1,22 +1,29 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { generateKeyPair } from '@libp2p/crypto/keys'
 import { base36 } from 'multiformats/bases/base36'
+import { CID } from 'multiformats/cid'
+import { sha256 } from 'multiformats/hashes/sha2'
+import { fixtureModule } from './reader-fixture'
 
 async function sourceName() { return (await generateKeyPair('Ed25519')).publicKey.toCID().toString(base36) }
 const [official, own, blocked] = await Promise.all([sourceName(), sourceName(), sourceName()])
 const savedKey = 'otakuroom-custom-sources-v1'
+const cid = CID.createV1(0x55, await sha256.digest(new TextEncoder().encode('shared album'))).toString()
+const albumLink = '/album/view/'+cid+'?source='+own
+const sceneLink = '/album/view/'+cid+'/scene/one?source='+own
 
-// Only the verified policy and remote directory are synthetic. Exercise the
-// deployed settings loader, saved preferences, grouping, links and real tabs.
-async function prepare(context: BrowserContext, settings: object, featured:string[] = []) {
+// Use synthetic policy, directory and account responses with real site settings,
+// saved preferences, grouping, links and browser tabs.
+async function prepare(context: BrowserContext, settings: object, featured:string[] = [], signedIn=false) {
   const fixture = `
     import {buildCatalog,customSources} from '/src/source-preferences.ts'
     const policy = {official:['${official}'],great:${JSON.stringify(featured)},blockedAdd:['${blocked}'],blockedViewAndAdd:[],regionAccessPolicies:[]}
     export const currentPolicy={__v_isRef:true,value:policy},sourceCatalogRevision=policy.great.length?{__v_isRef:true,value:0}:customSources
-    export const isProductionReading=()=>true,isPublicMetadataOnly=()=>false,canReadScenes=()=>false
+    export const isProductionReading=()=>true,isPublicMetadataOnly=()=>false,canReadScenes=()=>${signedIn}
     export const previewSourceNames=(group='all')=>buildCatalog(policy,'Unknown')[group]
     export const loadSourceNames=async()=>{sessionStorage.setItem('catalog','yes');return previewSourceNames()}
-    export const initializeConfiguredAccount=async()=>{},loadSourceIcon=async()=>undefined,loadAlbumCover=loadSourceIcon,loadSceneThumbnail=loadSourceIcon
+    ${signedIn ? "export { initializeConfiguredAccount } from '/fixture-account.js'" : 'export const initializeConfiguredAccount=async()=>{}'}
+    export const loadSourceIcon=async()=>undefined,loadAlbumCover=loadSourceIcon,loadSceneThumbnail=loadSourceIcon
     export const loadSourceSummary=async sourceName=>{
       const calls=window.sourceCalls??={}
       calls[sourceName]=(calls[sourceName]||0)+1
@@ -36,9 +43,10 @@ async function prepare(context: BrowserContext, settings: object, featured:strin
       const {source,albums}=await loadSource(hint || previewSourceNames()[0])
       return {source,album:albums[0],scenes:[{identity:'one',ipfsHash:'scene',kind:0,bookmark:'First page'}]}
     }
-    export async function loadSceneContent() {throw Error('No content access in this test')}
+    export async function loadSceneContent() {window.readAttempt=true;throw Error('No content access in this test')}
   `
   await context.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1' ? route.continue() : route.abort())
+  if (signedIn) await context.route('**/fixture-account.js',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
   await context.route('**/config.json',route=>route.fulfill({json:settings}))
   await context.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await context.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
@@ -74,8 +82,16 @@ test('default site permits explicit add and removal without letting a link subsc
   await page.getByRole('button',{name:/Remove · Our library/}).click()
   await expect(cards(second)).toHaveCount(1)
   await page.goto('/source/view/'+own)
-  await expect(page.getByText(/could not be loaded/)).toBeVisible()
-  expect(await page.evaluate(key=>localStorage.getItem(key),savedKey)).toBeNull()
+  await expect(page.getByRole('button',{name:'Add and open'})).toBeVisible()
+  await page.getByRole('link',{name:'Back to browse'}).click()
+  await expect(cards(page)).toHaveCount(1)
+  expect(await page.evaluate(({key,name})=>[localStorage.getItem(key), Reflect.get(window,'sourceCalls')?.[name]??0],
+    {key:savedKey,name:own})).toEqual([null,0])
+  await trigger.click()
+  await input.fill('https://web.otakuroom.net'+sceneLink)
+  await button.click()
+  await expect(page.getByText('Source added.')).toBeVisible()
+  await expect(cards(second)).toHaveCount(2)
 })
 
 test('concurrent removal and addition in two tabs cannot restore the removed source',async({context,page})=>{
@@ -143,7 +159,7 @@ test('one fixed source lands on albums and ignores stale custom sources, history
   for (const path of ['/source/view/'+official,'/album/view/fixture?source='+official,'/album/view/fixture/scene/one?source='+official]) {
     await page.goto(path)
     await expect(page.getByText(/outside the sources/)).toBeVisible()
-    await expect(page.locator('.actions')).toHaveCount(0)
+    await expect(page.locator('.actions,.shared-source')).toHaveCount(0)
   }
   await page.goto('/album/view/fixture/scene/one?source='+own)
   await expect(page.getByRole('heading',{name:'First page'})).toBeVisible()
@@ -220,4 +236,94 @@ test('a fixed deployment rejects direct exploration without resolving a director
   await expect(page.locator('.explore-view,.source-subscription,.source-tools')).toHaveCount(0)
   expect(await page.evaluate(()=>[sessionStorage.getItem('catalog'),Reflect.get(window,'sourceCalls')??null])).toEqual([null,null])
   expect(await page.evaluate(key=>localStorage.getItem(key),savedKey)).toBe(JSON.stringify([own]))
+})
+
+for (const [kind,link,selector] of [
+  ['source','/source/view/'+own,'.album-grid .gallery-link'],
+  ['album',albumLink,'.scene-grid .gallery-link'],
+  ['scene',sceneLink,'.reader-access button'],
+]) test('adding the shared source continues to the exact '+kind+' without reading',async({context,page})=>{
+  await prepare(context,{},[],true)
+  await page.setViewportSize({width:320,height:568})
+  await page.goto(link)
+  const consent=page.locator('.shared-source')
+  const button=consent.getByRole('button')
+  await expect(consent.locator('h1')).toBeFocused()
+  await expect(consent.locator('code')).toHaveText(own)
+  if (kind==='scene') {
+    for (const [language,caption] of [['cn','添加并打开'],['tw','新增並開啟'],['ja','追加して開く'],['en','Add and open']]) {
+      await page.locator('.language select').selectOption(language)
+      await expect(button).toHaveAccessibleName(caption)
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+    }
+    await page.evaluate(()=>{
+      const write=Storage.prototype.setItem
+      Storage.prototype.setItem=function(key,value) {
+        if (key==='otakuroom-custom-sources-v1') {
+          Storage.prototype.setItem=write
+          throw new DOMException('Full','QuotaExceededError')
+        }
+        return write.call(this,key,value)
+      }
+    })
+    await button.press('Enter')
+    await expect(consent.getByRole('status')).toContainText('Could not save')
+    await expect(button).toBeFocused()
+  }
+  const state=()=>page.evaluate(({key,name})=>[localStorage.getItem(key),Reflect.get(window,'sourceCalls')?.[name]??0,
+    !!Reflect.get(window,'readAttempt'),localStorage.getItem('test-purchases')],{key:savedKey,name:own})
+  expect(await state()).toEqual([null,0,false,null])
+  await button.dblclick()
+  await expect(page.locator(selector).first()).toBeVisible()
+  expect(new URL(page.url()).pathname+new URL(page.url()).search).toBe(link)
+  if (kind==='scene') await expect(page.getByRole('button',{name:'Read using coins'})).toBeVisible()
+  expect(await state()).toEqual([JSON.stringify([own]),1,false,null])
+})
+
+test('a signed restriction never offers to add an unlisted source',async({page,context})=>{
+  await prepare(context,{})
+  await page.goto('/source/view/'+blocked)
+  await expect(page.getByText('This source is not currently allowed.')).toBeVisible()
+  await expect(page.locator('.add-shared-source')).toHaveCount(0)
+  expect(await page.evaluate(key=>[Reflect.get(window,'sourceCalls')??null,localStorage.getItem(key)],savedKey)).toEqual([null,null])
+})
+
+test('a second Enter after adding a source cannot activate the selected paid scene',async({page,context})=>{
+  await prepare(context,{},[],true)
+  await page.goto(albumLink+'&scene=one')
+  await page.locator('.add-shared-source').press('Enter')
+  const target=page.locator('.scene-grid .gallery-link[aria-current]')
+  await expect(target).toBeInViewport()
+  await expect(page.locator('.scene-grid :focus')).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await expect(target).toBeInViewport()
+  expect(await page.evaluate(()=>[!!Reflect.get(window,'readAttempt'),localStorage.getItem('test-purchases')])).toEqual([false,null])
+  await page.keyboard.press('Tab')
+  await expect(target).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect.poll(()=>page.evaluate(()=>!!Reflect.get(window,'readAttempt'))).toBe(true)
+})
+
+test.describe('overlapping touch controls',()=>{
+  test.use({hasTouch:true,viewport:{width:960,height:480}})
+  test('a second tap on Open link cannot consent to adding the shared source',async({page,context})=>{
+    await prepare(context,{},[],true)
+    await page.goto('/')
+    await page.locator('.share-link').tap()
+    await page.locator('.source-dialog input').fill(sceneLink)
+    const open=page.locator('.source-dialog button[type=submit]')
+    const box=(await open.boundingBox())!
+    const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height*.75)
+    // Place the new control under the original tap even if the CI fonts differ.
+    await page.addStyleTag({content:'.add-shared-source { position:fixed; left:'+(x-20)+'px; top:'+(y-20)+'px; }'})
+    await page.touchscreen.tap(x,y)
+    const add=page.locator('.add-shared-source')
+    await expect(add).toBeVisible()
+    await page.touchscreen.tap(x,y)
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+    await expect(add).toBeVisible()
+    expect(await page.evaluate(({key,name})=>[localStorage.getItem(key),Reflect.get(window,'sourceCalls')?.[name]??0],
+      {key:savedKey,name:own})).toEqual([null,0])
+  })
 })

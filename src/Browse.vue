@@ -7,13 +7,14 @@ import type { ReadingDirection, ReadingPosition } from './reader-state'
 import { t, locale } from './i18n'
 import { accountLink, t as accountLabels } from './account-ui'
 import { clearHistory, favorites, favoritesUnavailable, history, remember, lastReadFor, lastReadForAlbum, forgetLastRead } from './library'
-import { nativeShare, parseSceneHint, parseShare, type PublicShareTarget } from './share'
+import { nativeShare, parseSceneHint, parseShare, sharedSource, type PublicShareTarget } from './share'
 import { catalogAllowsStoredPath } from './content/source-policy'
 import { retryRead } from './network/read-retry'
 import { useCatalog } from './use-catalog'
 import { useSceneReading } from './use-scene-reading'
 import { customSources, fixedSources } from './source-preferences'
 import SourceTools from './SourceTools.vue'
+import SharedSourceNotice from './SharedSourceNotice.vue'
 import SourceInfo from './SourceInfo.vue'
 import LoadState from './LoadState.vue'
 import CardArtwork from './CardArtwork.vue'
@@ -214,6 +215,7 @@ let pendingRead: {
   action: 'first' | 'last'; automatic: boolean
 } | undefined
 const reload = ref(0)
+const sourceRequest = shallowRef<{address: string; signal: AbortSignal}>()
 const contentRoute = computed(() => ['source', 'album', 'scene'].includes(String(route.name)))
 
 function sourceAdded() {
@@ -239,12 +241,13 @@ function sceneLink(sceneIdentity: string) {
 let lastPress: {time: number; x: number; y: number; path: string; reader: boolean; accessAction?: string} | undefined
 function preventRepeatPress(event: MouseEvent) {
   if (!event.detail || !(event.target instanceof Element) ||
-      !event.target.closest('.scene-grid .gallery-link, .reader-controls button, .reader-pagination a, .reader-access button')) return
+      !event.target.closest('.source-dialog button[type=submit], .add-shared-source, .scene-grid .gallery-link, .reader-controls button, .reader-pagination a, .reader-access button')) return
   const prior = lastPress
   const {timeStamp:time, clientX:x, clientY:y} = event
   const reader = !!sceneContent.value
   // A scene and a video attachment are separate paid actions even on the same route.
-  const accessAction = event.target.closest('.reader-access > button') ? readState.value : undefined
+  const accessAction = event.target.closest('.add-shared-source') ? 'add-source' :
+    event.target.closest('.reader-access > button') ? readState.value : undefined
   if (prior && (prior.path !== route.fullPath || prior.reader !== reader || prior.accessAction !== accessAction) &&
       time - prior.time < 400 && Math.hypot(x - prior.x, y - prior.y) < 16) {
     prior.time = time
@@ -412,13 +415,16 @@ function restoreCard(position: CardPosition | undefined, signal: AbortSignal, us
     requestAnimationFrame(() => {
       if (signal.aborted || listener.signal.aborted) return
       done()
-      const card = link?.closest(rowSelector)
+      const card = link?.closest<HTMLElement>(rowSelector)
       if (!selected || !card || !link?.isConnected || revision !== accountRevision.value ||
           window.scrollY > 1 || document.activeElement !== document.body) return
       // A partially visible first card should return at the same offset.
       const target = Math.min(Math.max(110 - card.getBoundingClientRect().height,selected.top),innerHeight - 110)
       window.scrollBy(0,card.getBoundingClientRect().top - target)
-      link.focus({preventScroll:true})
+      // A second Enter after a form submit or Back must not buy a scene.
+      // Focus its card first. Tab takes the reader to the actual link.
+      const focusTarget = card.matches('.scene-grid li') ? card : link
+      focusTarget.focus({preventScroll:true})
       protectCatalog()
     })
   }, {flush:'post', immediate:true})
@@ -430,6 +436,8 @@ function restoreCard(position: CardPosition | undefined, signal: AbortSignal, us
 
 watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], async ([current], previous, onCleanup) => {
   const from = previous?.[0] && current !== previous[0] ? router.resolve(previous[0]) : undefined
+  const continuingShare = !from && !!sourceRequest.value
+  sourceRequest.value = undefined
   const previousAlbum = from?.name === 'scene' && albumView.value ? albumFilterKey(albumView.value) : undefined
   if (from) {
     rememberGallery(from.fullPath, from.name, current)
@@ -502,6 +510,15 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
       return
     }
     if (!contentRoute.value || !path.value) return
+    // A shared URL can identify a source, never add it or open a paid scene.
+    // An explicit add changes the catalog and resumes this exact route.
+    const address = production && !fixed ? sharedSource(path.value) : undefined
+    if (address && !sources.includes(address)) {
+      reservation?.controller.abort()
+      visit.reader = undefined
+      sourceRequest.value = {address, signal}
+      return
+    }
     if (route.name === 'source') {
       await loadCatalog([String(route.params.name)], true, signal, mode)
       if (signal.aborted) return
@@ -565,7 +582,13 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
       failed.value = true
     }
   } finally {
-    if (!controller.signal.aborted) loading.value = false
+    if (!controller.signal.aborted) {
+      loading.value = false
+      if (continuingShare && !sourceRequest.value && !linkedScene.value) {
+        await nextTick()
+        if (!controller.signal.aborted && document.activeElement === document.body) searchView.value?.focus({preventScroll:true})
+      }
+    }
   }
 }, { immediate: true })
 </script>
@@ -574,7 +597,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
   <section v-if="route.name === 'home' && !single" class="home-view">
     <div class="home-intro">
       <h1>{{ t.browse }}</h1>
-      <SourceTools v-if="!fixed" :editable="production" :sources="homeSources" @added="sourceAdded" />
+      <SourceTools v-if="!fixed" :editable="production" :sources="homeSources" @added="sourceAdded" @click.capture="preventRepeatPress" />
     </div>
 
     <p v-if="metadataOnly" class="mode-banner" role="status">{{ t.metadataOnly }}</p>
@@ -671,7 +694,9 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
     <h1>{{ t.siteSourceOnly }}</h1>
     <RouterLink to="/" class="button">{{ t.browse }}</RouterLink>
   </section>
-  <section v-else-if="contentRoute && path" ref="searchView" class="directory-view" :tabindex="listingAlbums ? -1 : undefined"
+  <SharedSourceNotice v-else-if="sourceRequest" :key="route.fullPath" :address="sourceRequest.address" :signal="sourceRequest.signal"
+    :offline="offline" @click.capture="preventRepeatPress" />
+  <section v-else-if="contentRoute && path" ref="searchView" class="directory-view" tabindex="-1"
     :class="{ 'source-view': route.name === 'source', 'album-view': route.name === 'album' }"
     @focusin="protectCatalog" @pointerdown="catalogPointerDown" @click.capture="preventRepeatPress">
     <nav v-if="route.name !== 'scene' || !albumView" class="breadcrumbs" :aria-label="t.browse">
@@ -721,7 +746,8 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
       <p v-if="sceneHint && !linkedScene" role="status">{{ t.sceneUnavailable }}</p>
       <p v-if="readerEnabled && filteredScenes.length" id="reading-cost" class="reading-cost">{{ t.readingCostNotice }}</p>
       <MediaGrid v-if="filteredScenes.length" class="gallery-grid scene-grid" :aria-describedby="readerEnabled ? 'reading-cost' : undefined">
-        <li v-for="{ scene,index } in filteredScenes" :key="scene.identity" class="gallery-card">
+        <li v-for="{ scene,index } in filteredScenes" :key="scene.identity" class="gallery-card" tabindex="-1"
+          :aria-label="sceneLabel(scene,index)">
           <CardArtwork :key="scene.ipfsHash" kind="scene" :label="sceneTitle(scene, index) || sceneLabel(scene, index)"
             :style="{ '--art-ratio': scene.thumbnailSize ? Math.max(.4, Math.min(2.3, scene.thumbnailSize.width / scene.thumbnailSize.height)) : '4 / 3' }"
             :load="signal => loadSceneThumbnail(scene, signal)">

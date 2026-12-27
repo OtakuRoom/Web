@@ -3,7 +3,7 @@ import { computed, nextTick, ref, useId } from 'vue'
 import { useRouter } from 'vue-router'
 import { currentPolicy, type PublicationSource } from './browse-content'
 import { addSource, customSources, fixedSources, removeSource } from './source-preferences'
-import { parseShare } from './share'
+import { parseShare, sharedSource } from './share'
 import { t } from './i18n'
 
 const props = defineProps<{ editable: boolean; sources: readonly {source?: PublicationSource}[] }>()
@@ -41,7 +41,7 @@ async function submit() {
     return
   }
   if (!props.editable || !currentPolicy.value) return
-  const address = link?.startsWith('/source/view/') ? link.split('/').at(-1)! : input.value.trim()
+  const address = sharedSource(link) ?? input.value.trim()
   saving.value = true
   message.value = undefined
   const result = await addSource(address, currentPolicy, 'Unknown')

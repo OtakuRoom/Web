@@ -276,8 +276,12 @@ test('returning to a long album restores the same card, focus and scroll positio
   await page.keyboard.press('Enter')
   await expect(page.locator('.reader-stage img')).toBeVisible()
   await page.getByRole('button',{name:'Back to album'}).click()
-  await expect(link).toBeFocused()
+  await expect(card).toBeFocused()
   expect(Math.abs((await top())-before)).toBeLessThan(1)
+  await page.keyboard.press('Enter')
+  await expect(card).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(link).toBeFocused()
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
 
@@ -324,7 +328,9 @@ test('leaving a filtered video for another kind returns to the matching card', a
   await expect(page).toHaveURL(/scene\/two/)
   await page.getByRole('button',{name:'Back to album'}).click()
   await expect(card).toHaveCount(1)
-  await expect(card).toBeFocused({timeout:2500})
+  await expect(page.locator('.scene-grid li')).toBeFocused({timeout:2500})
+  await page.keyboard.press('Tab')
+  await expect(card).toBeFocused()
 })
 
 test('opening an account preserves a partially scrolled album',async({page})=>{

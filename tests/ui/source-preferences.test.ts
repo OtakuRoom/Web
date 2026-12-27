@@ -236,6 +236,19 @@ describe('source preferences and signed catalog', () => {
     expect(values.get(key)).toBe(JSON.stringify([c, b]))
   })
 
+  it('does not write after navigation cancels a waiting add, even if the lock grants late', async () => {
+    const { request, storage } = browser()
+    configureSite({})
+    const route = new AbortController()
+    const pending = addSource(a, policy(), 'Unknown', route.signal)
+    route.abort()
+    expect(await pending).toBe('blocked')
+    expect(request.mock.calls[0][1].signal?.aborted).toBe(true)
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(customSources.value).toEqual([])
+    expect(await addSource(a, policy(), 'Unknown')).toBe('added')
+  })
+
   it('never writes without the shared lock or after a lock timeout', async () => {
     const { values, request, storage } = browser()
     values.set(key, JSON.stringify([a]))

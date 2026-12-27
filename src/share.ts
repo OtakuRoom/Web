@@ -1,5 +1,6 @@
 import { CID } from 'multiformats/cid'
 import { canonicalSource } from './content/source-identity'
+import { parseSourceList } from './site-config'
 
 const shareOrigin = 'https://go.otakuroom.net'
 const appOrigin = 'https://app.otakuroom.net'
@@ -54,6 +55,24 @@ export function parseShare(value: string): string | null {
   }
 }
 
+function albumCid(value: string) {
+  const cid = CID.parse(value)
+  if (![0x55, 0x70].includes(cid.code) || cid.multihash.code !== 0x12 || cid.multihash.digest.length !== 32) return
+  return cid.toV1().toString()
+}
+
+/** A normalized public link can identify a source, but never grant permission to add it. */
+export function sharedSource(link: string | null): string | undefined {
+  if (!link || link !== parseShare(link)) return
+  try {
+    const url = new URL(link, appOrigin)
+    const [,kind,,id] = url.pathname.split('/')
+    if (kind === 'album' && !albumCid(id)) return
+    const name = kind === 'source' ? id : url.searchParams.get('source')
+    return name ? parseSourceList([name])[0] : undefined
+  } catch { return undefined }
+}
+
 export function nativeShare(path: string): string | undefined {
   const url = parseShare(path)
   if (!url) return undefined
@@ -79,9 +98,9 @@ export function publicShareUrl(target: PublicShareTarget, allowedSources: readon
     if (!address.test(source) || !allowedSources.includes(source)) return undefined
     if (target.kind === 'source') return new URL('/source/view/' + source, webOrigin()).href
     if (target.kind !== 'album' && target.kind !== 'scene') return undefined
-    const cid = CID.parse(target.albumCid)
-    if (![0x55, 0x70].includes(cid.code) || cid.multihash.code !== 0x12 || cid.multihash.digest.length !== 32) return undefined
-    const url = new URL('/album/view/' + cid.toV1().toString(), webOrigin())
+    const cid = albumCid(target.albumCid)
+    if (!cid) return undefined
+    const url = new URL('/album/view/' + cid, webOrigin())
     if (target.kind === 'scene') {
       if (!address.test(target.sceneIdentity)) return undefined
       url.pathname += '/scene/' + target.sceneIdentity

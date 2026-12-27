@@ -148,6 +148,7 @@ test('signed isolated publications control gifts, subscriptions and partial albu
         window.coverReads=0
         window.offlineReads=0
         window.operationReads=0
+        window.sourceReads=0
         export class NetworkClient extends Client {
           constructor(){super(${JSON.stringify(loopback)})}
           async readOperation(...args) {
@@ -157,6 +158,7 @@ test('signed isolated publications control gifts, subscriptions and partial albu
           }
           async resolveName(...args) {
             if (!navigator.onLine) { window.offlineReads++; throw Error('Source offline') }
+            window.sourceReads++
             return super.resolveName(...args)
           }
           async readFile(path,options){
@@ -239,7 +241,8 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     await update.click()
     await expect(page.locator('.bookmark')).toHaveAttribute('aria-pressed','true')
     const item={...first,title:'River revised',album:{...first.album,version:2}}
-    expect(await saved()).toEqual([{...item,path:new URL(page.url()).pathname+'?source='+network.sourceName}])
+    const currentPath = new URL(page.url()).pathname+'?source='+network.sourceName
+    expect(await saved()).toEqual([{...item,path:currentPath}])
     expect(item.path).not.toContain(new URL(page.url()).pathname)
     await page.locator('.site-nav a[href="/"]').click()
     await expect(card).toHaveCount(1)
@@ -250,6 +253,35 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     await explore.click()
     await expect(page.locator('.explore-view .empty-state')).toBeVisible({timeout:30_000})
     await expect(row).toHaveCount(0)
+
+    // A shared custom source is not a subscription. Recheck the signed policy
+    // on consent even if the published catalog itself is still empty.
+    await page.evaluate(()=>localStorage.removeItem('otakuroom-custom-sources-v1'))
+    const destination = new URL(currentPath,base)
+    destination.pathname += '/scene/River'
+    const add = page.getByRole('button',{name:'Add and open'})
+    const subscription = () => page.evaluate(()=>localStorage.getItem('otakuroom-custom-sources-v1'))
+    const resolutions = () => page.evaluate(()=>Reflect.get(window,'sourceReads'))
+    await publishPolicy({blockedAdd:[blocked]})
+    await page.goto(destination.href)
+    await expect(add).toBeVisible({timeout:15_000})
+    expect(await subscription()).toBeNull()
+    expect(await resolutions()).toBe(0)
+    await publishPolicy({blockedAdd:[network.sourceName]})
+    await add.click()
+    await expect(page.getByText('This source is not currently allowed.')).toBeVisible({timeout:15_000})
+    await expect(add).toHaveCount(0)
+    expect(await subscription()).toBeNull()
+    expect(await resolutions()).toBe(0)
+
+    await publishPolicy({blockedAdd:[blocked]})
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await add.click({timeout:15_000})
+    await expect(page.locator('.reader-page-title')).toHaveText('River',{timeout:15_000})
+    await expect(page).toHaveURL(destination.href)
+    expect(JSON.parse((await subscription())!)).toEqual([network.sourceName])
+    expect(await resolutions()).toBe(1)
+    await expect(page.locator('.scene-reader')).toHaveCount(0)
     expect(external).toEqual([])
   } finally {
     await page.evaluate(()=>(window as unknown as {giftFixture?:Fixture}).giftFixture?.close()).catch(()=>{})

@@ -75,8 +75,14 @@ credentials or server endpoints in it.
 IPNS summaries. Expand a source to preview up to two rows of albums, then
 choose **Subscribe** to keep it on the home page. This list does not use the
 native World Store. Search and direct links can still open other allowed
-recommendations without subscribing. Use **Manage sources** for a source you
-know by its address. Browser tabs share changes on the same site.
+recommendations without subscribing. Use **Manage sources** for an IPNS name
+or a source, album or scene link that includes the source address.
+
+When a link points to a permitted custom source outside your catalog, check
+the address and choose **Add and open**. The browser checks the signed policy
+again before saving the source and opening the linked page. Until you agree,
+the page does not contact that source. Opening a link never buys a scene.
+Preferences are shared across tabs on the same site.
 
 If one manifest times out, you can browse the other verified albums. Retry
 checks the signed source again and requests only missing manifests when the
@@ -120,8 +126,11 @@ you publish. It does not have to be on the official list.
 `/config.json`，刷新网页即可生效。默认配置 `{}` 下，首页显示官方源和本机订阅。
 “探索源”按签名推荐名单读取已验证的 IPNS 简介，可预览相册并订阅；
 这里没有接入客户端的 World Store。搜索和打开链接不会自动订阅。
-已知地址可用“管理源”添加。同站点的标签页会同步更新。专属模式使用上面的
-`sources` 数组，关闭探索和源管理，
+“管理源”支持粘贴 IPNS 名称，以及含源地址的源、相册或场景链接。
+收到允许访问但尚未添加的自定义源链接时，确认地址后选择“添加并打开”。
+网页会再次核对签名策略，保存该源后继续打开原链接。确认前不会读取该源，
+打开链接不会自动购买场景。同站点的标签页会同步更新。
+专属模式使用上面的 `sources` 数组，关闭探索和源管理，
 将示例地址替换为自己发布的源。单源直接显示相册，多源按配置顺序展示；
 外源直链、旧订阅和历史收藏不能扩大目录。非官方源仍需符合当前签名策略的
 添加与浏览权限，场景和附件分别通过原账户服务授权。该文件公开可读，

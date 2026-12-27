@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { nativeShare, parseSceneHint, parseShare, publicShareUrl, socialShareLinks } from '../../src/share'
+import { nativeShare, parseSceneHint, parseShare, publicShareUrl, sharedSource, socialShareLinks } from '../../src/share'
+import { peerIdFromString } from '@libp2p/peer-id'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 
@@ -56,6 +57,30 @@ const cid = CID.createV1(0x55, await sha256.digest(new TextEncoder().encode('syn
 
 describe('public Web sharing', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it('extracts an IPNS key from a valid source, album, album selection or scene link', () => {
+    const alias = peerIdFromString(source).toString()
+    for (const path of [
+      '/source/view/' + alias,
+      '/album/view/' + cid + '?source=' + source,
+      '/album/view/' + cid + '?scene=cover&source=/ipns/' + alias,
+      '/album/view/' + cid + '/scene/chapter-2?source=' + source,
+    ]) {
+      expect(sharedSource(parseShare('https://web.otakuroom.net' + path))).toBe(source)
+    }
+  })
+
+  it('requires one IPNS key and a valid public location before offering to add a source', () => {
+    const album = '/album/view/' + cid
+    const hint = '?source=' + source
+    for (const link of [
+      album, album + '?source=invalid', album + '?source=' + cid, '/source/view/invalid',
+      '/album/view/invalid' + hint, '/album/view/' + source + hint, album + '/scene/bad:id' + hint,
+      '/album/view/' + CID.createV1(0x71, CID.parse(cid).multihash).toString() + hint,
+      album + hint + '&source=' + source, '/source/view/' + source + hint,
+      'https://unrelated.invalid' + album + hint,
+    ]) expect(sharedSource(parseShare(link))).toBeUndefined()
+  })
 
   it('uses the exact HTTPS deployment origin and only the verified public location on every platform', () => {
     const origin = 'https://shelf.example:8443'
