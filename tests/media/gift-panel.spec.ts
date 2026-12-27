@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { generateKeyPair } from '@libp2p/crypto/keys'
 import { base36 } from 'multiformats/bases/base36'
 
-interface GiftFixture { official: string[]; inventory?: {domain:string;weight:number}[]; delay?: boolean }
+interface GiftFixture { official: string[]; inventory?: {domain:string;weight:number}[]; delay?: boolean; fail?: boolean; secondary?: string }
 async function syntheticSource() { return (await generateKeyPair('Ed25519')).publicKey.toCID().toString(base36) }
 
 // Mount the actual header with an in-memory account. No adapter, sign-in or peer is needed.
@@ -22,22 +22,31 @@ async function prepare(page: Page, gift?: GiftFixture, start = '/') {
       const gift = ${JSON.stringify(gift ?? {official:[]})}
       let official = gift.official
       window.fixtureGiftReads = []
+      window.fixtureGiftAborts = 0
       let releaseGift
       const gate = gift.delay ? new Promise(resolve => { releaseGift=resolve }) : Promise.resolve()
       window.addEventListener('fixture-release-gift', () => releaseGift?.())
-      export const currentPolicy=shallowRef(official.length ? {official,great:[],blockedAdd:[],blockedViewAndAdd:[],regionAccessPolicies:[]} : undefined)
+      const policy=()=>({official:[...official],great:[],blockedAdd:[],blockedViewAndAdd:[],regionAccessPolicies:[]})
+      export const currentPolicy=shallowRef(official.length ? policy() : undefined)
       export const sourceCatalogRevision=shallowRef(0)
       window.addEventListener('fixture-revoke-gift', () => { official=[];currentPolicy.value=undefined;sourceCatalogRevision.value++ })
+      window.addEventListener('fixture-refresh-gift', () => { currentPolicy.value=policy() })
+      window.addEventListener('fixture-other-revision', () => { sourceCatalogRevision.value++ })
+      window.addEventListener('fixture-pending-gift', () => { currentPolicy.value=undefined })
+      window.addEventListener('fixture-ambiguous-gift', () => { official=[...official,gift.secondary];currentPolicy.value=policy();sourceCatalogRevision.value++ })
       export function initializeConfiguredAccount() {
         accountState.value = { status: 'signed-in', userId: 'fixture-reader' }
         window.addEventListener('fixture-sign-out', () => { accountState.value = { status: 'signed-out' } })
+        window.addEventListener('fixture-account-change', () => { accountState.value = { status: 'signed-in', userId:'fixture-replacement' } })
       }
       export const isProductionReading=()=>true, isPublicMetadataOnly=()=>false, canReadScenes=()=>true
       export const previewSourceNames=(group)=>group==='official'?official:[], loadSourceNames=async()=>[]
       export const loadSource=async()=>{}, loadSourceIcon=loadSource
-      export async function loadSourceSummary(sourceName) {
+      export async function loadSourceSummary(sourceName,signal) {
         window.fixtureGiftReads.push(sourceName)
+        signal?.addEventListener('abort',()=>window.fixtureGiftAborts++,{once:true})
         await gate
+        if(gift.fail)throw Error('Synthetic unavailable inventory')
         return {sourceName,name:'Synthetic source',publisherName:'Synthetic publisher',giftAdvertisements:gift.inventory??[]}
       }
       export const loadAlbum=loadSource, loadAlbumCover=loadSource, loadSceneThumbnail=loadSource, loadSceneContent=loadSource
@@ -178,7 +187,7 @@ test('ambiguous official stock is not arbitrarily selected for a gift advertisem
   await trigger.click()
   const dialog=page.getByRole('dialog',{name:'Gifts'})
   await expect(dialog.getByText('Sample ad',{exact:true})).toBeVisible()
-  await expect(dialog.getByText('No eligible ads are available.')).toBeVisible()
+  await expect(dialog.getByText('No eligible ads are available.')).toHaveCount(0)
   expect(await giftReads(page)).toEqual([])
   await page.keyboard.press('Escape')
   expect(unexpected).toEqual([])
@@ -197,6 +206,77 @@ test('closing or revoking a delayed gift source never displays its stale result'
   await trigger.click()
   await expect(dialog.getByText('Sample ad',{exact:true})).toBeVisible()
   await expect(dialog.getByText('example.com',{exact:true})).toHaveCount(0)
+  expect(await giftReads(page)).toEqual([source])
+  expect(unexpected).toEqual([])
+})
+
+const giftEvent=(page:Page,name:string)=>page.evaluate(name=>window.dispatchEvent(new Event(name)),name)
+const giftAborts=(page:Page)=>page.evaluate(()=>(window as Window & {fixtureGiftAborts?:number}).fixtureGiftAborts ?? 0)
+
+test('an unchanged verified gift source refresh preserves the loading and displayed dialog',async({page})=>{
+  const source=await syntheticSource()
+  const unexpected=await prepare(page,{official:[source],inventory:[{domain:'example.com',weight:1}],delay:true})
+  await page.addStyleTag({content:'main { min-height:180vh }'})
+  await page.evaluate(()=>window.scrollTo(0,140))
+  const trigger=page.getByRole('button',{name:'Gifts'})
+  const layout=()=>page.locator('.gift-trigger').evaluate(el=>{const {x,y,width,height}=el.getBoundingClientRect();return {x,y,width,height,scroll:scrollY}})
+  await trigger.focus()
+  const before=await layout()
+  await page.keyboard.press('Enter')
+  const dialog=page.getByRole('dialog',{name:'Gifts'}), cancel=dialog.getByRole('button',{name:'Cancel'})
+  await expect(dialog.getByRole('status')).toBeVisible()
+  await expect(cancel).toBeFocused()
+  await giftEvent(page,'fixture-refresh-gift')
+  await giftEvent(page,'fixture-other-revision')
+  await expect(dialog.getByRole('status')).toBeVisible()
+  await expect(cancel).toBeFocused()
+  expect(await layout()).toEqual(before)
+  await giftEvent(page,'fixture-release-gift')
+  await expect(dialog.getByText('example.com',{exact:true})).toBeVisible()
+  await giftEvent(page,'fixture-refresh-gift')
+  await expect(dialog.getByText('example.com',{exact:true})).toBeVisible()
+  await expect(cancel).toBeFocused()
+  expect(await layout()).toEqual(before)
+  expect(await giftReads(page)).toEqual([source])
+  expect(await giftAborts(page)).toBe(0)
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  expect(unexpected).toEqual([])
+})
+
+for(const change of ['pending-gift','ambiguous-gift','account-change']) test('a delayed gift is closed and aborted on '+change,async({page})=>{
+  const source=await syntheticSource(), secondary=await syntheticSource()
+  const unexpected=await prepare(page,{official:[source],secondary,inventory:[{domain:'example.com',weight:1}],delay:true})
+  const trigger=page.getByRole('button',{name:'Gifts'})
+  await trigger.click()
+  const dialog=page.getByRole('dialog',{name:'Gifts'})
+  await expect(dialog.getByRole('status')).toBeVisible()
+  await giftEvent(page,'fixture-'+change)
+  await expect(dialog).toHaveCount(0)
+  expect(await giftAborts(page)).toBe(1)
+  await giftEvent(page,'fixture-release-gift')
+  await expect(dialog).toHaveCount(0)
+  if(change==='pending-gift'){
+    await trigger.click()
+    await expect(dialog.getByText('Sample ad',{exact:true})).toBeVisible()
+    await expect(dialog.getByText('No eligible ads are available.')).toHaveCount(0)
+    // A later verified source does not authorize another read in an already-open sample.
+    await giftEvent(page,'fixture-refresh-gift')
+    await expect(dialog.getByText('Sample ad',{exact:true})).toBeVisible()
+    await expect(dialog.getByText('example.com',{exact:true})).toHaveCount(0)
+  }
+  expect(await giftReads(page)).toEqual([source])
+  expect(unexpected).toEqual([])
+})
+
+for(const fail of [false,true]) test('gift inventory distinguishes '+(fail?'read failure':'verified empty inventory'),async({page})=>{
+  const source=await syntheticSource()
+  const unexpected=await prepare(page,{official:[source],inventory:[],fail})
+  await page.getByRole('button',{name:'Gifts'}).click()
+  const dialog=page.getByRole('dialog',{name:'Gifts'}), empty=dialog.getByText('No eligible ads are available.'), unavailable=dialog.getByText('Ad inventory is temporarily unavailable.')
+  await expect(dialog.getByText('Sample ad',{exact:true})).toBeVisible()
+  await expect(fail?unavailable:empty).toBeVisible()
+  await expect(fail?empty:unavailable).toHaveCount(0)
   expect(await giftReads(page)).toEqual([source])
   expect(unexpected).toEqual([])
 })

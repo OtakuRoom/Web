@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { accountState } from './account/browser'
 import { locale, t } from './i18n'
-import { currentPolicy, isProductionReading, loadSourceSummary, previewSourceNames, sourceCatalogRevision } from './browse-content'
+import { currentPolicy, isProductionReading, loadSourceSummary, previewSourceNames } from './browse-content'
 import { canonicalSource } from './content/source-identity'
 
 const labels = {
@@ -21,6 +21,8 @@ const panel = ref<HTMLDialogElement>()
 
 const ad = shallowRef<{publisher: string; domain: string}>()
 const loading = ref(false)
+const inventoryNotice = ref<'empty' | 'unavailable'>()
+let openedSource: string | undefined
 let request: AbortController | undefined
 
 function selectedSource(): string | undefined {
@@ -45,22 +47,27 @@ async function open() {
   dialog.classList.toggle('keep-gutter', window.innerWidth > document.documentElement.clientWidth)
   dialog.showModal()
   dialog.scrollTop = 0
-  const name = selectedSource()
+  const name = openedSource = selectedSource()
   if (!name) return
   const controller = new AbortController()
   request = controller
   loading.value = true
+  const current = () => !controller.signal.aborted && request === controller && dialog.open && selectedSource() === name
   try {
     const source = await loadSourceSummary(name, controller.signal)
-    if (controller.signal.aborted || request !== controller || !dialog.open || selectedSource() !== name || source.sourceName !== name) return
+    if (!current()) return
+    if (source.sourceName !== name) { inventoryNotice.value = 'unavailable'; return }
+    inventoryNotice.value = 'empty'
     const publisher = (source.publisherName.trim() || source.name.trim()).slice(0, 160)
     const inventory = source.giftAdvertisements ?? []
     const total = inventory.reduce((sum, item) => sum+item.weight, 0)
     if (!publisher || !Number.isSafeInteger(total) || total <= 0) return
     let position = Math.random()*total
     const item = inventory.find(item => (position -= item.weight) < 0)
-    if (item) ad.value = {publisher,domain:item.domain}
-  } catch { /* Missing or revoked inventory falls back to the explicitly labeled sample. */ }
+    if (item) { ad.value = {publisher,domain:item.domain}; inventoryNotice.value = undefined }
+  } catch {
+    if (current()) inventoryNotice.value = 'unavailable'
+  }
   finally {
     if (request === controller) { request = undefined; loading.value = false }
   }
@@ -69,12 +76,17 @@ function close() {
   request?.abort()
   request = undefined
   loading.value = false
+  inventoryNotice.value = undefined
+  openedSource = undefined
   ad.value = undefined
   if (!panel.value?.open) return
   panel.value.close()
   trigger.value?.focus({ preventScroll: true })
 }
-watch([user, () => route.fullPath, currentPolicy, sourceCatalogRevision], close, { flush: 'sync' })
+watch([user, () => route.fullPath], close, { flush: 'sync' })
+// Only a loss/change of the source selected on opening invalidates this dialog.
+// An unverified policy returns no source; an identical verified refresh need not interrupt it.
+watch(selectedSource, name => { if (openedSource && name !== openedSource) close() }, { flush: 'sync' })
 onBeforeUnmount(close)
 </script>
 
@@ -114,7 +126,7 @@ onBeforeUnmount(close)
               <path fill="none" stroke="#a3729f" stroke-width="2" stroke-linecap="round" d="M34 93q22 0 37 12m-37-4q22 0 37 12m55-20q-22 0-36 12m36-4q-22 0-36 12" />
             </svg>
           </div>
-          <p v-if="!ad && !loading">{{ t.giftNoInventory }}</p>
+          <p v-if="!ad && !loading && inventoryNotice">{{ inventoryNotice === 'unavailable' ? t.giftInventoryUnavailable : t.giftNoInventory }}</p>
           <p :id="id+'-note'">{{ ad ? t.giftAdNoReward : copy.note }}</p>
           <button type="button" class="secondary" autofocus @click="close">{{ copy.cancel }}</button>
         </div>
