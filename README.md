@@ -70,9 +70,13 @@ The file is public. Never put login IDs, private keys, certificates, API
 credentials or server endpoints in it.
 
 **Default** — [public/config.json](public/config.json) ships with this value.
-The reader shows the official and featured sources from the signed Operation.
-Readers can add or remove their own sources in **Browse → Manage sources**.
-These preferences belong to that browser.
+**Browse** shows official sources and this browser's subscriptions.
+**Explore sources** uses the signed Operation's recommended list and verified
+IPNS summaries. Expand a source to preview up to two rows of albums, then
+choose **Subscribe** to keep it on the home page. This list does not use the
+native World Store. Search and direct links can still open other allowed
+recommendations without subscribing. Use **Manage sources** for a source you
+know by its address. Browser tabs share changes on the same site.
 
 ```json
 {}
@@ -89,7 +93,8 @@ you publish. It does not have to be on the official list.
 
 - Supply 1–128 IPNS names in display order. Duplicate identities collapse
   to one. A single source opens directly on its albums. Multiple sources
-  share a catalog. Source management and saved custom subscriptions are disabled.
+  share a catalog. Exploration, source management and saved custom subscriptions
+  are disabled.
 - The deployment narrows the allowed set. Signed view restrictions still
   apply. Non-official sources also require add permission. An unavailable
   source cannot expand the list. Publisher signatures, authenticated accounts,
@@ -108,8 +113,11 @@ you publish. It does not have to be on the official list.
 
 **中文说明**　按[正式阅读构建说明](native-scene-codec/README.md)生成一次
 `dist/`，将整个目录部署到独立 HTTPS 站点根目录。直接替换站点
-`/config.json`，刷新网页即可生效。默认值 `{}` 保留官方与精选目录，读者可在
-“浏览 → 管理源”中管理本机添加的源。专属模式使用上面的 `sources` 数组，
+`/config.json`，刷新网页即可生效。默认配置 `{}` 下，首页显示官方源和本机订阅。
+“探索源”按签名推荐名单读取已验证的 IPNS 简介，可预览相册并订阅；
+这里没有接入客户端的 World Store。搜索和打开链接不会自动订阅。
+已知地址可用“管理源”添加。同站点的标签页会同步更新。专属模式使用上面的
+`sources` 数组，关闭探索和源管理，
 将示例地址替换为自己发布的源。单源直接显示相册，多源按配置顺序展示；
 外源直链、旧订阅和历史收藏不能扩大目录。非官方源仍需符合当前签名策略的
 添加与浏览权限，场景和附件分别通过原账户服务授权。该文件公开可读，

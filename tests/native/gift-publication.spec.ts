@@ -13,7 +13,7 @@ type Fixture = {
   close():Promise<void>
 }
 
-test('signed isolated Operation and Source supply text-only inventory to the actual Gift panel',async({page})=>{
+test('signed isolated publications control the Gift panel and recommended subscriptions',async({page})=>{
   test.setTimeout(150_000)
   const network=await createFixtureNetwork()
   let server: ViteDevServer | undefined
@@ -46,16 +46,16 @@ test('signed isolated Operation and Source supply text-only inventory to the act
     expect(await network.publishName(sourceCid)).toBe(network.sourceName)
     const operationName=await network.generateKey('gift-operation')
     const operationFile=join(network.root,'gift-operation.pb')
-    async function publishPolicy(revoked=false) {
-      await writeFile(operationFile,operation.Operation.encode({source:{
-        official:[network.sourceName],blockedViewAndAdd:revoked?[network.sourceName]:[],
-      }}).finish())
+    async function publishPolicy(source:operation.ISourceConfig) {
+      await writeFile(operationFile,operation.Operation.encode({source}).finish())
       await network.publishName(await network.addFile(operationFile),'gift-operation')
     }
-    await publishPolicy()
+    const official=[network.sourceName]
+    await publishPolicy({official})
 
     server=await createServer({cacheDir:join(network.root,'vite-cache'),
-      optimizeDeps:{entries:['tests/native/gift-browser.html']},
+      define:{'import.meta.env.VITE_NATIVE_CODEC_PRODUCTION':'"true"'},
+      optimizeDeps:{entries:['tests/native/gift-browser.html','index.html']},
       server:{host:'127.0.0.1',port:0,strictPort:false,hmr:false}})
     await server.listen()
     const base=server.resolvedUrls!.local[0]!
@@ -90,13 +90,71 @@ test('signed isolated Operation and Source supply text-only inventory to the act
     expect(verified.official).toEqual([network.sourceName])
 
     // A new, genuinely signed policy removes this same source from the Gift inventory.
-    await publishPolicy(true)
+    await publishPolicy({official,blockedViewAndAdd:official})
     await page.evaluate(()=>(window as unknown as {giftFixture:Fixture}).giftFixture.refreshPolicy())
     await expect(dialog).not.toBeVisible()
     await trigger.click()
     await expect(dialog).toBeVisible()
     await expect(dialog.locator('.gift-ad')).toHaveCount(0)
     expect((await page.evaluate(()=>(window as unknown as {giftFixture:Fixture}).giftFixture.evidence())).official).toEqual([])
+    await page.evaluate(()=>(window as unknown as {giftFixture:Fixture}).giftFixture.close())
+
+    // Use the normal Web entry point. Only replace account startup and network
+    // construction; the app resolves the signed policy and IPNS summary itself.
+    const blocked=await network.generateKey('region-blocked')
+    const recommended={
+      great:[blocked,network.sourceName,network.sourceName],
+      regionAccessPolicies:[{countryCode:'Unknown',blockedAdd:[blocked]}],
+    }
+    await publishPolicy(recommended)
+    await page.unroute('**/src/browse-content.ts*')
+    await page.route(base+'src/browse-content.ts*',route=>new URL(route.request().url()).searchParams.has('app')
+      ? route.continue()
+      : route.fulfill({contentType:'text/javascript',body:`
+        export * from '/src/browse-content.ts?app'
+        export const initializeConfiguredAccount=async()=>{}
+      `}))
+    const loopback={isolated:true,bootstrapAddresses:[network.bootstrapAddress],isolatedOperationName:operationName}
+    await page.route(base+'src/network/client.ts*',route=>new URL(route.request().url()).searchParams.has('local')
+      ? route.continue()
+      : route.fulfill({contentType:'text/javascript',body:`
+        export * from '/src/network/client.ts?local'
+        import {NetworkClient as Client} from '/src/network/client.ts?local'
+        export class NetworkClient extends Client { constructor(){super(${JSON.stringify(loopback)})} }
+      `}))
+    await page.goto(base)
+    const empty=page.locator('.home-view .empty-state')
+    const explore=page.locator('.home-view a[href="/explore"]')
+    const card=page.locator('.source-grid .gallery-link')
+    await expect(empty).toBeVisible({timeout:30_000})
+    await expect(card).toHaveCount(0)
+    // Moving a source between lists changes home membership without changing
+    // the allowed set. Refresh in place, with no reload or manual subscription.
+    await publishPolicy({official})
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await expect(card).toHaveText(/Synthetic source/,{timeout:10_000})
+    await publishPolicy(recommended)
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await expect(card).toHaveCount(0,{timeout:10_000})
+    await explore.click()
+    const row=page.locator('.explore-list > li[data-source]')
+    await expect(row).toHaveCount(1,{timeout:30_000})
+    await expect(row).toHaveAttribute('data-source',network.sourceName)
+    await expect(row).toContainText('Synthetic source',{timeout:30_000})
+    const subscribe=row.locator('.source-subscription')
+    await expect(subscribe).toHaveAttribute('aria-pressed','false')
+    await subscribe.click()
+    await expect(subscribe).toHaveAttribute('aria-pressed','true')
+    await page.locator('.site-nav a[href="/"]').click()
+    await expect(card).toHaveText(/Synthetic source/,{timeout:30_000})
+    await expect(card).toHaveAttribute('href','/source/view/'+network.sourceName)
+    await publishPolicy({...recommended,blockedViewAndAdd:[network.sourceName]})
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await expect(empty).toBeVisible({timeout:30_000})
+    await expect(card).toHaveCount(0)
+    await explore.click()
+    await expect(page.locator('.explore-view .empty-state')).toBeVisible({timeout:30_000})
+    await expect(row).toHaveCount(0)
     expect(external).toEqual([])
   } finally {
     await page.evaluate(()=>(window as unknown as {giftFixture?:Fixture}).giftFixture?.close()).catch(()=>{})

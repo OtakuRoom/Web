@@ -57,46 +57,53 @@ async function editSources<T>(edit: () => T): Promise<T> {
   finally { scope.dispose() }
 }
 
-export async function addSource(source: string, policy: MaybeRef<SourcePolicy | undefined>, countryCode: string):
-  Promise<'added' | 'duplicate' | 'invalid' | 'blocked' | 'storage'> {
+// A recommendation can be saved like a manually added source. Only official
+// sources are always present, independent of this browser's preferences.
+export function canSubscribe(address: string, policy: SourcePolicy | undefined, countryCode = 'Unknown') {
+  return !fixed.value && !!policy && !policy.official.includes(address) &&
+    policy.great.includes(address) && canListSource(policy, address, countryCode)
+}
+
+async function editPreference(source: string, add: boolean, check?: (address: string) => 'blocked' | 'duplicate' | undefined):
+  Promise<'saved' | 'duplicate' | 'invalid' | 'blocked' | 'storage'> {
   if (fixed.value) return 'blocked'
   let address: string
   try { [address] = parseSourceList([source]) }
   catch { return 'invalid' }
   try {
     return await editSources(() => {
-      const current = unref(policy)
-      if (fixed.value || !current || !canListSource(current, address, countryCode)) return 'blocked'
-      if (current.official.includes(address) || current.great.includes(address)) return 'duplicate'
+      if (fixed.value) return 'blocked'
+      const denied = check?.(address)
+      if (denied) return denied
       const saved = readSaved()
-      if (saved.includes(address)) {
+      if (saved.includes(address) === add) {
         publish(saved)
         return 'duplicate'
       }
-      const next = parseSourceList([...saved, address])
-      localStorage.setItem(key, JSON.stringify(next))
+      const next = add ? parseSourceList([...saved, address]) : saved.filter(name => name !== address)
+      if (next.length) localStorage.setItem(key, JSON.stringify(next))
+      else localStorage.removeItem(key)
       publish(next)
-      return 'added'
+      return 'saved'
     })
   } catch { return 'storage' }
 }
 
+export function setSubscription(source: string, subscribe: boolean, policy: MaybeRef<SourcePolicy | undefined>, countryCode = 'Unknown') {
+  return editPreference(source, subscribe, address => canSubscribe(address, unref(policy), countryCode) ? undefined : 'blocked')
+}
+
+export async function addSource(source: string, policy: MaybeRef<SourcePolicy | undefined>, countryCode: string):
+  Promise<'added' | 'duplicate' | 'invalid' | 'blocked' | 'storage'> {
+  const result = await editPreference(source, true, address => {
+    const current = unref(policy)
+    if (!current || !canListSource(current, address, countryCode)) return 'blocked'
+    if (current.official.includes(address)) return 'duplicate'
+  })
+  return result === 'saved' ? 'added' : result
+}
+
 export async function removeSource(source: string): Promise<boolean> {
-  if (fixed.value) return false
-  try {
-    const [address] = parseSourceList([source])
-    return await editSources(() => {
-      if (fixed.value) return false
-      const saved = readSaved()
-      const next = saved.filter(name => name !== address)
-      if (next.length === saved.length) {
-        publish(saved)
-        return false
-      }
-      if (next.length) localStorage.setItem(key, JSON.stringify(next))
-      else localStorage.removeItem(key)
-      publish(next)
-      return true
-    })
-  } catch { return false }
+  // Manual management must also let users forget obsolete local entries.
+  return await editPreference(source, false) === 'saved'
 }

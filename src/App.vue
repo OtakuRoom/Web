@@ -12,7 +12,7 @@ import { initializeConfiguredAccount, isProductionReading, loadSourceNames } fro
 const route = useRoute()
 const accountPage = computed(() => ['account','security','invitations','gifts'].includes(String(route.name)))
 const singleSource = computed(() => fixedSources.value?.length === 1)
-const browsingDetail = computed(() => ['source', 'album', 'scene'].includes(String(route.name)) || (singleSource.value && route.name === 'search'))
+const browsingDetail = computed(() => ['explore', 'source', 'album', 'scene'].includes(String(route.name)) || (singleSource.value && route.name === 'search'))
 const startup = ref<'loading' | 'ready' | 'error' | 'offline'>()
 const lifetime = new AbortController()
 let policyTimer: ReturnType<typeof setInterval> | undefined

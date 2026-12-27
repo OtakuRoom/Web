@@ -16,6 +16,11 @@ function webOrigin(): string {
   return site.origin
 }
 
+// App links select a thumbnail in the album. Only the loaded album can confirm membership.
+export function parseSceneHint(value: unknown): string | undefined {
+  return typeof value === 'string' && address.test(value) ? value : undefined
+}
+
 export function parseShare(value: string): string | null {
   try {
     const input = value.trim()
@@ -28,11 +33,19 @@ export function parseShare(value: string): string | null {
     if (!(parts.length === 3 && ['source', 'album'].includes(parts[0])) &&
         !(parts.length === 5 && parts[0] === 'album' && parts[3] === 'scene' && address.test(parts[4]))) return null
     const query = new URLSearchParams()
-    if (url.origin !== shareOrigin && parts[0] === 'album' && url.searchParams.has('source')) {
+    if (url.searchParams.has('source')) {
+      // Only Web album and reader links carry a source hint. Never silently discard it.
+      if (url.origin === shareOrigin || parts[0] !== 'album') return null
       const sources = url.searchParams.getAll('source')
       const source = sources[0].replace(/^\/ipns\//, '')
       if (sources.length !== 1 || !address.test(source)) return null
       query.set('source', source)
+    }
+    const scenes = url.searchParams.getAll('scene')
+    if (scenes.length) {
+      const scene = parseSceneHint(scenes[0])
+      if (!scene || scenes.length !== 1 || parts[0] !== 'album' || parts.length !== 3) return null
+      query.set('scene', scene)
     }
     const search = query.toString()
     return '/' + parts.join('/') + (search ? '?' + search : '')
@@ -47,7 +60,10 @@ export function nativeShare(path: string): string | undefined {
   const parsed = new URL(url, shareOrigin)
   parsed.searchParams.delete('source')
   const parts = parsed.pathname.split('/')
-  if (parts.length === 6 && parts[4] === 'scene') parsed.pathname = parts.slice(0, 4).join('/')
+  if (parts.length === 6 && parts[4] === 'scene') {
+    parsed.pathname = parts.slice(0, 4).join('/')
+    parsed.searchParams.set('scene', parts[5])
+  }
   return parsed.href
 }
 

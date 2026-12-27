@@ -68,6 +68,10 @@ async function remove(name: string) {
 
 <template>
   <div v-if="!fixedSources" class="source-tools">
+    <RouterLink v-if="editable" to="/explore" class="explore-link">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m16 8-2.6 5.4L8 16l2.6-5.4Z"/></svg>
+      {{ t.exploreSources }}
+    </RouterLink>
     <button type="button" class="secondary compact share-link" aria-haspopup="dialog" :aria-controls="id"
       :aria-label="t.linkLabel" :title="t.linkLabel" @click="open(false)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6m-8 1-3 3a5 5 0 0 0 7 7l3-3m3-3 3-3a5 5 0 0 0-7-7l-3 3"/></svg>
@@ -76,7 +80,7 @@ async function remove(name: string) {
     <button v-if="editable" type="button" class="secondary compact" aria-haspopup="dialog" :aria-controls="id"
       :aria-label="t.manageSources" :title="t.manageSources" @click="open(true)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h7M4 19h6m8-7v8m-4-4h8"/></svg>
-      {{ t.manageSources }}
+      <span>{{ t.manageSources }}</span>
     </button>
     <dialog :id="id" ref="panel" class="source-dialog" :aria-labelledby="id+'-title'" @click.self="panel?.close()">
       <section :aria-busy="saving">
@@ -109,6 +113,11 @@ async function remove(name: string) {
 
 <style scoped>
 .source-tools, .source-tools > button, header, li { display: flex; align-items: center; gap: .45rem; }
+.explore-link { display: flex; min-height: 44px; align-items: center; gap: .3rem; font-size: .9rem; font-weight: 600; color: var(--accent); }
+@media (max-width: 760px), (max-height: 480px) {
+  .source-tools > button span { display: none; }
+  .explore-link { font-size: .81rem; }
+}
 .source-tools button { min-width: 44px; min-height: 44px; }
 svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .source-dialog { width: min(440px, 96vw); max-height: 88dvh; border: 1px solid var(--line); background: var(--surface); color: inherit; padding: 0; border-radius: 18px; overscroll-behavior: contain; }

@@ -2,6 +2,7 @@ import { computed, ref, watch } from 'vue'
 
 const messages = {
   en: {
+    exploreSources: 'Explore sources', subscriptions: 'Subscriptions',
     albumCount: (n: number) => n === 1 ? "1 Album" : `${n} Albums`,
     sceneCount: (n: number) => n === 1 ? "1 Scene" : `${n} Scenes`,
     filterShort: "Filter",
@@ -76,6 +77,7 @@ const messages = {
     search: 'Filter this list', fullscreen: 'Full screen', exitFullscreen: 'Exit full screen', read: 'Read',
   },
   cn: {
+    exploreSources: '探索源', subscriptions: '我的订阅',
     albumCount: (n: number) => `${n} 本相册`,
     sceneCount: (n: number) => `${n} 个场景`,
     filterShort: "筛选",
@@ -135,7 +137,7 @@ const messages = {
     newCatalogResults: '更多来源已加载。', showNewResults: '更新列表', catalogStillLoading: '还有来源正在加载。',
     giftAdLabel: '广告', giftAdPublisher: '发布者', giftAdTarget: '目标网站', giftAdNoReward: '网页版暂不支持领取奖励。此广告仅供展示。', giftNoInventory: '目前没有可展示的广告。', giftInventoryUnavailable: '暂时无法读取广告库存。', giftInventoryLoading: '正在读取广告库存。网页版不会发放奖励。',
     searchAlbums: '搜索相册', searchSources: '查找源', allSources: '全部源', officialSources: '官方源', featuredSources: '精选源', continueReading: '继续阅读', all: '全部', advanced: '筛选条件', clearFilters: '清除筛选', requiredTags: '必须包含', anyTags: '包含任一', excludedTags: '排除', tag: '标签', englishTag: '英文', chineseTag: '中文', addTag: '添加标签', minRating: '最低评分', minScenes: '最少场景数', maxScenes: '最多场景数', invalidSceneRange: '最少场景数不能大于最多场景数。', unlimited: '不限', sortBy: '排序方式', relevance: '相关性', published: '最新发布', rating: '评分最高', popular: '热门', presets: '源内预设筛选', noResults: '没有符合条件的结果。', partialCatalog: '部分源暂时无法读取。', randomAlbum: '随机相册', categoryLabels: ['相册','Galgame','漫画','条漫','游戏','动画','电影'], sceneKinds: ['图片','附件','视频','文本'], sceneKind: '场景类型', video: '视频', attachment: '附件', category: '分类',
-    moreDescription: '展开简介', lessDescription: '收起简介',
+    moreDescription: '展开', lessDescription: '收起',
     metadataOnly: '公开目录预览 · 正文未开放',
     sourceLibrary: '源列表', albums: '相册', scene: '场景', actions: '页', backToSource: '返回源', noThumbnail: '暂无公开缩略图', openSource: '打开源', openAlbum: '打开相册', sourceUnavailable: '源暂不可用', page: '页',
     browse: '浏览', favorites: '收藏', history: '历史', language: '语言',
@@ -150,6 +152,7 @@ const messages = {
     search: '筛选列表', fullscreen: '全屏', exitFullscreen: '退出全屏', read: '阅读',
   },
   tw: {
+    exploreSources: '探索來源', subscriptions: '我的訂閱',
     albumCount: (n: number) => `${n} 本相簿`,
     sceneCount: (n: number) => `${n} 個場景`,
     filterShort: "篩選",
@@ -209,7 +212,7 @@ const messages = {
     newCatalogResults: '更多來源已載入。', showNewResults: '更新清單', catalogStillLoading: '仍有來源正在載入。',
     giftAdLabel: '廣告', giftAdPublisher: '發布者', giftAdTarget: '目標網站', giftAdNoReward: '網頁版暫不支援領取獎勵。此廣告僅供展示。', giftNoInventory: '目前沒有可展示的廣告。', giftInventoryUnavailable: '暫時無法讀取廣告庫存。', giftInventoryLoading: '正在讀取廣告庫存。網頁版不會發放獎勵。',
     searchAlbums: '搜尋相簿', searchSources: '查找源', allSources: '全部源', officialSources: '官方來源', featuredSources: '精選來源', continueReading: '繼續閱讀', all: '全部', advanced: '篩選條件', clearFilters: '清除篩選', requiredTags: '必須包含', anyTags: '包含任一', excludedTags: '排除', tag: '標籤', englishTag: '英文', chineseTag: '中文', addTag: '新增標籤', minRating: '最低評分', minScenes: '最少場景數', maxScenes: '最多場景數', invalidSceneRange: '最少場景數不能大於最多場景數。', unlimited: '不限', sortBy: '排序方式', relevance: '相關性', published: '最新發布', rating: '評分最高', popular: '熱門', presets: '源內預設篩選', noResults: '沒有符合條件的結果。', partialCatalog: '部分源暫時無法讀取。', randomAlbum: '隨機相簿', categoryLabels: ['相簿','Galgame','漫畫','條漫','遊戲','動畫','電影'], sceneKinds: ['圖片','附件','影片','文字'], sceneKind: '場景類型', video: '影片', attachment: '附件', category: '分類',
-    moreDescription: '展開簡介', lessDescription: '收起簡介',
+    moreDescription: '展開', lessDescription: '收起',
     metadataOnly: '公開目錄預覽 · 正文未開放',
     sourceLibrary: '源列表', albums: '相簿', scene: '場景', actions: '頁', backToSource: '返回源', noThumbnail: '暫無公開縮圖', openSource: '開啟源', openAlbum: '開啟相簿', sourceUnavailable: '源暫不可用', page: '頁',
     browse: '瀏覽', favorites: '收藏', history: '歷史', language: '語言',
@@ -224,11 +227,12 @@ const messages = {
     search: '篩選列表', fullscreen: '全螢幕', exitFullscreen: '離開全螢幕', read: '閱讀',
   },
   ja: {
+    exploreSources: 'ソースを探す', subscriptions: '登録済み',
     albumCount: (n: number) => `${n} アルバム`,
     sceneCount: (n: number) => `${n} シーン`,
     filterShort: "絞り込み",
     searchShort: "検索",
-    readingCostNotice: "シーンや添付ファイルを開くとコインを消費する場合があります。",
+    readingCostNotice: "シーンや添付の閲覧にはコインが必要な場合があります。",
     offline: "オフラインです。接続を確認してください。",
     stillLoading: "読み込みに時間がかかっています。いつでも戻れます。",
     readingSlow: "読み込み中です。閲覧権限を保つため、タブを更新したり閉じたりしないでください。",

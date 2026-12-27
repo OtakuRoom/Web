@@ -10,6 +10,7 @@ const router = createRouter({
   scrollBehavior: () => ({top:0}),
   routes: [
     { path: '/', name: 'home', component: Browse },
+    { path: '/explore', name: 'explore', component: () => import('./ExploreSources.vue') },
     { path: '/search', name: 'search', component: Browse },
     { path: '/source/view/:name', name: 'source', component: Browse },
     { path: '/album/view/:cid', name: 'album', component: Browse },

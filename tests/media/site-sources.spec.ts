@@ -8,18 +8,25 @@ const savedKey = 'otakuroom-custom-sources-v1'
 
 // Only the verified policy and remote directory are synthetic. Exercise the
 // deployed settings loader, saved preferences, grouping, links and real tabs.
-async function prepare(context: BrowserContext, settings: object) {
+async function prepare(context: BrowserContext, settings: object, featured:string[] = []) {
   const fixture = `
     import {buildCatalog,customSources} from '/src/source-preferences.ts'
-    const policy = {official:['${official}'],great:[],blockedAdd:['${blocked}'],blockedViewAndAdd:[],regionAccessPolicies:[]}
-    export const currentPolicy={__v_isRef:true,value:policy},sourceCatalogRevision=customSources
+    const policy = {official:['${official}'],great:${JSON.stringify(featured)},blockedAdd:['${blocked}'],blockedViewAndAdd:[],regionAccessPolicies:[]}
+    export const currentPolicy={__v_isRef:true,value:policy},sourceCatalogRevision=policy.great.length?{__v_isRef:true,value:0}:customSources
     export const isProductionReading=()=>true,isPublicMetadataOnly=()=>false,canReadScenes=()=>false
     export const previewSourceNames=(group='all')=>buildCatalog(policy,'Unknown')[group]
-    export const loadSourceNames=async()=>previewSourceNames()
+    export const loadSourceNames=async()=>{sessionStorage.setItem('catalog','yes');return previewSourceNames()}
     export const initializeConfiguredAccount=async()=>{},loadSourceIcon=async()=>undefined,loadAlbumCover=loadSourceIcon,loadSceneThumbnail=loadSourceIcon
     export const loadSourceSummary=async sourceName=>{
+      const calls=window.sourceCalls??={}
+      calls[sourceName]=(calls[sourceName]||0)+1
+      if(sourceName===policy.great[1] && calls[sourceName]===1)await new Promise((_,reject)=>window.failRow=()=>reject(Error('Failed')))
       if(!previewSourceNames().includes(sourceName)) { sessionStorage.setItem('outside','yes');throw Error('Outside site') }
       return {sourceName,name:sourceName==='${own}'?'Our library':'Main library',tags:{},filters:[],tagIds:[],signedPath:sourceName}
+    }
+    export async function loadSourcePreview(source,limit){
+      sessionStorage.setItem('preview',String(limit))
+      return Array.from({length:limit},(_,i)=>({ipfsHash:'fixture'+i,name:'Test '+i,sceneNum:1}))
     }
     export async function loadSource(name) {
       const source=await loadSourceSummary(name)
@@ -151,4 +158,66 @@ test('fixed list respects deployment order and the signed add policy on both hom
   await expect(page.locator('.album-grid strong')).toHaveText(['Our library album','Main library album'])
   await expect(page.locator('.source-tools,.source-groups')).toHaveCount(0)
   expect(await page.evaluate(()=>sessionStorage.getItem('outside'))).toBeNull()
+})
+
+test('explore preserves an expanded preview and isolates a late failure across subscriptions and tabs',async({page,context})=>{
+  const slow=await sourceName()
+  await prepare(context,{},[own,slow,blocked,own,official])
+  await page.setViewportSize({width:390,height:704})
+  const home=await context.newPage()
+  await home.goto('/')
+  await expect(cards(home)).toHaveCount(1)
+  await page.goto('/explore')
+  const rows=page.locator('.explore-list > li[data-source]')
+  const subscribe=rows.first().locator('.source-subscription')
+  await expect(rows).toHaveCount(2)
+  await expect(subscribe).toHaveAttribute('aria-pressed','false')
+  expect(await page.evaluate(()=>sessionStorage.getItem('preview'))).toBeNull()
+  await rows.first().locator('.source-preview-toggle').click()
+  const preview=page.locator('.album-grid .gallery-card')
+  await expect(preview).toHaveCount(4)
+  expect(await page.evaluate(()=>sessionStorage.getItem('preview'))).toBe('4')
+  const top=await subscribe.evaluate(button=>button.getBoundingClientRect().top)
+  await page.evaluate(()=>Reflect.get(window,'failRow')())
+  const retry=page.locator('.source-retry')
+  await expect(retry).toBeEnabled()
+  expect(await subscribe.evaluate(button=>button.getBoundingClientRect().top)).toEqual(top)
+  await retry.click()
+  await expect(rows.last().locator('.source-subscription')).toBeVisible()
+  expect(await page.evaluate(name=>Reflect.get(window,'sourceCalls')[name],own)).toBe(1)
+  await subscribe.focus()
+  await subscribe.press('Enter')
+  await expect(subscribe).toBeFocused()
+  await expect(subscribe).toHaveAttribute('aria-pressed','true')
+  await expect(cards(home)).toHaveCount(2)
+  await home.reload()
+  await home.getByRole('button',{name:'Subscriptions',exact:true}).click()
+  await expect(cards(home)).toHaveCount(1)
+  await expect(cards(home)).toHaveText(/Our library/)
+  const search=page.locator('.explore-view input[type=search]')
+  await search.fill('Our')
+  await expect(rows).toHaveCount(1)
+  await preview.last().evaluate(el=>el.scrollIntoView({block:'center'}))
+  const y=await preview.last().evaluate(el=>el.getBoundingClientRect().top)
+  await page.locator('.account-panel > button').click()
+  await page.locator('.account-page .back').click()
+  await expect(search).toHaveValue('Our')
+  await expect(preview).toHaveCount(4)
+  await expect(page.locator('.album-grid .gallery-link:focus')).toHaveCount(1)
+  await expect.poll(async()=>Math.abs((await preview.last().evaluate(el=>el.getBoundingClientRect().top))-y)).toBeLessThan(2)
+  await rows.first().locator('h2 a').click()
+  await expect(page.locator('.source-view .source-subscription')).toHaveAttribute('aria-pressed','true')
+  await page.locator('.source-view .source-subscription').click()
+  await expect(cards(home)).toHaveCount(0)
+  expect(await page.evaluate(key=>localStorage.getItem(key),savedKey)).toBeNull()
+})
+
+test('a fixed deployment rejects direct exploration without resolving a directory or changing saved sources',async({context,page})=>{
+  await prepare(context,{sources:[official]},[own])
+  await page.addInitScript(({key,name})=>localStorage.setItem(key,JSON.stringify([name])),{key:savedKey,name:own})
+  await page.goto('/explore')
+  await expect(page.locator('main .empty-state')).toBeVisible()
+  await expect(page.locator('.explore-view,.source-subscription,.source-tools')).toHaveCount(0)
+  expect(await page.evaluate(()=>[sessionStorage.getItem('catalog'),Reflect.get(window,'sourceCalls')??null])).toEqual([null,null])
+  expect(await page.evaluate(key=>localStorage.getItem(key),savedKey)).toBe(JSON.stringify([own]))
 })

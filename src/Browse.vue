@@ -7,13 +7,14 @@ import type { ReadingPosition } from './reader-state'
 import { t, locale } from './i18n'
 import { accountLink, t as accountLabels } from './account-ui'
 import { clearHistory, favorites, history, remember, toggleFavorite, lastReadFor, forgetLastRead } from './library'
-import { nativeShare, parseShare, type PublicShareTarget } from './share'
+import { nativeShare, parseSceneHint, parseShare, type PublicShareTarget } from './share'
 import { catalogAllowsStoredPath } from './content/source-policy'
 import { retryRead } from './network/read-retry'
 import { useCatalog } from './use-catalog'
 import { useSceneReading } from './use-scene-reading'
-import { fixedSources } from './source-preferences'
+import { customSources, fixedSources } from './source-preferences'
 import SourceTools from './SourceTools.vue'
+import SourceInfo from './SourceInfo.vue'
 import LoadState from './LoadState.vue'
 import CardArtwork from './CardArtwork.vue'
 import MediaGrid from './MediaGrid.vue'
@@ -22,7 +23,7 @@ import AlbumGrid from './AlbumGrid.vue'
 import SceneReader from './SceneReader.vue'
 import PublicationActions from './PublicationActions.vue'
 import { emptyAlbumQuery, filterAlbums, filterScenes, type AlbumQuery } from './album-query'
-import { loadAlbum, loadSource, loadSourceIcon, loadSceneThumbnail, previewSourceNames, loadSourceNames, sourceCatalogRevision, isProductionReading, isPublicMetadataOnly, canReadScenes, type AlbumView, type SourceView, type PublicScene } from './browse-content'
+import { loadAlbum, loadSource, loadSourceIcon, loadSceneThumbnail, previewSourceNames, loadSourceNames, sourceCatalogRevision, currentPolicy, isProductionReading, isPublicMetadataOnly, canReadScenes, type AlbumView, type SourceView, type PublicScene } from './browse-content'
 
 const route = useRoute()
 const router = useRouter()
@@ -70,7 +71,24 @@ const sourceGroup = ref<SourceGroup>('all')
 const sourceGroups = computed(() => ({
   all: t.value.allSources, official: t.value.officialSources, great: t.value.featuredSources,
 }))
-const groupedSources = computed(() => new Set(previewSourceNames(sourceGroup.value)))
+// Discovery is not a subscription. Search and incoming links still use
+// the full verified catalog, independent of this browser’s home collection.
+const homeGroups = computed(() => ({all:t.value.all, official:t.value.officialSources, subscribed:t.value.subscriptions}))
+const subscriptions = computed(() => route.name === 'home' && production && !fixed ? customSources.value : undefined)
+const homeNames = computed(() => {
+  if (!subscriptions.value) return
+  const names = new Set([...previewSourceNames('official'), ...subscriptions.value])
+  return previewSourceNames().filter(name => names.has(name))
+})
+// Reclassifying a source can change the home list without revoking a reader.
+// Hide unverified cards while pending and keep the current load until resolved.
+const homeMembership = computed<string | undefined>(previous =>
+  !subscriptions.value ? undefined : currentPolicy.value ? homeNames.value?.join(',') : previous)
+const groupedSources = computed(() => {
+  if (sourceGroup.value === 'subscribed') return new Set(homeNames.value?.filter(name => customSources.value.includes(name)))
+  if (sourceGroup.value === 'all' && homeNames.value) return new Set(homeNames.value)
+  return new Set(previewSourceNames(sourceGroup.value))
+})
 function matchesSourceGroup(address: string) {
   return !production || groupedSources.value.has(address)
 }
@@ -79,17 +97,20 @@ function selectSourceGroup(group: SourceGroup) {
   sourceGroup.value = group
   if (route.name === 'search') applySearch({ ...albumQuery.value, sources: [] })
 }
-const descriptionExpanded = ref(false)
 const path = computed(() => parseShare(route.fullPath))
 const outsideSite = computed(() => !!fixed &&
   (route.name === 'source' || route.query.source !== undefined) &&
   (!path.value || !catalogAllowsStoredPath(path.value, fixed)))
-const native = computed(() => outsideSite.value ? undefined : nativeShare(route.fullPath))
+// An App share selects a card. It never initiates a read or implies a purchase.
+const sceneHint = computed(() => route.name === 'album' && path.value ? parseSceneHint(route.query.scene) : undefined)
+const linkedScene = computed(() => sceneHint.value && albumView.value?.scenes.find(scene => scene.identity === sceneHint.value))
+const native = computed(() => outsideSite.value || (sceneHint.value && !linkedScene.value) ? undefined : nativeShare(route.fullPath))
 const download = computed(() => 'https://www.otakuroom.net/' + locale.value + '/')
 const libraryPath = computed(() => {
-  if (!path.value || (!production && !fixed) || !albumView.value) return path.value
+  if (!path.value || !albumView.value) return path.value
   const url = new URL(path.value, 'https://app.otakuroom.net')
-  url.searchParams.set('source', albumView.value.source.sourceName)
+  url.searchParams.delete('scene')
+  if (production || fixed) url.searchParams.set('source', albumView.value.source.sourceName)
   return url.pathname + url.search
 })
 const saved = computed(() => favorites.value.some(item => item.path === libraryPath.value))
@@ -297,21 +318,24 @@ onBeforeUnmount(() => {
   window.removeEventListener('offline', connectionChanged)
 })
 
+const cardSelector = 'main :is(.gallery-link, .library-view .saved-list a)'
+const rowSelector = '.gallery-card, .saved-list li'
 function galleryLink(href: string) {
-  return document.querySelector<HTMLAnchorElement>(`main .gallery-link[href="${CSS.escape(href)}"]`)
+  return document.querySelector<HTMLAnchorElement>(`${cardSelector}[href="${CSS.escape(href)}"]`)
 }
 
 function rememberGallery(page: string, name: unknown, href?: string) {
-  if (!['album','source','home','search'].includes(String(name))) return
-  const link = href ? galleryLink(href) : [...document.querySelectorAll<HTMLAnchorElement>('main .gallery-link')]
-    .find(item => (item.closest('.gallery-card')?.getBoundingClientRect().bottom ?? 0) > 90)
-  const top = link?.closest('.gallery-card')?.getBoundingClientRect().top
+  const library = name === 'favorites' || name === 'history'
+  if (!library && !['album','source','home','search'].includes(String(name))) return
+  const link = (href && galleryLink(href)) || [...document.querySelectorAll<HTMLAnchorElement>(cardSelector)]
+    .find(item => (item.closest(rowSelector)?.getBoundingClientRect().bottom ?? 0) > 110)
+  const top = link?.closest(rowSelector)?.getBoundingClientRect().top
   const card = link && top !== undefined ? {href:link.getAttribute('href')!, top} : undefined
   if (name === 'album' && albumView.value) {
     lastSceneFilters.set(albumFilterKey(albumView.value), {query:filter.value, kind:sceneKind.value, card})
     if (lastSceneFilters.size > 24) lastSceneFilters.delete(lastSceneFilters.keys().next().value!)
   } else {
-    lastAlbumQueries.set(page, {query:albumQuery.value, group:sourceGroup.value, search:homeFilter.value, card})
+    lastAlbumQueries.set(page, {query:albumQuery.value, group:sourceGroup.value, search:library ? filter.value : homeFilter.value, card})
     if (lastAlbumQueries.size > 24) lastAlbumQueries.delete(lastAlbumQueries.keys().next().value!)
   }
 }
@@ -339,7 +363,7 @@ function restoreCard(position: CardPosition | undefined, signal: AbortSignal) {
     requestAnimationFrame(() => {
       if (signal.aborted || listener.signal.aborted) return
       done()
-      const card = link?.closest('.gallery-card')
+      const card = link?.closest(rowSelector)
       if (!card || !link?.isConnected || window.scrollY > 1 || document.activeElement !== document.body) return
       // A partially visible first card should return at the same offset.
       const target = Math.min(Math.max(110 - card.getBoundingClientRect().height,top),innerHeight - 110)
@@ -354,7 +378,7 @@ function restoreCard(position: CardPosition | undefined, signal: AbortSignal) {
   }
 }
 
-watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], previous, onCleanup) => {
+watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], async ([current], previous, onCleanup) => {
   const from = previous?.[0] && current !== previous[0] ? router.resolve(previous[0]) : undefined
   if (from) rememberGallery(from.fullPath, from.name, current)
   // Keep this position through a failed directory read, but never carry it
@@ -367,9 +391,8 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     sourceGroup.value = saved?.group ?? 'all'
     homeFilter.value = saved?.search ?? ''
     albumQuery.value = saved?.query ?? emptyAlbumQuery()
-    filter.value = ''
+    filter.value = route.name === 'favorites' || route.name === 'history' ? saved?.search ?? '' : ''
     sceneKind.value = null
-    descriptionExpanded.value = false
   }
   sourceView.value = undefined
   albumView.value = undefined
@@ -384,17 +407,22 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
   loading.value = false
   const controller = new AbortController()
   onCleanup(() => controller.abort())
-  const partialRetry = current === previous?.[0] && reload.value !== previous[1]
+  const homeUpdate = current === previous?.[0] && homeMembership.value !== previous[3] && sourceCatalogRevision.value === previous[2]
+  const partialRetry = homeUpdate || (current === previous?.[0] && reload.value !== previous[1])
   if (!partialRetry) homeSources.value = []
   loading.value = true
   try {
     if (outsideSite.value) return
     const {signal} = controller
-    const sources = await retryRead(() => loadSourceNames(signal, production), signal)
+    const sources = await retryRead(() => loadSourceNames(signal, production && !homeUpdate), signal)
     if (signal.aborted) return
     if (searching.value || route.name === 'home') {
       if (current !== previous?.[0]) restoreCard(lastAlbumQueries.get(current)?.card,signal)
-      await loadCatalog(sources, searching.value, signal, partialRetry)
+      await loadCatalog(homeNames.value ?? sources, searching.value, signal, partialRetry)
+      return
+    }
+    if (route.name === 'favorites' || route.name === 'history') {
+      if (current !== previous?.[0]) restoreCard(lastAlbumQueries.get(current)?.card,signal)
       return
     }
     if (!contentRoute.value || !path.value) return
@@ -410,7 +438,9 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
       const result = await retryRead(() => loadAlbum(String(route.params.cid), hint, signal), signal)
       if (controller.signal.aborted) return
       albumView.value = result
-      if (route.name === 'album' && current !== previous?.[0]) {
+      if (linkedScene.value) {
+        restoreCard({href:router.resolve(sceneLink(linkedScene.value.identity)).href,top:Math.max(90,innerHeight / 4)},signal)
+      } else if (route.name === 'album' && current !== previous?.[0]) {
         const remembered = lastSceneFilters.get(albumFilterKey(result))
         if (remembered) {
           filter.value = remembered.query
@@ -471,8 +501,8 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
       <input v-model="homeFilter" type="search" :placeholder="t.searchSources" :aria-label="t.searchSources" class="list-filter" />
       <button v-if="failed || failedSources" class="secondary compact" :disabled="loading || offline" @click="reload++">{{ t.retry }}</button>
     </div>
-    <div v-if="production && !fixed" class="category-tabs source-groups" role="group" :aria-label="t.sourceLibrary">
-      <button v-for="(label, group) in sourceGroups" :key="group" type="button" class="chip"
+    <div v-if="subscriptions" class="category-tabs source-groups home-groups" role="group" :aria-label="t.sourceLibrary">
+      <button v-for="(label, group) in homeGroups" :key="group" type="button" class="chip"
         :aria-pressed="sourceGroup === group" @click="selectSourceGroup(group)">{{ label }}</button>
     </div>
     <p v-if="offline && filteredHomeSources.length" class="connection-note" role="status">{{ t.offline }}</p>
@@ -533,7 +563,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
       :empty-text="albumEntries.length || sourceGroup !== 'all' ? t.noResults : t.noItems" :show-source="!single" />
   </section>
 
-  <section v-else-if="route.name === 'favorites' || route.name === 'history'" class="directory-view">
+  <section v-else-if="route.name === 'favorites' || route.name === 'history'" class="directory-view library-view">
     <div class="section-heading heading-page">
       <h1>{{ route.name === 'favorites' ? t.favorites : t.history }}</h1>
       <button v-if="route.name === 'history' && hasHistory" class="secondary compact" @click="clearLocalHistory">{{ t.clearHistory }}</button>
@@ -564,13 +594,9 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     <header v-if="route.name !== 'scene' || !albumView" class="publication-heading">
       <CardArtwork v-if="sourceView" :key="sourceView.source.signedPath" kind="source" :label="sourceView.source.name"
         :load="() => loadSourceIcon(sourceView!.source)" />
-      <div class="publication-info">
-        <h1>{{ sourceView?.source.name || albumView?.album.name || (route.name === 'source' ? t.sourceLibrary : t.albums) }}</h1>
-        <p v-if="sourceView?.source.publisherName">{{ sourceView.source.publisherName }}</p>
-        <template v-if="sourceView?.source.description">
-          <p class="publication-description" :class="{ collapsed: !descriptionExpanded }">{{ sourceView.source.description.replaceAll('**', '').replaceAll(' --- ', '\n') }}</p>
-          <button class="description-toggle" :aria-expanded="descriptionExpanded" @click="descriptionExpanded = !descriptionExpanded">{{ descriptionExpanded ? t.lessDescription : t.moreDescription }}</button>
-        </template>
+      <SourceInfo v-if="sourceView" :key="sourceView.source.signedPath" :source="sourceView.source" />
+      <div v-else class="publication-info">
+        <h1>{{ albumView?.album.name || (route.name === 'source' ? t.sourceLibrary : t.albums) }}</h1>
       </div>
       <PublicationActions :can-favorite="!!(sourceView || albumView)" :saved="saved" :native="native"
         :share-target="shareTarget" :allowed-sources="previewSourceNames()" @favorite="favorite" />
@@ -599,6 +625,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
         </div>
         <input v-if="albumView.scenes.length > 1 || filter" v-model="filter" type="search" :placeholder="t.filterShort" :aria-label="t.search" class="list-filter" />
       </div>
+      <p v-if="sceneHint && !linkedScene" role="status">{{ t.sceneUnavailable }}</p>
       <p v-if="readerEnabled && filteredScenes.length" id="reading-cost" class="reading-cost">{{ t.readingCostNotice }}</p>
       <MediaGrid v-if="filteredScenes.length" class="gallery-grid scene-grid" :aria-describedby="readerEnabled ? 'reading-cost' : undefined">
         <li v-for="{ scene,index } in filteredScenes" :key="scene.identity" class="gallery-card">
@@ -611,7 +638,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
               <template v-else>{{ t.sceneKinds[scene.kind] }}</template>
             </span>
           </CardArtwork>
-          <RouterLink :to="sceneLink(scene.identity)" class="gallery-link" :aria-label="sceneLabel(scene, index)" @click.capture="markRead(scene.identity,$event)">
+          <RouterLink :to="sceneLink(scene.identity)" class="gallery-link" :aria-current="linkedScene === scene ? 'location' : undefined" :aria-label="sceneLabel(scene, index)" @click.capture="markRead(scene.identity,$event)">
             <div v-if="sceneTitle(scene,index)" class="card-meta"><strong :title="scene.bookmark">{{ sceneTitle(scene,index) }}</strong></div>
           </RouterLink>
         </li>

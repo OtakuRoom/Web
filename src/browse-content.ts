@@ -183,14 +183,29 @@ export async function loadSceneThumbnail(scene: PublicScene, signal: AbortSignal
   return (await getReader()).readSceneThumbnail(scene, signal)
 }
 
-export async function loadSource(name: string, signal: AbortSignal) {
-  const source = await loadSourceSummary(name, signal)
+async function sourceAlbums(source: PublicationSource, signal: AbortSignal, limit?: number) {
   const client = await getReader()
   const albums: PublicAlbum[] = []
   for (const manifest of source.manifests) {
+    signal.throwIfAborted()
+    requireCurrentSource(source.sourceName)
     albums.push(...await client.readAlbums(source, manifest.metaIpfsHash, signal))
+    if (limit && albums.length >= limit) break
   }
-  return { source, albums }
+  signal.throwIfAborted()
+  requireCurrentSource(source.sourceName)
+  return limit ? albums.slice(0,limit) : albums
+}
+
+export async function loadSourcePreview(source: PublicationSource, limit: number, signal: AbortSignal) {
+  if (fixedSources.value || !previewSourceNames('great').includes(source.sourceName) ||
+      !Number.isInteger(limit) || limit < 1 || limit > 24) throw Error('Invalid source preview.')
+  return sourceAlbums(source, signal, limit)
+}
+
+export async function loadSource(name: string, signal: AbortSignal) {
+  const source = await loadSourceSummary(name, signal)
+  return {source, albums: await sourceAlbums(source, signal)}
 }
 
 export async function loadAlbum(cid: string, sourceHint: string | undefined, signal: AbortSignal) {
@@ -246,10 +261,26 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, 
   }, intent)
   const revision = accountRevision.value
   const catalog = sourceCatalogRevision.value
-  const verifyVideo = () => {
+  const verifyVideo = (range: AbortSignal) => {
+    range.throwIfAborted()
     signal.throwIfAborted()
     if (revision !== accountRevision.value || accountState.value.status !== 'signed-in' || catalog !== sourceCatalogRevision.value) {
       throw Error('Video authorization changed.')
+    }
+    // A newer signed record is being verified. Wait on that read, never start
+    // another one, and let the reader lifetime or the range deadline cancel it.
+    if (productionConfigured && !catalogUsable.value && signedCatalog.value) {
+      return new Promise<void>(resolve => {
+        const stop = watch([catalogUsable, sourceCatalogRevision, accountRevision], done, {flush:'sync'})
+        function done() {
+          stop()
+          signal.removeEventListener('abort', done)
+          range.removeEventListener('abort', done)
+          resolve()
+        }
+        signal.addEventListener('abort', done, {once:true})
+        range.addEventListener('abort', done, {once:true})
+      })
     }
     requireCurrentSource(access.sourceAddress)
   }

@@ -26,7 +26,7 @@ export function parseVideoRange(range: string | null, size: number) {
 // The path and its verified file CID stay in the authorizing page. Only the
 // selected video touches UnixFS, even when a scene contains several videos.
 export function videoFile(
-  network: Pick<NetworkClient, 'statFile' | 'readFileRange'>, verify: () => void,
+  network: Pick<NetworkClient, 'statFile' | 'readFileRange'>, verify: (signal: AbortSignal) => void | Promise<void>,
   path: string, size: number, type: VideoType,
 ): VideoFile {
   let cid: string | undefined
@@ -41,12 +41,15 @@ export function videoFile(
     size, type,
     async read(offset, length, signal) {
       if (offset < 0 || length < 1 || length > rangeBytes || offset + length > size) throw new RangeError()
+      // Only a pending policy yields. Always recheck synchronously before
+      // starting a read or delivering bytes, including after each wake-up.
+      let pending: void | Promise<void>
       const bytes = await retryRead(async () => {
-        verify()
+        while ((pending = verify(signal))) await pending
         if (!cid) {
           const file = await network.statFile(path, {signal})
           signal.throwIfAborted()
-          verify()
+          while ((pending = verify(signal))) await pending
           if (file.size !== BigInt(size)) throw new CorruptMediaError('Video size mismatch.')
           cid = file.cid
         }
@@ -54,13 +57,13 @@ export function videoFile(
         if (!checked && (offset !== 0 || length < prefix)) {
           const start = await network.readFileRange(cid, {offset:0, length:prefix, signal})
           signal.throwIfAborted()
-          verify()
+          while ((pending = verify(signal))) await pending
           checkHeader(start)
         }
         return network.readFileRange(cid, {offset, length, signal})
       }, signal)
       signal.throwIfAborted()
-      verify()
+      while ((pending = verify(signal))) await pending
       if (bytes.length !== length) throw new CorruptMediaError('Short video data.')
       if (!checked) checkHeader(bytes)
       return bytes

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { nativeShare, parseShare, publicShareUrl, socialShareLinks } from '../../src/share'
+import { nativeShare, parseSceneHint, parseShare, publicShareUrl, socialShareLinks } from '../../src/share'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 
@@ -22,9 +22,31 @@ describe('native sharing links', () => {
       expect(parseShare('/album/view/abc?' + query)).toBeNull()
     }
   })
-  it('routes scene links to the canonical album link on the native client', () => {
+  it('preserves a single scene selection on an album without opening the reader', () => {
+    const link = 'https://go.otakuroom.net/album/view/abc?scene=page_27-A'
+    expect(parseShare(link + '&_invitation=private&token=fake#ref')).toBe('/album/view/abc?scene=page_27-A')
+    expect(parseShare('/album/view/abc?scene=page_27-A&source=%2Fipns%2Fxyz')).toBe('/album/view/abc?source=xyz&scene=page_27-A')
+    expect(nativeShare('/album/view/abc?source=xyz&scene=page_27-A&token=private')).toBe(link)
+    expect(parseSceneHint('page_27-A')).toBe('page_27-A')
+    for (const hint of [null, undefined, '', 'abc/def', 'x'.repeat(161), ['page_27-A'], ['a', 'b']]) {
+      expect(parseSceneHint(hint)).toBeUndefined()
+    }
+  })
+  it('rejects ambiguous, misplaced, or invalid scene and source hints', () => {
+    for (const value of [
+      '/album/view/abc?scene', '/album/view/abc?scene=', '/album/view/abc?scene=a%2Fb',
+      '/album/view/abc?scene=a&scene=a', '/album/view/abc?scene=a&%73cene=b',
+      '/album/view/abc/scene/a?scene=a', '/album/view/abc/scene/a?scene=b',
+      '/source/view/abc?scene=b', '/source/view/abc?source=xyz',
+      'https://go.otakuroom.net/album/view/abc?scene=a&source=xyz',
+    ]) {
+      expect(parseShare(value)).toBeNull()
+      expect(nativeShare(value)).toBeUndefined()
+    }
+  })
+  it('passes a reader link to the native album with its exact scene identity', () => {
     expect(nativeShare('/album/view/abc/scene/def?source=xyz&_invitation=hello'))
-      .toBe('https://go.otakuroom.net/album/view/abc')
+      .toBe('https://go.otakuroom.net/album/view/abc?scene=def')
   })
 })
 
@@ -49,7 +71,7 @@ describe('public Web sharing', () => {
     }
     expect(parseShare(links.url + '&token=private#skip')).toBe(path)
     expect(parseShare('https://web.otakuroom.net' + path)).toBe(path)
-    expect(nativeShare(links.url)).toBe(`https://go.otakuroom.net/album/view/${cid}`)
+    expect(nativeShare(links.url)).toBe(`https://go.otakuroom.net/album/view/${cid}?scene=page-two`)
     for (const other of ['https://shelf.example', 'https://shelf.example.evil.test:8443',
       'https://abc@shelf.example:8443', 'http://shelf.example:8443']) {
       expect(parseShare(other + path)).toBeNull()
@@ -67,7 +89,7 @@ describe('public Web sharing', () => {
   it('accepts the Web canonical share URL without carrying unrelated fields', () => {
     const shared = `https://web.otakuroom.net/album/view/${cid}/scene/example?source=${source}`
     expect(parseShare(shared + '&sign_in_id=fake&packet=fake&invite=fake#private')).toBe(`/album/view/${cid}/scene/example?source=${source}`)
-    expect(nativeShare(shared)).toBe(`https://go.otakuroom.net/album/view/${cid}`)
+    expect(nativeShare(shared)).toBe(`https://go.otakuroom.net/album/view/${cid}?scene=example`)
     for (const value of [shared.replace('https:', 'http:'), shared.replace('.net/', '.net.evil.test/'),
       shared.replace('web.', 'user@web.'), shared + '&source=other']) expect(parseShare(value)).toBeNull()
   })

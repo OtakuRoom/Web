@@ -188,6 +188,73 @@ it.each([true,false])('rechecks source after real account preflight reauthentica
   expect(wire.filter(x=>x==='sign_in')).toHaveLength(2)
 })
 
+it.each(['revocation','invalid policy','account change','leave'])('holds paid video ranges across a pending signed policy, ending on %s',async ending=>{
+  productionEnv()
+  let observe!: (body:Uint8Array|'pending'|undefined)=>void
+  const same=policy({official:[first]})
+  const bytes=new Uint8Array([0x1a,0x45,0xdf,0xa3])
+  const readFileRange=vi.fn(async()=>bytes)
+  const readOperation=vi.fn(async()=>{observe(same);return same})
+  vi.doMock('../../src/network/client',()=>({NetworkClient:class {
+    clearMediaCache=vi.fn()
+    observeOperation(fn:typeof observe){observe=fn}
+    readOperation=readOperation
+    statFile=async()=>({size:64n,cid:album})
+    readFileRange=readFileRange
+  }}))
+  const authorize=vi.fn(async()=> '0123456789abcdef')
+  const accountRevision=shallowRef(0)
+  vi.doMock('../../src/account/browser',()=>({accountState:shallowRef({status:'signed-in'}),accountRevision,
+    accountSession:{authorizer:()=>authorize},observeInvitationRules:()=>{}}))
+  const access={sourceAddress:first,sceneIdentity:'video',sceneIpfsHash:album,packet:'AQID'}
+  vi.doMock('../../src/content/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access})}))
+  type Options=Parameters<typeof import('../../src/media/native-scene').loadNativeScene>[0]
+  vi.doMock('../../src/media/native-scene',()=>({decodeScenePackets:vi.fn(),loadNativeScene:async({authorize,video}:Options)=>{
+    await authorize({...access,kind:'scene'})
+    await authorize({...access,kind:'attachment'})
+    return {layout:'video',actions:[{id:'one',video:video!.open('movie.webm',64,'video/webm')}]}
+  }}))
+  const content=await import('../../src/browse-content')
+  const reader=new AbortController()
+  const scene=await content.loadSceneContent({} as Parameters<typeof content.loadSceneContent>[0],reader.signal)
+  const video=scene.actions[0].video!
+  expect(await video.read(0,4,signal())).toEqual(bytes)
+
+  // No requests before the new policy, and no delivery of bytes that arrived during verification.
+  for (const inFlight of [false,true]) {
+    const count=readFileRange.mock.calls.length
+    if(inFlight) readFileRange.mockImplementationOnce(async()=>{observe('pending');return bytes})
+    else observe('pending')
+    const settled=vi.fn()
+    const pending=video.read(4,4,signal())
+    void pending.then(settled,settled)
+    await new Promise(resolve=>setTimeout(resolve,0))
+    expect(readFileRange).toHaveBeenCalledTimes(count+Number(inFlight))
+    expect(settled).not.toHaveBeenCalled()
+    observe(same)
+    await expect(pending).resolves.toEqual(bytes)
+    expect(readFileRange).toHaveBeenCalledTimes(count+1)
+  }
+  observe('pending')
+  for(const name of ['AbortError','TimeoutError']) {
+    const seek=new AbortController()
+    const cancelled=video.read(8,4,seek.signal)
+    seek.abort(new DOMException('stopped',name))
+    await expect(cancelled).rejects.toBe(seek.signal.reason)
+  }
+  const revoked=video.read(8,4,signal())
+  if(ending==='revocation') observe(policy({official:[second]}))
+  if(ending==='invalid policy') observe(undefined)
+  if(ending==='account change') accountRevision.value++
+  if(ending==='leave') reader.abort()
+  await expect(revoked).rejects.toThrow()
+  observe(same)
+  await expect(video.read(8,4,signal())).rejects.toThrow()
+  expect(readFileRange).toHaveBeenCalledTimes(3)
+  expect(readOperation).toHaveBeenCalledTimes(2)
+  expect(authorize).toHaveBeenCalledTimes(2)
+})
+
 it('does not clear a newer catalog when an older concurrent read fails after its replacement',async()=>{
   productionEnv()
   let observe!: (body:Uint8Array)=>void

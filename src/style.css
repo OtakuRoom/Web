@@ -161,9 +161,6 @@ main:has(> :is(.home-view, .search-view, .album-view, .source-view)) { width: mi
 .publication-info { flex: 1; min-width: 0; }
 .publication-info h1 { margin: .3rem 0 .35rem; font-size: clamp(1.45rem,2.6vw,2.1rem); }
 .publication-info p { font-size: .85rem; }
-.publication-description { max-width: 760px; white-space: pre-line; }
-.publication-description.collapsed { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.description-toggle { padding: 0; background: none; color: var(--accent); border: 0; font-size: .77rem; min-height: 0; text-decoration: underline; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
 .actions > .button, .actions > button { font-size: .84rem; min-height: 44px; gap: .4rem; }
 .actions .bookmark svg, .actions .open-client svg { flex: none; width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round; stroke-width: 1.8; }
@@ -173,6 +170,7 @@ main:has(> :is(.home-view, .search-view, .album-view, .source-view)) { width: mi
 .saved-list a { padding: 1rem; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); display: flex; justify-content: space-between; overflow-wrap: anywhere; }
 .scene-actions { justify-content: flex-end; margin-bottom: .5rem; }
 .scene-actions > button, .scene-actions > .button { min-height: 44px; padding: .45rem .65rem; }
+.scene-grid .gallery-card:has(.gallery-link[aria-current]) { outline: 3px solid var(--accent); outline-offset: 2px; }
 .reading-cost { font-size: .8rem; margin: .4rem 0 .65rem; color: var(--muted); }
 .reader-page-title { font-size: clamp(1.2rem, 2.3vw, 1.65rem); }
 .balance-hint { margin: .6rem 0; }
@@ -307,6 +305,9 @@ button.random-album { display: inline-flex; align-items: center; gap: .4rem; pad
   .home-intro { gap: .4rem; }
   .home-intro .source-tools > button { padding-inline: .3rem; font-size: .8rem; }
   .home-intro h1, .home-view h2 { font-size: 1.1rem; }
+  .home-intro:has(.explore-link) { flex-wrap: nowrap; }
+  .home-intro:has(.explore-link) h1 { min-width: 0; font-size: 1rem; }
+  .home-intro:has(.explore-link) .source-tools { flex-shrink: 0; }
   .home-view .section-heading { margin: .35rem 0; }
   .search-view .catalog-controls { margin-top: .35rem; }
   .heading-page h1 { font-size: 1.35rem; }
@@ -344,14 +345,19 @@ button.random-album { display: inline-flex; align-items: center; gap: .4rem; pad
   .catalog-warning { padding: .5rem .8rem; font-size: .82rem; }
 }
 @media(max-width:360px) {
+  .home-intro:has(.explore-link) h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .home-intro .source-tools { flex: 1; }
+  .home-intro .explore-link { margin-inline-end: auto; }
   .source-groups { gap: .8rem; }
   .source-groups .chip { flex: 1; padding-inline: 0; white-space: normal; text-wrap: balance; }
+  .home-groups { gap: .45rem; justify-content: space-between; }
+  .home-groups .chip { flex: 0 1 auto; }
 }
 
 /* Give scene types a full row. Share the breadcrumb row with actions and the filter row with the coin notice. */
 @media (max-width: 539px), (max-width: 620px) and (min-height: 481px) {
   main:has(> .album-view) { padding-top: 0; }
-  .album-view { display: grid; grid-template-columns: 32% minmax(0, 1fr) auto; gap: .25rem .5rem; align-items: center; }
+  .album-view { display: grid; grid-template-columns: 31% minmax(0, 1fr) auto; gap: .18rem .5rem; align-items: center; }
   .album-view > *, .album-view .publication-info, .scene-tools .scene-types { grid-column: 1 / -1; }
   .album-view .publication-heading, .scene-tools:has(.scene-types) { display: contents; }
   .album-view .breadcrumbs { grid-column: 1 / 3; min-width: 0; margin: 0; }

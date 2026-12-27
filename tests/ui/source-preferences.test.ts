@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { shallowRef } from 'vue'
+import { createSSRApp, h, shallowRef } from 'vue'
+import { renderToString } from 'vue/server-renderer'
 import { peerIdFromString } from '@libp2p/peer-id'
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { create } from 'multiformats/hashes/digest'
 import { p2p } from '../../src/content/schema/user.static.js'
 import { catalogAllowsStoredPath, decodeSourcePolicy } from '../../src/content/source-policy'
-import { addSource, buildCatalog, configureSite, customSources, fixedSources, removeSource } from '../../src/source-preferences'
+import {
+  addSource, buildCatalog, canSubscribe, configureSite, customSources, fixedSources, removeSource, setSubscription,
+} from '../../src/source-preferences'
 
 const key = 'otakuroom-custom-sources-v1'
 const id = (n: number) => CID.createV1(0x72, create(0x12, new Uint8Array(32).fill(n))).toString(base36)
@@ -49,19 +52,99 @@ describe('source preferences and signed catalog', () => {
     configureSite({})
     expect(fixedSources.value).toBeUndefined()
     expect(await addSource(alias(a), signed, 'Unknown')).toBe('duplicate')
+    expect(await addSource(alias(b), signed, 'Unknown')).toBe('added')
     expect(await addSource(b, signed, 'Unknown')).toBe('duplicate')
     expect(await addSource('https://example.invalid/', signed, 'Unknown')).toBe('invalid')
     expect(await addSource(alias(c), signed, 'Unknown')).toBe('added')
     expect(await addSource(c, signed, 'Unknown')).toBe('duplicate')
-    expect(values.get(key)).toBe(JSON.stringify([c]))
-    expect(customSources.value).toEqual([c])
+    expect(values.get(key)).toBe(JSON.stringify([b, c]))
+    expect(customSources.value).toEqual([b, c])
     expect(buildCatalog(signed, 'Unknown')).toEqual({ all: [a, b, c], official: [a], great: [b] })
     expect(await removeSource(a)).toBe(false)
-    expect(await removeSource(b)).toBe(false)
+    expect(await removeSource(b)).toBe(true)
+    expect(buildCatalog(signed, 'Unknown').great).toEqual([b])
     expect(await removeSource(alias(c))).toBe(true)
     expect(values.has(key)).toBe(false)
     expect(customSources.value).toEqual([])
     expect(JSON.stringify(signed)).toBe(original)
+  })
+
+  it('subscribes once, tracks other tabs and keeps the signed recommendation after removal', async () => {
+    const { values, storage, notify } = browser()
+    configureSite({})
+    const signed = policy({ official: [a], great: [a, b, alias(b), c] })
+    expect(canSubscribe(a, signed)).toBe(false)
+    expect(canSubscribe(b, signed)).toBe(true)
+    expect(canSubscribe(d, signed)).toBe(false)
+    expect(await setSubscription(alias(b), true, signed)).toBe('saved')
+    expect(await setSubscription(b, true, signed)).toBe('duplicate')
+    expect(storage.setItem).toHaveBeenCalledTimes(1)
+    configureSite({})
+    expect(customSources.value).toEqual([b])
+    values.set(key, JSON.stringify([c, b]))
+    notify()
+    expect(customSources.value).toEqual([c, b])
+    expect(await setSubscription(b, false, signed)).toBe('saved')
+    expect(customSources.value).toEqual([c])
+    expect(await setSubscription(b, false, signed)).toBe('duplicate')
+    expect(buildCatalog(signed, 'Unknown')).toEqual({ all: [a, b, c], official: [a], great: [b, c] })
+  })
+
+  it('rechecks signed membership, view and add permission inside the lock for both subscription actions', async () => {
+    const { values, storage } = browser()
+    const recommended = policy({ great: [b] })
+    for (const subscribe of [true, false]) {
+      if (!subscribe) values.set(key, JSON.stringify([b]))
+      configureSite({})
+      const current = shallowRef<typeof recommended>()
+      for (const revoked of [
+        undefined, policy(), policy({ official: [b], great: [b] }),
+        policy({ great: [b], blockedAdd: [b] }),
+        policy({ great: [b], regionAccessPolicies: [{ countryCode: 'JP', allowedAdd: [b], allowedViewAndAdd: [a] }] }),
+      ]) {
+        current.value = recommended
+        const pending = setSubscription(b, subscribe, current, 'JP')
+        current.value = revoked
+        expect(await pending).toBe('blocked')
+      }
+      expect(customSources.value).toEqual(subscribe ? [] : [b])
+      const queued = setSubscription(b, subscribe, recommended)
+      configureSite({ sources: [b] })
+      expect(await queued).toBe('blocked')
+      expect(canSubscribe(b, recommended)).toBe(false)
+    }
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(storage.removeItem).not.toHaveBeenCalled()
+  })
+
+  it('renders translated subscription state only for an eligible recommendation', async () => {
+    browser()
+    configureSite({})
+    vi.stubGlobal('document', { documentElement: { lang: '' } })
+    const signed = policy({ official: [a], great: [a, b] })
+    const currentPolicy = shallowRef<typeof signed>()
+    vi.doMock('../../src/browse-content', () => ({ currentPolicy, isProductionReading: () => true }))
+    const { default: SourceSubscription } = await import('../../src/SourceSubscription.vue')
+    const { locale } = await import('../../src/i18n')
+    const render = (name: string) => renderToString(createSSRApp({ render: () => h(SourceSubscription, { name }) }))
+    expect(await render(b)).not.toContain('<button')
+    currentPolicy.value = signed
+    expect(await render(a)).not.toContain('<button')
+    expect(await render(c)).not.toContain('<button')
+    for (const [lang, add, saved] of [
+      ['en', 'Subscribe', 'Subscribed'], ['cn', '订阅', '已订阅'], ['tw', '訂閱', '已訂閱'], ['ja', '登録', '登録済み'],
+    ] as const) {
+      locale.value = lang
+      expect(await render(b)).toContain('>' + add + '<')
+      await setSubscription(b, true, signed)
+      const html = await render(b)
+      expect(html).toContain('>' + saved + '<')
+      expect(html).toContain('aria-pressed="true"')
+      await setSubscription(b, false, signed)
+    }
+    configureSite({ sources: [b] })
+    expect(await render(b)).not.toContain('<button')
+    vi.doUnmock('../../src/browse-content')
   })
 
   it('never reads, modifies or follows browser preferences in fixed mode', async () => {
