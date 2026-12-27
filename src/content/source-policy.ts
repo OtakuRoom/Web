@@ -11,7 +11,7 @@ interface RegionRules extends AccessRules {
   allowedAdd: readonly string[]
   allowedViewAndAdd: readonly string[]
 }
-interface SourcePolicy extends AccessRules {
+export interface SourcePolicy extends AccessRules {
   official: readonly string[]
   great: readonly string[]
   regionAccessPolicies: readonly RegionRules[]
@@ -68,12 +68,19 @@ export interface CatalogSources {
   great: readonly string[]
 }
 
-/** Official sources are the default library. Featured sources follow the App Explore add+view rules. */
-export function catalogSources(policy: SourcePolicy, countryCode: string): CatalogSources {
-  const official = policy.official.filter(address => canViewSource(policy, address, countryCode))
-  const great = policy.great.filter(address => !policy.official.includes(address) &&
-    canViewSource(policy, address, countryCode) && canAddSource(policy, address, countryCode))
-  return { all: [...official, ...great], official, great }
+/** Only the signed official list exempts an address from the add permission. */
+export function canListSource(policy: SourcePolicy, address: string, countryCode: string): boolean {
+  return canViewSource(policy, address, countryCode) &&
+    (policy.official.includes(address) || canAddSource(policy, address, countryCode))
+}
+
+export function catalogSources(policy: SourcePolicy, countryCode: string,
+  options: { fixed?: readonly string[]; custom?: readonly string[] } = {}): CatalogSources {
+  const candidates = options.fixed ?? [...policy.official, ...policy.great, ...(options.custom ?? [])]
+  const all = [...new Set(candidates)].filter(address => canListSource(policy, address, countryCode))
+  const official = all.filter(address => policy.official.includes(address))
+  const great = all.filter(address => !policy.official.includes(address) && policy.great.includes(address))
+  return { all, official, great }
 }
 
 export function catalogSourceNames(policy: SourcePolicy, countryCode: string): readonly string[] {

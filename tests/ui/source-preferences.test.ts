@@ -1,0 +1,193 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { shallowRef } from 'vue'
+import { peerIdFromString } from '@libp2p/peer-id'
+import { base36 } from 'multiformats/bases/base36'
+import { CID } from 'multiformats/cid'
+import { create } from 'multiformats/hashes/digest'
+import { p2p } from '../../src/content/schema/user.static.js'
+import { catalogAllowsStoredPath, decodeSourcePolicy } from '../../src/content/source-policy'
+import { addSource, buildCatalog, configureSite, customSources, fixedSources, removeSource } from '../../src/source-preferences'
+
+const key = 'otakuroom-custom-sources-v1'
+const id = (n: number) => CID.createV1(0x72, create(0x12, new Uint8Array(32).fill(n))).toString(base36)
+const [a, b, c, d] = [1, 2, 3, 4].map(id)
+const alias = (name: string) => '/ipns/' + peerIdFromString(name).toString()
+function policy(source: p2p.ISourceConfig = {}) {
+  return decodeSourcePolicy(p2p.Operation.encode({ source }).finish())
+}
+
+function browser() {
+  const tab = new EventTarget()
+  const values = new Map<string, string>()
+  const storage = {
+    getItem: vi.fn((k: string) => values.get(k) ?? null),
+    setItem: vi.fn((k: string, value: string) => { values.set(k, value) }),
+    removeItem: vi.fn((k: string) => { values.delete(k) }),
+  }
+  vi.stubGlobal('window', tab)
+  vi.stubGlobal('localStorage', storage)
+  const request = vi.fn(async (_key: string, _options: LockOptions, edit: () => unknown) => {
+    await Promise.resolve()
+    return edit()
+  })
+  vi.stubGlobal('navigator', { locks: { request } })
+  function notify(changed: string | null = key, area: object = storage) {
+    tab.dispatchEvent(Object.assign(new Event('storage'), { key: changed, storageArea: area, newValue: null }))
+  }
+  return { values, storage, notify, request }
+}
+afterEach(() => {
+  configureSite({ sources: [a] })
+  vi.unstubAllGlobals()
+})
+
+describe('source preferences and signed catalog', () => {
+  it('keeps official and featured membership signed and manages only local additions', async () => {
+    const { values } = browser()
+    const signed = policy({ official: [a], great: [b, a], blockedAdd: [a] })
+    const original = JSON.stringify(signed)
+    configureSite({})
+    expect(fixedSources.value).toBeUndefined()
+    expect(await addSource(alias(a), signed, 'Unknown')).toBe('duplicate')
+    expect(await addSource(b, signed, 'Unknown')).toBe('duplicate')
+    expect(await addSource('https://example.invalid/', signed, 'Unknown')).toBe('invalid')
+    expect(await addSource(alias(c), signed, 'Unknown')).toBe('added')
+    expect(await addSource(c, signed, 'Unknown')).toBe('duplicate')
+    expect(values.get(key)).toBe(JSON.stringify([c]))
+    expect(customSources.value).toEqual([c])
+    expect(buildCatalog(signed, 'Unknown')).toEqual({ all: [a, b, c], official: [a], great: [b] })
+    expect(await removeSource(a)).toBe(false)
+    expect(await removeSource(b)).toBe(false)
+    expect(await removeSource(alias(c))).toBe(true)
+    expect(values.has(key)).toBe(false)
+    expect(customSources.value).toEqual([])
+    expect(JSON.stringify(signed)).toBe(original)
+  })
+
+  it('never reads, modifies or follows browser preferences in fixed mode', async () => {
+    const { storage, values, notify } = browser()
+    values.set(key, JSON.stringify([d]))
+    const signed = policy({ official: [a, d], great: [b], blockedAdd: [a] })
+    configureSite({ sources: [c, alias(b), a, b] })
+    expect(fixedSources.value).toEqual([c, b, a])
+    expect(await addSource(d, signed, 'Unknown')).toBe('blocked')
+    expect(await removeSource(c)).toBe(false)
+    notify()
+    notify(null)
+    expect(storage.getItem).not.toHaveBeenCalled()
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(storage.removeItem).not.toHaveBeenCalled()
+    expect(customSources.value).toEqual([])
+    expect(buildCatalog(signed, 'Unknown')).toEqual({ all: [c, b, a], official: [a], great: [b] })
+    configureSite({ sources: [c] })
+    const revoked = buildCatalog(policy({ official: [a], blockedAdd: [c] }), 'Unknown')
+    expect(revoked).toEqual({ all: [], official: [], great: [] })
+    expect(catalogAllowsStoredPath('/source/view/' + a, revoked.all)).toBe(false)
+  })
+
+  it('rechecks regional add and view restrictions on both saved and fixed sources', async () => {
+    browser()
+    const signed = policy({ official: [a], great: [b], regionAccessPolicies: [{
+      countryCode: 'JP', allowedViewAndAdd: [a, b, c], allowedAdd: [d], blockedAdd: [a, c], blockedViewAndAdd: [b],
+    }] })
+    configureSite({})
+    for (const address of [b, c, d]) expect(await addSource(address, signed, 'jp')).toBe('blocked')
+    expect(await addSource(c, signed, 'Unknown')).toBe('added')
+    expect(await addSource(d, signed, 'Unknown')).toBe('added')
+    expect(buildCatalog(signed, 'JP').all).toEqual([a])
+    expect(buildCatalog(signed, 'Unknown').all).toEqual([a, b, c, d])
+    expect(buildCatalog(policy({ blockedViewAndAdd: [c], blockedAdd: [d] }), 'Unknown').all).toEqual([])
+    expect(buildCatalog(policy({ official: [d], great: [c, d] }), 'Unknown')).toEqual({
+      all: [d, c], official: [d], great: [c],
+    })
+    configureSite({ sources: [d, c, b, a] })
+    expect(buildCatalog(signed, 'JP').all).toEqual([a])
+    expect(buildCatalog(signed, 'Unknown').all).toEqual([d, c, b, a])
+  })
+
+  it('restores on reload and follows the latest localStorage snapshot, including clear and mode changes', async () => {
+    const { values, notify, storage } = browser()
+    values.set(key, JSON.stringify([alias(a), a]))
+    configureSite({})
+    expect(customSources.value).toEqual([a])
+    values.set(key, JSON.stringify([b]))
+    notify('other-key')
+    notify(key, {})
+    expect(customSources.value).toEqual([a])
+    notify()
+    expect(customSources.value).toEqual([b])
+    // A local edit can arrive before the event for another tab's edit.
+    values.set(key, JSON.stringify([b, c]))
+    expect(await addSource(d, policy(), 'Unknown')).toBe('added')
+    expect(customSources.value).toEqual([b, c, d])
+    configureSite({ sources: [a] })
+    storage.getItem.mockClear()
+    notify()
+    expect(storage.getItem).not.toHaveBeenCalled()
+    expect(customSources.value).toEqual([])
+    configureSite({})
+    expect(customSources.value).toEqual([b, c, d])
+    values.clear()
+    notify(null)
+    expect(customSources.value).toEqual([])
+  })
+
+  it('rechecks policy, site mode and the saved list when a queued edit acquires its lock', async () => {
+    const { values, storage } = browser()
+    configureSite({})
+    const current = shallowRef(policy())
+    const stale = addSource(a, current, 'Unknown')
+    current.value = policy({ blockedAdd: [a] })
+    expect(await stale).toBe('blocked')
+    const addition = addSource(b, current, 'Unknown')
+    values.set(key, JSON.stringify([c]))
+    expect(await addition).toBe('added')
+    expect(customSources.value).toEqual([c, b])
+    storage.getItem.mockClear()
+    const removal = removeSource(c)
+    const pending = addSource(d, current, 'Unknown')
+    configureSite({ sources: [a] })
+    expect(await removal).toBe(false)
+    expect(await pending).toBe('blocked')
+    expect(storage.getItem).not.toHaveBeenCalled()
+    expect(values.get(key)).toBe(JSON.stringify([c, b]))
+  })
+
+  it('never writes without the shared lock or after a lock timeout', async () => {
+    const { values, request, storage } = browser()
+    values.set(key, JSON.stringify([a]))
+    configureSite({})
+    request.mockRejectedValueOnce(new DOMException('timeout', 'TimeoutError'))
+    expect(await addSource(b, policy(), 'Unknown')).toBe('storage')
+    expect(request).toHaveBeenCalledWith(key, { signal: expect.any(AbortSignal) }, expect.any(Function))
+    vi.stubGlobal('navigator', {})
+    expect(await removeSource(a)).toBe(false)
+    expect(await addSource(b, policy(), 'Unknown')).toBe('storage')
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(storage.removeItem).not.toHaveBeenCalled()
+    expect(customSources.value).toEqual([a])
+  })
+
+  it('rejects corrupt, oversized and over-cap storage and never publishes failed writes', async () => {
+    const { values, storage, notify } = browser()
+    configureSite({})
+    for (const payload of ['{', JSON.stringify([b, 'invalid']), JSON.stringify([b]).padEnd(65537),
+      JSON.stringify(Array(129).fill(b))]) {
+      values.set(key, payload)
+      notify()
+      expect(customSources.value).toEqual([])
+    }
+    const full = Array.from({ length: 128 }, (_, i) => id(i))
+    values.set(key, JSON.stringify(full))
+    notify()
+    expect(await addSource(id(128), policy(), 'Unknown')).toBe('storage')
+    expect(customSources.value).toEqual(full)
+    storage.setItem.mockImplementation(() => { throw Error('quota') })
+    expect(await removeSource(b)).toBe(false)
+    expect(customSources.value).toEqual(full)
+    storage.getItem.mockImplementation(() => { throw Error('disabled') })
+    configureSite({})
+    expect(await addSource(b, policy(), 'Unknown')).toBe('storage')
+    expect(buildCatalog(policy({ official: [a] }), 'Unknown').all).toEqual([a])
+  })
+})

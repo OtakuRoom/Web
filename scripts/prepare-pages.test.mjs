@@ -15,6 +15,7 @@ async function fixture(t) {
     '_native-production/'+version+'/codec.js','_native-production/'+version+'/libav/sources/SHA256SUMS']) {
     await writeFile(join(dist,path),path)
   }
+  await writeFile(join(dist,'config.json'),'{}')
   return {dist,manifest}
 }
 test('prepares tested assets and canonical-only policy, preserving SPA and source delivery',async t=>{
@@ -23,6 +24,7 @@ test('prepares tested assets and canonical-only policy, preserving SPA and sourc
   const headers=await readFile(join(dist,'_headers'),'utf8')
   assert.match(headers,/^\/\*\n  Content-Security-Policy: default-src 'none'/)
   assert.match(headers,/https:\/\/web\.otakuroom\.net\/\*\n  ! Content-Security-Policy/)
+  assert.match(headers,/^\/config\.json\n  ! Cache-Control\n  Cache-Control: no-store$/m)
   assert.match(headers,/\/assets\/index-12345678\.js\n  ! Cache-Control/)
   assert.match(headers,/\/libav\/sources\/SHA256SUMS\n  ! Cache-Control/)
   assert.doesNotMatch(headers,/\/licenses\/reader-notices.txt/)
@@ -33,6 +35,23 @@ test('prepares tested assets and canonical-only policy, preserving SPA and sourc
   await assert.rejects(verifyPages(dist,manifest,'c'.repeat(40)),/manifest mismatch/)
   await writeFile(join(dist,'assets/index-12345678.js'),'different')
   await assert.rejects(verifyPages(dist,manifest,commit),/manifest mismatch/)
+})
+test('requires site configuration and verifies its exact contents before publication',async t=>{
+  const {dist,manifest}=await fixture(t)
+  const config=join(dist,'config.json')
+  await rm(config)
+  await assert.rejects(preparePages(dist,manifest,commit),/Required production asset missing: config\.json/)
+  await writeFile(config,'{}')
+  await preparePages(dist,manifest,commit)
+  await writeFile(config,'{}\n')
+  await assert.rejects(verifyPages(dist,manifest,commit),/manifest mismatch/)
+})
+test('includes the configuration rule in the Pages limit',async t=>{
+  const {dist,manifest}=await fixture(t)
+  for (let i=0;i<95;i++) await writeFile(join(dist,'assets',`module${i}-12345678.js`),'')
+  await assert.rejects(preparePages(dist,manifest,commit),/rule limit exceeded/)
+  await rm(join(dist,'assets/module94-12345678.js'))
+  await preparePages(dist,manifest,commit)
 })
 test('rejects hidden files, unexpected executable routes and symlink escapes',async t=>{
   const {dist,manifest}=await fixture(t)

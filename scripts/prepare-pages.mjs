@@ -16,8 +16,13 @@ https://web.otakuroom.net/*
   ! Content-Security-Policy
   Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https: wss:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
   ! X-Robots-Tag
+
+/config.json
+  ! Cache-Control
+  Cache-Control: no-store
 `
 const metadata = new Set(['_headers', ...child404])
+const siteFiles = new Set(['index.html', 'config.json'])
 const versioned = /^_native-production\/[0-9a-f]{64}\//
 const hashedAsset = /^assets\/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/
 const safePath = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/
@@ -50,16 +55,16 @@ function headers(files) {
   const versions = new Set(original.filter(f => versioned.test(f.path)).map(f => f.path.split('/')[1]))
   if (versions.size !== 1) throw Error('Expected one tested native-production version.')
   const prefix = '_native-production/' + [...versions][0] + '/'
-  for (const path of ['index.html', prefix+'codec.js', prefix+'libav/sources/SHA256SUMS']) {
+  for (const path of [...siteFiles, prefix+'codec.js', prefix+'libav/sources/SHA256SUMS']) {
     if (!original.some(f=>f.path===path)) throw Error('Required production asset missing: ' + path)
   }
   for (const { path } of original) {
-    if (path !== 'index.html' && !versioned.test(path) && !hashedAsset.test(path) && !path.startsWith('licenses/')) {
+    if (!siteFiles.has(path) && !versioned.test(path) && !hashedAsset.test(path) && !path.startsWith('licenses/')) {
       throw Error('Unexpected production asset; review before publishing: ' + path)
     }
   }
   const cache = original.filter(f => versioned.test(f.path) || hashedAsset.test(f.path))
-  if (cache.length + 2 > 100) throw Error('Pages _headers rule limit exceeded.')
+  if (cache.length + 3 > 100) throw Error('Pages _headers rule limit exceeded.')
   return baseHeaders + cache.map(f => '\n/' + f.path + '\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n').join('')
 }
 
