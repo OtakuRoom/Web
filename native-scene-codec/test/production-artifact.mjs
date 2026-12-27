@@ -144,10 +144,12 @@ try {
     {status:200,body:'{'},
     {status:200,body:'{"sources":[]}'},
   ]) {
+    const start=homeRequests.length
     configOverride=invalid
     await configResponse(()=>home.reload(),invalid.status)
     await retry.waitFor()
     assert.equal(await home.locator('.site-header').count(),0)
+    assert.deepEqual(homeRequests.slice(start).filter(path=>/^\/assets\/(client|user-account|publications|native-scene)-/.test(path)),[])
   }
   const key=await generateKeyPair('Ed25519')
   const sourceName=key.publicKey.toCID().toString(base36)
