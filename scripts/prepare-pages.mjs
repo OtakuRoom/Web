@@ -22,7 +22,7 @@ https://web.otakuroom.net/*
   Cache-Control: no-store
 `
 const metadata = new Set(['_headers', ...child404])
-const siteFiles = new Set(['index.html', 'config.json'])
+const siteFiles = new Set(['index.html', 'config.json', 'media-worker.js'])
 const versioned = /^_native-production\/[0-9a-f]{64}\//
 const hashedAsset = /^assets\/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/
 const safePath = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/

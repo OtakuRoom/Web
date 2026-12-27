@@ -177,7 +177,6 @@ async function redeem() {
 
 <template>
   <section class="invitation-panel" :aria-label="t.title">
-    <h3>{{ t.title }}</h3>
     <template v-if="info">
       <div class="invitation-own">
         <p>{{ t.own }}: <code class="invitation-code">{{ info.code }}</code></p>
@@ -206,14 +205,13 @@ async function redeem() {
 
 <style scoped>
 .invitation-panel,.invitation-panel form { display:grid; grid-template-columns:minmax(0,1fr); gap:.5rem; }
-.invitation-panel { border-block-start:1px solid var(--line); padding-block-start:.7rem; }
-.invitation-panel h3 { font-size:1rem; }
+.invitation-panel { gap: .85rem; }
 .invitation-hint { font-size:.84rem; line-height:1.5; }
 .invitation-hint p + p { margin-block-start:.35rem; }
 .invitation-own { display:grid; grid-template-columns:minmax(0,1fr); gap:.35rem; }
 .invitation-own button { justify-self:start; }
 .invitation-result { border-inline-start:3px solid var(--line); padding:.35rem .6rem; }
-.invitation-result:has(+ button) { scroll-margin-block-end:calc(44px + 1rem); }
+.invitation-result { scroll-margin-block:var(--header-height) calc(var(--bottom-nav-height) + 44px + 1.5rem); }
 .invitation-result:focus-visible,.invitation-panel summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .invitation-panel summary { cursor:pointer; min-height:44px; align-content:center; }
 .invitation-code { display:block; font-size:clamp(.8125rem,4.35vw,1rem); overflow-wrap:anywhere; user-select:all; color:var(--accent); }

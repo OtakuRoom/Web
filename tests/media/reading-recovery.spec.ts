@@ -222,6 +222,8 @@ for (const [transition,legacy] of [['leave',false],['switch-account',false],['re
   expect(counts.balance).toBe(80)
   if(transition==='switch-account'){
     await balance(page).click()
+    await page.locator('.account-popover').getByRole('link',{name:'Sign-in & security'}).click()
+    await expect(page.locator('.scene-reader')).toHaveCount(0)
     await page.getByRole('button',{name:'Sign in with an existing ID'}).click()
     const input=page.locator('#private-sign-in-id')
     await input.fill('z'.repeat(32));await input.press('Enter')
@@ -241,14 +243,16 @@ for (const [transition,legacy] of [['leave',false],['switch-account',false],['re
     await expect.poll(()=>wire.receipts,{timeout:8000}).toBe(1)
     if(transition==='switch-account'){
       await expect(balance(page)).toContainText('200 Coins')
-      await page.keyboard.press('Escape')
+      await page.getByRole('button',{name:'Back',exact:true}).click()
       await expect(buy(page)).toBeVisible()
       await balance(page).click()
+      await page.locator('.account-popover').getByRole('link',{name:'Sign-in & security'}).click()
+      await expect(page.locator('.scene-reader')).toHaveCount(0)
       await page.getByRole('button',{name:'Sign in with an existing ID'}).click()
       const input=page.locator('#private-sign-in-id')
       await input.fill('x'.repeat(32));await input.press('Enter')
       await expect(balance(page)).toContainText('80 Coins')
-      await page.keyboard.press('Escape')
+      await page.getByRole('button',{name:'Back',exact:true}).click()
       await expect(interrupted(page)).toBeVisible()
     }else await expect(balance(page)).toContainText('80 Coins')
   }
@@ -293,12 +297,14 @@ test('a paid response arriving after an account switch cannot display for anothe
   await page.waitForFunction(()=>!!Reflect.get(window,'deliver'))
   async function switchTo(id:string, coins:number) {
     await balance(page).click()
+    await page.locator('.account-popover').getByRole('link',{name:'Sign-in & security'}).click()
+    await expect(page.locator('.scene-reader')).toHaveCount(0)
     await page.getByRole('button',{name:'Sign in with an existing ID'}).click()
     const input = page.locator('#private-sign-in-id')
     await input.fill(id)
     await input.press('Enter')
     await expect(balance(page)).toContainText(String(coins))
-    await page.keyboard.press('Escape')
+    await page.getByRole('button',{name:'Back',exact:true}).click()
   }
   await switchTo('z'.repeat(32),200)
   await page.evaluate(()=>Reflect.get(window,'deliver')())

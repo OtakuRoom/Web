@@ -1,6 +1,7 @@
 // Only explicit native reading builds use this adapter.
 import { CID } from 'multiformats/cid'
 import { UnsupportedMediaError, UnavailableAttachmentError, NativeAssetUnavailableError, CorruptMediaError, DecodeMediaError, nativeAssetUrl, waitForNativeAsset } from './native-assets'
+import type { VideoFile, VideoType } from './video-range'
 import type { CanvasConfig } from '@otakuroom/canvas-renderer'
 import type { NativeFrameReference } from './native-frame'
 import type { NetworkClient } from '../network/client'
@@ -117,6 +118,10 @@ async function authorizedKey(authorize: SceneAuthorization, request: Parameters<
 export async function loadNativeScene(options: {
   network: Pick<NetworkClient,'readFile'|'listDirectory'>;
   authorize: SceneAuthorization;
+  video?: {
+    prepare: (type?: VideoType) => Promise<void>
+    open: (path: string, size: number, type: VideoType) => VideoFile
+  };
   access: NativeSceneAccess;
   retryId?: string;
   signal?: AbortSignal;
@@ -139,6 +144,13 @@ export async function loadNativeScene(options: {
   if (!isNativeSceneAccess(access)) throw new Error('Native access requires verified scene provenance.')
   const {sourceAddress,sceneIdentity,sceneIpfsHash}=access
   const context={sourceAddress,sceneIdentity,sceneIpfsHash}
+  // Check this browser's native media path before any video purchase.
+  const video = options.video
+  if (access.sceneKind === 2) {
+    if (!video) throw new UnsupportedMediaError('Video playback unavailable.')
+    await video.prepare()
+    signal?.throwIfAborted()
+  }
   const key = await authorizedKey(options.authorize,{...context,kind:'scene',packet:access.sceneEncryptionData},signal)
   signal?.throwIfAborted()
   const root = `/ipfs/${access.sceneIpfsHash}`
@@ -250,6 +262,24 @@ export async function loadNativeScene(options: {
   // This directory is already part of the authorized scene. Reject an
   // unusable attachment before asking the server to charge for it.
   const {files, videos} = prepareAttachments(native)
+  const selection = native.layout === 'video' ? [...videos.values()] :
+    files.filter((file,index) => (retryId === undefined || String(index) === retryId) && displayableFile(file))
+  const unavailable = new Map<VideoType,unknown>()
+  for (const type of new Set(selection.filter(playableVideo).map(videoType))) {
+    try {
+      if (!video) throw new UnsupportedMediaError('Video playback unavailable.')
+      await video.prepare(type)
+    } catch (error) {
+      signal?.throwIfAborted()
+      unavailable.set(type,error)
+    }
+  }
+  signal?.throwIfAborted()
+  // A mixed gallery can still show its other files. Never buy a directory
+  // when none of the selected files is usable on this browser.
+  if (unavailable.size && selection.every(file => playableVideo(file) && unavailable.has(videoType(file)))) {
+    throw unavailable.values().next().value
+  }
   const attachmentKey = await authorizedKey(options.authorize,{...context,kind:'attachment',packet:native.attachmentPacket},signal)
   signal?.throwIfAborted()
   let rootCid: string
@@ -264,8 +294,18 @@ export async function loadNativeScene(options: {
   } catch {
     throw new CorruptMediaError('Native attachment root is invalid.')
   }
+  const locationOf = (file: AttachmentFile) => `/ipfs/${rootCid}/${file.path.join('/')}`
+  const stream = (file: AttachmentFile) => {
+    const type = videoType(file)
+    if (unavailable.has(type)) {
+      const cause = unavailable.get(type)
+      if (cause instanceof UnsupportedMediaError) throw cause
+      throw new DOMException('Video service unavailable.', 'NetworkError')
+    }
+    return video!.open(locationOf(file),file.size,type)
+  }
   const readAttachment = async (file: AttachmentFile) => {
-    const bytes = await network.readFile(`/ipfs/${rootCid}/${file.path.join('/')}`,{maxBytes:file.size,signal})
+    const bytes = await network.readFile(locationOf(file),{maxBytes:file.size,signal})
     if (bytes.length!==file.size) throw new CorruptMediaError('Native attachment size does not match its directory.')
     return attachmentBlob(file.path.at(-1)!,bytes)
   }
@@ -274,14 +314,12 @@ export async function loadNativeScene(options: {
       const file = videos.get(action.id)
       if (file) {
         await addPage(action.id, async () => {
-          const media = await readAttachment(file)
-          if (!media.type.startsWith('video/')) throw new UnsupportedMediaError('Native video format is unsupported.')
           let thumbnail: Blob | undefined
           // Avoid another network read or delaying playback for optional art.
           if (hasPoster && still.bytes && !still.faces?.length && !still.canvas) {
             try { thumbnail = imageBlob(base64Bytes(still.bytes)) } catch { /* Play without a poster. */ }
           }
-          return {id:action.id,media,thumbnail,label:file.path.at(-1),path:file.path}
+          return {id:action.id,video:stream(file),thumbnail,label:file.path.at(-1),path:file.path}
         }, file.path)
       } else {
         await addPage(action.id, () => decodeAction(action,imageReader))
@@ -295,7 +333,10 @@ export async function loadNativeScene(options: {
         actions.push({id, path:file.path, label:file.path.at(-1), problem:'unsupported'})
         continue
       }
-      await addPage(id, async () => ({id,media:await readAttachment(file),label:file.path.at(-1),path:file.path}), file.path)
+      await addPage(id, async () => {
+        const item = {id,label:file.path.at(-1),path:file.path}
+        return playableVideo(file) ? {...item,video:stream(file)} : {...item,media:await readAttachment(file)}
+      }, file.path)
     }
   }
   return finish()
@@ -472,9 +513,13 @@ async function decodeAction(action:DecodedAction,read:PreparedImageReader):Promi
 
 interface AttachmentFile {path:string[];size:number}
 
+function videoType(file: AttachmentFile): VideoType {
+  return /\.webm$/i.test(file.path.at(-1)!) ? 'video/webm' : 'video/mp4'
+}
+
 function playableVideo(file: AttachmentFile) {
   const name = file.path.at(-1)!
-  // A shorter file cannot even contain the signature checked by attachmentBlob.
+  // A shorter file cannot even contain the video signature.
   return (file.size >= 12 && /\.mp4$/i.test(name)) || (file.size >= 4 && /\.webm$/i.test(name))
 }
 
@@ -486,7 +531,7 @@ function displayableFile(file: AttachmentFile) {
 
 function prepareAttachments(native: DecodedScene) {
   try {
-    const {rootName, files} = attachmentFiles(native.attachmentTree)
+    const {rootName, files} = attachmentFiles(native.attachmentTree, native.layout === 'video')
     if (!files.length) throw new Error('Native attachment directory is empty.')
     const videos = new Map<string, AttachmentFile>()
     if (native.layout === 'video') {
@@ -508,7 +553,7 @@ function prepareAttachments(native: DecodedScene) {
 }
 
 /** FileTree describes the authorized root, not arbitrary remote paths. Links are never followed. */
-function attachmentFiles(encoded: unknown): {rootName:string;files:AttachmentFile[]} {
+function attachmentFiles(encoded: unknown, streaming: boolean): {rootName:string;files:AttachmentFile[]} {
   if (typeof encoded!=='string' || encoded.length>1_400_000) throw new Error('Invalid attachment directory.')
   const bytes=Uint8Array.from(atob(encoded),value=>value.charCodeAt(0))
   const tree=fileTree.toObject(fileTree.decode(bytes),{arrays:true,defaults:true,longs:String})
@@ -521,7 +566,7 @@ function attachmentFiles(encoded: unknown): {rootName:string;files:AttachmentFil
       if (typeof node.size!=='string' || !/^\d+$/.test(node.size) || node.children.length || !path.length) throw new Error('Invalid attachment file.')
       const size=Number(node.size)
       total+=size
-      if (!Number.isSafeInteger(size) || total>maxAttachmentBytes || files.length>=128) throw new Error('Attachment files exceed limit.')
+      if (!Number.isSafeInteger(total) || (!streaming && total>maxAttachmentBytes) || files.length>=128) throw new Error('Attachment files exceed limit.')
       files.push({path,size})
       return
     }
@@ -546,13 +591,6 @@ function attachmentFiles(encoded: unknown): {rootName:string;files:AttachmentFil
 
 function attachmentBlob(name:string,bytes:Uint8Array):Blob {
   const ext=name.split('.').at(-1)?.toLowerCase()
-  if (ext==='mp4' && bytes.length>=12 && new TextDecoder().decode(bytes.subarray(4,8))==='ftyp') {
-    return new Blob([new Uint8Array(bytes).buffer],{type:'video/mp4'})
-  }
-  if (ext==='webm' && bytes[0]===0x1a && bytes[1]===0x45 && bytes[2]===0xdf && bytes[3]===0xa3) {
-    return new Blob([new Uint8Array(bytes).buffer],{type:'video/webm'})
-  }
-  if (ext==='mp4' || ext==='webm') throw new CorruptMediaError('Native video header is invalid.')
   if (['png','jpg','jpeg','webp','gif'].includes(ext ?? '')) {
     try { return imageBlob(bytes) } catch { throw new CorruptMediaError('Native image header is invalid.') }
   }

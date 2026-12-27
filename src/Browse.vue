@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { accountRevision, accountSession, accountState } from './account/browser'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { lastAlbumQueries, lastSceneFilters, visit, type CardPosition, type SourceGroup } from './browse-position'
+import type { ReadingPosition } from './reader-state'
 import { t, locale } from './i18n'
+import { accountLink, t as accountLabels } from './account-ui'
 import { clearHistory, favorites, history, remember, toggleFavorite, lastReadFor, forgetLastRead } from './library'
 import { nativeShare, parseShare, type PublicShareTarget } from './share'
 import { catalogAllowsStoredPath } from './content/source-policy'
@@ -58,14 +61,11 @@ function applySearch(query: AlbumQuery) {
 }
 const filter = ref('')
 const albumQuery = ref<AlbumQuery>(emptyAlbumQuery())
-const lastAlbumQueries = new Map<string, {query: AlbumQuery; group: SourceGroup; top?: number}>()
 const sceneKind = ref<number | null>(null)
-const lastSceneFilters = new Map<string, { query: string; kind: number | null; top?: number }>()
 function albumFilterKey(view: AlbumView) {
   return JSON.stringify([view.source.sourceName, view.album.ipfsHash])
 }
 const homeFilter = ref('')
-type SourceGroup = 'all' | 'official' | 'great'
 const sourceGroup = ref<SourceGroup>('all')
 const sourceGroups = computed(() => ({
   all: t.value.allSources, official: t.value.officialSources, great: t.value.featuredSources,
@@ -123,8 +123,6 @@ const offline = ref(!navigator.onLine)
 function connectionChanged() {
   const reconnect = offline.value && navigator.onLine
   offline.value = !navigator.onLine
-  // Recheck the signed policy on reconnection, even in a background tab.
-  if (reconnect) refreshPolicy()
   // Only retry catalog reads. Never restart a reader or a wallet operation.
   if (reconnect && !loading.value && (failed.value || failedSources.value)) reload.value++
 }
@@ -132,18 +130,31 @@ const {
   sceneIndex: currentSceneIndex, content: sceneContent, state: readState, stop: stopReading, load: prepareReading,
   read: readCurrentScene, ready: contentReady, resumeSlides, reserveReading, assetsUnavailable: handleAssetsUnavailable,
 } = useSceneReading(albumView)
+const attachmentDue = computed(() => readState.value === 'attachment' || readState.value === 'attachment-insufficient')
+const insufficient = computed(() => readState.value === 'insufficient' || readState.value === 'attachment-insufficient')
 const pendingVideo = computed(() => {
   const scene = albumView.value?.scenes[currentSceneIndex.value]
-  return readState.value === 'attachment' && scene?.kind === 2 ? scene : undefined
+  return attachmentDue.value && scene?.kind === 2 ? scene : undefined
 })
 const checking = ref(false)
+const balanceFailed = ref(false)
+watch([readState, accountRevision], () => { balanceFailed.value = false })
 async function checkBalance() {
-  if (checking.value) return
+  if (checking.value || accountState.value.status !== 'signed-in') return
+  const revision = accountRevision.value
+  const current = readState.value
   checking.value = true
-  try { await accountSession.refreshBalance() } catch { /* Keep the per-target uncertainty visible. */ }
+  balanceFailed.value = false
+  try {
+    await accountSession.refreshBalance()
+    if (accountState.value.coin !== undefined && !accountState.value.issue) return
+  } catch { /* A refresh cannot reconcile a purchase on its own. */ }
   finally { checking.value = false }
+  if (current === readState.value && revision === accountRevision.value) balanceFailed.value = true
 }
 const initialAction = ref<'first' | 'last'>('first')
+const reader = ref<InstanceType<typeof SceneReader>>()
+const initialPosition = shallowRef<ReadingPosition>()
 let pendingRead: {
   path: string; user: string; revision: number; source: string; cid: string
   action: 'first' | 'last'; automatic: boolean
@@ -269,16 +280,6 @@ const shareTarget = computed<PublicShareTarget | undefined>(() => {
   if (route.name === 'scene' && scene) return { kind: 'scene', ...common, sceneIdentity: scene.identity }
   return undefined
 })
-let policyTimer: ReturnType<typeof setInterval> | undefined
-const policyLifetime = new AbortController()
-function refreshPolicy() {
-  // A known-offline background poll cannot validate a policy and must not
-  // discard already authorized local media. Genuine validation failures still fail closed.
-  if (production && navigator.onLine !== false) void loadSourceNames(policyLifetime.signal, true).catch(() => {})
-}
-function refreshVisiblePolicy() {
-  if (!document.hidden) refreshPolicy()
-}
 onMounted(() => {
   window.addEventListener('scroll', protectCatalog, {passive:true})
   window.addEventListener('pointerup', catalogPointerEnd, true)
@@ -286,9 +287,6 @@ onMounted(() => {
   window.addEventListener('blur', clearCatalogPointers)
   window.addEventListener('online', connectionChanged)
   window.addEventListener('offline', connectionChanged)
-  if (!production) return
-  document.addEventListener('visibilitychange', refreshVisiblePolicy)
-  policyTimer = setInterval(refreshVisiblePolicy, 60_000)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', protectCatalog)
@@ -297,45 +295,77 @@ onBeforeUnmount(() => {
   window.removeEventListener('blur', clearCatalogPointers)
   window.removeEventListener('online', connectionChanged)
   window.removeEventListener('offline', connectionChanged)
-  policyLifetime.abort()
-  if (policyTimer !== undefined) clearInterval(policyTimer)
-  document.removeEventListener('visibilitychange', refreshVisiblePolicy)
 })
 
 function galleryLink(href: string) {
   return document.querySelector<HTMLAnchorElement>(`main .gallery-link[href="${CSS.escape(href)}"]`)
 }
 
-// Restore the opened card, not a raw scroll offset. The number of columns or
-// cover proportions may have changed while the user was reading.
-function restoreCard(href: string, top: number | undefined, signal: AbortSignal) {
-  if (top === undefined) return
-  requestAnimationFrame(() => {
-    if (signal.aborted || window.scrollY > 1 || document.activeElement !== document.body) return
+function rememberGallery(page: string, name: unknown, href?: string) {
+  if (!['album','source','home','search'].includes(String(name))) return
+  const link = href ? galleryLink(href) : [...document.querySelectorAll<HTMLAnchorElement>('main .gallery-link')]
+    .find(item => (item.closest('.gallery-card')?.getBoundingClientRect().bottom ?? 0) > 90)
+  const top = link?.closest('.gallery-card')?.getBoundingClientRect().top
+  const card = link && top !== undefined ? {href:link.getAttribute('href')!, top} : undefined
+  if (name === 'album' && albumView.value) {
+    lastSceneFilters.set(albumFilterKey(albumView.value), {query:filter.value, kind:sceneKind.value, card})
+    if (lastSceneFilters.size > 24) lastSceneFilters.delete(lastSceneFilters.keys().next().value!)
+  } else {
+    lastAlbumQueries.set(page, {query:albumQuery.value, group:sourceGroup.value, search:homeFilter.value, card})
+    if (lastAlbumQueries.size > 24) lastAlbumQueries.delete(lastAlbumQueries.keys().next().value!)
+  }
+}
+
+onBeforeRouteLeave((to, from) => {
+  rememberGallery(from.fullPath, from.name)
+  const view = albumView.value
+  const scene = view?.scenes[currentSceneIndex.value]
+  const index = window.history.state?.position
+  if (view && scene && reader.value && Number.isInteger(index) && ['account','security','invitations','gifts'].includes(String(to.name))) {
+    visit.reader = {path:from.fullPath, index, source:view.source.sourceName, cid:scene.ipfsHash, position:reader.value.capturePosition()}
+  }
+})
+
+// Restore when the selected card arrives, even if another source is still
+// loading. Do not pull a user back after they have started another interaction.
+function restoreCard(position: CardPosition | undefined, signal: AbortSignal) {
+  if (!position) return
+  const {href,top} = position
+  const listener = new AbortController()
+  const done = () => { listener.abort(); stop() }
+  const stop = watch([homeSources,albumView,sourceView,loading], () => {
     const link = galleryLink(href)
-    const card = link?.closest('.gallery-card')
-    if (!link || !card) return
-    const target = Math.min(Math.max(70, top), Math.max(70, innerHeight - 140))
-    window.scrollBy(0, card.getBoundingClientRect().top - target)
-    link.focus({preventScroll:true})
-  })
+    if (!link && loading.value) return
+    requestAnimationFrame(() => {
+      if (signal.aborted || listener.signal.aborted) return
+      done()
+      const card = link?.closest('.gallery-card')
+      if (!card || !link?.isConnected || window.scrollY > 1 || document.activeElement !== document.body) return
+      // A partially visible first card should return at the same offset.
+      const target = Math.min(Math.max(110 - card.getBoundingClientRect().height,top),innerHeight - 110)
+      window.scrollBy(0,card.getBoundingClientRect().top - target)
+      link.focus({preventScroll:true})
+      protectCatalog()
+    })
+  }, {flush:'post', immediate:true})
+  signal.addEventListener('abort',done,{once:true})
+  for (const event of ['pointerdown','keydown','wheel']) {
+    window.addEventListener(event,done,{signal:listener.signal,capture:true,passive:true})
+  }
 }
 
 watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], previous, onCleanup) => {
   const from = previous?.[0] && current !== previous[0] ? router.resolve(previous[0]) : undefined
-  const top = from ? galleryLink(current)?.closest('.gallery-card')?.getBoundingClientRect().top : undefined
-  if (from && ['search', 'source', 'home'].includes(String(from.name))) {
-    lastAlbumQueries.set(from.fullPath, {query: albumQuery.value, group: sourceGroup.value, top})
-    if (lastAlbumQueries.size > 24) lastAlbumQueries.delete(lastAlbumQueries.keys().next().value!)
-  }
-  if (from?.name === 'album' && albumView.value) {
-    lastSceneFilters.set(albumFilterKey(albumView.value), {query: filter.value, kind: sceneKind.value, top})
-    if (lastSceneFilters.size > 24) lastSceneFilters.delete(lastSceneFilters.keys().next().value!)
-  }
+  if (from) rememberGallery(from.fullPath, from.name, current)
+  // Keep this position through a failed directory read, but never carry it
+  // to a different history entry or account.
+  if (visit.reader?.path !== current || visit.reader.index !== window.history.state?.position) visit.reader = undefined
+  initialPosition.value = undefined
   if (current !== previous?.[0]) {
     clearCatalogPointers()
     const saved = lastAlbumQueries.get(current)
     sourceGroup.value = saved?.group ?? 'all'
+    homeFilter.value = saved?.search ?? ''
     albumQuery.value = saved?.query ?? emptyAlbumQuery()
     filter.value = ''
     sceneKind.value = null
@@ -363,6 +393,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     const sources = await retryRead(() => loadSourceNames(signal, production), signal)
     if (signal.aborted) return
     if (searching.value || route.name === 'home') {
+      if (current !== previous?.[0]) restoreCard(lastAlbumQueries.get(current)?.card,signal)
       await loadCatalog(sources, searching.value, signal, partialRetry)
       return
     }
@@ -371,6 +402,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
       const result = await retryRead(() => loadSource(String(route.params.name), signal), signal)
       if (controller.signal.aborted) return
       sourceView.value = result
+      if (current !== previous?.[0]) restoreCard(lastAlbumQueries.get(current)?.card,signal)
       remember({ path: path.value, title: result.source.name || result.source.sourceName })
     } else {
       const hint = route.query.source
@@ -383,6 +415,14 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
         if (remembered) {
           filter.value = remembered.query
           sceneKind.value = remembered.kind
+          if (remembered.card) {
+            // Returning through the reader adds a verified source hint to
+            // previously unqualified links. Resolve the original selection too.
+            const original = router.resolve(remembered.card.href).params.sceneIdentity
+            const wanted = from?.name === 'scene' ? from.params.sceneIdentity : original
+            const id = filteredScenes.value.some(({scene}) => scene.identity === wanted) ? wanted : original
+            restoreCard({...remembered.card, href:router.resolve(sceneLink(String(id))).href},signal)
+          }
         }
       }
       remember({ path: libraryPath.value ?? path.value, title: result.album.name })
@@ -393,7 +433,15 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
           accountState.value.status === 'signed-in' && gesture.user === accountState.value.userId &&
           gesture.source === result.source.sourceName && gesture.cid === result.scenes[currentSceneIndex.value]?.ipfsHash
         if (!explicit) reservation?.controller.abort()
-        void prepareReading(explicit ? 'open' : undefined, explicit ? reservation : undefined, gesture?.automatic)
+        // This can only reopen the original history entry. The session's
+        // reload intent independently refuses every uncached authorization.
+        const returning = visit.reader
+        visit.reader = undefined
+        if (!explicit && returning &&
+            returning.source === result.source.sourceName && returning.cid === result.scenes[currentSceneIndex.value]?.ipfsHash) {
+          initialPosition.value = returning.position
+        }
+        void prepareReading(explicit ? 'open' : initialPosition.value ? 'reload' : undefined, explicit ? reservation : undefined, gesture?.automatic)
       }
 
     }
@@ -401,15 +449,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     reservation?.controller.abort()
     if (!controller.signal.aborted) failed.value = true
   } finally {
-    if (!controller.signal.aborted) {
-      loading.value = false
-      if (from?.name === 'scene' && route.name === 'album' && albumView.value) {
-        const href = router.resolve(sceneLink(String(from.params.sceneIdentity))).href
-        restoreCard(href, lastSceneFilters.get(albumFilterKey(albumView.value))?.top, controller.signal)
-      } else if (from && (from.name === 'album' || from.name === 'source')) {
-        restoreCard(from.href, lastAlbumQueries.get(current)?.top, controller.signal)
-      }
-    }
+    if (!controller.signal.aborted) loading.value = false
   }
 }, { immediate: true })
 </script>
@@ -580,13 +620,17 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     </template>
 
     <template v-else-if="albumView">
-      <SceneReader v-if="sceneContent && currentSceneIndex >= 0 && accountState.status==='signed-in'"
+      <SceneReader ref="reader" :position="initialPosition" v-if="sceneContent && currentSceneIndex >= 0 && accountState.status==='signed-in'"
         :client-link="native || download" :reloading="readState === 'loading'" :actions="sceneContent.actions" :layout="sceneContent.layout" :scene-index="currentSceneIndex" :scene-count="albumView.scenes.length"
         :title="albumView.scenes[currentSceneIndex]?.bookmark || albumView.album.name" :initial-action="initialAction" :resume-slides="resumeSlides"
         @ready="contentReady" @reload="readCurrentScene" @navigate-scene="navigateScene" @back="backToAlbum" @assets-unavailable="handleAssetsUnavailable">
         <template #options>
           <PublicationActions :can-favorite="true" :saved="saved" :native="native"
             :share-target="shareTarget" :allowed-sources="previewSourceNames()" @favorite="favorite" />
+          <div class="reader-account-links">
+            <RouterLink class="button secondary" :to="accountLink(route, '/account')">{{ accountLabels.account }}</RouterLink>
+            <RouterLink class="button secondary" :to="accountLink(route, '/gifts')">{{ accountLabels.gifts }}</RouterLink>
+          </div>
         </template>
       </SceneReader>
       <template v-else>
@@ -609,9 +653,6 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
           <template v-else-if="readState === 'pending'">
             <p>{{ t.purchaseUncertain }}</p>
             <p class="balance-hint">{{ t.walletOnly }}</p>
-            <button type="button" class="secondary" :disabled="checking || offline" @click="checkBalance">
-              {{ t.checkWallet }}<template v-if="accountState.coin !== undefined"> · {{ accountState.coin }}</template>
-            </button>
           </template>
           <p v-else-if="readState === 'assets'">{{ t.readerAssetsUnavailable }}</p>
           <template v-else-if="readState === 'busy' || readState === 'interrupted'">
@@ -628,20 +669,26 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
           <template v-else>
             <p v-if="readState === 'reload'">{{ t.authorizedLoadFailed }}</p>
             <p v-else-if="readState === 'decode' || readState === 'read'">{{ readState === 'decode' ? t.decodeFailed : t.readFailed }}</p>
-            <p v-else-if="readState === 'attachment'">{{ pendingVideo ? t.videoAttachmentNeeded : t.attachmentNeeded }}</p>
+            <p v-else-if="attachmentDue">{{ pendingVideo ? t.videoAttachmentNeeded : t.attachmentNeeded }}</p>
             <p v-else-if="readState === 'failed'">{{ t.loadBeforePurchase }}</p>
             <p v-else-if="readState === 'blocked'">{{ t.authorizationBlocked }}</p>
             <p v-else-if="readState === 'denied'">{{ t.deniedRead }}</p>
-            <template v-else-if="readState === 'insufficient'">
+            <template v-if="insufficient">
               <p>{{ t.notEnoughCoin }}</p>
               <p class="balance-hint">{{ t.refreshBalanceHint }}</p>
             </template>
             <button type="button" :disabled="offline" @click="readCurrentScene()">
               {{ readState === 'authorized' ? t.read : readState === 'reload' || readState === 'decode' || readState === 'read' ? t.reloadContent :
-                readState === 'attachment' ? (pendingVideo ? t.playWithCoins : t.readAttachment) : readState === 'blocked' ? t.retry : t.readWithCoins }}
+                attachmentDue ? (pendingVideo ? t.playWithCoins : t.readAttachment) : readState === 'blocked' ? t.retry : t.readWithCoins }}
             </button>
             <CardArtwork v-if="pendingVideo" :key="pendingVideo.ipfsHash" class="video-access-preview" kind="scene"
               :label="pendingVideo.bookmark || t.video" :load="signal => loadSceneThumbnail(pendingVideo!, signal)" />
+          </template>
+          <template v-if="accountState.status === 'signed-in' && (readState === 'pending' || insufficient)">
+            <button type="button" class="secondary" :disabled="checking || offline" :aria-busy="checking" @click="checkBalance">
+              {{ t.checkWallet }}<template v-if="accountState.coin !== undefined"> · {{ accountState.coin }}</template>
+            </button>
+            <p v-if="balanceFailed">{{ accountLabels.refreshFailed }}</p>
           </template>
         </template>
         <p v-else>{{ currentSceneIndex < 0 ? t.sceneUnavailable : t.previewUnavailable }}</p>

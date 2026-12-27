@@ -42,6 +42,7 @@ describe('formal production reading mode', () => {
     const readAlbums=vi.fn(async()=>[{ipfsHash:album}])
     const readScenes=vi.fn(async()=>[])
     vi.doMock('../../src/network/client',()=>({NetworkClient:class {
+      clearMediaCache=vi.fn()
       constructor(options:unknown){expect(options).toEqual({})}
       observer?: (body:Uint8Array | undefined)=>void
       observeOperation(fn: (body:Uint8Array | undefined)=>void){this.observer=fn}
@@ -79,9 +80,11 @@ describe('formal production reading mode', () => {
 
 it('uses a single verified Operation for all source groups and hides the catalog during a replacement',async()=>{
   productionEnv()
+  const clearMediaCache=vi.fn()
   let observe!: (body:Uint8Array|'pending'|undefined)=>void
   const readOperation=vi.fn(async()=>{const body=policy({official:[first],great:[first,second]});observe(body);return body})
   vi.doMock('../../src/network/client',()=>({NetworkClient:class {
+    clearMediaCache=clearMediaCache
     observeOperation(fn:typeof observe){observe=fn}
     readOperation=readOperation
   }}))
@@ -100,14 +103,20 @@ it('uses a single verified Operation for all source groups and hides the catalog
   expect(content.previewSourceNames('official')).toEqual([first,second])
   expect(content.previewSourceNames('great')).toEqual([])
   expect(content.sourceCatalogRevision.value).toBe(0)
+  expect(clearMediaCache).not.toHaveBeenCalled()
 
   observe(policy({official:[first],great:[second],blockedViewAndAdd:[first]}))
   expect(content.previewSourceNames('official')).toEqual([])
   expect(content.previewSourceNames('great')).toEqual([second])
   expect(content.sourceCatalogRevision.value).toBe(1)
+  expect(clearMediaCache).toHaveBeenCalledTimes(1)
   observe(undefined)
   expect(content.previewSourceNames()).toEqual([])
   expect(content.previewSourceNames('great')).toEqual([])
+  expect(clearMediaCache).toHaveBeenCalledTimes(2)
+  const {accountRevision}=await import('../../src/account/browser')
+  accountRevision.value++
+  expect(clearMediaCache).toHaveBeenCalledTimes(3)
 })
 
 it.each([true,false])('rechecks source after real account preflight reauthentication reads the next verified Operation (revoked: %s)',async revoked=>{
@@ -148,7 +157,7 @@ it.each([true,false])('rechecks source after real account preflight reauthentica
   const state=shallowRef<import('../../src/account/session').AccountState>({status:'idle'})
   const session=new AccountSession({storage:{getItem:async key=>storage.get(key)??null,setItem:async(key,v)=>{storage.set(key,v)}},
     exclusive:action=>action(),newInstallationId:()=> 'synthetic-device',adapter:()=>account,onState:value=>{state.value=value}})
-  vi.doMock('../../src/account/browser',()=>({accountState:state,accountSession:session,installAccountAdapter:()=>{},observeInvitationRules:()=>{}}))
+  vi.doMock('../../src/account/browser',()=>({accountState:state,accountRevision:shallowRef(0),accountSession:session,installAccountAdapter:()=>{},observeInvitationRules:()=>{}}))
   vi.doMock('../../src/network/client',()=>({NetworkClient:function(){return network}}))
   const access={sourceAddress:first,sceneIdentity:'synthetic-scene',sceneIpfsHash:album,sceneEncryptionData:'AQID',sceneKind:0}
   vi.doMock('../../src/content/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access})}))
@@ -185,6 +194,7 @@ it('does not clear a newer catalog when an older concurrent read fails after its
   let rejectOld!: (reason:Error)=>void
   const readOperation=vi.fn(async()=>{const body=policy({official:[first]});observe(body);return body})
   vi.doMock('../../src/network/client',()=>({NetworkClient:class {
+    clearMediaCache=vi.fn()
     observeOperation(fn:typeof observe){observe=fn}
     readOperation=readOperation
   }}))

@@ -11,7 +11,7 @@ async function fixture(t) {
   t.after(()=>rm(tmp,{recursive:true,force:true}))
   const dist=join(tmp,'dist'), manifest=join(tmp,'manifest.json')
   for (const folder of ['assets','licenses','_native-production/'+version+'/libav/sources']) await mkdir(join(dist,folder),{recursive:true})
-  for (const path of ['index.html','assets/index-12345678.js','licenses/reader-notices.txt',
+  for (const path of ['index.html','media-worker.js','assets/index-12345678.js','licenses/reader-notices.txt',
     '_native-production/'+version+'/codec.js','_native-production/'+version+'/libav/sources/SHA256SUMS']) {
     await writeFile(join(dist,path),path)
   }
@@ -44,6 +44,16 @@ test('requires site configuration and verifies its exact contents before publica
   await writeFile(config,'{}')
   await preparePages(dist,manifest,commit)
   await writeFile(config,'{}\n')
+  await assert.rejects(verifyPages(dist,manifest,commit),/manifest mismatch/)
+})
+test('requires the same media worker used during browser testing',async t=>{
+  const {dist,manifest}=await fixture(t)
+  const worker=join(dist,'media-worker.js')
+  await rm(worker)
+  await assert.rejects(preparePages(dist,manifest,commit),/Required production asset missing: media-worker\.js/)
+  await writeFile(worker,'original')
+  await preparePages(dist,manifest,commit)
+  await writeFile(worker,'different')
   await assert.rejects(verifyPages(dist,manifest,commit),/manifest mismatch/)
 })
 test('includes the configuration rule in the Pages limit',async t=>{

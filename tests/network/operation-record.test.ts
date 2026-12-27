@@ -33,6 +33,45 @@ function clientFixture() {
 }
 
 describe('fixed signed Operation high-water mark',()=>{
+  it('finishes the verified public policy read across a media clear while cancelling ordinary reads of the same CID',async()=>{
+    const client=new NetworkClient()
+    const observe=vi.fn()
+    client.observeOperation(observe)
+    const names={resolve:async function*(){yield result(1n,paths[0])}}
+    const cat=vi.fn(async function*(){
+      yield Uint8Array.of(1)
+      client.clearMediaCache()
+      yield Uint8Array.of(2)
+    })
+    Object.assign(client,{start:async()=>{},names,fs:{cat}})
+    const body=Uint8Array.of(1,2)
+    await expect(client.readOperation()).resolves.toEqual(body)
+    expect(observe.mock.calls).toEqual([['pending'],[body]])
+    await expect(client.readFile(paths[0],{maxBytes:2})).rejects.toMatchObject({name:'AbortError'})
+    expect(cat).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['caller','stop','deadline'])('keeps the %s cancellation on the signed body',async reason=>{
+    const client=new NetworkClient()
+    const deadline=new AbortController(), caller=new AbortController()
+    const timeout=vi.spyOn(AbortSignal,'timeout').mockReturnValue(deadline.signal)
+    const observe=vi.fn()
+    client.observeOperation(observe)
+    const names={resolve:async function*(){yield result(1n,paths[0])}}
+    const cat=async function*(){
+      if (reason==='stop') await client.stop()
+      else if (reason==='deadline') deadline.abort(new DOMException('Expired','TimeoutError'))
+      else caller.abort()
+      yield Uint8Array.of(1)
+    }
+    Object.assign(client,{start:async()=>{},names,fs:{cat}})
+    try {
+      await expect(client.readOperation(caller.signal)).rejects.toMatchObject({name:reason==='deadline'?'TimeoutError':'AbortError'})
+      expect(observe.mock.calls).toEqual([['pending'],[undefined]])
+      expect(timeout).toHaveBeenCalledWith(30_000)
+    } finally {timeout.mockRestore()}
+  })
+
   it('rejects lower sequences and same-sequence conflicting content using the signed CBOR sequence',async()=>{
     const f=clientFixture()
     await expect(f.client.readOperation()).resolves.toEqual(new TextEncoder().encode(paths[0]))
@@ -212,7 +251,7 @@ it('cancels an unsent purchase but drains a sent purchase after the view is canc
   const response=channel.request('buy_scene',Uint8Array.of(1),before.signal)
   // The remote receives the frame before navigation. Its response belongs to the account, not the view.
   await vi.waitFor(()=>expect(send).toHaveBeenCalledOnce())
-  before.abort();deliver()
+  before.abort();f.client.clearMediaCache();deliver()
   await expect(response).resolves.toEqual(Uint8Array.of(7))
   expect(stream.abort).not.toHaveBeenCalled()
   const cancelled=new AbortController();cancelled.abort()

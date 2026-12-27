@@ -495,7 +495,8 @@ export class PublicationReader {
       const kind = typeof scene.type === 'number' && Number.isSafeInteger(scene.type) ? scene.type : -1;
       // Older directories omit the size. The protected file tree is always
       // checked independently, even if this early warning was absent.
-      const tooLarge = (kind === 1 || kind === 2) && Number(scene.attachmentSize) > maxAttachmentBytes;
+      // Only ordinary attachment galleries materialize their files in memory.
+      const tooLarge = kind === 1 && Number(scene.attachmentSize) > maxAttachmentBytes;
       const entry = Object.freeze({
         identity,
         ipfsHash: validateCid(stringField(scene.ipfsHash)),

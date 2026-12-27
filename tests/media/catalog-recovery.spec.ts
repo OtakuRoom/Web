@@ -277,3 +277,68 @@ test('returning to a long album restores the same card, focus and scroll positio
   expect(Math.abs((await top())-before)).toBeLessThan(1)
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
+
+test('return to the selected search result before the slow source finishes',async({page})=>{
+  const body=fixtureModule.replace('loadSourceNames=async()=>[name]', 'loadSourceNames=async()=>["slow",name]')
+    .replace('loadSource=async()=>({source,albums:[album]})',`loadSource=async address=>{
+      if(address==='slow')await new Promise(resolve=>window.unblock=resolve)
+      return {source:{...source,sourceName:address},albums:Array.from({length:20},(_,i)=>({...album,ipfsHash:address+i,name:address==='slow'?'Late '+i:'Album '+i,sourceName:address}))}
+    }`)
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/search')
+  const link=page.getByRole('link',{name:/^Album 12 /})
+  await link.scrollIntoViewIfNeeded()
+  const top=()=>link.evaluate(node=>node.closest('.gallery-card')!.getBoundingClientRect().top)
+  const y=await top()
+  await link.click()
+  await expect(page.locator('.scene-grid')).toBeVisible()
+  await page.goBack()
+  await expect(link).toBeFocused({timeout:2500})
+  // The second visit can use a known cover ratio. Anchor its card, then
+  // verify that neither card nor title moves after the late result arrives.
+  const title=await link.boundingBox()
+  await page.evaluate(()=>Reflect.get(window,'unblock')())
+  await expect(page.locator('.catalog-new-results')).toBeVisible()
+  expect(Math.abs((await top())-y)).toBeLessThanOrEqual(2)
+  expect(await link.boundingBox()).toEqual(title)
+})
+
+test('leaving a filtered video for another kind returns to the matching card', async ({page})=>{
+  const body = fixtureModule
+    .replace("identity:'one',bookmark:'Scene one',ipfsHash:'scene-one',version:1,kind:0","identity:'one',bookmark:'Video A',ipfsHash:'scene-one',version:1,kind:2")
+    .replace("==='two')throw Error('fake response lost')","==='never')throw Error('fake response lost')")
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture')
+  await page.locator('.chip').filter({hasText:'Video'}).click()
+  const card=page.locator('.scene-grid a')
+  await expect(card).toHaveCount(1)
+  await card.click()
+  await expect(page.locator('.reader-stage img')).toBeVisible()
+  await page.locator('.scene-reader').press('PageDown')
+  await expect(page).toHaveURL(/scene\/two/)
+  await page.getByRole('button',{name:'Back to album'}).click()
+  await expect(card).toHaveCount(1)
+  await expect(card).toBeFocused({timeout:2500})
+})
+
+test('opening an account preserves a partially scrolled album',async({page})=>{
+  const body=fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})',
+    `loadAlbum=async()=>({source,album,scenes:Array.from({length:40},(_,i)=>({
+      ...scenes[0],identity:'s'+i,ipfsHash:'frame'+i,bookmark:'Panel '+i,thumbnailSize:{width:200,height:280}
+    }))})`)
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/album/view/fixture')
+  const card=page.locator('.scene-grid li').nth(4)
+  await card.scrollIntoViewIfNeeded()
+  await card.evaluate(el=>scrollBy(0,el.getBoundingClientRect().top+90))
+  const y=(await card.boundingBox())!.y
+  await page.locator('.account-panel > button').click()
+  await page.locator('.account-popover a[href^="/account"]').first().click()
+  await page.locator('.account-page .back').click()
+  await expect.poll(async()=>Math.abs((await card.boundingBox())!.y-y)).toBeLessThanOrEqual(2)
+})

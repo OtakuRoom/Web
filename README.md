@@ -119,7 +119,14 @@ you publish. It does not have to be on the official list.
 让服务器先单独返回 JSON，避免被单页应用的 HTML 回退覆盖。
 文件缺失、格式无效或空列表时页面暂停启动，修好后可直接重试。
 
-### Reading recovery and gifts / 恢复阅读与礼物
+### Account, reading recovery and gifts / 账户、恢复阅读与礼物
+
+Open `/account` to check the balance and most recent charge. `/account/security`
+shows the private recovery ID only on request, and handles switching and
+signing out. Use `/account/invitations` for invitations and `/gifts` for gifts.
+On a small screen these pages are also reachable from the reader’s **More**
+menu. Back returns to the same tab’s reader, paused, when the account, source
+and scene still match. It can reuse an existing grant but cannot buy one.
 
 A purchase receipt and a visible page are separate events. On a read
 failure, choose **Reload content** in the original tab. The key is held in
@@ -137,15 +144,31 @@ an uncertain purchase. Clearing site data or using another profile, device
 or origin removes this local protection. Once a frame has been shown, future
 visits follow the normal server purchase rules.
 
-The browser reads MP4 and WebM files into memory. Playback depends on the
-browser's installed codecs. The current limit is 32 MiB across an attachment
-directory, with at most 128 files. If the public scene metadata declares a
-larger size, the page stops before purchasing the scene. Older albums may
-omit that field. In that case the scene can be charged before the page sees
-the directory. It checks the directory and video path before requesting
-separate attachment access. A read timeout preserves pages already loaded.
-Isolated browser acceptance currently uses Chromium; Firefox and WebKit
-playback, native sharing and real desktop fullscreen remain unverified.
+**Playback and cache.** Host `/media-worker.js` at the site root as JavaScript
+over HTTPS. Keep `worker-src 'self'` and `media-src 'self'` in your CSP. The
+worker needs to control the page and only handles private `/_media/` video
+requests. It checks the requesting tab and uses an opaque, temporary URL.
+It stores no media, keys or account data and never uses an HTTP content gateway.
+An existing worker from another script at the same scope prevents activation.
+
+For MP4 and WebM video scenes, the browser checks the media bridge before
+requesting scene access. Once the scene is unlocked it checks the file path
+and container before asking you to pay separately for playback. A container
+check cannot guarantee support for the actual codec. The player requests
+ranges, including the tail index when needed, in chunks of at most 256 KiB.
+Playback can start well before the entire file has arrived. A full viewing
+can still transfer the entire file. Ordinary attachment galleries retain
+their 32 MiB total limit. All directories are limited to 128 files.
+
+Images and video share a tab-local UnixFS block cache capped at **48 MiB
+and 512 blocks**. It evicts least-recently-used blocks first. This budget
+excludes decoding surfaces and browser playback buffers. The client clears
+the cache on account or catalog invalidation and when leaving the site.
+The cache grants no access. Cached frames can remain usable offline, but
+missing blocks need a connection. There is no persistent offline library.
+Isolated acceptance uses Chromium. WebKitGTK has been tested with synthetic
+media. Firefox, mobile Safari, native sharing and OS fullscreen need separate
+device checks.
 
 The gift panel can display text-only inventory from an eligible official Source
 selected by the current signed Operation. It reads signed Source metadata and
@@ -156,6 +179,10 @@ an unavailable inventory is reported separately. Invitation redemption remains
 separate. The isolated acceptance fixture uses synthetic signed inventory, not
 live advertisements.
 
+在 `/account` 可查看余额和最近一笔消费。登录与安全页 `/account/security` 可按需显示
+恢复登录 ID、换号或退出，推荐码和礼物各有独立页面。小屏阅读可从“更多”进入账户和礼物。
+同一标签页返回时，若账户、来源与场景仍匹配，可凭已有授权恢复原位置，视频保持暂停。
+
 收到购买回执和看到正文是两件事。加载失败时，请在原标签页点“重新加载内容”。
 单页可单独重试，保留其他页面、页码和缩放。正文不可见、加载失败，或在等待下一付费场景时
 改变窗口大小，幻灯片会暂停。恢复后由读者继续播放。
@@ -165,11 +192,19 @@ live advertisements.
 无法恢复授权或确认单笔消费。网页不会重发结果未知的购买。清除站点数据、更换浏览器配置、
 设备或站点后，原有本地标记无法提供保护。正文显示后再次访问仍按正常服务端规则处理。
 
-网页版将 MP4 或 WebM 完整读入内存，播放取决于浏览器支持的编码。附件目录上限为
-32 MiB、128 个文件。若公开目录已声明超限，不会购买场景。旧相册可能缺少大小信息，
-需要先取得场景授权，可能产生场景费用。网页核验目录和视频路径后才会请求单独的
-附件授权。后续页面读取超时时，已加载的页面仍可阅读。
-隔离浏览器验收目前使用 Chromium；Firefox 和 WebKit 的实际播放、系统分享及真实桌面全屏仍未完成验证。
+**播放与缓存**　请从独立 HTTPS 站点根目录以 JavaScript 提供 `/media-worker.js`，
+CSP 允许同源 Worker 和媒体。站点根已有其他 Worker 时不会替换它。播放器仅通过
+`/_media/` 临时地址向发起播放的标签页按需取数，无公共网关，不持久化视频和密钥。
+MP4 和 WebM 视频场景读取前先检查播放通道。取得场景后，再检查文件路径和容器类型，
+由用户主动购买视频附件。实际编码仍需浏览器支持。播放器按需请求首尾、跳转所需范围，
+单次最多读取 256 KiB，起播无需完整下载。完整观看可能传输整个文件。
+普通附件目录仍有 32 MiB 总量限制，所有目录最多包含 128 个文件。
+
+图片和视频共用标签页内存中的 UnixFS 块缓存，最多 **48 MiB、512 块**，优先淘汰最久未用的块。
+解码画面和浏览器播放缓冲另占内存。换号、目录失效或离开站点时清空缓存。
+缓存不能代替授权。断网时仅可继续使用已缓存内容，缺少的数据需要联网后读取。
+隔离验收使用 Chromium，另用 WebKitGTK 验证合成视频。Firefox、手机 Safari、
+系统分享和操作系统级全屏仍需独立设备验收。
 
 礼物面板可读取当前签名 Operation 允许的官方来源的签名元数据，仅以文字显示合格广告的发布者和目标域名。
 不会打开目标网站、请求广告媒体、发送广告或领奖回调，也不会发放金币。无合格库存时保留明确标注的示例；

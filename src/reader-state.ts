@@ -1,15 +1,26 @@
 import type { CanvasConfig } from "@otakuroom/canvas-renderer"
+import type { VideoFile } from './media/video-range'
 
 export type SceneLayout = "stack" | "tileLeft" | "tileRight" | "tileTop" | "video" | "text" | "attachment"
 export type ReadingDirection = "auto" | "left" | "right" | "single" | "cascade"
+// Viewport only. Never carry an attachment URL, key, or media across routes.
+export interface ReadingPosition {
+  action: string
+  direction: ReadingDirection
+  zoom: number
+  left: number
+  top: number
+  video?: { time: number; rate: number }
+}
 export type ReaderCanvas = {
   config: CanvasConfig
   textures: readonly { id: string; width: number; height: number; source: Blob }[]
 }
 export type MediaProblem = 'read' | 'decode' | 'corrupt' | 'unsupported' | 'assets'
 export type ReaderAction = { id: string; thumbnail?: Blob; label?: string; path?: readonly string[] }
-  & ({media: Blob; canvas?: never; problem?: never} | {canvas: ReaderCanvas; media?: never; problem?: never}
-    | {problem: MediaProblem; media?: never; canvas?: never})
+  & ({media: Blob; canvas?: never; video?: never; problem?: never} | {canvas: ReaderCanvas; media?: never; video?: never; problem?: never}
+    | {video: VideoFile; media?: never; canvas?: never; problem?: never}
+    | {problem: MediaProblem; media?: never; canvas?: never; video?: never})
 export type ReaderPresentation = "single" | "multiply" | "cascade"
 
 export function presentation(layout: SceneLayout, direction: ReadingDirection): ReaderPresentation {

@@ -3,7 +3,7 @@ import type { ReaderAction, SceneLayout } from './reader-state'
 import type { NetworkClient } from './network/client'
 import { abortScope } from './network/abort-scope'
 import { canonicalSource } from './content/source-identity'
-import { accountSession, accountState, installAccountAdapter, observeInvitationRules } from './account/browser'
+import { accountRevision, accountSession, accountState, installAccountAdapter, observeInvitationRules } from './account/browser'
 import { CID } from 'multiformats/cid'
 import { base36 } from 'multiformats/bases/base36'
 import { base32 } from 'multiformats/bases/base32'
@@ -11,6 +11,8 @@ import { base58btc } from 'multiformats/bases/base58'
 import { shallowRef, watch } from 'vue'
 import { buildCatalog, fixedSources, customSources } from './source-preferences'
 import { decodeSourcePolicy, type CatalogSources, type SourcePolicy } from './content/source-policy'
+import { prepareVideo } from './media/video-bridge'
+import { videoFile } from './media/video-range'
 import { NativeAssetUnavailableError } from './media/native-assets'
 import type { ReadIntent } from './account/session'
 
@@ -106,6 +108,8 @@ function getNetwork() {
   if (!enabled) throw new Error('Preview network is not configured.')
   return network ??= import('./network/client').then(({NetworkClient})=>{
     const client = new NetworkClient(isolated ? {isolated:true,bootstrapAddresses,isolatedOperationName} : {})
+    // Never reuse blocks from an invalidated account or signed catalog.
+    watch([accountRevision, sourceCatalogRevision], () => client.clearMediaCache(), {flush:'sync'})
     if (accountConfigured) client.observeOperation(body=>{
       observeInvitationRules(body)
       if (!productionConfigured) return
@@ -240,6 +244,15 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, 
     requireCurrentSource(request.sourceAddress)
     beforeSend?.()
   }, intent)
+  const revision = accountRevision.value
+  const catalog = sourceCatalogRevision.value
+  const verifyVideo = () => {
+    signal.throwIfAborted()
+    if (revision !== accountRevision.value || accountState.value.status !== 'signed-in' || catalog !== sourceCatalogRevision.value) {
+      throw Error('Video authorization changed.')
+    }
+    requireCurrentSource(access.sourceAddress)
+  }
   const currentNetwork = productionConfigured ? {
     readFile: (...args: Parameters<NetworkClient['readFile']>) => {
       requireCurrentSource(access.sourceAddress)
@@ -252,16 +265,25 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, 
   } : transport
   const scope = abortScope(60_000, signal)
   try {
-    const content = await loadNativeScene({network:currentNetwork,access,retryId: intent === 'reload' ? retryId : undefined,authorize: async (request, requestSignal) => {
-      if (productionConfigured) {
-        // Scene access was just refreshed above; attachments are a separate decision.
-        if (request.kind === 'attachment') await loadSourceNames(requestSignal ?? signal, true)
+    const content = await loadNativeScene({
+      network:currentNetwork, access, retryId: intent === 'reload' ? retryId : undefined,
+      video: {
+        prepare: type => prepareVideo(scope.signal, type),
+        // Ranges live for the reader's own lifetime, beyond its startup deadline.
+        open: (path, size, type) => videoFile(transport, verifyVideo, path, size, type),
+      },
+      authorize: async (request, requestSignal) => {
+        if (productionConfigured) {
+          // Scene access was just refreshed above; attachments are a separate decision.
+          if (request.kind === 'attachment') await loadSourceNames(requestSignal ?? signal, true)
+          requireCurrentSource(request.sourceAddress)
+        }
+        const key = await authorize(request, requestSignal)
         requireCurrentSource(request.sourceAddress)
-      }
-      const key = await authorize(request, requestSignal)
-      requireCurrentSource(request.sourceAddress)
-      return key
-    },signal:scope.signal})
+        return key
+      },
+      signal:scope.signal,
+    })
     signal.throwIfAborted()
     requireCurrentSource(access.sourceAddress)
     return content

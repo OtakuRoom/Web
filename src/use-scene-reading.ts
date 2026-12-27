@@ -10,7 +10,7 @@ import { isTransientRead } from './network/read-retry'
 import { NativeAssetUnavailableError, UnavailableAttachmentError, UnsupportedMediaError, CorruptMediaError, DecodeMediaError } from './media/native-assets'
 
 type ReadState = ReadAccess | 'loading' | 'assets' | 'unsupported' | 'failed' | 'reload' | 'attachment' | 'unavailable-attachment' | 'attachment-limit'
-  | 'insufficient' | 'denied' | 'limit' | 'blocked' | 'busy' | 'corrupt' | 'decode' | 'read'
+  | 'insufficient' | 'attachment-insufficient' | 'denied' | 'limit' | 'blocked' | 'busy' | 'corrupt' | 'decode' | 'read'
 
 // Reserve the scene before doing any remote work. A second tab must never
 // queue its old click behind the first reader and buy again when it finishes.
@@ -217,7 +217,9 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
       else if (error instanceof DecodeMediaError && access === 'authorized') state.value = 'decode'
       else if (isTransientRead(error) && access === 'authorized') state.value = 'read'
       else if (error instanceof MissingAuthorization) state.value = error.kind === 'attachment' ? 'attachment' : 'interrupted'
-      else if (error instanceof PurchaseDenied && error.code === 'not-enough-coin') state.value = 'insufficient'
+      else if (error instanceof PurchaseDenied && error.code === 'not-enough-coin') {
+        state.value = access === 'authorized' ? 'attachment-insufficient' : 'insufficient'
+      }
       else if (error instanceof PurchaseDenied && error.code === 'daily-limit') state.value = 'limit'
       else if (access === 'authorized') state.value = 'reload'
       else if (error instanceof PurchaseDenied) state.value = 'denied'
@@ -234,7 +236,7 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
     }
     const current = state.value
     if (current === 'reload' || current === 'decode' || current === 'read' || current === 'authorized') return load('reload')
-    if (current === 'attachment') return load('attachment')
+    if (current === 'attachment' || current === 'attachment-insufficient') return load('attachment')
     if (current === 'blocked' || current === 'busy' || current === 'interrupted') return load()
     if (['new','failed','insufficient','denied'].includes(current)) return load('open')
   }

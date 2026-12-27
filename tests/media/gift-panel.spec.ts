@@ -54,7 +54,7 @@ async function prepare(page: Page, gift?: GiftFixture, start = '/') {
   }))
   await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'en'))
   await page.goto(start)
-  await expect(page.getByRole('button', { name: 'Gifts' })).toBeVisible()
+  await expect(page.getByRole('button', { name: start.startsWith('/gifts') ? 'View ad' : 'Gifts' })).toBeVisible()
   page.on('popup', () => unexpected.push('popup'))
   page.on('request', req => {
     if (['fetch', 'xhr', 'image', 'media', 'document'].includes(req.resourceType())) unexpected.push(req.resourceType())
@@ -342,5 +342,59 @@ test('gift loading messages are neutral and reachable in every language',async({
   }
   await giftEvent(page,'fixture-release-gift')
   expect(await giftReads(page)).toEqual([source,source,source,source])
+  expect(unexpected).toEqual([])
+})
+
+test('Gifts keeps the current source through account navigation and requires an explicit ad view',async({page})=>{
+  const source=await syntheticSource(), other=await syntheticSource()
+  const unexpected=await prepare(page,{official:[other,source],inventory:[{domain:'example.com',weight:1}]},'/source/view/'+source)
+  await page.locator('.account-panel > button').click()
+  await expect(page).toHaveURL('/account?source='+source)
+  await page.locator('.account-links').getByRole('link',{name:'Gifts'}).click()
+  await expect(page).toHaveURL('/gifts?source='+source)
+  await expect(page.locator('h1')).toBeFocused()
+  await expect(page.locator('.recovery-value, .invitation-panel, dialog[open]')).toHaveCount(0)
+  expect(await giftReads(page)).toEqual([])
+  for(const [language,title,action] of [
+    ['en','Gifts','View ad'], ['cn','礼物','查看广告'], ['tw','禮物','查看廣告'], ['ja','ギフト','広告を見る'],
+  ]) {
+    await page.locator('.language select').selectOption(language)
+    await expect(page.locator('main h1')).toHaveText(title)
+    const button=page.getByRole('button',{name:action})
+    for(const [width,height] of [[320,568],[844,390],[768,1024],[1440,900]]) {
+      await page.setViewportSize({width,height})
+      expect(await button.evaluate(element=>element.clientHeight>=42 && document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+    }
+  }
+  await page.locator('.language select').selectOption('en')
+  const button=page.getByRole('button',{name:'View ad'})
+  await button.press('Enter')
+  const dialog=page.getByRole('dialog',{name:'Gifts'})
+  await expect(dialog.getByText('example.com')).toBeVisible()
+  await expect(dialog.locator('a, iframe, script, form, video, img')).toHaveCount(0)
+  await giftEvent(page,'fixture-revoke-gift')
+  await expect(dialog).toHaveCount(0)
+  await expect(button).toBeFocused()
+  expect(await giftReads(page)).toEqual([source])
+  await page.getByRole('button',{name:'Back',exact:true}).click()
+  await expect(page).toHaveURL('/account?source='+source)
+  expect(unexpected).toEqual([])
+})
+
+test('an untrusted Gifts deep link cannot fall back to the sole signed source',async({page})=>{
+  const source=await syntheticSource(), other=await syntheticSource()
+  const unexpected=await prepare(page,{official:[source],inventory:[{domain:'example.com',weight:1}]},'/gifts?source='+other)
+  await page.getByRole('button',{name:'View ad'}).click()
+  await expect(page.getByText('Sample ad',{exact:true})).toBeVisible()
+  expect(await giftReads(page)).toEqual([])
+  await page.keyboard.press('Escape')
+  await page.getByRole('button',{name:'Back',exact:true}).click()
+  await expect(page).toHaveURL('/account?source='+other)
+  await page.locator('.account-links').getByRole('link',{name:'Gifts'}).click()
+  await page.getByRole('button',{name:'View ad'}).click()
+  await giftEvent(page,'fixture-sign-out')
+  await expect(page.locator('dialog[open], .gift-action')).toHaveCount(0)
+  await expect(page.getByRole('status')).toHaveText('Not signed in')
+  expect(await giftReads(page)).toEqual([])
   expect(unexpected).toEqual([])
 })
