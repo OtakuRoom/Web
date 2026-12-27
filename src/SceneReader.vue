@@ -141,10 +141,15 @@ watch(focus, async index => {
   const selected = list?.children[index] as HTMLElement | undefined
   if (list && selected) list.scrollLeft += selected.getBoundingClientRect().left - list.getBoundingClientRect().left - (list.clientWidth - selected.offsetWidth) / 2
 })
+let lastScrollTop = 0
 function followScroll() {
-  if (mode.value !== "cascade" || !stage.value) return
-  const center = stage.value.getBoundingClientRect().top + stage.value.clientHeight / 2
-  for (const child of Array.from(stage.value.querySelectorAll<HTMLElement>("[data-reader-action]"))) {
+  const el = stage.value
+  // A horizontal pan must not select and acknowledge the next page.
+  if (!el || el.scrollTop === lastScrollTop) return
+  lastScrollTop = el.scrollTop
+  if (mode.value !== "cascade") return
+  const center = el.getBoundingClientRect().top + el.clientHeight / 2
+  for (const child of Array.from(el.querySelectorAll<HTMLElement>("[data-reader-action]"))) {
     const rect = child.getBoundingClientRect()
     if (rect.top <= center && rect.bottom > center) { focus.value = Number(child.dataset.readerAction); break }
   }
@@ -196,9 +201,29 @@ function step(offset: -1 | 1, automatic = false) {
   if ("action" in next) void select(next.action, automatic)
   else navigateScene(next.scene, next.scene === -1 ? "last" : "first", automatic)
 }
-function setZoom(value: number) {
+function setZoom(value: number, point?: { x: number; y: number }) {
   stopSlides()
-  zoom.value = Math.min(maxZoom.value, Math.max(1, value))
+  const el = stage.value
+  const next = Math.min(maxZoom.value, Math.max(1, value))
+  if (!el || next === zoom.value) return
+  // Keep the location under the pointer, or the middle of the visible page.
+  const rect = el.getBoundingClientRect()
+  const x = point ? point.x - rect.left : el.clientWidth / 2
+  const y = point ? point.y - rect.top : mode.value === 'cascade' ? 0 : el.clientHeight / 2
+  // Browsers round scroll offsets to pixels. Keep repeated center zooms centered.
+  const centered = Math.abs(el.scrollWidth - el.clientWidth - 2 * el.scrollLeft) <= 1
+  let across = !point && centered ? .5 : (el.scrollLeft + x) / el.scrollWidth
+  const down = (el.scrollTop + y) / el.scrollHeight
+  if (!point && mode.value === 'multiply' && entries.value.length) {
+    const page = (focus.value + .5) / entries.value.length
+    across = rtl.value ? 1 - page : page
+  }
+  zoom.value = next
+  void nextTick(() => {
+    if (el !== stage.value || zoom.value !== next) return
+    el.scrollLeft = across * el.scrollWidth - x
+    el.scrollTop = down * el.scrollHeight - y
+  })
 }
 function stopSlides() {
   clearTimeout(slideshowTimer)
@@ -273,7 +298,10 @@ function pointerMove(event: PointerEvent) {
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   if (pointers.size === 2) {
     const current = distance()
-    if (pinchDistance > 0) setZoom(zoom.value * current / pinchDistance)
+    if (pinchDistance > 0) {
+      const [a, b] = pointers.values()
+      setZoom(zoom.value * current / pinchDistance, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+    }
     pinchDistance = current
   } else if (zoom.value > 1 && stage.value) {
     stage.value.scrollLeft -= event.clientX - previous.x
@@ -290,7 +318,7 @@ function pointerEnd(event: PointerEvent) {
   swipeStart = undefined; pinchDistance = 0
 }
 function onWheel(event: WheelEvent) {
-  if (isImageLayout.value && (event.ctrlKey || event.metaKey)) { event.preventDefault(); setZoom(zoom.value + (event.deltaY < 0 ? .25 : -.25)) }
+  if (isImageLayout.value && (event.ctrlKey || event.metaKey)) { event.preventDefault(); setZoom(zoom.value + (event.deltaY < 0 ? .25 : -.25), event) }
 }
 if (typeof document !== "undefined") document.addEventListener("fullscreenchange", fullscreenChanged)
 // The reader mounts only after an explicit read succeeds. Do not steal focus
@@ -338,7 +366,7 @@ onUnmounted(() => {
         </button>
       </aside>
     <div ref="stage" class="reader-stage" :class="{ 'video-stage': entries.some(action => action.kind === 'video'), interactive: isImageLayout && mode !== 'cascade', cascade: mode === 'cascade' }" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerEnd" @pointercancel="pointerEnd" @wheel="onWheel" @scroll="followScroll">
-      <div class="reader-actions-view" :class="[mode, { rtl, document: entries.some(action => action.kind === 'text') }]" :style="{ width: `${viewZoom * 100}%`, minHeight: mode === 'cascade' ? undefined : `${viewZoom * 100}%`, '--zoom': viewZoom }">
+      <div class="reader-actions-view" :class="[mode, { rtl, document: entries.some(action => action.kind === 'text') }]" :style="{ width: `${viewZoom * 100}%`, '--zoom': viewZoom }">
         <article v-for="(action, localIndex) in entries" :key="action.id" class="reader-action" :data-reader-action="mode === 'single' ? focus : localIndex">
           <div v-if="errors.has(action.id)" class="reader-message" role="status">
             <p>{{ t.authorizedLoadFailed }}</p>
@@ -421,7 +449,10 @@ onUnmounted(() => {
 .reader-stage { container-type: inline-size; background: #0c0a10; flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; position: relative; }
 .reader-stage.interactive { touch-action: none; }
 .reader-actions-view { display: flex; margin: 0 auto; justify-content: center; align-items: center; }
+.reader-actions-view:not(.cascade) { min-height: 100%; }
 .reader-actions-view.multiply { gap: 2px; }
+.reader-actions-view.multiply .reader-action:has(.reader-message) { align-self: stretch; }
+.reader-actions-view.multiply .reader-message { inset-block: 0; }
 .reader-actions-view.rtl.multiply { flex-direction: row-reverse; }
 .reader-actions-view.cascade { flex-direction: column; align-items: center; }
 .reader-actions-view.document { align-items: flex-start; }

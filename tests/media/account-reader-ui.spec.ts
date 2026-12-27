@@ -774,11 +774,48 @@ test('a background transition before an attachment cannot reuse scene consent', 
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
 
-test('an off-screen image cannot acknowledge a failed first page, and recovery uses the grant', async ({page}) => {
+test('zooming a panoramic page keeps its center visible and a wheel gesture preserves the pointer target', async ({ page }) => {
+  await page.setViewportSize({ width:320, height:740 })
+  const panorama = fixtureModule.replace('media:await image()', 'media:await panorama()') + `
+    function panorama(){
+      const canvas=new OffscreenCanvas(1200,150)
+      const context=canvas.getContext('2d')
+      context.fillStyle='#357e8c'
+      context.fillRect(0,0,1200,150)
+      return canvas.convertToBlob()
+    }`
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:panorama}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture/scene/one')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  const image = page.locator('.reader-stage img')
+  const stage = page.locator('.reader-stage')
+  await expect(image).toHaveJSProperty('naturalWidth',1200)
+  const {x,y,width,height} = (await stage.boundingBox())!
+  const centerY = y + height / 2
+  const centerX = x + width / 2
+  for (let i=0; i<8; i++) await page.getByRole('button',{name:'Zoom in'}).click()
+  const large = (await image.boundingBox())!
+  expect(Math.abs(large.y+large.height/2 - centerY)).toBeLessThan(2)
+  expect(Math.abs(large.x+large.width/2 - centerX)).toBeLessThan(2)
+  await page.getByRole('button',{name:'Reset zoom'}).click()
+  const target = Math.round(x + width * .75)
+  const before = (await image.boundingBox())!
+  await page.mouse.move(target, centerY)
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -60)
+  await page.keyboard.up('Control')
+  await expect(page.getByText('125%')).toBeVisible()
+  const after = (await image.boundingBox())!
+  expect((target-after.x)/after.width).toBeCloseTo((target-before.x)/before.width,2)
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+})
+
+for (const layout of ['tileTop', 'tileLeft', 'tileRight']) test(`${layout} keeps a zoomed retry visible and reuses the grant`, async ({page}) => {
   await page.setViewportSize({width:320,height:740})
   const partial = fixtureModule.replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}",`
     const invalid=new Blob(['bad'],{type:'image/png'})
-    return {layout:'tileTop',actions:[{id:'one',media:intent==='reload'?await image():invalid},{id:'two',media:await image()}]}`)
+    return {layout:'${layout}',actions:[{id:'one',media:intent==='reload'?await image():invalid},{id:'two',media:await image()}]}`)
   await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:partial}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.goto('/album/view/fixture/scene/one')
@@ -790,11 +827,16 @@ test('an off-screen image cannot acknowledge a failed first page, and recovery u
   expect(await progress()).toBe(0)
   const sibling = await page.locator('.reader-stage img').getAttribute('src')
   const stage = page.locator('.reader-stage')
-  for (let i=0; i<4; i++) await page.getByRole('button',{name:'Zoom in'}).click()
-  for (const offset of [0, 500]) {
-    await stage.evaluate((el, left) => { el.scrollLeft = left }, offset)
+  for (let i=0; i<8; i++) await page.getByRole('button',{name:'Zoom in'}).click()
+  await expect(page.getByText('300%')).toBeVisible()
+  for (const offset of [0, 900]) {
+    await stage.evaluate((el, {layout, offset}) => {
+      if (layout === 'tileTop') el.scrollLeft = offset
+      else el.scrollTop = offset
+    }, {layout, offset})
     await expect(page.locator('.reader-message')).toBeInViewport({ratio:1})
   }
+  expect(await progress()).toBe(0)
   await retry.press('Enter')
   await expect(page.locator('.scene-reader')).toBeFocused()
   await expect(page.locator('.reader-thumb img').first()).toBeVisible()
