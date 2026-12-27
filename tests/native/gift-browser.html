@@ -1,0 +1,25 @@
+<!doctype html>
+<title>Isolated signed Gift inventory test</title>
+<div id="app"></div>
+<script type="module">
+  import { createApp, h } from 'vue'
+  import { createRouter, createMemoryHistory } from 'vue-router'
+  import GiftPanel from '../../src/GiftPanel.vue'
+  import { accountState } from '../../src/account/browser.ts'
+  import { initialize, refreshPolicy, evidence, close } from './gift-fixture-network.ts'
+  import '../../src/style.css'
+
+  window.giftFixture = {
+    async open(bootstrapAddress, operationName) {
+      await initialize(bootstrapAddress, operationName)
+      const router = createRouter({history:createMemoryHistory(),routes:[
+        {path:'/',name:'home',component:{render:()=>null}},
+      ]})
+      await router.push('/')
+      // Synthetic signed-in UI state only. No account adapter or server RPC.
+      accountState.value = {status:'signed-in',userId:'synthetic-gift-reader'}
+      createApp({render:()=>h(GiftPanel)}).use(router).mount('#app')
+    },
+    refreshPolicy, evidence, close,
+  }
+</script>

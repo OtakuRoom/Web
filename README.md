@@ -144,9 +144,17 @@ larger size, the page stops before purchasing the scene. Older albums may
 omit that field. In that case the scene can be charged before the page sees
 the directory. It checks the directory and video path before requesting
 separate attachment access. A read timeout preserves pages already loaded.
+Isolated browser acceptance currently uses Chromium; Firefox and WebKit
+playback, native sharing and real desktop fullscreen remain unverified.
 
-The gift panel currently shows a clearly labeled sample. It makes no ad
-request and grants no coins. Invitation redemption remains separate.
+The gift panel can display text-only inventory from an eligible official Source
+selected by the current signed Operation. It reads signed Source metadata and
+shows only the publisher and destination domain. It does not open the
+destination, request advertisement media, send advertising or reward callbacks,
+or grant coins. If there is no eligible inventory, the labeled sample remains;
+an unavailable inventory is reported separately. Invitation redemption remains
+separate. The isolated acceptance fixture uses synthetic signed inventory, not
+live advertisements.
 
 收到购买回执和看到正文是两件事。加载失败时，请在原标签页点“重新加载内容”。
 单页可单独重试，保留其他页面、页码和缩放。正文不可见、加载失败，或在等待下一付费场景时
@@ -161,8 +169,11 @@ request and grants no coins. Invitation redemption remains separate.
 32 MiB、128 个文件。若公开目录已声明超限，不会购买场景。旧相册可能缺少大小信息，
 需要先取得场景授权，可能产生场景费用。网页核验目录和视频路径后才会请求单独的
 附件授权。后续页面读取超时时，已加载的页面仍可阅读。
+隔离浏览器验收目前使用 Chromium；Firefox 和 WebKit 的实际播放、系统分享及真实桌面全屏仍未完成验证。
 
-礼物面板现阶段仅展示示例广告，不请求真实广告或发放金币。推荐码兑换独立处理。
+礼物面板可读取当前签名 Operation 允许的官方来源的签名元数据，仅以文字显示合格广告的发布者和目标域名。
+不会打开目标网站、请求广告媒体、发送广告或领奖回调，也不会发放金币。无合格库存时保留明确标注的示例；
+库存暂不可读时单独提示。推荐码兑换独立处理。隔离验收使用自造签名库存，不代表已验证线上真实广告。
 
 ## Source catalog / 来源目录
 
