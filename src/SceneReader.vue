@@ -332,7 +332,7 @@ let pinchDistance = 0
 let pinched = false
 function distance() { const [a, b] = [...pointers.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0 }
 function pointerDown(event: PointerEvent) {
-  if (!isImageLayout.value || mode.value === "cascade" || event.button !== 0 || (event.target as Element).closest("button,input,select,video")) return
+  if (!isImageLayout.value || mode.value === "cascade" || event.button !== 0 || (event.target as Element).closest("button,input,select,video,a[href]")) return
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   stage.value?.setPointerCapture(event.pointerId)
   if (pointers.size === 1) { swipeStart = { x: event.clientX, y: event.clientY }; pinched = false }

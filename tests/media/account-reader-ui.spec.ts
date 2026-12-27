@@ -907,6 +907,47 @@ test('repairing the second page keeps the chosen page, zoom, first image and exi
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
 
+test('RTL reader recovery links allow pointer and keyboard activation without trapping the gesture',async({browser})=>{
+  const context=await browser.newContext({hasTouch:true,viewport:{width:900,height:700}})
+  try {
+    const page=await context.newPage()
+    const fixture=fixtureModule.replace('scene,signal,intent,beforeSend)','scene,signal,intent,beforeSend,retryId)')
+      .replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}",`if(intent==='reload')return {layout:'tileRight',actions:[{id:retryId,media:await image()}]};
+        return {layout:'tileRight',actions:[{id:'one',problem:'unsupported'},{id:'two',problem:'read'}]}`)
+    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+    await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+    await page.goto('/album/view/fixture/scene/one')
+    await page.getByRole('button',{name:'Read using coins'}).click()
+    const stage=page.locator('.reader-stage'),link=stage.getByRole('link',{name:'Open in OtakuRoom'}),retry=stage.getByRole('button',{name:'Reload content'})
+    await expect(stage.locator('.reader-actions-view')).toHaveClass(/rtl/)
+    await expect(link).toBeVisible();await expect(retry).toBeVisible()
+    await stage.evaluate(el=>{
+      const counts={links:0,captures:0};Reflect.set(window,'recoveryGestures',counts)
+      el.addEventListener('gotpointercapture',event=>{if(event.target===el)counts.captures++})
+      // Do not open the real App or navigate to its download page during a test.
+      el.addEventListener('click',event=>{
+        if((event.target as Element)?.closest('.reader-message a[href]')){counts.links++;event.preventDefault()}
+      },true)
+      for(const control of el.querySelectorAll('.reader-message a[href], .reader-message button')){
+        const content=document.createElement('span');content.textContent=control.textContent;control.replaceChildren(content)
+      }
+    })
+    const counts=()=>page.evaluate(()=>Reflect.get(window,'recoveryGestures'))
+    await link.locator('span').click()
+    await expect.poll(counts).toEqual({links:1,captures:0})
+    await link.locator('span').tap()
+    await expect.poll(counts).toEqual({links:2,captures:0})
+    await link.focus();await page.keyboard.press('Shift+Tab');await page.keyboard.press('Tab')
+    await expect(link).toBeFocused();await link.press('Enter')
+    await expect.poll(counts).toEqual({links:3,captures:0})
+    await retry.locator('span').click()
+    await expect(stage.locator('img')).toBeVisible()
+    await expect(page).toHaveURL(/\/scene\/one$/)
+    expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+    expect(await counts()).toEqual({links:3,captures:0})
+  }finally{await context.close()}
+})
+
 test('four reader failure categories remain distinct and actionable in every language',async({page})=>{
   await page.setViewportSize({width:320,height:740})
   // The native-adapter tests establish read/corrupt results from actual failed
