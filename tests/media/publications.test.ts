@@ -7,6 +7,7 @@ import { sha256 } from 'multiformats/hashes/sha2';
 import { Root, parse } from 'protobufjs';
 import { PublicationReader, isNativeSceneAccess } from '../../src/content/publications';
 import { decodeScenePackets, loadNativeScene } from '../../src/media/native-scene';
+import { UnsupportedMediaError } from '../../src/media/native-assets';
 import { abortScope } from '../../src/network/abort-scope';
 import baseProto from '../../src/content/schema/common/base.proto?raw';
 import filterProto from '../../src/content/schema/album/filter.proto?raw';
@@ -75,19 +76,19 @@ async function fixture(tampered = false, legacyAlbum = false, nativePrefix = fal
       return new Uint8Array(sharing.subarray(options.offset,options.offset+options.length));
     }),
   };
-  return {network,sourceName,foreignName,manifestCid,foreignManifest,albumCid,canonicalAlbumCid,sceneCid,icon,cover,crop};
+  return {signer:key.publicKey.toCID().toString(),network,sourceName,foreignName,manifestCid,foreignManifest,albumCid,canonicalAlbumCid,sceneCid,icon,cover,crop};
 }
 
 describe('public publication metadata',()=>{
   it('resolves actual source identity and reads only its two-signature album and scenes',async()=>{
-    const {network,sourceName,manifestCid,foreignManifest,albumCid,sceneCid}=await fixture();
+    const {signer,network,sourceName,manifestCid,foreignManifest,albumCid,sceneCid}=await fixture();
     const reader = new PublicationReader(network);
     const source = await reader.readSource(`/ipns/${sourceName}`);
     expect(network.resolveName).toHaveBeenCalledWith(sourceName,{signal:undefined});
     expect(source).toMatchObject({name:'Test publisher',publisherName:'Test owner',manifests:[{metaIpfsHash:manifestCid}],albumCount:1,sceneCount:2});
     await expect(reader.readAlbums(source,foreignManifest)).rejects.toThrow('verified publication');
     const [album]=await reader.readAlbums(source,manifestCid);
-    expect(album).toMatchObject({ipfsHash:albumCid,name:'Synthetic album',version:2,thumbnailPath:`/ipfs/${albumCid}/thumbnail`});
+    expect(album).toMatchObject({signer,ipfsHash:albumCid,name:'Synthetic album',version:2,thumbnailPath:`/ipfs/${albumCid}/thumbnail`});
     const scenes=await reader.readScenes(album);
     expect(scenes[0]).toEqual({identity:'synthetic-scene',ipfsHash:sceneCid,version:1,kind:0,bookmark:'Test',actionNum:2,thumbnailSize:{width:384,height:384}});
     await expect(reader.readScenes({...album})).rejects.toThrow('verified');
@@ -95,14 +96,14 @@ describe('public publication metadata',()=>{
     expect(network.readFile).toHaveBeenCalledTimes(3);
   });
 
-  it('blocks scene authorization when signed metadata already exceeds the web attachment limit',async()=>{
+  it('retains the early limit for bulk attachments while videos can be read in ranges',async()=>{
     const limit=32*1024*1024;
-    for (const size of [limit,limit+1,5*1024*1024*1024]) {
-      const {network,sourceName,manifestCid}=await fixture(false,false,false,2,size);
+    for (const kind of [1,2]) for (const size of [limit,limit+1,5*1024*1024*1024]) {
+      const {network,sourceName,manifestCid}=await fixture(false,false,false,kind,size);
       const reader=new PublicationReader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
       const [album]=await reader.readAlbums(await reader.readSource(sourceName),manifestCid);
       const [scene]=await reader.readScenes(album);
-      if (size===limit) expect(reader.createNativeSceneAccess(scene).sceneKind).toBe(2);
+      if (kind===2 || size===limit) expect(reader.createNativeSceneAccess(scene).sceneKind).toBe(kind);
       else {
         expect(scene.attachmentTooLarge).toBe(true);
         expect(()=>reader.createNativeSceneAccess(scene)).toThrow('outside');
@@ -172,18 +173,24 @@ describe('public publication metadata',()=>{
     expect(network.readFile).toHaveBeenCalledTimes(3);
     expect(network.readFileRange).not.toHaveBeenCalled();
     const blob = await reader.readAlbumCover(album);
+    expect(await reader.readAlbumCover(album)).toBe(blob);
+    expect(network.readFile).toHaveBeenCalledTimes(4);
     expect(new Uint8Array(await blob!.arrayBuffer())).toEqual(new Uint8Array(crop));
-    expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${albumCid}/crop_thumbnail`,{maxBytes:2*1024*1024,signal:undefined});
+    expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${albumCid}/crop_thumbnail`,{maxBytes:2*1024*1024,signal:expect.any(AbortSignal)});
     await expect(reader.readAlbumCover({...album})).rejects.toThrow('verified');
     const controller = new AbortController();controller.abort();
     await expect(reader.readAlbumCover(album,controller.signal)).rejects.toThrow();
+    reader.clearArtwork();
     network.readFile.mockImplementationOnce(async()=>new TextEncoder().encode('bad crop'));
     network.readFile.mockImplementationOnce(async()=>cover);
     const fallback=await reader.readAlbumCover(album);
     expect(new Uint8Array(await fallback!.arrayBuffer())).toEqual(new Uint8Array(cover));
-    expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${albumCid}/thumbnail`,{maxBytes:2*1024*1024,signal:undefined});
+    expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${albumCid}/thumbnail`,{maxBytes:2*1024*1024,signal:expect.any(AbortSignal)});
     await expect(reader.readSceneThumbnail({...scene})).rejects.toThrow('verified');
     const thumb=await reader.readSceneThumbnail(scene);
+    const ranges=network.readFileRange.mock.calls.length;
+    expect(await reader.readSceneThumbnail(scene)).toBe(thumb);
+    expect(network.readFileRange).toHaveBeenCalledTimes(ranges);
     expect(new Uint8Array(await thumb!.arrayBuffer())).toEqual(new Uint8Array(crop));
     expect(network.readFileRange.mock.calls.every(([path])=>path===`/ipfs/${sceneCid}/sharing_box.hive`)).toBe(true);
     expect(network.readFile.mock.calls.some(([path])=>/sharing_box|data_box|attachment/.test(path))).toBe(false);
@@ -229,6 +236,9 @@ describe('explicit native fixture authorization',()=>{
     const [scene]=await reader.readScenes(album);
     const access=reader.createNativeSceneAccess(scene);
     expect(access.sourceAddress).toBe(sourceName);
+    await reader.readAlbumCover(album);
+    await reader.readSceneThumbnail(scene);
+    const ranges = network.readFileRange.mock.calls.length;
     allowed=false;
     expect(isNativeSceneAccess(access)).toBe(false);
     const authorize=vi.fn(async()=> '0123456789abcdef');
@@ -242,8 +252,8 @@ describe('explicit native fixture authorization',()=>{
     await expect(reader.readSceneThumbnail(scene)).rejects.toThrow('current signed catalog');
     expect(()=>reader.createNativeSceneAccess(scene)).toThrow('current signed catalog');
     expect(network.resolveName).toHaveBeenCalledTimes(1);
-    expect(network.readFile).toHaveBeenCalledTimes(3);
-    expect(network.readFileRange).not.toHaveBeenCalled();
+    expect(network.readFile).toHaveBeenCalledTimes(4);
+    expect(network.readFileRange).toHaveBeenCalledTimes(ranges);
   });
 
   it('binds the exact verified native scene packet and never reads its body when authorization is denied',async()=>{
@@ -561,17 +571,18 @@ describe('explicit native fixture authorization',()=>{
     vi.stubGlobal('window',{decodeNativeTestScene:decode,resolveNativeTestAttachment:resolve});
     vi.stubGlobal('document',{createElement:()=>({}),head:{append:(script:{onload:()=>void})=>script.onload()}});
     try {
-      const options={network,authorize,access};
+      const openVideo=vi.fn((_path:string,size:number,type:'video/mp4'|'video/webm')=>({size,type,read:vi.fn()}));
+      const prepareVideo=vi.fn(async()=>{});
+      const options={network,authorize,access,video:{open:openVideo,prepare:prepareVideo}};
       const setVideo=(path:string,nodes:object[]=children,name='attachment')=>{
         decode.mockReturnValueOnce(JSON.stringify({layout:'video',actions:[{id:'0',videoPath:path}],attachmentPacket:'BAUG',attachmentTree:tree(nodes,name)}));
         network.readFile.mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2]));
       };
       for (const path of ['attachment/Videos/movie.mp4','Videos/movie.mp4']) {
         setVideo(path);
-        network.readFile.mockResolvedValueOnce(video);
         const result=await load(options);
-        expect(result.actions[0]).toMatchObject({path:['Videos','movie.mp4'],media:{type:'video/mp4',size:video.length}});
-        expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${attachmentCid}/Videos/movie.mp4`,{maxBytes:video.length,signal:undefined});
+        expect(result.actions[0]).toMatchObject({path:['Videos','movie.mp4'],video:{type:'video/mp4',size:video.length}});
+        expect(openVideo).toHaveBeenLastCalledWith(`/ipfs/${attachmentCid}/Videos/movie.mp4`,video.length,'video/mp4');
       }
       for (const path of ['wrong/Videos/movie.mp4','attachment/../Videos/movie.mp4','movie.mp4']) {
         const reads=network.readFile.mock.calls.length;
@@ -587,9 +598,13 @@ describe('explicit native fixture authorization',()=>{
       setVideo('../Videos/movie.mp4',children,'..');
       await expect(load(options)).rejects.toThrow('Invalid attachment directory root');
       expect(network.readFile.mock.calls.length).toBe(reads+4);
-      // The signed scene contains this metadata. Never charge for an
-      // attachment known to be too large, empty or unsupported.
-      setVideo('movie.mp4',[{...file,size:33*1024*1024}]);
+      // Inspecting file metadata must never download the whole attachment.
+      setVideo('movie.mp4',[{...file,size:5*1024**3}]);
+      expect((await load(options)).actions[0].video?.size).toBe(5*1024**3);
+      setVideo('movie.mp4',[file]);
+      prepareVideo.mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error('No video playback'));
+      await expect(load(options)).rejects.toThrow('No video playback');
+      setVideo('movie.mp4',[{...file,size:2**53}]);
       await expect(load(options)).rejects.toThrow('Attachment files exceed limit');
       setVideo('movie.mp4',[]);
       await expect(load(options)).rejects.toThrow('empty');
@@ -599,9 +614,9 @@ describe('explicit native fixture authorization',()=>{
       }
       setVideo('movie.mp4',Array.from({length:129},(_,i)=>({...file,name:i+'.mp4'})));
       await expect(load(options)).rejects.toThrow('Attachment files exceed limit');
-      expect(authorize.mock.calls.filter(([request])=>request.kind==='attachment')).toHaveLength(2);
-      expect(resolve).toHaveBeenCalledTimes(2);
-      expect(network.readFile.mock.calls.filter(([path])=>String(path).startsWith(`/ipfs/${attachmentCid}/`)).length).toBe(2);
+      expect(authorize.mock.calls.filter(([request])=>request.kind==='attachment')).toHaveLength(3);
+      expect(resolve).toHaveBeenCalledTimes(3);
+      expect(network.readFile.mock.calls.filter(([path])=>String(path).startsWith(`/ipfs/${attachmentCid}/`)).length).toBe(0);
       expect(network.readFile.mock.calls.some(([path])=>String(path)===`/ipfs/${sceneCid}/attachment/Videos/movie.mp4`)).toBe(false);
     } finally {
       vi.unstubAllGlobals();
@@ -654,6 +669,40 @@ describe('explicit native fixture authorization',()=>{
         expect(authorize.mock.calls.map(([request])=>request.kind)).toEqual(['scene']);
         expect(root).toHaveBeenCalledTimes(2);
         expect(network.readFile.mock.calls.length).toBe(reads+2);
+      }
+      root.mockReturnValue(CID.createV1(0x70,directory).toString())
+      // An unsupported video cannot block an image or another playable
+      // container, nor can a single-image retry depend on the video bridge.
+      const video={
+        prepare:vi.fn(async(type?:string)=>{if(type==='video/webm') throw new UnsupportedMediaError('WebM unavailable')}),
+        open:vi.fn((_path:string,size:number,type:'video/mp4'|'video/webm')=>({size,type,read:vi.fn()})),
+      }
+      for(const sibling of ['note.png','clip.mp4',undefined]) {
+        const files=[{type:2,name:'bad.webm',size:20}]
+        if(sibling)files.push({type:2,name:sibling,size:12})
+        const list=proto.lookupType('album.FileTree').encode({root:{type:0,name:'attachment',children:files}}).finish()
+        const fixture=()=>{
+          decode.mockReturnValueOnce(JSON.stringify({layout:'attachment',actions:[],attachmentPacket:'BAUG',attachmentTree:btoa(String.fromCharCode(...list))}))
+          authorize.mockClear().mockResolvedValue('0123456789abcdef')
+          network.readFile.mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2]))
+          if(sibling==='note.png') network.readFile.mockResolvedValueOnce(Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0))
+        }
+        fixture()
+        const read=loadNativeScene({network,access,authorize,video})
+        if(!sibling) {
+          await expect(read).rejects.toThrow('WebM unavailable')
+          expect(authorize.mock.calls.map(([request])=>request.kind)).toEqual(['scene'])
+          continue
+        }
+        const {actions}=await read
+        expect(actions[0].problem).toBe('unsupported')
+        expect(actions[1].video?.type??actions[1].media?.type).toBe(sibling==='note.png'?'image/png':'video/mp4')
+        if (sibling==='note.png') {
+          fixture()
+          video.prepare.mockClear()
+          expect((await loadNativeScene({network,access,authorize,video,retryId:'1'})).actions[0].media?.type).toBe('image/png')
+          expect(video.prepare).not.toHaveBeenCalled()
+        }
       }
     } finally {
       vi.unstubAllGlobals();

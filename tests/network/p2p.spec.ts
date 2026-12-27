@@ -101,6 +101,13 @@ for (const missingAny of [false,true]) test(
         const entries = await client.listDirectory(cid)
         const target = await client.resolveName(name)
         const range = await client.readFileRange(cid + '/range.bin', { offset: 262_140, length: 16 })
+        const info = await client.statFile(cid + '/range.bin', {offline: true})
+        const slice = {offset: 262_140, length: 16}
+        const replay = await client.readFileRange(info.cid, {...slice, offline: true})
+        client.clearMediaCache()
+        const cacheMiss = await client.readFileRange(info.cid, {...slice, offline: true})
+          .then(() => false, error => error.name === 'BlockNotFoundWhileOfflineError')
+        const refetched = await client.readFileRange(info.cid, slice)
         const short = await client.readFileRange(cid + '/range.bin', { offset: 699_995, length: 16 })
         const atEnd = await client.readFileRange(cid + '/range.bin', { offset: 700_000, length: 1 })
         const beyond = await client.readFileRange(cid + '/range.bin', { offset: 710_000, length: 1 })
@@ -125,6 +132,7 @@ for (const missingAny of [false,true]) test(
         const rangeAbort = await pendingRange.then(() => false, () => rangedAbort.signal.aborted)
         return { sourceBefore, sourceAfter, rollbackRejected, currentAfterReplay, peerObserved, text: new TextDecoder().decode(bytes), entries: entries.map((e: {name: string}) => e.name),
           target, updatedExpected, updatedTarget, updatedText: new TextDecoder().decode(updatedBytes), before, after: client.connectedPeers, limitRejected, abortRejected, missingRejected, inFlightAbort,
+          fileSize: Number(info.size), replay: Array.from(replay), cacheMiss, refetched: Array.from(refetched),
           range: Array.from(range), short: Array.from(short), atEnd: atEnd.length, beyond: beyond.length, invalidRange, oversizedRange, rangeAbort }
       } finally {
         await client.stop()
@@ -138,6 +146,10 @@ for (const missingAny of [false,true]) test(
     expect(result.text).toBe(text)
     expect(result.entries.sort()).toEqual(['range.bin', 'sample.txt'])
     expect(result.range).toEqual(Array.from(large.slice(262_140, 262_156)))
+    expect(result.fileSize).toBe(large.length)
+    expect(result.replay).toEqual(result.range)
+    expect(result.cacheMiss).toBe(true)
+    expect(result.refetched).toEqual(result.range)
     expect(result.short).toEqual(Array.from(large.slice(699_995)))
     expect(result.atEnd).toBe(0)
     expect(result.beyond).toBe(0)

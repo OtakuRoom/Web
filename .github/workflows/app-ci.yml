@@ -27,6 +27,12 @@ jobs:
       - run: corepack pnpm build
       - run: corepack pnpm exec playwright install --with-deps chromium
       - run: corepack pnpm test:browser
+      - name: Ensure ffmpeg for synthetic media fixtures
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
       - run: corepack pnpm exec playwright test --config tests/media/playwright.config.ts
       - name: Install pinned Kubo test binary
         run: |
@@ -44,10 +50,6 @@ jobs:
           echo "OTAKU_NATIVE_DART=$RUNNER_TEMP/dart-sdk/bin/dart" >> "$GITHUB_ENV"
       - name: Verify production native reader and source delivery
         run: |
-          if ! command -v ffmpeg >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ffmpeg
-          fi
           corepack pnpm build:native-production
           corepack pnpm test:native-production
       - name: Test and prepare Pages deployment artifact

@@ -352,6 +352,19 @@ test('buffering can recover or reload the same object URL at the saved time and 
   expect(await purchases(page)).toBe('1')
 })
 
+test('actual playback progress clears waiting without a second playing event', async ({page}) => {
+  const video=await openVideo(page)
+  await expect(video).toHaveJSProperty('readyState',4)
+  await video.evaluate(async (el:HTMLVideoElement)=>{
+    await el.play()
+    el.dispatchEvent(new Event('waiting'))
+  })
+  const status=page.locator('.reader-video [role=status]')
+  await expect(status).toHaveText('Buffering video…')
+  await expect(status).toHaveCount(0)
+  await expect(video).toHaveJSProperty('paused',false)
+})
+
 test('an unresolved video retry holds keyboard focus and rejects a repeat until timeout', async ({page})=>{
   const video=await openVideo(page)
   await expect(video).toHaveJSProperty('videoWidth',32)
@@ -454,3 +467,225 @@ test('a visible still image cannot settle a video purchase after decoding failed
   await expect(page.getByText(/Access was granted in a different session/)).toBeVisible()
   expect(await purchases(page)).toBe('1')
 })
+
+const streamed = `import {videoFile} from '/src/media/video-range.ts';import {prepareVideo} from '/src/media/video-bridge.ts';\n` + paidVideo
+  .replace("await accountSession.authorizer(beforeSend,intent)({kind:'scene'", "await prepareVideo(signal); await accountSession.authorizer(beforeSend,intent)({kind:'scene'")
+  .replace("await accountSession.authorizer(beforeSend,intent)({kind:'attachment'", "await prepareVideo(signal,'video/mp4'); await accountSession.authorizer(beforeSend,intent)({kind:'attachment'")
+  .replace("media:"+sample, `video:videoFile({
+    async statFile() {return {size:957n,cid:'clip'}},
+    async readFileRange(cid,{offset,length,signal}){
+      if(localStorage.getItem('interrupt')==='yes'){
+        localStorage.setItem('range-failures',String(Number(localStorage.getItem('range-failures'))+1))
+        throw new DOMException('Temporary read outage','NetworkError')
+      }
+      const bytes=await (await fetch('/tests/media/fixtures/colors-vp9.mp4',{signal})).arrayBuffer()
+      return new Uint8Array(bytes.slice(offset,offset+length))
+    }
+  },signal=>signal.throwIfAborted(),'clip',957,'video/mp4')`)
+  .replace("coin:9", "coin:100").replace("coin:8},costCoin:1","coin:90-10*n},costCoin:10")
+
+async function videoPage(page:Page, body:string) {
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture/scene/one')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+}
+
+for (const layout of ['video','stack']) test('video playback cannot use reader keys to buy an adjacent scene in '+layout+' layout', async ({page})=>{
+  const body=streamed.replace("layout:'video'", "layout:'"+layout+"'")
+    .replace('const scenes=[', "const scenes=[{identity:'zero',ipfsHash:'scene-zero',version:1,kind:0,actionNum:1},")
+    .replace("==='two')throw Error", "==='never')throw Error")
+    .replace("await prepareVideo(signal,'video/mp4')", "if(scene.identity!=='one')return {layout:'stack',actions:[{id:'still',media:await image()}]};await prepareVideo(signal,'video/mp4')")
+  await videoPage(page,body)
+  await page.getByRole('button',{name:'Play using coins'}).click()
+  const reader=page.locator('.scene-reader')
+  await expect(reader.locator('video')).toHaveJSProperty('readyState',4)
+  await page.waitForFunction(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1:')))
+  await expect(reader).toBeFocused()
+  if(layout==='stack'){
+    // A swipe can start in the gap next to a playback control.
+    const bar=page.locator('.video-extra')
+    const box=(await bar.boundingBox())!
+    await page.mouse.move(box.x+box.width-18,box.y+box.height/2)
+    await page.mouse.down()
+    await page.mouse.move(box.x+18,box.y+box.height/2,{steps:8})
+    await page.mouse.up()
+    await expect(page).toHaveURL(/\/scene\/one$/)
+    await reader.focus()
+  }
+  for(const key of ['ArrowRight','ArrowLeft','PageDown','PageUp']){
+    await page.keyboard.press(key)
+    await expect(page).toHaveURL(/\/scene\/one$/)
+  }
+  expect(await videoLedger(page)).toEqual([1,1,1])
+  await page.getByRole('button',{name:'Next scene'}).press('Enter')
+  await expect(page).toHaveURL(/\/scene\/two$/)
+  await expect.poll(()=>videoLedger(page)).toEqual([2,1,1])
+})
+
+test('native range failure after payment can restart without a second authorization', async ({page}) => {
+  await videoPage(page,streamed)
+  await expect(page.getByRole('button',{name:'Play using coins'})).toBeVisible()
+  await page.evaluate(()=>localStorage.setItem('interrupt','yes'))
+  await page.getByRole('button',{name:'Play using coins'}).click()
+  const reload=page.getByRole('button',{name:'Reload video'})
+  await expect(reload).toBeVisible()
+  expect(await videoLedger(page)).toEqual([1,1,1])
+  expect(await page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))).toBe(false)
+  await page.evaluate(()=>localStorage.removeItem('interrupt'))
+  await reload.click()
+  const player=page.locator('.reader-video video')
+  await expect(player).toHaveJSProperty('videoWidth',32)
+  await player.evaluate((element:HTMLVideoElement)=>element.play())
+  await expect.poll(()=>player.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(.1)
+  await expect(player).toHaveAttribute('src',/^\/_media\/[0-9a-f-]{36}$/)
+  await expect(page.getByRole('button',{name:/Account.*80/})).toBeVisible()
+  expect(await videoLedger(page)).toEqual([1,1,1])
+})
+
+test('native range reopens do not renew an exhausted read budget before reconnect', async ({page,context}) => {
+  await videoPage(page,streamed)
+  await page.getByRole('button',{name:'Play using coins'}).click()
+  const player=page.locator('.reader-video video')
+  await expect(player).toHaveJSProperty('readyState',4)
+  const failures=()=>page.evaluate(()=>Number(localStorage.getItem('range-failures')))
+  await page.evaluate(()=>localStorage.setItem('interrupt','yes'))
+  // Hold backoff open while Chromium cancels and reopens the failed GET.
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)))
+  const reopen=()=>player.evaluate((video:HTMLVideoElement)=>new Promise<void>(resolve=>{
+    navigator.serviceWorker.addEventListener('message',()=>resolve(),{once:true})
+    video.load()
+  }))
+  await reopen()
+  await expect.poll(failures).toBe(1)
+  await reopen()
+  await page.clock.fastForward(1_000)
+  await expect.poll(failures).toBe(2)
+  await reopen()
+  await page.clock.resume()
+  await context.setOffline(true)
+  await page.waitForFunction(()=>!navigator.onLine)
+  await player.dispatchEvent('waiting')
+  await expect(page.locator('.reader-video [role=status]')).toHaveText('Loading will resume when you’re online.')
+  await page.evaluate(()=>localStorage.removeItem('interrupt'))
+  await context.setOffline(false)
+  await expect(player).toHaveJSProperty('readyState',4)
+  await expect(page.locator('.reader-video [role=status]')).toHaveCount(0)
+  expect(await failures()).toBe(2)
+  expect(await videoLedger(page)).toEqual([1,1,1])
+})
+
+test('a paused native seek shares one deadline and retries the latest frame in the same grant', async ({page}) => {
+  await videoPage(page,streamed)
+  await page.getByRole('button',{name:'Play using coins'}).click()
+  const player=page.locator('.reader-video video')
+  await expect(player).toHaveJSProperty('readyState',4)
+  const url=await player.getAttribute('src')
+  await page.getByRole('combobox',{name:'Playback speed'}).selectOption('1.5')
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)))
+  const status=page.locator('.reader-video [role=status]')
+  // Hold the native seek open without waiting or playing. A previous frame
+  // and late metadata must not settle the new target.
+  await player.evaluate((video:HTMLVideoElement)=>{
+    Object.defineProperty(video,'seeking',{value:true})
+    Object.defineProperty(video,'currentTime',{writable:true,value:.25})
+    video.dispatchEvent(new Event('seeking'))
+  })
+  await page.clock.fastForward(250)
+  await expect(status).toHaveCount(0)
+  await page.clock.fastForward(100)
+  await expect(status).toHaveText('Seeking to 0:00…')
+  await page.clock.fastForward(10_000)
+  await player.evaluate((video:HTMLVideoElement)=>{video.currentTime=1.5})
+  for(const event of ['seeking','waiting','loadedmetadata','canplay','seeked']) await player.dispatchEvent(event)
+  await expect(status).toHaveText('Seeking to 0:01…')
+  await page.clock.fastForward(4_700)
+  await player.dispatchEvent('loadedmetadata')
+  await expect(status).toHaveText('Couldn’t load the frame at 0:01.')
+  await page.clock.resume()
+  await page.getByRole('button',{name:'Reload video'}).click()
+  await expect(player).not.toHaveAttribute('src',url!)
+  await expect(player).toHaveJSProperty('seeking',false)
+  await expect(player).toHaveJSProperty('currentTime',1.5)
+  await expect(player).toHaveJSProperty('playbackRate',1.5)
+  await expect(player).toHaveJSProperty('paused',true)
+  await expect(player).toBeFocused()
+  await expect(status).toHaveCount(0)
+  expect(await videoLedger(page)).toEqual([1,1,1])
+})
+
+test('a missing worker blocks the scene and an unsupported container blocks only the attachment', async ({page}) => {
+  await page.addInitScript(()=>Object.defineProperty(navigator,'serviceWorker',{value:undefined}))
+  await videoPage(page,streamed)
+  await expect(page.locator('.reader-access a')).toBeVisible()
+  expect(await videoLedger(page)).toEqual([0,0,0])
+})
+
+test('a browser supporting WebM alone does not buy an MP4 attachment', async ({page}) => {
+  await page.addInitScript(()=>{
+    HTMLMediaElement.prototype.canPlayType=(type:string)=>type==='video/webm'?'maybe':''
+  })
+  await videoPage(page,streamed)
+  await expect(page.locator('.reader-access a')).toBeVisible()
+  expect(await videoLedger(page)).toEqual([1,0,0])
+})
+
+test('insufficient balance for video keeps scene access and gives a separate wallet retry', async ({page}) => {
+  const body=paidVideo.replace("count(method);",`if (method==='buy_attachment'&&!localStorage.getItem('refusal')){
+    localStorage.setItem('refusal','1')
+    return response({buyResourceResponse:{errorNotEnoughCoin:true,costCoin:0,costVoucher:0}})
+  }
+  count(method);`).replace("if(method==='user_detail')", "if(method==='user_detail'&&localStorage.getItem('fail-wallet'))throw Error('offline');if(method==='user_detail')")
+  await videoPage(page,body)
+  const play=page.getByRole('button',{name:'Play using coins'})
+  await play.click()
+  await expect(page.getByText('Not enough coins.',{exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Read using coins'})).toHaveCount(0)
+  await expect(play).toBeVisible()
+  await page.evaluate(()=>localStorage.setItem('fail-wallet','yes'))
+  await page.getByRole('button',{name:'Check balance'}).click()
+  await expect(page.getByText(/Couldn’t refresh the balance/)).toBeVisible()
+  await page.evaluate(()=>localStorage.removeItem('fail-wallet'))
+  await page.getByRole('button',{name:'Check balance'}).click()
+  await expect(page.getByRole('button',{name:/Check balance.*7/})).toBeVisible()
+  expect(await videoLedger(page)).toEqual([1,0,0])
+  await play.click()
+  await expect(page.locator('.reader-video video')).toHaveJSProperty('videoWidth',32)
+  expect(await videoLedger(page)).toEqual([1,1,1])
+})
+
+for (const [width,height,route] of [[844,390,'account'],[320,568,'gifts']] as const) {
+  test('short-screen video returns paused from '+route+' without a purchase', async ({page}) => {
+    await page.setViewportSize({width,height})
+    const fixture=streamed.replace('loadAlbum=async()=>({source,album,scenes})',`loadAlbum=async()=>{
+      if(window.breakOnce){window.breakOnce=false;throw Error('Directory unavailable')}
+      return {source,album,scenes}
+    }`)
+    await videoPage(page,fixture)
+    await page.getByRole('button',{name:'Play using coins'}).click()
+    const player=page.locator('.reader-video video')
+    await expect(player).toHaveJSProperty('videoWidth',32)
+    await player.evaluate(async (v:HTMLVideoElement)=>{
+      v.playbackRate=1.25
+      v.currentTime=.6
+      await v.play()
+    })
+    const options=page.locator('.reader-options')
+    await options.locator('summary').click()
+    await expect(player).toHaveJSProperty('paused',true)
+    const position=await player.evaluate((v:HTMLVideoElement)=>v.currentTime)
+    await options.locator('a[href^="/'+route+'"]').click({timeout:2500})
+    await expect(page.locator('.account-page')).toBeVisible()
+    await expect(page.locator('video')).toHaveCount(0)
+    if (route==='account') await page.evaluate(()=>Reflect.set(window,'breakOnce',true))
+    await page.locator('.account-page .back').click()
+    if (route==='account') await page.getByRole('button',{name:'Retry'}).click()
+    await expect(player).toHaveJSProperty('videoWidth',32)
+    await expect(player).toHaveJSProperty('paused',true)
+    await expect(player).toHaveJSProperty('playbackRate',1.25)
+    await expect.poll(()=>player.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeCloseTo(position,1)
+    expect(await videoLedger(page)).toEqual([1,1,2])
+  })
+}

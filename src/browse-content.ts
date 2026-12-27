@@ -2,8 +2,9 @@ import type { PublicationReader, PublicAlbum, PublicationSource, PublicScene } f
 import type { ReaderAction, SceneLayout } from './reader-state'
 import type { NetworkClient } from './network/client'
 import { abortScope } from './network/abort-scope'
+import { isTransientRead, retryRead } from './network/read-retry'
 import { canonicalSource } from './content/source-identity'
-import { accountSession, accountState, installAccountAdapter, observeInvitationRules } from './account/browser'
+import { accountRevision, accountSession, accountState, installAccountAdapter, observeInvitationRules } from './account/browser'
 import { CID } from 'multiformats/cid'
 import { base36 } from 'multiformats/bases/base36'
 import { base32 } from 'multiformats/bases/base32'
@@ -11,6 +12,8 @@ import { base58btc } from 'multiformats/bases/base58'
 import { shallowRef, watch } from 'vue'
 import { buildCatalog, fixedSources, customSources } from './source-preferences'
 import { decodeSourcePolicy, type CatalogSources, type SourcePolicy } from './content/source-policy'
+import { prepareVideo } from './media/video-bridge'
+import { videoFile } from './media/video-range'
 import { NativeAssetUnavailableError } from './media/native-assets'
 import type { ReadIntent } from './account/session'
 
@@ -106,6 +109,8 @@ function getNetwork() {
   if (!enabled) throw new Error('Preview network is not configured.')
   return network ??= import('./network/client').then(({NetworkClient})=>{
     const client = new NetworkClient(isolated ? {isolated:true,bootstrapAddresses,isolatedOperationName} : {})
+    // Never reuse blocks from an invalidated account or signed catalog.
+    watch([accountRevision, sourceCatalogRevision], () => client.clearMediaCache(), {flush:'sync'})
     if (accountConfigured) client.observeOperation(body=>{
       observeInvitationRules(body)
       if (!productionConfigured) return
@@ -146,25 +151,27 @@ async function createReader() {
     (import.meta.env.VITE_NATIVE_CODEC_TEST === 'true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true') &&
       nativeReaderConfigured ? import('./media/native-scene') : undefined,
   ])
-  if (!native) return publication.createPublicationReader(client)
-  const {decodeScenePackets} = native
-  return publication.createPublicationReader(client, productionConfigured
-    ? {sourceAllowed, decodeScenePackets}
-    : {nativeTestSourceNames:previewSourceNames(), decodeScenePackets})
+  const result = publication.createPublicationReader(client, !native ? undefined : productionConfigured
+    ? {sourceAllowed, decodeScenePackets:native.decodeScenePackets}
+    : {nativeTestSourceNames:previewSourceNames(), decodeScenePackets:native.decodeScenePackets})
+  const clear = () => result.clearArtwork()
+  watch([accountRevision, sourceCatalogRevision], clear, {flush:'sync'})
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', clear)
+  return result
 }
 
 function getReader() {
   return reader ??= createReader().catch(error => { reader = undefined; throw error })
 }
 
-export async function loadSourceSummary(name: string, signal: AbortSignal) {
+export async function loadSourceSummary(name: string, signal: AbortSignal, previous?: PublicationSource) {
   signal.throwIfAborted()
   const identity = canonicalSource(name.trim())
   await loadSourceNames(signal)
   if (!enabled || !sourceAllowed(identity)) throw new Error('Source is not in the allowed catalog.')
   const client = await getReader()
   signal.throwIfAborted()
-  return client.readSource(identity, signal)
+  return client.readSource(identity, signal, previous)
 }
 
 export async function loadSourceIcon(source: PublicationSource): Promise<Blob | undefined> {
@@ -179,45 +186,124 @@ export async function loadSceneThumbnail(scene: PublicScene, signal: AbortSignal
   return (await getReader()).readSceneThumbnail(scene, signal)
 }
 
-export async function loadSource(name: string, signal: AbortSignal) {
-  const source = await loadSourceSummary(name, signal)
-  const client = await getReader()
-  const albums: PublicAlbum[] = []
-  for (const manifest of source.manifests) {
-    albums.push(...await client.readAlbums(source, manifest.metaIpfsHash, signal))
+export interface SourceView {
+  source: PublicationSource
+  albums: PublicAlbum[]
+  partial: boolean
+  conflictingIdentities?: ReadonlySet<string>
+}
+
+// Keep only the active partial result's verified objects. PublicationReader
+// rejects copies, and a fresh signed path or catalog cannot reuse these pages.
+const partialPages = new WeakMap<SourceView, {revision: number; pages: Map<string, PublicAlbum[]>}>()
+
+function checkCatalog(name: string, signal: AbortSignal, revision: number) {
+  signal.throwIfAborted()
+  if (revision !== sourceCatalogRevision.value) throw Error('Source catalog changed.')
+  requireCurrentSource(name)
+}
+
+async function sourceAlbums(input: string | PublicationSource, signal: AbortSignal,
+    {previous, limit, target}: {previous?: SourceView; limit?: number; target?: string} = {}): Promise<SourceView> {
+  const revision = sourceCatalogRevision.value
+  const saved = previous && partialPages.get(previous)
+  const prior = saved?.revision === revision ? previous?.source : undefined
+  const source = typeof input === 'string' ? await retryRead(() => loadSourceSummary(input, signal, prior), signal) : input
+  const check = () => {
+    checkCatalog(source.sourceName, signal, revision)
+    if (limit && (fixedSources.value || !previewSourceNames('great').includes(source.sourceName))) throw Error('Invalid source preview.')
   }
-  return { source, albums }
+  check()
+  const client = await getReader()
+  const pages = target || limit ? undefined : new Map<string, PublicAlbum[]>()
+  const albums: PublicAlbum[] = []
+  const seen = new Map<string, PublicAlbum>()
+  const conflictingIdentities = new Set<string>()
+  let failure: Error | undefined
+  manifests: for (const hash of new Set(source.manifests.map(item => item.metaIpfsHash))) {
+    let page = source === prior ? saved?.pages.get(hash) : undefined
+    if (!page) {
+      try {
+        page = await retryRead(() => {
+          check()
+          return client.readAlbums(source, hash, signal)
+        }, signal)
+      } catch (error) {
+        check()
+        // A preview is a bounded prefix. Never scan past a missing preview page.
+        if (!isTransientRead(error) || limit) throw error
+        failure = error
+        continue
+      }
+    }
+    check()
+    pages?.set(hash, page)
+    for (const album of page) {
+      if (target && album.ipfsHash !== target) continue
+      const priorAlbum = seen.get(album.ipfsHash)
+      if (priorAlbum) {
+        // One card per CID. Conflicting signed identities cannot update a saved edition.
+        if (priorAlbum.signer !== album.signer || priorAlbum.identity !== album.identity ||
+            priorAlbum.version !== album.version) {
+          conflictingIdentities.add(priorAlbum.identity)
+          conflictingIdentities.add(album.identity)
+        }
+        continue
+      }
+      seen.set(album.ipfsHash, album)
+      albums.push(album)
+      if (target || (limit && albums.length >= limit)) break manifests
+    }
+  }
+  check()
+  const view = Object.freeze({source, albums, partial: !!failure, conflictingIdentities})
+  if (failure && pages) {
+    if (!pages.size) throw failure
+    partialPages.set(view, {revision, pages})
+  }
+  return view
+}
+
+export async function loadSourcePreview(source: PublicationSource, limit: number, signal: AbortSignal) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 24) throw Error('Invalid source preview.')
+  return (await sourceAlbums(source, signal, {limit})).albums
+}
+
+export async function loadSource(name: string, signal: AbortSignal, previous?: SourceView) {
+  return sourceAlbums(name, signal, {previous})
 }
 
 export async function loadAlbum(cid: string, sourceHint: string | undefined, signal: AbortSignal) {
   signal.throwIfAborted()
   if (!enabled) throw new Error('Preview network is not configured.')
   const decodeCID = base36.decoder.or(base32.decoder).or(base58btc.decoder)
-  const target = CID.parse(cid, decodeCID).toV1()
-  const hasHint = sourceHint !== undefined
+  const target = CID.parse(cid, decodeCID).toV1().toString()
   const catalog = await loadSourceNames(signal)
-  const candidates = hasHint ? [sourceHint] : catalog
+  const candidates = sourceHint !== undefined ? [sourceHint] : catalog
+  const revision = sourceCatalogRevision.value
   let incomplete = false
   for (const name of candidates) {
     signal.throwIfAborted()
-    let view: Awaited<ReturnType<typeof loadSource>>
-    try { view = await loadSource(name, signal) }
-    catch (error) {
+    let view: SourceView
+    try {
+      view = await sourceAlbums(name, signal, {target})
+    } catch (error) {
       signal.throwIfAborted()
-      if (hasHint) throw error
+      if (sourceHint !== undefined || revision !== sourceCatalogRevision.value) throw error
       incomplete = true
       continue
     }
-    signal.throwIfAborted()
-    const { source, albums } = view
-    const album = albums.find(entry => CID.parse(entry.ipfsHash, decodeCID).toV1().equals(target))
+    const {source, albums: [album]} = view
     if (album) {
       const client = await getReader()
-      signal.throwIfAborted()
-      const scenes = await client.readScenes(album, signal)
-      signal.throwIfAborted()
-      return { source, album, scenes }
+      const scenes = await retryRead(() => {
+        checkCatalog(source.sourceName, signal, revision)
+        return client.readScenes(album, signal)
+      }, signal)
+      checkCatalog(source.sourceName, signal, revision)
+      return {source, album, scenes}
     }
+    if (view.partial) incomplete = true
   }
   if (incomplete) throw new Error('Could not check all authorized sources.')
   throw new Error('Album is not listed in an authorized source.')
@@ -240,6 +326,31 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, 
     requireCurrentSource(request.sourceAddress)
     beforeSend?.()
   }, intent)
+  const revision = accountRevision.value
+  const catalog = sourceCatalogRevision.value
+  const verifyVideo = (range: AbortSignal) => {
+    range.throwIfAborted()
+    signal.throwIfAborted()
+    if (revision !== accountRevision.value || accountState.value.status !== 'signed-in' || catalog !== sourceCatalogRevision.value) {
+      throw Error('Video authorization changed.')
+    }
+    // A newer signed record is being verified. Wait on that read, never start
+    // another one, and let the reader lifetime or the range deadline cancel it.
+    if (productionConfigured && !catalogUsable.value && signedCatalog.value) {
+      return new Promise<void>(resolve => {
+        const stop = watch([catalogUsable, sourceCatalogRevision, accountRevision], done, {flush:'sync'})
+        function done() {
+          stop()
+          signal.removeEventListener('abort', done)
+          range.removeEventListener('abort', done)
+          resolve()
+        }
+        signal.addEventListener('abort', done, {once:true})
+        range.addEventListener('abort', done, {once:true})
+      })
+    }
+    requireCurrentSource(access.sourceAddress)
+  }
   const currentNetwork = productionConfigured ? {
     readFile: (...args: Parameters<NetworkClient['readFile']>) => {
       requireCurrentSource(access.sourceAddress)
@@ -252,23 +363,31 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, 
   } : transport
   const scope = abortScope(60_000, signal)
   try {
-    const content = await loadNativeScene({network:currentNetwork,access,retryId: intent === 'reload' ? retryId : undefined,authorize: async (request, requestSignal) => {
-      if (productionConfigured) {
-        // Scene access was just refreshed above; attachments are a separate decision.
-        if (request.kind === 'attachment') await loadSourceNames(requestSignal ?? signal, true)
+    const content = await loadNativeScene({
+      network:currentNetwork, access, retryId: intent === 'reload' ? retryId : undefined,
+      video: {
+        prepare: type => prepareVideo(scope.signal, type),
+        // Ranges live for the reader's own lifetime, beyond its startup deadline.
+        open: (path, size, type) => videoFile(transport, verifyVideo, path, size, type),
+      },
+      authorize: async (request, requestSignal) => {
+        if (productionConfigured) {
+          // Scene access was just refreshed above; attachments are a separate decision.
+          if (request.kind === 'attachment') await loadSourceNames(requestSignal ?? signal, true)
+          requireCurrentSource(request.sourceAddress)
+        }
+        const key = await authorize(request, requestSignal)
         requireCurrentSource(request.sourceAddress)
-      }
-      const key = await authorize(request, requestSignal)
-      requireCurrentSource(request.sourceAddress)
-      return key
-    },signal:scope.signal})
+        return key
+      },
+      signal:scope.signal,
+    })
     signal.throwIfAborted()
     requireCurrentSource(access.sourceAddress)
     return content
   } finally { scope.dispose() }
 }
 
-export type SourceView = Awaited<ReturnType<typeof loadSource>>
 export type AlbumView = Awaited<ReturnType<typeof loadAlbum>>
 export type { PublicAlbum, PublicScene, PublicationSource } from './content/publications'
 

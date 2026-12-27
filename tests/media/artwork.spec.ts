@@ -5,16 +5,21 @@ type Scenario = 'temporary' | 'manual' | 'invalid' | 'offline' | 'queue' | 'lazy
 
 async function openAlbum(page: Page, scenario: Scenario) {
   const body = fixtureModule.replace('loadSceneThumbnail=image', 'loadSceneThumbnail=thumbnail') + `
+    import { createArtworkCache } from '/src/artwork-cache.ts'
+    const cache = createArtworkCache()
     const scenario = '${scenario}'
     if (scenario === 'queue' || scenario === 'lazy') {
-      for (let i = 0; i < 60; i++) scenes.push({...scenes[0], identity:'item-'+i, bookmark:'Item '+i})
+      for (let i = 0; i < 60; i++) scenes.push({...scenes[0], identity:'item-'+i, ipfsHash:'test-'+i, bookmark:'Item '+i})
     }
     function count(key) {
       const n = Number(sessionStorage.getItem(key)) + 1
       sessionStorage.setItem(key, String(n))
       return n
     }
-    async function thumbnail(scene, signal) {
+    function thumbnail(scene, signal) {
+      return cache.read(scene.ipfsHash, signal, active => readThumbnail(scene, active))
+    }
+    async function readThumbnail(scene, signal) {
       count('starts')
       const attempt = count(scene.identity)
       if (scenario === 'queue' || (scenario === 'offline' && scene.identity === 'one' && attempt === 1)) {
@@ -147,13 +152,44 @@ test('offline interrupts an in-flight read and only that card resumes on reconne
 })
 
 test('distant thumbnails are read only as they approach the viewport', async ({ page }) => {
-  const { first, last, count } = await openAlbum(page, 'lazy')
+  const { first, second, last, count } = await openAlbum(page, 'lazy')
   await decoded(first)
+  await decoded(second)
   expect(await count('item-59')).toBe(0)
+  await expect(last.locator('.artwork-placeholder')).toHaveCount(0, { timeout: 1000 })
+  const src = await first.locator('img').getAttribute('src')
+  const size = await first.evaluate(el => el.getBoundingClientRect().height)
+  await first.focus()
   await last.scrollIntoViewIfNeeded()
   await decoded(last)
   expect(await count('item-59')).toBe(1)
   expect(await count('one')).toBe(1)
+  await expect(second.locator('img')).toHaveCount(0, { timeout: 2000 })
+  await expect(first).toBeFocused()
+  await expect(first.locator('img')).toHaveCount(1)
+  await first.blur()
+  await expect(first.locator('img, .artwork-placeholder')).toHaveCount(0, { timeout: 2000 })
+  expect(await page.evaluate(url => fetch(url!).then(r => r.ok, () => false), src)).toBe(false)
+  expect(await first.evaluate(el => el.getBoundingClientRect().height)).toBe(size)
+  await page.context().setOffline(true)
+  await first.scrollIntoViewIfNeeded()
+  await decoded(first)
+  expect(await count('one')).toBe(1)
+})
+
+test('recent previews return offline after leaving the grid without another read or purchase', async ({ page }) => {
+  const { first, second, count } = await openAlbum(page, 'temporary')
+  await decoded(first)
+  await decoded(second)
+  await page.locator('a[href="/history"]').click()
+  await expect(first).toHaveCount(0)
+  await page.context().setOffline(true)
+  await page.goBack()
+  await decoded(first)
+  await decoded(second)
+  expect(await count('one')).toBe(2)
+  expect(await count('two')).toBe(1)
+  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
 })
 
 test('leaving the grid cancels all four active reads and drops queued cards', async ({ page }) => {

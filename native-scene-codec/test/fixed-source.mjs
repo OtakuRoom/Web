@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { generateKeyPair } from '@libp2p/crypto/keys'
+import { CID } from 'multiformats/cid'
 import { base36 } from 'multiformats/bases/base36'
 import { p2p, user } from '../../src/content/schema/user.static.js'
 
@@ -32,15 +33,32 @@ export class NetworkClient {
   resolveName(name) { return fixtureRead('resolve', name) }
   listDirectory(path) { return fixtureRead('list', path) }
   async readFile(path) { return Uint8Array.from(await fixtureRead('file', path)) }
+  async statFile(path,{signal}) {
+    signal.throwIfAborted()
+    const file=await fixtureRead('stat',path)
+    return {cid:file.cid,size:BigInt(file.size)}
+  }
+  async readFileRange(cid,{offset,length,signal}) {
+    signal.throwIfAborted()
+    const data=await fixtureRead('range',cid,offset,length)
+    signal.throwIfAborted()
+    return Uint8Array.from(atob(data),c=>c.charCodeAt(0))
+  }
+  clearMediaCache() {}
   async stop() {}
 }`
 
 export async function verifyFixedSource({browser,base,client,fixture,sourceName,signedPath,metadata,albumCid,sceneCid,videoCid,videoRoot,clip}) {
-  const context=await browser.newContext({locale:'en-US',serviceWorkers:'block'})
+  // Only this isolated fixture exercises the actual same-origin media worker.
+  const context=await browser.newContext({locale:'en-US',serviceWorkers:'allow'})
   const page=await context.newPage()
-  await page.route('**/*',route=>{
+  const errors=[]
+  await context.route('**/*',route=>{
     const url=route.request().url()
-    if (!url.startsWith(base+'/')) return route.abort()
+    if (!url.startsWith(base+'/') || url.startsWith(base+'/fixture/')) {
+      errors.push('Unexpected external or direct fixture request')
+      return route.abort()
+    }
     if (url===base+client) return route.fulfill({contentType:'text/javascript',body:offlineClient})
     return route.continue()
   })
@@ -49,20 +67,37 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   const operation=p2p.Operation.encode({source:{official:[outside]}}).finish()
   const root='/ipfs/'+sceneCid, video='/ipfs/'+videoCid
   const reads=[]
-  const errors=[]
   // The app handles read failures. Preserve fixture violations for the runner too.
   const expose=(name,fn)=>page.exposeFunction(name,(...args)=>{
     try { return fn(...args) } catch (error) { errors.push(error); throw error }
   })
   let purchases=0, balance=7
-  await expose('fixtureRead',(kind,path)=>{
+  const clipCid=CID.createV1(0x55,CID.parse(videoRoot).multihash).toString()
+  let transferred=0
+  let tailRead=false
+  await expose('fixtureRead',(kind,path,offset,length)=>{
     if (kind==='operation') return [...operation]
     reads.push(path)
     if (kind==='resolve') { assert.equal(path,sourceName); return signedPath }
     if (kind==='file' && Object.hasOwn(metadata,path)) return metadata[path]
     if (path==='/ipfs/'+videoRoot+'/synthetic.mp4') {
       assert.equal(balance,4,'attachment fetched before its own purchase')
-      return [...clip]
+      assert.equal(kind,'stat','the reader requested the entire video')
+      return {cid:clipCid,size:clip.length}
+    }
+    if (kind==='range') {
+      // These two synthetic scenes have no public thumbnail frame.
+      if (path===root+'/sharing_box.hive' || path===video+'/sharing_box.hive') {
+        assert.deepEqual([offset,length],[0,4])
+        return ''
+      }
+      assert.equal(balance,4,'video range requested without attachment receipt')
+      assert.equal(path,clipCid)
+      assert.ok(Number.isSafeInteger(offset) && offset>=0)
+      assert.ok(Number.isSafeInteger(length) && length>0 && length<=1024**2 && offset+length<=clip.length)
+      if (offset>clip.length*.95) tailRead=true
+      transferred+=length
+      return clip.subarray(offset,offset+length).toString('base64')
     }
     const isVideo=path===video || path.startsWith(video+'/')
     assert.equal(balance,isVideo?5:6,'scene body requested without the correct receipt')
@@ -120,16 +155,22 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   await page.goto(base+'/history')
   const accountButton=page.locator('.account-panel > button')
   await accountButton.click()
-  const panel=page.locator('.account-panel [role=dialog]')
-  await panel.getByRole('button',{name:'Retry',exact:true}).click({timeout:6000})
+  const accountPage=page.locator('.account-page')
+  await page.waitForURL(base+'/account')
+  await accountPage.getByRole('button',{name:'Retry',exact:true}).click({timeout:6000})
   await page.waitForFunction(()=>document.querySelector('.account-label')?.textContent.includes('7 Coins'),undefined,{timeout:6000})
   assert.equal(purchases,0)
+  await accountPage.getByRole('button',{name:'Back',exact:true}).click()
+  await page.waitForURL(base+'/history')
   await page.reload()
   await page.getByRole('link',{name:'Allowed history'}).waitFor()
   assert.equal(await page.getByText('Foreign history').count(),0)
   const clear=page.getByRole('button',{name:'Clear history'})
   await page.locator('.list-filter').fill('no matching title')
   await clear.click()
+  const confirmation=page.getByRole('dialog')
+  assert.match(await confirmation.innerText(), /currently allowed sources/)
+  await confirmation.getByRole('button',{name:'Clear all'}).click()
   assert.equal(await clear.count(),0)
   assert.deepEqual(await page.evaluate(()=>[
     ...JSON.parse(localStorage.getItem('otakuroom-history')).map(item=>item.title),
@@ -185,17 +226,29 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   await play.click()
   const player=page.locator('.reader-stage video')
   await player.waitFor({timeout:8000})
-  await page.waitForFunction(()=>document.querySelector('video')?.videoWidth===32)
+  await page.waitForFunction(()=>document.querySelector('video')?.videoWidth===640)
   assert.equal(await page.locator('.reader-thumb').count(),0,'a video poster must not appear as a second page')
   assert.equal(await page.locator('.account-label').textContent(),'Account · 4 Coins')
+  assert.match(await player.getAttribute('src'),/^\/_media\/[0-9a-f-]{36}$/)
   assert.equal(await player.evaluate(async el=>{
     const rect=el.getBoundingClientRect()
     if (document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)!==el) return false
+    const frame=(_,info)=>{
+      el.dataset.presented=String(info.mediaTime)
+      if (info.mediaTime<72) el.requestVideoFrameCallback(frame)
+    }
+    el.requestVideoFrameCallback(frame)
     await el.play()
-    el.currentTime=1
     return true
   }),true)
-  await page.waitForFunction(()=>document.querySelector('video').currentTime>1.05)
+  await page.waitForFunction(()=>Number(document.querySelector('video').dataset.presented)>=0)
+  const start=transferred
+  assert.ok(start>0 && start<clip.length/2,'video must start without a full download')
+  assert.ok(tailRead,'the player did not seek to the tail index')
+  await player.evaluate(el=>{ el.currentTime=72 })
+  await page.waitForFunction(()=>Number(document.querySelector('video').dataset.presented)>=72)
+  const seek=transferred
+  assert.ok(seek>start && seek<clip.length/2,'a far seek must request only part of the file')
   await page.setViewportSize({width:844,height:390})
   await player.evaluate(el=>el.pause())
   await page.waitForFunction(()=>Object.entries(localStorage).some(([key,value])=>
@@ -204,6 +257,7 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   assert.equal(reads.filter(path=>path==='/ipfs/'+videoRoot+'/synthetic.mp4').length,1)
   await context.close()
   assert.deepEqual(errors,[])
-  console.log('Fixed video: separate scene and attachment receipts, visible frame, playback, seek and rotation, no repeated charge.')
+  console.log('Fixed video: separate receipts, visible frame, playback, seek, rotation and no repeated charge.',
+    {size:clip.length,start,seek,purchases,balance})
   console.log('Fixed source: excluded foreign history and link, verified signed album, one synthetic purchase, red image displayed, no replay.')
 }

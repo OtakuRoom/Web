@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { accountLink } from './account-ui'
 import { accountState } from './account/browser'
 import { locale, t } from './i18n'
 import { currentPolicy, isProductionReading, loadSourceSummary, previewSourceNames } from './browse-content'
@@ -13,8 +14,10 @@ const labels = {
   ja: { title: 'ギフト', sample: 'サンプル広告', headline: '物語で夜を照らそう', note: 'ウェブ版ではまだギフトを交換できません。このサンプルでは報酬は付与されません。', cancel: 'キャンセル' },
 }
 const copy = computed(() => labels[locale.value])
+const props = defineProps<{ actionLabel?: string; navigate?: boolean }>()
 const user = computed(() => accountState.value.status === 'signed-in' ? accountState.value.userId : undefined)
 const route = useRoute()
+const router = useRouter()
 const id = useId()
 const trigger = ref<HTMLButtonElement>()
 const panel = ref<HTMLDialogElement>()
@@ -29,7 +32,7 @@ function selectedSource(): string | undefined {
   if (!isProductionReading() || !currentPolicy.value) return undefined
   const official = previewSourceNames('official')
   // A deep-link hint is only a candidate. It must be in the current signed official inventory.
-  if (['source','album','scene'].includes(String(route.name))) {
+  if (route.query.source !== undefined || ['source','album','scene'].includes(String(route.name))) {
     const hint = route.name === 'source' ? route.params.name : route.query.source
     if (typeof hint !== 'string') return undefined
     try {
@@ -42,6 +45,10 @@ function selectedSource(): string | undefined {
 }
 
 async function open() {
+  if (props.navigate) {
+    void router.push(accountLink(route, '/gifts'))
+    return
+  }
   const dialog = panel.value
   if (!dialog || dialog.open) return
   dialog.classList.toggle('keep-gutter', window.innerWidth > document.documentElement.clientWidth)
@@ -92,14 +99,16 @@ onBeforeUnmount(close)
 
 <template>
   <template v-if="user">
-    <button ref="trigger" class="gift-trigger" type="button" :aria-label="copy.title" :title="copy.title"
-      aria-haspopup="dialog" :aria-controls="id" @click="open">
+    <button ref="trigger" :class="actionLabel ? 'gift-action' : 'gift-trigger'" type="button" :aria-label="actionLabel || copy.title" :title="actionLabel || copy.title"
+      :aria-current="navigate && route.name === 'gifts' ? 'page' : undefined"
+      :aria-haspopup="navigate ? undefined : 'dialog'" :aria-controls="navigate ? undefined : id" @click="open">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <rect x="3" y="8" width="18" height="4" rx="1.5" />
         <path d="M5 12v7.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V12M12 8v13M12 8C11 1 5 1.5 6 5.5 6.5 7.5 9 8 12 8Zm0 0c1-7 7-6.5 6-2.5C17.5 7.5 15 8 12 8Z" />
       </svg>
+      {{ actionLabel }}
     </button>
-    <Teleport to="body">
+    <Teleport v-if="!navigate" to="body">
       <dialog ref="panel" :id="id" class="gift-dialog" :aria-labelledby="id+'-title'" :aria-describedby="loading || ad || inventoryNotice ? undefined : id+'-note'"
         @keydown.stop @cancel.prevent="close" @click.self="close">
         <div class="gift-body">
@@ -140,11 +149,13 @@ onBeforeUnmount(close)
 </template>
 
 <style scoped>
+.gift-action { gap: .55rem; min-height: 44px; }
 .gift-trigger, .gift-close {
   width: 44px; height: 44px; padding: 0; flex: none;
   background: transparent; color: var(--accent);
 }
-.gift-trigger:hover, .gift-close:hover { background: var(--surface-raised); }
+.gift-trigger[aria-current] { color: #292032; background: var(--accent); }
+.gift-trigger:hover:not([aria-current]), .gift-close:hover { background: var(--surface-raised); }
 button svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .gift-dialog {
   position: fixed; inset: 0; margin: auto; padding: 0; width: min(26rem, 100% - 24px);

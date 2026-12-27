@@ -309,15 +309,13 @@ legend { margin-bottom: .4rem; padding: 0; }
 @media (pointer: coarse) {
   .catalog-controls :is(input:not([type=checkbox]), select) { font-size: 1rem; }
 }
-@media (max-width: 620px) {
+@media (max-width: 620px), (max-height: 480px) {
   .filter-trigger, .sort-control { display: grid; place-items: center; width: 44px; padding: 0; }
   .sort-control { border-radius: 9px; border: 1px solid #474352; background: var(--surface-raised); }
   .sort-control:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
   .catalog-controls .sort-control select { position: absolute; inset: -1px; width: 44px; padding: 0; opacity: 0; cursor: pointer; }
   .sort-control svg { display: block; }
   .filter-trigger span { display: none; }
-}
-@media (max-width: 620px), (max-height: 480px) {
   .advanced-filters {
     inset: auto 0 0; margin-inline: auto; width: min(100%, 32rem); max-width: 100%;
     max-height: calc(100dvh - max(12px, env(safe-area-inset-top))); border-radius: 20px 20px 0 0;

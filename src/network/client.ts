@@ -15,6 +15,7 @@ import { peerIdFromPrivateKey } from '@libp2p/peer-id'
 import { PurchaseBlockedBeforeSend } from '../account/session'
 import { startProjectPeering } from './project-peers'
 import { abortScope } from './abort-scope'
+import { MediaBlockstore } from './media-blockstore'
 import { loadPeerIdentity } from './peer-identity'
 import { denyPublicDial } from './browser-addresses'
 import { officialOperation, operationEndpoint, frameRequest, readReply, userProtocol, type UserChannel } from './user-wire'
@@ -28,16 +29,23 @@ export interface NetworkOptions {
 }
 
 const maxReadRangeBytes = 8 * 1024 * 1024
+// Only readOperation may use its own deadline instead of the media lifetime.
+const operationBody = Symbol('signed Operation')
 
 interface ReadOptions {
   maxBytes: number
   signal?: AbortSignal
+  [operationBody]?: true
 }
 
-interface ReadRangeOptions {
+interface FileOptions {
+  signal?: AbortSignal
+  offline?: boolean
+}
+
+interface ReadRangeOptions extends FileOptions {
   offset: number
   length: number
-  signal?: AbortSignal
 }
 
 export interface DirectoryEntry {
@@ -54,9 +62,9 @@ export function parseIpfsPath(value: string): { cid: CID; path?: string } {
   return { cid: CID.parse(root), ...(parts.length && { path: parts.join('/') }) }
 }
 
-function newNode(options: NetworkOptions, privateKey: Awaited<ReturnType<typeof loadPeerIdentity>>) {
+function newNode(options: NetworkOptions, privateKey: Awaited<ReturnType<typeof loadPeerIdentity>>, blockstore: MediaBlockstore) {
   const defaults = libp2pDefaults()
-  const base = createHeliaLight()
+  const base = createHeliaLight({blockstore})
   if (options.isolated) {
     return withBitswap(withLibp2pLight(base, {
       privateKey,
@@ -97,6 +105,7 @@ export class NetworkClient {
   private identity?: ReturnType<typeof loadPeerIdentity>
   private readonly options: NetworkOptions
   private lifetime = new AbortController()
+  private readonly blocks = new MediaBlockstore()
   private readonly rangeRoots = new Map<string, Promise<Stats>>()
   private operationHead?: { sequence: bigint; path: string }
   private operationObserver?: (body: Uint8Array | 'pending' | undefined) => void
@@ -142,7 +151,7 @@ export class NetworkClient {
       if (!this.node) {
         const privateKey = await this.loadIdentity()
         this.lifetime.signal.throwIfAborted()
-        this.node = newNode(this.options, privateKey)
+        this.node = newNode(this.options, privateKey, this.blocks)
         this.fs = unixfs(this.node)
         this.names = ipns(this.node)
       }
@@ -166,7 +175,7 @@ export class NetworkClient {
 
   async stop(): Promise<void> {
     this.lifetime.abort()
-    this.rangeRoots.clear()
+    this.clearMediaCache()
     this.waitForPin = undefined
     await this.starting?.catch(() => {})
     await this.node?.stop()
@@ -175,6 +184,25 @@ export class NetworkClient {
 
   private scope(signal?: AbortSignal) {
     return abortScope(30_000, this.lifetime.signal, signal)
+  }
+
+  /** Invalidate old file reads without interrupting a sent purchase's receipt. */
+  clearMediaCache() {
+    this.rangeRoots.clear()
+    this.blocks.clear()
+  }
+
+  private async fileScope(signal?: AbortSignal, offline = false, operation = false) {
+    signal?.throwIfAborted()
+    const generation = operation ? undefined : this.blocks.signal
+    if (!offline) await this.start()
+    else if (!this.fs || this.lifetime.signal.aborted) throw new DOMException('No local blocks.', 'NetworkError')
+    generation?.throwIfAborted()
+    // UnixFS may leave parallel siblings running after an iterator fails.
+    // Stop them before releasing the compatibility scope's parent listeners.
+    const done = new AbortController()
+    const scope = abortScope(operation ? undefined : 30_000, this.lifetime.signal, generation, signal, done.signal)
+    return {signal: scope.signal, dispose() { done.abort(); scope.dispose() }}
   }
 
   /** Resolve the fixed signed Operation (the isolated override is test-only). */
@@ -214,7 +242,7 @@ export class NetworkClient {
         }
         attempted = this.operationHead
         await this.waitForPin?.(bounded)
-        const bytes = await this.readFile(path, { maxBytes: 1024 * 1024, signal: bounded })
+        const bytes = await this.readFile(path, { maxBytes: 1024 * 1024, signal: bounded, [operationBody]: true })
         if (this.operationHead !== attempted) {
           throw Error('Operation changed during the read.')
         }
@@ -294,13 +322,32 @@ export class NetworkClient {
     return this.read(value, options)
   }
 
+  /** Only resolve the file's UnixFS metadata, never traverse its contents. */
+  async statFile(value: string, options: FileOptions = {}): Promise<{size: bigint; cid: string}> {
+    const {cid, path} = parseIpfsPath(value)
+    const offline = options.offline || globalThis.navigator?.onLine === false
+    const scope = await this.fileScope(options.signal, offline)
+    try {
+      const stat = await this.fileStat(cid, path, scope.signal, offline)
+      return {size: stat.size, cid: stat.cid.toV1().toString()}
+    } finally { scope.dispose() }
+  }
+
+  private async fileStat(cid: CID, path: string | undefined, signal: AbortSignal, offline: boolean) {
+    signal.throwIfAborted()
+    const stat = await this.fs.stat(cid, {path, signal, offline})
+    signal.throwIfAborted()
+    if (stat.type === 'directory') throw new Error('IPFS path is not a file')
+    return stat
+  }
+
   async readFileRange(value: string, options: ReadRangeOptions): Promise<Uint8Array> {
     const { offset, length } = options
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) ||
         length < 0 || length > maxReadRangeBytes || !Number.isSafeInteger(offset + length)) {
       throw new RangeError('Invalid IPFS file range')
     }
-    return this.read(value, { maxBytes: length, signal: options.signal }, { offset, length })
+    return this.read(value, { maxBytes: length, signal: options.signal }, { offset, length, offline: options.offline })
   }
 
   // Bitswap shares wants by CID. Unmounting a card must not cancel a root
@@ -310,7 +357,7 @@ export class NetworkClient {
     const key = cid.toV1().toString()
     let pending = this.rangeRoots.get(key)
     if (!pending && start) {
-      const scope = abortScope(8_000, this.lifetime.signal)
+      const scope = abortScope(8_000, this.lifetime.signal, this.blocks.signal)
       pending = this.fs.stat(cid, { signal: scope.signal }).finally(async () => {
         scope.dispose()
         // Bitswap removes cancelled wants on a debounced send, not at abort.
@@ -333,33 +380,31 @@ export class NetworkClient {
     if (start) await pending
   }
 
-  private async read(value: string, options: ReadOptions, range?: { offset: number; length: number }): Promise<Uint8Array> {
+  private async read(value: string, options: ReadOptions, range?: ReadRangeOptions): Promise<Uint8Array> {
     const { cid, path } = parseIpfsPath(value)
     options.signal?.throwIfAborted()
     if (range?.length === 0) return new Uint8Array()
-    await this.start()
-    const scope = this.scope(options.signal)
+    const offline = !!range && (range.offline || globalThis.navigator?.onLine === false)
+    const scope = await this.fileScope(options.signal, offline, options[operationBody])
     const signal = scope.signal
     try {
+      signal.throwIfAborted()
       if (range) {
-        // Non-extended UnixFS stat reads the root metadata, not the contents of skipped blocks.
-        if (path && range.offset === 0) await this.waitForRangeRoot(cid, signal, true)
-        signal.throwIfAborted()
-        const stat = await this.fs.stat(cid, { path, signal })
-        signal.throwIfAborted()
-        if (stat.type === 'directory') throw new Error('IPFS path is not a file')
+        if (!offline && path && range.offset === 0) await this.waitForRangeRoot(cid, signal, true)
+        const stat = await this.fileStat(cid, path, signal, offline)
         const remaining = stat.size - BigInt(range.offset)
         if (remaining <= 0n) return new Uint8Array()
         if (remaining < BigInt(range.length)) range = { offset: range.offset, length: Number(remaining) }
       }
       const chunks: Uint8Array[] = []
       let size = 0
-      for await (const chunk of this.fs.cat(cid, { path, signal, ...range })) {
+      for await (const chunk of this.fs.cat(cid, { path, ...range, signal, offline })) {
         signal.throwIfAborted()
         size += chunk.byteLength
         if (size > options.maxBytes) throw new RangeError('IPFS file exceeds size limit')
         chunks.push(chunk)
       }
+      signal.throwIfAborted()
       const bytes = new Uint8Array(size)
       let offset = 0
       for (const chunk of chunks) {
@@ -399,9 +444,8 @@ export class NetworkClient {
     const maxEntries = options.maxEntries ?? 10_000
     if (!Number.isSafeInteger(maxEntries) || maxEntries < 0) throw new RangeError('Invalid directory limit')
     options.signal?.throwIfAborted()
-    await this.start()
     const entries: DirectoryEntry[] = []
-    const scope = this.scope(options.signal)
+    const scope = await this.fileScope(options.signal)
     const signal = scope.signal
     try {
       await this.waitForRangeRoot(cid, signal)
@@ -411,6 +455,7 @@ export class NetworkClient {
         if (entries.length >= maxEntries) throw new RangeError('IPFS directory exceeds entry limit')
         entries.push({ name: entry.name, cid: entry.cid.toString(), size: entry.size })
       }
+      signal.throwIfAborted()
       return entries
     } finally { scope.dispose() }
   }

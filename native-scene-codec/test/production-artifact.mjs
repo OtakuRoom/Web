@@ -55,7 +55,14 @@ try {
 
   const dart = process.env.OTAKU_NATIVE_DART || 'dart'
   const inputs = join(app,'tests/media/fixtures')
-  const clip=readFileSync(join(inputs,'colors-vp9.mp4'))
+  // A silent, seekable video with its index at the end, larger than the
+  // in-memory attachment-gallery limit. Keep the tiny CENC sample separate.
+  const movie=join(fixture,'movie.mp4')
+  run('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','testsrc2=s=640x360:r=12','-t','88',
+    '-vf','noise=alls=12:allf=t','-an','-c:v','libvpx-vp9','-row-mt','1','-deadline','realtime',
+    '-cpu-used','8','-threads','2','-g','24','-b:v','4M',movie],app)
+  const clip=readFileSync(movie)
+  assert.ok(clip.length > 32 * 1024 ** 2)
   const videoRoot=CID.createV1(0x70,await sha256.digest(clip)).toString()
   const tree=sceneAccess.FileTree.encode({root:{name:'attachment',type:0,children:[
     {type:2,name:'synthetic.mp4',size:clip.length},
@@ -102,7 +109,8 @@ try {
       const local=roots.map(root=>resolve(root,relative)).find((file,index)=>file.startsWith(roots[index]+sep) && existsSync(file) && statSync(file).isFile())
       if (!local) throw new Error('Not found')
       res.setHeader('Content-Type', mime[extname(local)] || 'application/octet-stream')
-      if (!fixturePath) res.setHeader('Cache-Control','public, max-age=31536000, immutable')
+      if (path==='/media-worker.js') res.setHeader('Cache-Control','no-cache')
+      else if (!fixturePath) res.setHeader('Cache-Control','public, max-age=31536000, immutable')
       res.end(readFileSync(local))
     } catch { res.statusCode=404;res.end() }
   })

@@ -5,15 +5,33 @@ import { locale, localeOptions, t } from './i18n'
 import GiftPanel from './GiftPanel.vue'
 import AccountPanel from './AccountPanel.vue'
 import { restoreLibrary } from './library'
+import { createPressGuard } from './press-guard'
 import { retryRead } from './network/read-retry'
 import { loadSiteConfig } from './site-config'
 import { configureSite, fixedSources } from './source-preferences'
-import { initializeConfiguredAccount } from './browse-content'
+import { initializeConfiguredAccount, isProductionReading, loadSourceNames } from './browse-content'
 const route = useRoute()
+// Retain a tap across route changes, but only block a new, marked action.
+const guard = createPressGuard()
+function guardIntent(event: MouseEvent) {
+  const action = event.target instanceof Element && event.target.closest<HTMLElement>('[data-intent]')?.dataset.intent
+  guard(event, action ? route.fullPath + ' ' + action : undefined)
+}
+const accountPage = computed(() => ['account','security','invitations','gifts'].includes(String(route.name)))
 const singleSource = computed(() => fixedSources.value?.length === 1)
-const browsingDetail = computed(() => ['source', 'album', 'scene'].includes(String(route.name)) || (singleSource.value && route.name === 'search'))
+const browsingDetail = computed(() => ['explore', 'source', 'album', 'scene'].includes(String(route.name)) || (singleSource.value && route.name === 'search'))
 const startup = ref<'loading' | 'ready' | 'error' | 'offline'>()
 const lifetime = new AbortController()
+let policyTimer: ReturnType<typeof setInterval> | undefined
+
+// Account and gift pages need the same verified policy as the reader. Don't
+// invalidate already authorized local media with a known-offline background poll.
+function refreshPolicy() {
+  if (navigator.onLine !== false) void loadSourceNames(lifetime.signal, true).catch(() => {})
+}
+function refreshVisiblePolicy() {
+  if (!document.hidden) refreshPolicy()
+}
 
 async function start() {
   if (startup.value === 'loading' || startup.value === 'ready') return
@@ -29,15 +47,27 @@ async function start() {
   }
   restoreLibrary(lifetime.signal)
   startup.value = 'ready'
+  if (isProductionReading()) {
+    document.addEventListener('visibilitychange', refreshVisiblePolicy, {signal:lifetime.signal})
+    window.addEventListener('online', refreshPolicy, {signal:lifetime.signal})
+    policyTimer = setInterval(refreshVisiblePolicy, 60_000)
+    // Direct user-page links have no Browse component to read the signed catalog.
+    if (accountPage.value) refreshPolicy()
+  }
   void initializeConfiguredAccount()
 }
 onMounted(() => {
+  // The gift dialog is teleported outside the app. Its backdrop can cover a paid scene.
+  document.addEventListener('click', guardIntent, {capture:true, signal:lifetime.signal})
   window.addEventListener('online', () => {
     if (startup.value === 'offline') void start()
   }, {signal: lifetime.signal})
   void start()
 })
-onBeforeUnmount(() => lifetime.abort())
+onBeforeUnmount(() => {
+  lifetime.abort()
+  clearInterval(policyTimer)
+})
 </script>
 
 <template>
@@ -69,7 +99,7 @@ onBeforeUnmount(() => lifetime.abort())
           <option v-for="(name, code) in localeOptions" :key="code" :value="code">{{ name }}</option>
         </select>
       </label>
-      <GiftPanel />
+      <GiftPanel :navigate="accountPage" />
       <AccountPanel />
     </div>
   </header>

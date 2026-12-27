@@ -178,14 +178,15 @@ test('album grids use the intended column count on phones, tablets and wide desk
   const grid=page.locator('.album-grid')
   await expect(grid.locator('li')).toHaveCount(18)
   for(const [width,height,min,max] of [[320,740,2,2],[390,844,2,2],[620,800,2,2],[621,800,2,2],
-    [768,1024,3,3],[844,390,3,3],[1024,768,4,4],[1280,800,5,5],[1440,900,5,6],[1920,1080,5,6],[2560,1440,5,6]]){
+    [768,1024,3,3],[844,390,3,3],[1024,768,4,4],[1280,800,5,5],[1440,900,6,6],[1920,1080,8,8],[2560,1440,9,9]]){
     await page.setViewportSize({width,height})
     const layout=await measure(page,'ul.album-grid')
     const xs:number[]=[]
     for(const card of layout.cards) if(!xs.some(x=>Math.abs(x-card.x)<1)) xs.push(card.x)
     expect(xs.length,`columns at ${width}x${height}`).toBeGreaterThanOrEqual(min)
     expect(xs.length,`columns at ${width}x${height}`).toBeLessThanOrEqual(max)
-    expect(layout.width).toBeLessThanOrEqual(1360)
+    if (width >= 1280) expect(layout.cards.every(card => card.width >= 180 && card.width <= 220)).toBe(true)
+    expect(layout.width).toBeLessThanOrEqual(1920)
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     expect(layout.cards.map(card=>card.id)).toEqual(Array.from({length:18},(_,i)=>i))
   }
@@ -195,6 +196,46 @@ test('album grids use the intended column count on phones, tablets and wide desk
   await last.tap()
   await expect(page).toHaveURL(/\/album\/view\/frame-17/)
   expect(await page.evaluate(()=>Number(localStorage.getItem('test-purchases')??0))).toBe(0)
+})
+
+test('compact galleries expose every scene type and the cost before the first card in all four languages', async ({ page }) => {
+  const body = fixtureModule.replace('isProductionReading=()=>false', 'isProductionReading=()=>true')
+    .replace('loadSource=async()=>({source,albums:[album]})', 'loadSource=async()=>({source,albums:[album,{...album,ipfsHash:"other"}]})') + `
+    scenes.push({...scenes[0],identity:'file',kind:1},{...scenes[0],identity:'video',kind:2},{...scenes[0],identity:'text',kind:3})`
+  await page.route('**/src/browse-content.ts*', route => route.fulfill({contentType:'text/javascript', body}))
+  for (const path of ['/', '/search', '/album/view/fixture']) {
+    await page.goto(path)
+    const card = page.locator('ul.gallery-grid li').first()
+    await expect(card).toBeVisible()
+    for (const [width,height] of [[320,568],[390,844],[568,320],[667,375],[844,390]]) {
+      await page.setViewportSize({width,height})
+      for (const language of ['cn','en','tw','ja']) {
+        await page.locator('.language select').selectOption(language)
+        const label = path + ' at ' + width + ' / ' + language
+        const top = (await card.boundingBox())!.y
+        expect(top, label).toBeLessThanOrEqual(height < 480 ? 200 : 230)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), label).toBeLessThanOrEqual(width)
+        if (!path.startsWith('/album/')) continue
+        const types = page.locator('.scene-types button')
+        await expect(types).toHaveCount(5)
+        expect(await types.evaluateAll(chips => chips.every(chip => {
+          const {x,y,width,height} = chip.getBoundingClientRect()
+          return width >= 44 && height >= 44 && chip.contains(document.elementFromPoint(x + width - 2,y + height / 2))
+        })), label).toBe(true)
+        const cost = await page.locator('#reading-cost').boundingBox()
+        expect(cost!.y + cost!.height, label).toBeLessThanOrEqual(top)
+      }
+    }
+  }
+  await page.setViewportSize({width:320,height:568})
+  const types = page.locator('.scene-types button')
+  await types.nth(3).tap()
+  await expect(page.locator('.scene-grid .gallery-link')).toHaveAttribute('href', /scene\/video$/)
+  await page.keyboard.press('Tab')
+  await expect(types.last()).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.scene-grid .gallery-link')).toHaveAttribute('href', /scene\/text$/)
+  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
 })
 
 test('scene cards reserve both columns before staggered image decoding and keep document order', async ({ page }) => {

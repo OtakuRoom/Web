@@ -42,6 +42,7 @@ describe('formal production reading mode', () => {
     const readAlbums=vi.fn(async()=>[{ipfsHash:album}])
     const readScenes=vi.fn(async()=>[])
     vi.doMock('../../src/network/client',()=>({NetworkClient:class {
+      clearMediaCache=vi.fn()
       constructor(options:unknown){expect(options).toEqual({})}
       observer?: (body:Uint8Array | undefined)=>void
       observeOperation(fn: (body:Uint8Array | undefined)=>void){this.observer=fn}
@@ -52,7 +53,7 @@ describe('formal production reading mode', () => {
     }}))
     vi.doMock('../../src/content/publications',()=>({createPublicationReader:(_network:unknown,options:{sourceAllowed:(s:string)=>boolean})=>{
       expect(options.sourceAllowed(first)).toBe(true)
-      return {readSource,readAlbums,readScenes}
+      return {readSource,readAlbums,readScenes,clearArtwork:vi.fn()}
     }}))
     const content=await import('../../src/browse-content')
     expect(content.isProductionReading()).toBe(true)
@@ -79,9 +80,11 @@ describe('formal production reading mode', () => {
 
 it('uses a single verified Operation for all source groups and hides the catalog during a replacement',async()=>{
   productionEnv()
+  const clearMediaCache=vi.fn()
   let observe!: (body:Uint8Array|'pending'|undefined)=>void
   const readOperation=vi.fn(async()=>{const body=policy({official:[first],great:[first,second]});observe(body);return body})
   vi.doMock('../../src/network/client',()=>({NetworkClient:class {
+    clearMediaCache=clearMediaCache
     observeOperation(fn:typeof observe){observe=fn}
     readOperation=readOperation
   }}))
@@ -100,14 +103,20 @@ it('uses a single verified Operation for all source groups and hides the catalog
   expect(content.previewSourceNames('official')).toEqual([first,second])
   expect(content.previewSourceNames('great')).toEqual([])
   expect(content.sourceCatalogRevision.value).toBe(0)
+  expect(clearMediaCache).not.toHaveBeenCalled()
 
   observe(policy({official:[first],great:[second],blockedViewAndAdd:[first]}))
   expect(content.previewSourceNames('official')).toEqual([])
   expect(content.previewSourceNames('great')).toEqual([second])
   expect(content.sourceCatalogRevision.value).toBe(1)
+  expect(clearMediaCache).toHaveBeenCalledTimes(1)
   observe(undefined)
   expect(content.previewSourceNames()).toEqual([])
   expect(content.previewSourceNames('great')).toEqual([])
+  expect(clearMediaCache).toHaveBeenCalledTimes(2)
+  const {accountRevision}=await import('../../src/account/browser')
+  accountRevision.value++
+  expect(clearMediaCache).toHaveBeenCalledTimes(3)
 })
 
 it.each([true,false])('rechecks source after real account preflight reauthentication reads the next verified Operation (revoked: %s)',async revoked=>{
@@ -148,10 +157,10 @@ it.each([true,false])('rechecks source after real account preflight reauthentica
   const state=shallowRef<import('../../src/account/session').AccountState>({status:'idle'})
   const session=new AccountSession({storage:{getItem:async key=>storage.get(key)??null,setItem:async(key,v)=>{storage.set(key,v)}},
     exclusive:action=>action(),newInstallationId:()=> 'synthetic-device',adapter:()=>account,onState:value=>{state.value=value}})
-  vi.doMock('../../src/account/browser',()=>({accountState:state,accountSession:session,installAccountAdapter:()=>{},observeInvitationRules:()=>{}}))
+  vi.doMock('../../src/account/browser',()=>({accountState:state,accountRevision:shallowRef(0),accountSession:session,installAccountAdapter:()=>{},observeInvitationRules:()=>{}}))
   vi.doMock('../../src/network/client',()=>({NetworkClient:function(){return network}}))
   const access={sourceAddress:first,sceneIdentity:'synthetic-scene',sceneIpfsHash:album,sceneEncryptionData:'AQID',sceneKind:0}
-  vi.doMock('../../src/content/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access})}))
+  vi.doMock('../../src/content/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access,clearArtwork:vi.fn()})}))
   const protectedBody=vi.fn()
   vi.doMock('../../src/media/native-scene',()=>({decodeScenePackets:()=>new Map(),loadNativeScene:async({authorize}:{authorize: (request:import('../../src/account/session').PurchaseRequest)=>Promise<string>})=>{
     await authorize({kind:'scene',sourceAddress:first,sceneIdentity:access.sceneIdentity,sceneIpfsHash:album,packet:'AQID'})
@@ -179,12 +188,83 @@ it.each([true,false])('rechecks source after real account preflight reauthentica
   expect(wire.filter(x=>x==='sign_in')).toHaveLength(2)
 })
 
+it.each(['revocation','invalid policy','account change','leave'])('holds paid video ranges across a pending signed policy, ending on %s',async ending=>{
+  productionEnv()
+  let observe!: (body:Uint8Array|'pending'|undefined)=>void
+  const same=policy({official:[first]})
+  const bytes=new Uint8Array([0x1a,0x45,0xdf,0xa3])
+  const readFileRange=vi.fn(async()=>bytes)
+  const readOperation=vi.fn(async()=>{observe(same);return same})
+  vi.doMock('../../src/network/client',()=>({NetworkClient:class {
+    clearMediaCache=vi.fn()
+    observeOperation(fn:typeof observe){observe=fn}
+    readOperation=readOperation
+    statFile=async()=>({size:64n,cid:album})
+    readFileRange=readFileRange
+  }}))
+  const authorize=vi.fn(async()=> '0123456789abcdef')
+  const accountRevision=shallowRef(0)
+  vi.doMock('../../src/account/browser',()=>({accountState:shallowRef({status:'signed-in'}),accountRevision,
+    accountSession:{authorizer:()=>authorize},observeInvitationRules:()=>{}}))
+  const access={sourceAddress:first,sceneIdentity:'video',sceneIpfsHash:album,packet:'AQID'}
+  const clearArtwork=vi.fn()
+  vi.doMock('../../src/content/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access,clearArtwork})}))
+  type Options=Parameters<typeof import('../../src/media/native-scene').loadNativeScene>[0]
+  vi.doMock('../../src/media/native-scene',()=>({decodeScenePackets:vi.fn(),loadNativeScene:async({authorize,video}:Options)=>{
+    await authorize({...access,kind:'scene'})
+    await authorize({...access,kind:'attachment'})
+    return {layout:'video',actions:[{id:'one',video:video!.open('movie.webm',64,'video/webm')}]}
+  }}))
+  const content=await import('../../src/browse-content')
+  const reader=new AbortController()
+  const scene=await content.loadSceneContent({} as Parameters<typeof content.loadSceneContent>[0],reader.signal)
+  const video=scene.actions[0].video!
+  expect(await video.read(0,4,signal())).toEqual(bytes)
+
+  // No requests before the new policy, and no delivery of bytes that arrived during verification.
+  for (const inFlight of [false,true]) {
+    const count=readFileRange.mock.calls.length
+    if(inFlight) readFileRange.mockImplementationOnce(async()=>{observe('pending');return bytes})
+    else observe('pending')
+    const settled=vi.fn()
+    const pending=video.read(4,4,signal())
+    void pending.then(settled,settled)
+    await new Promise(resolve=>setTimeout(resolve,0))
+    expect(readFileRange).toHaveBeenCalledTimes(count+Number(inFlight))
+    expect(settled).not.toHaveBeenCalled()
+    observe(same)
+    await expect(pending).resolves.toEqual(bytes)
+    expect(readFileRange).toHaveBeenCalledTimes(count+1)
+  }
+  observe('pending')
+  for(const name of ['AbortError','TimeoutError']) {
+    const seek=new AbortController()
+    const cancelled=video.read(8,4,seek.signal)
+    seek.abort(new DOMException('stopped',name))
+    await expect(cancelled).rejects.toBe(seek.signal.reason)
+  }
+  expect(clearArtwork).not.toHaveBeenCalled()
+  const revoked=video.read(8,4,signal())
+  if(ending==='revocation') observe(policy({official:[second]}))
+  if(ending==='invalid policy') observe(undefined)
+  if(ending==='account change') accountRevision.value++
+  if(ending==='leave') reader.abort()
+  await expect(revoked).rejects.toThrow()
+  expect(clearArtwork).toHaveBeenCalledTimes(ending==='leave'?0:1)
+  observe(same)
+  await expect(video.read(8,4,signal())).rejects.toThrow()
+  expect(readFileRange).toHaveBeenCalledTimes(3)
+  expect(readOperation).toHaveBeenCalledTimes(2)
+  expect(authorize).toHaveBeenCalledTimes(2)
+})
+
 it('does not clear a newer catalog when an older concurrent read fails after its replacement',async()=>{
   productionEnv()
   let observe!: (body:Uint8Array)=>void
   let rejectOld!: (reason:Error)=>void
   const readOperation=vi.fn(async()=>{const body=policy({official:[first]});observe(body);return body})
   vi.doMock('../../src/network/client',()=>({NetworkClient:class {
+    clearMediaCache=vi.fn()
     observeOperation(fn:typeof observe){observe=fn}
     readOperation=readOperation
   }}))
@@ -199,4 +279,169 @@ it('does not clear a newer catalog when an older concurrent read fails after its
   rejectOld(Error('Operation changed during the read'));await failure
   expect(content.previewSourceNames()).toEqual([second])
   expect(await content.loadSourceNames(signal())).toEqual([second])
+})
+
+describe('verified multi-manifest sources', () => {
+  const timeout = new DOMException('Read timed out', 'TimeoutError')
+  async function fixture() {
+    productionEnv()
+    let publish!: (body: Uint8Array) => void
+    vi.doMock('../../src/network/client', () => ({NetworkClient: class {
+      clearMediaCache = vi.fn()
+      observeOperation(fn: typeof publish) { publish = fn }
+      async readOperation() { publish(policy({official:[first], great:[second]})) }
+    }}))
+    const manifests = ['a', 'b', 'c'].map(metaIpfsHash => ({metaIpfsHash}))
+    const summary = (sourceName: string) => ({sourceName, signedPath: 'v1', manifests})
+    const readSource = vi.fn(async (name: string, _signal: AbortSignal, previous?: ReturnType<typeof summary>) =>
+      previous?.sourceName === name ? previous : summary(name))
+    const entry = Object.freeze({ipfsHash:album})
+    const readAlbums = vi.fn(async (_source: unknown, hash: string) => hash === 'a' ? [entry] : [{ipfsHash:hash}])
+    const readScenes = vi.fn(async () => [])
+    vi.doMock('../../src/content/publications', () => ({
+      createPublicationReader: () => ({readSource, readAlbums, readScenes, clearArtwork:vi.fn()}),
+    }))
+    const content = await import('../../src/browse-content')
+    await content.loadSourceNames(signal())
+    const calls = () => readAlbums.mock.calls.map(([,hash]) => hash)
+    return {content, readSource, readAlbums, readScenes, calls, publish, entry, manifests}
+  }
+
+  it('always resolves the signed path and only reuses a source verified by this reader', async () => {
+    const {PublicationReader} = await import('../../src/content/publications')
+    const {p2p} = await import('../../src/content/schema/publication.static.js')
+    const resolveName = vi.fn(async () => '/ipfs/v1')
+    const readFile = vi.fn(async () => p2p.Source.encode({name:'Original'}).finish())
+    let allowed = true
+    const reader = new PublicationReader({resolveName, readFile}, {sourceAllowed:() => allowed, decodeScenePackets:() => new Map()})
+    const source = await reader.readSource(first)
+    readFile.mockRejectedValue(timeout)
+    await expect(reader.readSource(first, signal(), source)).resolves.toBe(source)
+    expect(resolveName).toHaveBeenCalledTimes(2)
+    expect(readFile).toHaveBeenCalledTimes(1)
+    await expect(reader.readSource(first, signal(), {...source})).rejects.toBe(timeout)
+    await expect(reader.readSource(second, signal(), source)).rejects.toBe(timeout)
+    resolveName.mockResolvedValueOnce('/ipfs/v2')
+    await expect(reader.readSource(first, signal(), source)).rejects.toBe(timeout)
+    resolveName.mockRejectedValueOnce(timeout)
+    await expect(reader.readSource(first, signal(), source)).rejects.toBe(timeout)
+    const stop = new AbortController()
+    resolveName.mockImplementationOnce(async () => { stop.abort(); return source.signedPath })
+    await expect(reader.readSource(first, stop.signal, source)).rejects.toMatchObject({name:'AbortError'})
+    resolveName.mockImplementationOnce(async () => { allowed = false; return source.signedPath })
+    await expect(reader.readSource(first, signal(), source)).rejects.toThrow('catalog')
+    expect(readFile).toHaveBeenCalledTimes(4)
+  })
+
+  it('stops at a verified match and retries only its scene list', async () => {
+    const {content, calls, readScenes, entry} = await fixture()
+    readScenes.mockRejectedValueOnce(timeout)
+    const result = await content.loadAlbum(CID.parse(album).toV0().toString(), first, signal())
+    expect(calls()).toEqual(['a'])
+    expect(result.album).toBe(entry)
+    expect(readScenes).toHaveBeenCalledTimes(2)
+    expect(readScenes).toHaveBeenCalledWith(entry, expect.any(AbortSignal))
+  })
+
+  it('keeps both sides of a timeout and retries only missing pages in signed order', async () => {
+    const {content, calls, readSource, readAlbums, publish, entry, manifests} = await fixture()
+    readAlbums.mockResolvedValueOnce([entry]).mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+      .mockResolvedValueOnce([{ipfsHash:album}, {ipfsHash:'c'}])
+    const partial = await content.loadSource(first, signal())
+    expect(partial.partial).toBe(true)
+    expect(partial.albums.map(a => a.ipfsHash)).toEqual([album, 'c'])
+    expect(calls()).toEqual(['a', 'b', 'b', 'c'])
+    const result = await content.loadSource(first, signal(), partial)
+    expect(result.partial).toBe(false)
+    expect(result.source).toBe(partial.source)
+    expect(result.albums[0]).toBe(entry)
+    expect(result.albums[2]).toBe(partial.albums[1])
+    expect(result.albums.map(a => a.ipfsHash)).toEqual([album, 'b', 'c'])
+    expect(calls().slice(4)).toEqual(['b'])
+
+    // A different signed record, source or catalog generation cannot reuse the pages.
+    readAlbums.mockClear()
+    readSource.mockResolvedValueOnce({sourceName:first, signedPath:'v2', manifests})
+    await content.loadSource(first, signal(), partial)
+    await content.loadSource(second, signal(), partial)
+    publish(policy({official:[first]}))
+    await content.loadSource(first, signal(), partial)
+    expect(calls()).toEqual(['a', 'b', 'c', 'a', 'b', 'c', 'a', 'b', 'c'])
+  })
+
+  it('requires a unique fully verified edition before replacing a local favorite', async () => {
+    const {readAlbums, readScenes} = await fixture()
+    const {verifyEdition, previousEdition} = await import('../../src/favorite-edition')
+    const {favorites} = await import('../../src/library')
+    const old = CID.createV1(0x55,await sha256.digest(new TextEncoder().encode('old'))).toString()
+    const edition = (cid:string, version:number) => ({
+      path:'/album/view/'+cid+'?source='+first, title:'River', album:{identity:'river',signer:'publisher',version},
+    })
+    const before = edition(old,1), after = edition(album,2)
+    const current = {...after.album,ipfsHash:album,sourceName:first,name:after.title}
+    favorites.value = [before]
+    expect(previousEdition(after)).toEqual(before)
+    expect(previousEdition({...after,album:{...after.album,signer:'someone-else'}})).toBeUndefined()
+    expect(previousEdition(edition(album,1))).toBeUndefined()
+    expect(previousEdition({...after,path:after.path.replace(first,second)})).toBeUndefined()
+    favorites.value = [{path:before.path,title:before.title}]
+    expect(previousEdition(after)).toBeUndefined()
+    favorites.value = [before]
+    const check = () => verifyEdition(before,after,signal())
+    readAlbums.mockResolvedValueOnce([current])
+    expect(await check()).toBe(true)
+    readAlbums.mockResolvedValueOnce([current]).mockResolvedValueOnce([{...current,ipfsHash:old}])
+    expect(await check()).toBe(false)
+    const otherTitle = {...current,identity:'different'}
+    const otherPublisher = {...current,signer:'someone-else'}
+    readAlbums.mockResolvedValueOnce([current]).mockResolvedValueOnce([otherTitle])
+    expect(await check()).toBe(false)
+    // A second identity for the same CID must not be hidden by card de-duplication.
+    const alternate = {...otherTitle,ipfsHash:old}
+    const fork = {...current,ipfsHash:old}
+    readAlbums.mockResolvedValueOnce([current]).mockResolvedValueOnce([alternate]).mockResolvedValueOnce([fork])
+    expect(await check()).toBe(false)
+    readAlbums.mockResolvedValueOnce([otherPublisher])
+    expect(await check()).toBe(false)
+    readAlbums.mockResolvedValueOnce([current]).mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+    expect(await check()).toBe(false)
+    expect(readScenes).not.toHaveBeenCalled()
+    expect(favorites.value).toEqual([before])
+  })
+
+  it('does not treat a missing page as evidence the target is absent', async () => {
+    const {content, readAlbums, calls, readSource, manifests} = await fixture()
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+    await expect(content.loadAlbum(album, first, signal())).rejects.toThrow('Could not check all')
+    expect(calls()).toEqual(['a', 'a', 'b', 'c'])
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout).mockResolvedValueOnce([{ipfsHash:album}])
+    await expect(content.loadAlbum(album, first, signal())).resolves.toMatchObject({album:{ipfsHash:album}})
+    expect(calls().slice(4)).toEqual(['a', 'a', 'b'])
+    readSource.mockResolvedValueOnce({sourceName:first, signedPath:'v2', manifests:manifests.slice(0,1)})
+    readAlbums.mockRejectedValue(timeout)
+    await expect(content.loadAlbum(album, first, signal())).rejects.toThrow('Could not check all')
+  })
+
+  it('rejects the whole view on a permanent error, cancellation or change of permissions', async () => {
+    const {content, readAlbums, calls, publish, entry} = await fixture()
+    const badSignature = new Error('Album publication signature is invalid.')
+    readAlbums.mockResolvedValueOnce([entry]).mockRejectedValueOnce(badSignature)
+    await expect(content.loadSource(first, signal())).rejects.toBe(badSignature)
+    const stop = new AbortController()
+    const cancelled = new DOMException('Left the page', 'AbortError')
+    readAlbums.mockImplementationOnce(async () => { stop.abort(cancelled); throw timeout })
+    await expect(content.loadSource(first, stop.signal)).rejects.toBe(cancelled)
+    readAlbums.mockImplementationOnce(async () => { publish(policy({official:[second]})); return [entry] })
+    await expect(content.loadSource(first, signal())).rejects.toThrow('catalog')
+    expect(calls()).toEqual(['a', 'b', 'a', 'a'])
+  })
+
+  it('bounds featured previews and stops on a missing page', async () => {
+    const {content, readAlbums, calls} = await fixture()
+    const source = await content.loadSourceSummary(second, signal())
+    expect(await content.loadSourcePreview(source, 1, signal())).toHaveLength(1)
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+    await expect(content.loadSourcePreview(source, 3, signal())).rejects.toBe(timeout)
+    expect(calls()).toEqual(['a', 'a', 'a'])
+  })
 })

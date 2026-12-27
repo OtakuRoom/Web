@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from "vue"
 import { t } from "./i18n"
 import ReaderVideo from "./ReaderVideo.vue"
-import { attachmentParentKeys, attachmentRows, frameInView, hasDisplayableText, moveAction, onReadingPause, readingPaused, presentation, rightToLeft, visualMedia, type ReaderAction, type MediaProblem, type ReadingDirection, type SceneLayout } from "./reader-state"
+import { attachmentParentKeys, attachmentRows, frameInView, hasDisplayableText, moveAction, onReadingPause, readingPaused, presentation, rightToLeft, visualMedia, type ReaderAction, type MediaProblem, type ReadingDirection, type SceneLayout, type ReadingPosition } from "./reader-state"
 
 const props = defineProps<{
   actions: readonly ReaderAction[]
@@ -10,6 +10,8 @@ const props = defineProps<{
   sceneIndex: number
   sceneCount: number
   title: string
+  position?: ReadingPosition
+  initialDirection?: ReadingDirection
   initialAction?: "first" | "last"
   resumeSlides?: boolean
   reloading?: boolean
@@ -17,7 +19,11 @@ const props = defineProps<{
 }>()
 // Authorized native builds can mount the shared renderer. Public directory builds
 // never import its WebGL runtime.
-const emit = defineEmits<{ navigateScene: [offset: -1 | 1, initialAction?: "first" | "last", automatic?: boolean]; reload: [id: string]; back: []; assetsUnavailable: []; ready: [frame?: Element] }>()
+const emit = defineEmits<{
+  navigateScene: [offset: -1 | 1, initialAction?: "first" | "last", automatic?: boolean]
+  direction: [value: ReadingDirection]
+  reload: [id: string]; back: []; assetsUnavailable: []; ready: [frame?: Element]
+}>()
 const SharedCanvasReadOnly = import.meta.env.VITE_NATIVE_CODEC_TEST === 'true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true'
   ? defineAsyncComponent<Component>(() => import('./SharedCanvasReadOnly.vue').then(module=>module.default).catch(() => {
     emit('assetsUnavailable')
@@ -28,12 +34,28 @@ const life = new AbortController()
 const root = ref<HTMLElement>()
 const stage = ref<HTMLElement>()
 const thumbnails = ref<HTMLElement>()
-const direction = ref<ReadingDirection>("auto")
+const isTiled = computed(() => props.layout === "tileLeft" || props.layout === "tileRight")
+const direction = ref<ReadingDirection>(isTiled.value ? props.position?.direction ?? props.initialDirection ?? "auto" : "auto")
+watch(direction, choice => emit("direction", choice))
+function capturePosition(): ReadingPosition {
+  const player = stage.value?.querySelector('video')
+  return {
+    action: props.actions[focus.value].id, direction:direction.value, zoom:zoom.value,
+    left:stage.value?.scrollLeft ?? 0, top:stage.value?.scrollTop ?? 0,
+    video:player && !player.ended ? {time:player.currentTime, rate:player.playbackRate} : undefined,
+  }
+}
+defineExpose({capturePosition})
 const focus = ref(0)
 const zoom = ref(1)
 const full = ref(false)
 const controls = ref(true)
 const options = ref<HTMLDetailsElement>()
+function openOptions() {
+  if (!options.value?.open) return
+  stopSlides()
+  stage.value?.querySelector('video')?.pause()
+}
 function closeOptions(event: KeyboardEvent) {
   if (!options.value?.open) return
   event.stopPropagation()
@@ -51,7 +73,6 @@ function toggleFolder(key: string) {
 }
 const errors = ref(new Map<string, MediaProblem>())
 const mode = computed(() => presentation(props.layout, direction.value))
-const isTiled = computed(() => props.layout === "tileLeft" || props.layout === "tileRight")
 const rtl = computed(() => rightToLeft(props.layout, direction.value))
 const isImageLayout = computed(() => ["stack", "tileLeft", "tileRight", "tileTop"].includes(props.layout))
 const maxZoom = computed(() => mode.value === "single" ? 3 : 4)
@@ -112,7 +133,7 @@ watch(() => props.actions, (actions, previous) => {
   displayed.value = actions.map((action, index) => {
     if (previous?.[index] === action) return displayed.value[index]
     if (action.problem === 'read' || action.problem === 'decode') markError(action.id, action.problem)
-    const kind = action.canvas ? "canvas" : action.media ? visualMedia(action.media.type) : "unsupported"
+    const kind = action.canvas ? "canvas" : action.video ? "video" : action.media ? visualMedia(action.media.type) : "unsupported"
     const entry: DisplayAction = {
       ...action, kind,
       url: action.media && (kind === "image" || kind === "video") ? URL.createObjectURL(action.media) : undefined,
@@ -130,10 +151,11 @@ const canNext = computed(() => moveAction(focus.value, props.actions.length, 1, 
 const canNextPage = computed(() => focus.value + 1 < props.actions.length)
 watch(() => props.sceneIndex, () => {
   lastPan = undefined
-  expandedFolders.value = props.layout === "attachment" ? attachmentParentKeys(props.actions[0]) : new Set()
   stopSlides()
-  focus.value = props.initialAction === "last" ? Math.max(0, props.actions.length - 1) : 0
-  zoom.value = 1
+  const restored = props.actions.findIndex(action => action.id === props.position?.action)
+  focus.value = restored >= 0 ? restored : props.initialAction === "last" ? Math.max(0, props.actions.length - 1) : 0
+  expandedFolders.value = props.layout === "attachment" ? attachmentParentKeys(props.actions[focus.value]) : new Set()
+  zoom.value = restored >= 0 ? props.position!.zoom : 1
   if (props.resumeSlides && canNext.value && isImageLayout.value && mode.value !== "cascade" && !slideBlocked.value && !readingPaused()) {
     playingSlides.value = true
   }
@@ -180,9 +202,14 @@ function followScroll() {
     if (rect.top <= center && rect.bottom > center) { focus.value = Number(child.dataset.readerAction); break }
   }
 }
+let restore = props.position
 function mediaReady(id: string) {
   const el = stage.value
-  if (el && mode.value === 'single' && zoom.value > 1 && !readyMedia.has(id) && displayed.value[focus.value]?.id === id) {
+  if (el && restore?.action === id && displayed.value[focus.value]?.id === id) {
+    el.scrollLeft = restore.left
+    el.scrollTop = restore.top
+    restore = undefined
+  } else if (el && mode.value === 'single' && zoom.value > 1 && !readyMedia.has(id) && displayed.value[focus.value]?.id === id) {
     // The prompt fits the screen. Restore the previous crop only after decoding.
     const saved = lastPan?.id === id && lastPan.zoom === zoom.value ? lastPan : undefined
     el.scrollLeft = saved?.left ?? (el.scrollWidth - el.clientWidth) / 2
@@ -227,6 +254,7 @@ function markError(id: string, problem: MediaProblem = 'decode') {
 async function select(index: number, automatic = false) {
   if (!automatic) stopSlides()
   if (index < 0 || index >= props.actions.length) return
+  restore = undefined
   focus.value = index
   if (mode.value === "single") { zoom.value = 1; if (stage.value) { stage.value.scrollTop = 0; stage.value.scrollLeft = 0 } }
   else {
@@ -240,11 +268,31 @@ function navigateScene(offset: -1 | 1, boundary?: "first" | "last", automatic = 
     emit("navigateScene", offset, boundary, automatic)
   }
 }
+// A gesture on a loading or failed page is not consent to buy the next scene.
+// Keep the explicit scene buttons available for skipping a broken asset.
+function readableFrame() {
+  const current = displayed.value[focus.value]
+  return current && !problemFor(current) && readyMedia.has(current.id) && frameInView(observed) ? observed : undefined
+}
+function readableImage(page: DisplayAction | undefined) {
+  return page && (page.kind === 'image' || page.kind === 'canvas') && !problemFor(page) && readyMedia.has(page.id)
+}
+function turnScene(offset: -1 | 1, boundary?: "first" | "last", automatic = false) {
+  // Turning a page can spend coins. Playback, document and zoom gestures
+  // stay in this scene. Explicit scene buttons and slideshow use their own intent.
+  const viewport = stage.value
+  if (!automatic && (!isImageLayout.value || mode.value === "cascade" || zoom.value > 1 ||
+      !viewport || viewport.scrollHeight > viewport.clientHeight + 1 ||
+      !readableImage(displayed.value[focus.value]) || (swipeStart && !readableImage(swipeStart.origin)))) return stopSlides()
+  const frame = readableFrame()
+  if (!frame || (swipeStart && swipeStart.frame !== frame)) return stopSlides()
+  navigateScene(offset, boundary, automatic)
+}
 function step(offset: -1 | 1, automatic = false) {
   const next = moveAction(focus.value, props.actions.length, offset, props.sceneIndex, props.sceneCount)
   if (!next) return stopSlides()
   if ("action" in next) void select(next.action, automatic)
-  else navigateScene(next.scene, next.scene === -1 ? "last" : "first", automatic)
+  else turnScene(next.scene, next.scene === -1 ? "last" : "first", automatic)
 }
 function stepPage(offset: -1 | 1) { void select(focus.value + offset) }
 function setZoom(value: number, point?: { x: number; y: number }) {
@@ -309,17 +357,32 @@ function keydown(event: KeyboardEvent) {
   const key = event.key
   if (key !== "Escape" && (options.value?.open || (event.target as Element | null)?.closest(".reader-options"))) return
   if (key !== "Escape" && (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLVideoElement)) return
+  const pageKey = key === "PageUp" || key === "PageDown"
+  const navigationKey = pageKey || key === "ArrowRight" || key === "ArrowLeft"
+  if (navigationKey && event.target !== root.value && event.target !== stage.value) return
+  // Page keys scroll a document even at its edges. Reaching the bottom
+  // must not turn the next keystroke into a paid scene transition.
+  const viewport = stage.value
+  if (pageKey && viewport &&
+      (props.layout === "text" || entries.value.some(action => action.kind === "text") ||
+       mode.value === "cascade" || zoom.value > 1 || viewport.scrollHeight > viewport.clientHeight + 1)) {
+    event.preventDefault()
+    stopSlides()
+    viewport.scrollTop += (key === "PageDown" ? .88 : -.88) * viewport.clientHeight
+    reveal()
+    return
+  }
   // Focus follows a newly mounted scene. A held key from the previous
   // scene is not another request to unlock a page.
-  if (event.repeat && ['PageUp','PageDown','ArrowLeft','ArrowRight','Enter','f','F'].includes(key)) {
+  if (event.repeat && (navigationKey || ['Enter','f','F'].includes(key))) {
     event.preventDefault()
     return
   }
   if (key === "Escape" && full.value) void toggleFull()
   else if (key === "ArrowRight" && props.layout !== "attachment") (paged.value ? stepPage : step)(rtl.value ? -1 : 1)
   else if (key === "ArrowLeft" && props.layout !== "attachment") (paged.value ? stepPage : step)(rtl.value ? 1 : -1)
-  else if (key === "PageUp") navigateScene(-1)
-  else if (key === "PageDown") navigateScene(1)
+  else if (key === "PageUp") turnScene(-1)
+  else if (key === "PageDown") turnScene(1)
   else if (key === "+" || key === "=") setZoom(zoom.value + .25)
   else if (key === "-") setZoom(zoom.value - .25)
   else if (key.toLowerCase() === "f") void toggleFull()
@@ -327,16 +390,22 @@ function keydown(event: KeyboardEvent) {
   event.preventDefault(); reveal()
 }
 const pointers = new Map<number, { x: number; y: number }>()
-let swipeStart: { x: number; y: number } | undefined
+let swipeStart: { x: number; y: number; frame?: Element; origin?: DisplayAction } | undefined
 let pinchDistance = 0
 let pinched = false
 function distance() { const [a, b] = [...pointers.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0 }
 function pointerDown(event: PointerEvent) {
-  if (!isImageLayout.value || mode.value === "cascade" || event.button !== 0 || (event.target as Element).closest("button,input,select,video,a[href]")) return
+  if (!isImageLayout.value || mode.value === "cascade" || event.button !== 0 || (event.target as Element).closest("button,input,select,.reader-video,a[href]")) return
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   stage.value?.setPointerCapture(event.pointerId)
-  if (pointers.size === 1) { swipeStart = { x: event.clientX, y: event.clientY }; pinched = false }
-  else { pinchDistance = distance(); pinched = true }
+  if (pointers.size === 1) {
+    stopSlides()
+    // In a spread the finger can land on a different page from the focused one.
+    const index = (event.target as Element).closest<HTMLElement>('[data-reader-action]')?.dataset.readerAction
+    const page = displayed.value[index === undefined ? focus.value : Number(index)]
+    swipeStart = { x: event.clientX, y: event.clientY, frame: readableFrame(), origin: readableImage(page) ? page : undefined }
+    pinched = false
+  } else { pinchDistance = distance(); pinched = true }
 }
 function pointerMove(event: PointerEvent) {
   const previous = pointers.get(event.pointerId)
@@ -349,8 +418,13 @@ function pointerMove(event: PointerEvent) {
       setZoom(zoom.value * current / pinchDistance, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
     }
     pinchDistance = current
-  } else if (zoom.value > 1 && stage.value) {
+  } else if (stage.value && zoom.value > 1) {
     stage.value.scrollLeft -= event.clientX - previous.x
+    stage.value.scrollTop -= event.clientY - previous.y
+  } else if (stage.value && stage.value.scrollHeight > stage.value.clientHeight + 1) {
+    // Lock a vertical gesture to the scrollable page, including at 100%.
+    if (swipeStart && Math.abs(event.clientY - swipeStart.y) <= Math.max(6, Math.abs(event.clientX - swipeStart.x))) return
+    swipeStart = undefined
     stage.value.scrollTop -= event.clientY - previous.y
   }
 }
@@ -399,7 +473,7 @@ onUnmounted(() => {
         <span aria-hidden="true">‹</span><span class="reader-head-label">{{ t.back }}</span>
       </button>
       <div class="reader-title"><h1>{{ title }}</h1><span>{{ sceneIndex + 1 }} / {{ sceneCount }} · {{ t.scene }}</span></div>
-      <details v-if="$slots.options" ref="options" class="reader-options" @toggle="options?.open && stopSlides()" @keydown.esc="closeOptions">
+      <details v-if="$slots.options" ref="options" class="reader-options" @toggle="openOptions" @keydown.esc="closeOptions">
         <summary class="reader-button" :aria-label="t.readerOptions" :title="t.readerOptions">⋯</summary>
         <div class="reader-options-panel"><slot name="options" /></div>
       </details>
@@ -432,7 +506,7 @@ onUnmounted(() => {
             :is="SharedCanvasReadOnly" :scene="action.canvas" :zoom="zoom" :cascade="mode === 'cascade'" :label="action.label || t.actions"
             @ready="mediaReady(action.id)" @error="markError(action.id)" />
           <img v-else-if="action.kind === 'image'" :src="action.url" :alt="action.label || `${t.page} ${mode === 'single' ? focus + 1 : localIndex + 1}`" draggable="false" @load="mediaReady(action.id)" @error="markError(action.id)" />
-          <ReaderVideo v-else-if="action.kind === 'video' && action.url" :src="action.url" :label="action.label" :poster="action.thumb" :client-link="clientLink"
+          <ReaderVideo v-else-if="action.kind === 'video'" :src="action.url" :file="action.video" :position="position?.action === action.id ? position.video : undefined" :label="action.label" :poster="action.thumb" :client-link="clientLink"
             @ready="mediaReady(action.id)" @error="mediaUnavailable(action.id)" />
           <!-- The only HTML sink receives the strict passive-document sanitizer output. -->
           <div v-else-if="action.html !== undefined" class="reader-rich" v-html="action.html"></div>
@@ -453,12 +527,12 @@ onUnmounted(() => {
       </div>
       <div class="reader-controls">
         <div v-if="paged || sceneCount > 1" class="reader-navigation">
-          <button v-if="sceneCount > 1" type="button" class="reader-button" :disabled="sceneIndex <= 0" @click="navigateScene(-1)" :title="t.previous" :aria-label="t.previous">{{ paged ? '«' : '‹' }}<span v-if="!paged && !isImageLayout">{{ t.previous }}</span></button>
+          <button v-if="sceneCount > 1" type="button" class="reader-button" :disabled="sceneIndex <= 0" data-intent="previous-scene" @click="navigateScene(-1)" :title="t.previous" :aria-label="t.previous">{{ paged ? '«' : '‹' }}<span v-if="!paged && !isImageLayout">{{ t.previous }}</span></button>
           <button type="button" v-if="paged" class="reader-button" :disabled="!canPreviousPage" @click="stepPage(-1)" :aria-label="t.previousAction">‹</button>
           <input v-if="paged" type="range" min="0" :max="actions.length - 1" :value="focus" :aria-label="t.actions" @input="select(Number(($event.target as HTMLInputElement).value))" />
           <span v-if="paged" class="reader-progress">{{ actions.length ? focus + 1 : 0 }} / {{ actions.length }}</span>
           <button type="button" v-if="paged" class="reader-button" :disabled="!canNextPage" @click="stepPage(1)" :aria-label="t.nextAction">›</button>
-          <button v-if="sceneCount > 1" type="button" class="reader-button" :disabled="sceneIndex + 1 >= sceneCount" @click="navigateScene(1)" :title="t.next" :aria-label="t.next"><span v-if="!paged && !isImageLayout">{{ t.next }}</span>{{ paged ? '»' : '›' }}</button>
+          <button v-if="sceneCount > 1" type="button" class="reader-button" :disabled="sceneIndex + 1 >= sceneCount" data-intent="next-scene" @click="navigateScene(1)" :title="t.next" :aria-label="t.next"><span v-if="!paged && !isImageLayout">{{ t.next }}</span>{{ paged ? '»' : '›' }}</button>
         </div>
         <select v-if="isTiled" v-model="direction" :aria-label="t.readingDirection">
           <option value="auto">{{ t.automaticDirection }}</option><option value="left">{{ t.leftToRight }}</option><option value="right">{{ t.rightToLeft }}</option><option value="single">{{ t.singlePage }}</option><option value="cascade">{{ t.verticalReading }}</option>
@@ -467,7 +541,7 @@ onUnmounted(() => {
           <button type="button" class="reader-button" @click="setZoom(zoom - .25)" :disabled="zoom <= 1" :aria-label="t.zoomOut">−</button>
           <button type="button" class="reader-button" @click="setZoom(1)" :aria-label="t.resetZoom">{{ Math.round(zoom * 100) }}%</button>
           <button type="button" class="reader-button" @click="setZoom(zoom + .25)" :disabled="zoom >= maxZoom" :aria-label="t.zoomIn">+</button>
-          <button v-if="mode !== 'cascade' && (actions.length > 1 || canNext)" ref="playButton" type="button" :disabled="disableSlides" class="reader-button" :aria-pressed="playingSlides" :aria-label="t.slideshow" @click="toggleSlides">{{ playingSlides ? '⏸' : '▷' }}</button>
+          <button v-if="mode !== 'cascade' && (actions.length > 1 || canNext)" ref="playButton" type="button" :disabled="disableSlides" class="reader-button" :aria-pressed="playingSlides" :aria-label="t.slideshow" data-intent="slideshow" @click="toggleSlides">{{ playingSlides ? '⏸' : '▷' }}</button>
         </div>
       </div>
     </footer>
@@ -494,6 +568,7 @@ onUnmounted(() => {
 .reader-options > summary::-webkit-details-marker { display: none; }
 .reader-options > summary:focus-visible { outline: 2px solid #f2b5dd; outline-offset: 2px; }
 .reader-options-panel { position: absolute; top: calc(100% + .35rem); inset-inline-end: 0; z-index: 3; width: min(240px, 75vw); max-height: min(55dvh, 360px); overflow: auto; padding: .65rem; border: 1px solid #554b5c; border-radius: 9px; background: #201b25; box-shadow: 0 4px 18px #0006; }
+.reader-options-panel :deep(.reader-account-links) { display: grid; gap: .5rem; margin-top: .5rem; }
 .reader-options-panel :deep(.actions) { flex-direction: column; align-items: stretch; }
 .reader-options-panel :deep(.actions > button), .reader-options-panel :deep(.actions > a) { min-height: 44px; }
 
@@ -515,7 +590,7 @@ onUnmounted(() => {
 .reader-actions-view.document { align-items: flex-start; }
 .reader-actions-view.document .reader-action { place-items: start center; }
 .reader-action { flex: 0 1 auto; min-width: 0; width: 100%; display: grid; place-items: center; }
-.reader-action img { display: block; width: 100%; height: auto; max-height: calc(70vh * var(--zoom, 1)); object-fit: contain; user-select: none; }
+.reader-action img { display: block; width: 100%; height: auto; max-height: calc(100cqh * var(--zoom, 1)); object-fit: contain; user-select: none; }
 .reader-actions-view.cascade .reader-action img { max-height: none; width: 100%; }
 .reader-text { text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.8; width: min(100%, 75ch); padding: 1.25rem; margin: 0; }
 .reader-rich { text-align: left; overflow-wrap: anywhere; width: min(100%, 75ch); padding: 1.25rem; line-height: 1.75; }

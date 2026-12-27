@@ -141,21 +141,23 @@ for (const [index, languageCase] of languageCases.entries()) {
   })
 }
 
-test('unconfigured account cannot create a wallet or put sign-in ID into navigation', async ({ page }) => {
+test('unconfigured account never creates a wallet or prompts for a private ID, including on retry', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'en'))
   await page.goto('/')
   await page.getByRole('button', { name: 'Account', exact: true }).click()
   await expect(page.getByText('Account service unavailable. No new account was created.')).toBeVisible()
   await expect(page.getByText('0 Coins')).toHaveCount(0)
   expect(await page.evaluate(() => localStorage.getItem('otakuroom-account-v1'))).toBeNull()
-  await page.getByRole('button', { name: 'Sign in with an existing ID' }).click()
-  const field = page.getByLabel('Sign-in ID')
-  await expect(field).toHaveAttribute('type', 'password')
-  await field.fill('invalid')
-  await expect(page.getByRole('button', { name: 'Sign in',exact: true })).toBeDisabled()
-  await page.getByRole('button', { name: 'Cancel' }).click()
-  await expect(field).toHaveCount(0)
-  expect(page.url()).not.toContain('invalid')
+  await expect(page).toHaveURL(/\/account$/)
+  await expect(page.locator('.account-popover, .recovery-value, .invitation-panel')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Sign-in & security' }).click()
+  await expect(page).toHaveURL(/\/account\/security$/)
+  await expect(page.getByRole('button', { name: 'Sign in with an existing ID' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.getByText('Account service unavailable. No new account was created.')).toBeVisible()
+  await expect(page.locator('input[type=password]')).toHaveCount(0)
+  await expect(page).toHaveURL(/\/account\/security$/)
+  expect(await page.evaluate(() => localStorage.getItem('otakuroom-account-v1'))).toBeNull()
 })
 
 

@@ -3,6 +3,7 @@ import { CID } from 'multiformats/cid';
 import { canonicalSource } from './source-identity';
 import { p2p, album } from './schema/publication.static.js';
 import { readThumbnailFrame } from './scene-thumbnail';
+import { createArtworkCache } from '../artwork-cache';
 
 const sourceType = p2p.Source;
 const albumsType = album.AlbumMetaList;
@@ -49,6 +50,7 @@ export interface PublicationSource {
 
 export interface PublicAlbum {
   identity: string;
+  signer?: string;
   ipfsHash: string;
   name: string;
   version: number;
@@ -225,23 +227,18 @@ function publicImage(bytes: unknown): Blob | undefined {
   return mime ? new Blob([new Uint8Array(bytes).buffer], { type: mime }) : undefined;
 }
 
-async function verifyAlbum(album: AlbumWire): Promise<boolean> {
+async function albumSigner(album: AlbumWire): Promise<string | undefined> {
   if (!album.identity || !album.publicKey?.length || !album.signature?.length ||
-      !album.ipfsHashSignature?.length || !Number.isSafeInteger(album.version) || album.version < 1) {
-    return false;
-  }
+      !album.ipfsHashSignature?.length || !Number.isSafeInteger(album.version) || album.version < 1) return;
   try {
     validateCid(album.ipfsHash);
     const publicKey = publicKeyFromProtobuf(album.publicKey);
     const encoder = new TextEncoder();
-    return await publicKey.verify(encoder.encode(album.identity), album.signature) &&
-      await publicKey.verify(
-        encoder.encode(`${album.ipfsHash}@${album.version}`),
-        album.ipfsHashSignature,
-      );
-  } catch {
-    return false;
-  }
+    if (await publicKey.verify(encoder.encode(album.identity), album.signature) &&
+        await publicKey.verify(encoder.encode(`${album.ipfsHash}@${album.version}`), album.ipfsHashSignature)) {
+      return publicKey.toCID().toString();
+    }
+  } catch { /* A malformed key or signature cannot establish identity. */ }
 }
 
 /** Reads only the publication directory obtained through verified IPNS and CID reads. */
@@ -249,6 +246,7 @@ export class PublicationReader {
   private readonly verifiedSources = new WeakSet<PublicationSource>();
   private readonly sourceIcons = new WeakMap<PublicationSource, Blob>();
   private readonly verifiedAlbums = new WeakSet<PublicAlbum>();
+  private readonly artwork = createArtworkCache();
   private readonly verifiedScenes = new WeakMap<PublicScene, string>();
   private readonly nativeAccesses = new WeakMap<PublicScene, NativeSceneAccess>();
   private readonly nativeTestSources: ReadonlySet<string>;
@@ -267,10 +265,14 @@ export class PublicationReader {
     }
   }
 
-  async readSource(sourceName: string, signal?: AbortSignal): Promise<PublicationSource> {
+  async readSource(sourceName: string, signal?: AbortSignal, previous?: PublicationSource): Promise<PublicationSource> {
     sourceName = canonicalSource(sourceName);
     this.requireSource(sourceName);
     const signedPath = await this.network.resolveName(sourceName, { signal });
+    signal?.throwIfAborted();
+    this.requireSource(sourceName);
+    if (previous && this.verifiedSources.has(previous) &&
+        previous.sourceName === sourceName && previous.signedPath === signedPath) return previous;
     const bytes = await this.network.readFile(signedPath, { maxBytes: maxMetadataBytes, signal });
     this.requireSource(sourceName);
     const source = sourceType.toObject(sourceType.decode(bytes), { arrays: true });
@@ -328,10 +330,26 @@ export class PublicationReader {
     return this.sourceIcons.get(source);
   }
 
+  clearArtwork() { this.artwork.clear(); }
+
+  // Recheck the current policy on hits as well as loads. No private scene data
+  // or authorization packet enters this cache.
+  private async readArtwork(source: string, key: string, signal: AbortSignal | undefined,
+      read: (signal: AbortSignal) => Promise<Blob | undefined>) {
+    this.requireSource(source);
+    const image = await this.artwork.read(source + '/' + key, signal, read);
+    signal?.throwIfAborted();
+    this.requireSource(source);
+    return image;
+  }
+
   /** Reads only standalone public album metadata images, never scene bodies. */
   async readAlbumCover(album: PublicAlbum, signal?: AbortSignal): Promise<Blob | undefined> {
     if (!this.verifiedAlbums.has(album)) throw new Error('Album must be verified before reading its cover.');
-    this.requireSource(album.sourceName);
+    return this.readArtwork(album.sourceName, 'cover/' + album.ipfsHash, signal, active => this.loadCover(album, active));
+  }
+
+  private async loadCover(album: PublicAlbum, signal: AbortSignal) {
     let failure: unknown;
     for (const name of ['crop_thumbnail', 'thumbnail']) {
       signal?.throwIfAborted();
@@ -368,19 +386,21 @@ export class PublicationReader {
       try { systemTagIds = tagIds(album.systemTagIds); }
       catch { continue; } // Unknown classification must not expose this album or its images.
       if (systemTagIds.includes(restrictedTagId)) continue;
-      if (!await verifyAlbum(album)) throw new Error('Album publication signature is invalid.');
+      const signer = await albumSigner(album);
+      if (!signer) throw new Error('Album publication signature is invalid.');
       if (identities.has(album.identity)) throw new Error('Duplicate album identity.');
       identities.add(album.identity);
-      allowed.push({album,systemTagIds});
+      allowed.push({album,signer,systemTagIds});
     }
     const ratings = allowed.length && manifest.extendIpfsHash
       ? await this.readAlbumRatings(manifest.extendIpfsHash, signal)
       : new Map<string, PublishedAlbumRating>();
     this.requireSource(source.sourceName);
     const result: PublicAlbum[] = [];
-    for (const {album,systemTagIds} of allowed) {
+    for (const {album,signer,systemTagIds} of allowed) {
       const entry: PublicAlbum = Object.freeze({
         identity: album.identity,
+        signer,
         ipfsHash: validateCid(album.ipfsHash),
         name: stringField(album.name),
         version: album.version,
@@ -437,7 +457,10 @@ export class PublicationReader {
   async readSceneThumbnail(scene: PublicScene, signal?: AbortSignal): Promise<Blob | undefined> {
     const sourceName = this.verifiedScenes.get(scene);
     if (!sourceName) throw new Error('Scene must be verified before reading its thumbnail.');
-    this.requireSource(sourceName);
+    return this.readArtwork(sourceName, 'scene/' + scene.ipfsHash, signal, active => this.loadThumbnail(scene, sourceName, active));
+  }
+
+  private async loadThumbnail(scene: PublicScene, sourceName: string, signal: AbortSignal) {
     const network = this.network;
     if (!network.readFileRange) return undefined;
     const range = network.readFileRange.bind(network);
@@ -495,7 +518,8 @@ export class PublicationReader {
       const kind = typeof scene.type === 'number' && Number.isSafeInteger(scene.type) ? scene.type : -1;
       // Older directories omit the size. The protected file tree is always
       // checked independently, even if this early warning was absent.
-      const tooLarge = (kind === 1 || kind === 2) && Number(scene.attachmentSize) > maxAttachmentBytes;
+      // Only ordinary attachment galleries materialize their files in memory.
+      const tooLarge = kind === 1 && Number(scene.attachmentSize) > maxAttachmentBytes;
       const entry = Object.freeze({
         identity,
         ipfsHash: validateCid(stringField(scene.ipfsHash)),

@@ -1,5 +1,6 @@
 import { CID } from 'multiformats/cid'
 import { canonicalSource } from './content/source-identity'
+import { parseSourceList } from './site-config'
 
 const shareOrigin = 'https://go.otakuroom.net'
 const appOrigin = 'https://app.otakuroom.net'
@@ -16,6 +17,11 @@ function webOrigin(): string {
   return site.origin
 }
 
+// App links select a thumbnail in the album. Only the loaded album can confirm membership.
+export function parseSceneHint(value: unknown): string | undefined {
+  return typeof value === 'string' && address.test(value) ? value : undefined
+}
+
 export function parseShare(value: string): string | null {
   try {
     const input = value.trim()
@@ -28,11 +34,19 @@ export function parseShare(value: string): string | null {
     if (!(parts.length === 3 && ['source', 'album'].includes(parts[0])) &&
         !(parts.length === 5 && parts[0] === 'album' && parts[3] === 'scene' && address.test(parts[4]))) return null
     const query = new URLSearchParams()
-    if (url.origin !== shareOrigin && parts[0] === 'album' && url.searchParams.has('source')) {
+    if (url.searchParams.has('source')) {
+      // Only Web album and reader links carry a source hint. Never silently discard it.
+      if (url.origin === shareOrigin || parts[0] !== 'album') return null
       const sources = url.searchParams.getAll('source')
       const source = sources[0].replace(/^\/ipns\//, '')
       if (sources.length !== 1 || !address.test(source)) return null
       query.set('source', source)
+    }
+    const scenes = url.searchParams.getAll('scene')
+    if (scenes.length) {
+      const scene = parseSceneHint(scenes[0])
+      if (!scene || scenes.length !== 1 || parts[0] !== 'album' || parts.length !== 3) return null
+      query.set('scene', scene)
     }
     const search = query.toString()
     return '/' + parts.join('/') + (search ? '?' + search : '')
@@ -41,13 +55,45 @@ export function parseShare(value: string): string | null {
   }
 }
 
+function albumCid(value: string) {
+  const cid = CID.parse(value)
+  if (![0x55, 0x70].includes(cid.code) || cid.multihash.code !== 0x12 || cid.multihash.digest.length !== 32) return
+  return cid.toV1().toString()
+}
+
+function sharedLocation(link: string | null) {
+  if (!link) return
+  try {
+    const url = new URL(link, appOrigin)
+    const [,kind,,id] = url.pathname.split('/')
+    const cid = kind === 'album' ? albumCid(id) : undefined
+    if (kind === 'album' && !cid) return
+    const name = kind === 'source' ? id : url.searchParams.get('source')
+    if (name) return {source:parseSourceList([name])[0], cid}
+  } catch { return undefined }
+}
+
+/** A normalized public link can identify a source, but never grant permission to add it. */
+export function sharedSource(link: string | null): string | undefined {
+  if (link && link === parseShare(link)) return sharedLocation(link)?.source
+}
+
+/** History may contain old or pasted links. Group only a validated source and edition. */
+export function historyAlbumKey(path: string): string | undefined {
+  const location = sharedLocation(parseShare(path))
+  if (location?.cid) return '/album/view/'+location.cid+'?source='+location.source
+}
+
 export function nativeShare(path: string): string | undefined {
   const url = parseShare(path)
   if (!url) return undefined
   const parsed = new URL(url, shareOrigin)
   parsed.searchParams.delete('source')
   const parts = parsed.pathname.split('/')
-  if (parts.length === 6 && parts[4] === 'scene') parsed.pathname = parts.slice(0, 4).join('/')
+  if (parts.length === 6 && parts[4] === 'scene') {
+    parsed.pathname = parts.slice(0, 4).join('/')
+    parsed.searchParams.set('scene', parts[5])
+  }
   return parsed.href
 }
 
@@ -63,9 +109,9 @@ export function publicShareUrl(target: PublicShareTarget, allowedSources: readon
     if (!address.test(source) || !allowedSources.includes(source)) return undefined
     if (target.kind === 'source') return new URL('/source/view/' + source, webOrigin()).href
     if (target.kind !== 'album' && target.kind !== 'scene') return undefined
-    const cid = CID.parse(target.albumCid)
-    if (![0x55, 0x70].includes(cid.code) || cid.multihash.code !== 0x12 || cid.multihash.digest.length !== 32) return undefined
-    const url = new URL('/album/view/' + cid.toV1().toString(), webOrigin())
+    const cid = albumCid(target.albumCid)
+    if (!cid) return undefined
+    const url = new URL('/album/view/' + cid, webOrigin())
     if (target.kind === 'scene') {
       if (!address.test(target.sceneIdentity)) return undefined
       url.pathname += '/scene/' + target.sceneIdentity
