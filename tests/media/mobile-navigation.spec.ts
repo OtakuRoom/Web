@@ -113,6 +113,7 @@ test('only visible pages leave a position in each album, scoped to the reader an
   await expect(scene(32)).toBeFocused()
   await page.goto('/history')
   await page.getByRole('button',{name:'Clear history',exact:true}).click()
+  await page.getByRole('dialog').getByRole('button',{name:'Clear all'}).click()
   await page.goto('/album/view/First')
   await expect(scene(0)).toBeInViewport()
   await expect(page.locator('.scene-grid [aria-current]')).toHaveCount(0)

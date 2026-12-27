@@ -1,12 +1,13 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { accountRevision } from './account/browser'
 import { sourceCatalogRevision } from './browse-content'
 import { previousEdition, verifyEdition } from './favorite-edition'
 import { t } from './i18n'
 import { editFavorite, favorites, favoritesUnavailable, refreshFavorites, type FavoriteEdit, type FavoriteEntry } from './library'
 
 type Notice = {
-  message: 'favoriteChecking' | 'favoriteVersion' | 'favoriteStorage' | 'favoriteRead' | 'favoriteConflict' | 'favoriteRemoved'
+  message: 'favoriteChecking' | 'favoriteVersion' | 'favoriteStorage' | 'favoriteRead' | 'favoriteConflict' | 'favoriteRemoved' | 'favoriteUpdated'
   action?: () => void
 }
 
@@ -29,17 +30,19 @@ export function useFavorites(current: () => FavoriteEntry | undefined, allowed: 
     feedback.value = undefined
     busy.value = false
   }
-  watch([() => route.fullPath,sourceCatalogRevision], clear, {flush:'sync'})
+  watch([() => route.fullPath,sourceCatalogRevision,accountRevision], clear, {flush:'sync'})
   onBeforeUnmount(clear)
 
-  function focusAfterChange(row?: number) {
+  function focusAfterChange(row?: number, path?: string) {
     if (document.activeElement !== document.body) return
     if (row === undefined) document.querySelector<HTMLElement>('.bookmark')?.focus({preventScroll:true})
     else {
       const links = document.querySelectorAll<HTMLElement>('.library-view .saved-list a')
-      const target = links[Math.min(row, links.length-1)] ?? document.querySelector<HTMLElement>('.library-view .list-filter')
+      const changed = path && Array.from(links).find(link => link.getAttribute('href') === path)
+      const target = changed || links[Math.min(row, links.length-1)] || document.querySelector<HTMLElement>('.library-view .list-filter')
       if (!target) return
       target.focus({preventScroll:true})
+      target.scrollIntoView({block:'nearest'})
       const bar = document.querySelector('.library-view .favorite-notice')
       if (bar) {
         const overlap = target.getBoundingClientRect().bottom - bar.getBoundingClientRect().top
@@ -73,9 +76,9 @@ export function useFavorites(current: () => FavoriteEntry | undefined, allowed: 
       else {
         feedback.value = before && !after && row !== undefined && result === 'saved'
           ? { message:'favoriteRemoved', action:() => apply({after:before, index:edit.index}, row) }
-          : undefined
+          : before && after && row !== undefined && result === 'saved' ? { message:'favoriteUpdated' } : undefined
         await nextTick()
-        if (!signal.aborted) focusAfterChange(row)
+        if (!signal.aborted) focusAfterChange(row, after?.path)
       }
     } catch {
       if (!signal.aborted) feedback.value = { message:before && after ? 'favoriteVersion' : 'favoriteStorage', action:retry }
@@ -89,5 +92,8 @@ export function useFavorites(current: () => FavoriteEntry | undefined, allowed: 
   function remove(item: FavoriteEntry, row: number) {
     void apply({before:item, index:favorites.value.findIndex(entry => entry.path === item.path)}, row)
   }
-  return reactive({saved, label, updating:previous, busy, notice, clear, toggle, remove})
+  function update(before: FavoriteEntry, after: FavoriteEntry, row: number) {
+    return apply({before,after}, row)
+  }
+  return reactive({saved, label, updating:previous, busy, notice, clear, toggle, remove, update})
 }

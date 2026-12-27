@@ -155,17 +155,26 @@ and scene still match. It can reuse an existing grant but cannot buy one.
 
 Favorites stay in the browser for this site. Adding another favorite never
 truncates the list. A failed save leaves the last saved value in place. You can
-remove a broken link in **Favorites** and undo the removal. For a newer edition,
-**Update favorite** checks the current signed source, publishing key, album
-identity and version before replacing the old link. This check requires a
-complete, unambiguous catalog. Older links without identity data remain separate.
+remove a broken link in **Favorites** and undo the removal. Choose **Check for
+updates** to check saved albums by source. You can stop the check or retry
+incomplete sources. Confirming **Update favorite** rechecks the signed source,
+publishing key, album identity and exact edition before replacing a single link.
+The catalog must be complete and unambiguous. Older links without identity data
+remain separate.
 No charge, reading grant or saved position moves to another edition.
 
 After a scene first becomes visible, this browser remembers the location for
 up to 24 albums per account, keyed by source and album. An incoming App share
 can select a different card explicitly. Neither selection starts a purchase.
-Clear history to remove saved positions in the current site scope. On long
-pages, Page Up and Page Down scroll inside the reader. Explicit layout choices
+On touch screens and with a mouse, a second tap on an album cannot immediately
+activate a paid scene that just appeared under it.
+
+**History** groups earlier visits by album and source. The browser keeps up to
+100 links, favoring the latest visit to each album. Confirm removal of one album
+or clear the site's history, including entries hidden by the search filter.
+This also clears the selected reading positions for the current account.
+Other accounts' positions and favorites are kept. On long pages, Page Up and
+Page Down scroll inside the reader. Explicit layout choices
 carry to compatible scenes in the same album for this tab and account.
 
 A purchase receipt and a visible page are separate events. On a read
@@ -238,11 +247,16 @@ live advertisements.
 部分目录超时仍可浏览已验证的相册。重试时重新核实来源，签名路径未变就只补缺页。
 
 收藏保存在当前浏览器，新增收藏不会挤掉早期条目。保存失败会保留原记录。
-失效链接可在收藏列表移除或撤销移除。新版相册可手动“更新收藏”，核对完整来源目录、
-发布者签名、相册身份及版本后才会替换。旧记录缺少身份信息时保持独立，阅读授权和进度不会转移。
+失效链接可在收藏列表移除或撤销移除。“检查新版”按源核对相册，可随时停止或只重试未完成项。
+选择“更新收藏”时会再次核对完整来源目录、发布者签名、相册身份和指定版本，仅替换已确认的条目。
+旧记录缺少身份信息时保持独立，阅读授权和进度不会转移。
 
 看到正文后，本浏览器会按账户和来源保留最近 24 本相册的阅读位置。
-分享链接指定的场景优先，定位卡片不会自动购买。清除历史时会清除当前站点范围内的进度。
+分享链接指定的场景优先，定位卡片不会自动购买。快速连点相册时，会拦截原位置刚出现的付费场景。
+
+历史按来源和相册归组，最多保存 100 条链接，优先保留各相册最近一次访问。
+可移除单本相册的记录，或在确认后清除本站全部历史，包括筛选外的记录。
+这也会清除当前账户在相应范围内的阅读进度。其他账户的进度和收藏会保留。
 长文使用 Page Up 和 Page Down 在正文内滚动。当前标签页内，同一账户打开同一相册
 的后续兼容场景时会沿用手动选择的阅读布局。
 

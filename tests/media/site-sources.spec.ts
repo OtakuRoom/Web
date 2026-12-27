@@ -14,13 +14,17 @@ const sceneLink = '/album/view/'+cid+'/scene/one?source='+own
 
 // Use synthetic policy, directory and account responses with real site settings,
 // saved preferences, grouping, links and browser tabs.
-async function prepare(context: BrowserContext, settings: object, featured:string[] = [], signedIn=false) {
+async function prepare(context: BrowserContext, settings: object, featured:string[] = [], signedIn=false, lang='en') {
   const fixture = `
-    import {buildCatalog,customSources} from '/src/source-preferences.ts'
+    import {shallowRef,watch} from '/node_modules/.vite/deps/vue.js'
+    import {buildCatalog} from '/src/source-preferences.ts'
     const policy = {official:['${official}'],great:${JSON.stringify(featured)},blockedAdd:['${blocked}'],blockedViewAndAdd:[],regionAccessPolicies:[]}
-    export const currentPolicy={__v_isRef:true,value:policy},sourceCatalogRevision=policy.great.length?{__v_isRef:true,value:0}:customSources
+    export const currentPolicy=shallowRef(policy),sourceCatalogRevision=shallowRef(0)
+    watch(()=>buildCatalog(policy,'Unknown').all.join(','),()=>sourceCatalogRevision.value++,{flush:'sync'})
+    window.addEventListener('checking-sources',()=>{currentPolicy.value=undefined})
+    window.addEventListener('checked-sources',()=>{currentPolicy.value=policy})
     export const isProductionReading=()=>true,isPublicMetadataOnly=()=>false,canReadScenes=()=>${signedIn}
-    export const previewSourceNames=(group='all')=>buildCatalog(policy,'Unknown')[group]
+    export const previewSourceNames=(group='all')=>currentPolicy.value?buildCatalog(policy,'Unknown')[group]:[]
     export const loadSourceNames=async()=>{sessionStorage.setItem('catalog','yes');return previewSourceNames()}
     ${signedIn ? "export { initializeConfiguredAccount } from '/fixture-account.js'" : 'export const initializeConfiguredAccount=async()=>{}'}
     export const loadSourceIcon=async()=>undefined,loadAlbumCover=loadSourceIcon,loadSceneThumbnail=loadSourceIcon
@@ -49,7 +53,7 @@ async function prepare(context: BrowserContext, settings: object, featured:strin
   if (signedIn) await context.route('**/fixture-account.js',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
   await context.route('**/config.json',route=>route.fulfill({json:settings}))
   await context.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
-  await context.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await context.addInitScript(language=>localStorage.setItem('otakuroom-language',language),lang)
 }
 const cards = (page:Page) => page.locator('.source-grid .gallery-card')
 
@@ -326,4 +330,186 @@ test.describe('overlapping touch controls',()=>{
     expect(await page.evaluate(({key,name})=>[localStorage.getItem(key),Reflect.get(window,'sourceCalls')?.[name]??0],
       {key:savedKey,name:own})).toEqual([null,0])
   })
+})
+
+for (const mode of ['ordinary','fixed','changed']) for (const failure of ['history','progress'] as const) {
+  test('clearing '+mode+' history retains '+failure+' on storage failure',async({context,page})=>{
+    const fixed=mode==='fixed'
+    await prepare(context,fixed?{sources:[own]}:{},[own],true,'cn')
+    await page.setViewportSize(fixed?{width:1440,height:900}:{width:390,height:844})
+    const keys={history:'otakuroom-history',progress:'otakuroom-last-read-v1:"test-user"',other:'otakuroom-last-read-v1:"other"'}
+    const hidden={title:'其他源',path:sceneLink.replace(own,official)}
+    await page.goto('/history')
+    await page.evaluate(({keys,hidden,albumLink,sceneLink,fixed})=>{
+      const items=fixed?[hidden]:[]
+      localStorage.setItem(keys.history,JSON.stringify([{title:'本机相册',path:albumLink},...items]))
+      localStorage.setItem(keys.progress,JSON.stringify({title:'阅读位置',path:sceneLink,previous:items}))
+      localStorage.setItem(keys.other,JSON.stringify({title:'其他账户',path:sceneLink}))
+    },{keys,hidden,albumLink,sceneLink,fixed})
+    await page.reload()
+    const rows=page.locator('.saved-list a')
+    await expect(rows).toHaveCount(2)
+    await page.evaluate(key=>{
+      const {removeItem,setItem}=Storage.prototype
+      function reject(name:string) {
+        if(name!==key)return
+        Object.assign(Storage.prototype,{removeItem,setItem})
+        sessionStorage.setItem('failed-key',key)
+        throw new DOMException('Blocked','QuotaExceededError')
+      }
+      Storage.prototype.removeItem=function(k){reject(k);removeItem.call(this,k)}
+      Storage.prototype.setItem=function(k,v){reject(k);setItem.call(this,k,v)}
+    },keys[failure])
+    const clear=page.getByRole('button',{name:'清除历史'})
+    await clear.click()
+    const dialog=page.getByRole('dialog')
+    await expect(dialog.getByRole('button',{name:'取消'})).toBeFocused()
+    await expect(dialog).toContainText(fixed?'当前允许的源':'全部浏览历史')
+    await dialog.getByRole('button',{name:'全部清除'}).click()
+    expect(await page.evaluate(()=>sessionStorage.getItem('failed-key'))).toBe(keys[failure])
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText(failure==='history'?'本机相册':'阅读位置')
+    const notice=page.locator('.library-view [role=status]')
+    await expect(notice).toContainText(failure==='history'?'未能清除浏览历史。':'未能清除阅读进度。')
+    if(fixed){
+      await page.evaluate(()=>dispatchEvent(new Event('checking-sources')))
+      await expect(page.getByRole('button',{name:'重试'})).toBeDisabled()
+      await expect(notice).toContainText('正在核对源权限')
+      await page.evaluate(()=>dispatchEvent(new Event('checked-sources')))
+      await expect(rows).toHaveCount(1)
+    }
+    if(mode==='changed'){
+      const second=await context.newPage()
+      await second.goto('/history')
+      const entry={path:failure==='history'?albumLink:sceneLink,title:'新记录'}
+      await second.evaluate(({key,data})=>localStorage.setItem(key,data),{key:keys[failure],data:JSON.stringify(failure==='history'?[entry]:entry)})
+    }
+    await page.getByRole('button',{name:'重试'}).click()
+    if(mode==='changed'){
+      await expect(notice).toContainText('记录已变化，请核对后再清除。')
+      await expect(page.locator('.library-view h1')).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(clear).toBeVisible()
+      await expect(rows).toContainText('新记录')
+    } else {
+      await expect(rows).toHaveCount(0)
+      await page.reload()
+      await expect(page.locator('.library-view .empty-state')).toBeVisible()
+      expect(await page.evaluate(k=>[JSON.parse(localStorage.getItem(k.history)??'[]'),
+        JSON.parse(localStorage.getItem(k.progress)??'null'),JSON.parse(localStorage.getItem(k.other)!)],keys))
+        .toEqual([fixed?[hidden]:[],fixed?hidden:null,{title:'其他账户',path:sceneLink}])
+    }
+  })
+}
+
+for (const mode of ['remove','retry','changed']) {
+  test('one album in history: '+mode,async({context,page})=>{
+    await prepare(context,{},[own],true,'cn')
+    await page.setViewportSize(mode==='changed'?{width:1440,height:900}:{width:390,height:844})
+    const album={title:'秋天',path:albumLink}
+    const first={title:'秋天 · 一',path:sceneLink}
+    const latest={title:'秋天 · 二',path:sceneLink.replace('/one?','/two?')}
+    const sameTitle={...latest,path:latest.path.replace(own,official)}
+    const keys=['otakuroom-history','otakuroom-last-read-v1:"test-user"','otakuroom-last-read-v1:"other"','otakuroom-favorites']
+    const history=[latest,first,album,sameTitle],progress={...latest,previous:[sameTitle]}
+    await page.goto('/history')
+    await page.evaluate(({keys,data})=>keys.forEach((key,i)=>localStorage.setItem(key,JSON.stringify(data[i]))),
+      {keys,data:[history,progress,latest,[album]]})
+    await page.reload()
+    const records=()=>page.evaluate(keys=>keys.map(key=>JSON.parse(localStorage.getItem(key)??'null')),keys)
+    const row=page.locator('.saved-list li').filter({has:page.locator('a[href="'+latest.path+'"]')})
+    const remove=row.getByRole('button',{name:/移除本相册记录/})
+    await expect(remove).toBeVisible()
+    const dialog=page.getByRole('dialog')
+    if(mode==='remove'){
+      const detail=page.locator('.saved-list a[href="'+first.path+'"]')
+      await expect(detail).toBeHidden()
+      await row.locator('summary').click()
+      await expect(detail).toBeVisible()
+      await remove.click()
+      await dialog.getByRole('button',{name:'取消'}).click()
+      expect(await records()).toEqual([history,progress,latest,[album]])
+    }
+    await remove.click()
+    await expect(dialog).toBeVisible()
+    if(mode==='retry'){
+      await page.evaluate(key=>{
+        const write=Storage.prototype.setItem
+        Storage.prototype.setItem=function(k,value){
+          if(k!==key)return write.call(this,k,value)
+          Storage.prototype.setItem=write
+          throw new DOMException('Full','QuotaExceededError')
+        }
+      },keys[1])
+    }
+    const newer={...latest,title:'另一个标签的新进度'}
+    if(mode==='changed'){
+      const second=await context.newPage()
+      await second.goto('/history')
+      await second.evaluate(({key,data})=>localStorage.setItem(key,JSON.stringify(data)),{key:keys[1],data:newer})
+    }
+    await dialog.getByRole('button',{name:'移除',exact:true}).click()
+    if(mode==='retry'){
+      await expect(page.getByRole('status')).toContainText('阅读进度')
+      expect(await records()).toEqual([[sameTitle],progress,latest,[album]])
+      await page.getByRole('button',{name:'重试'}).click()
+    }
+    if(mode==='changed')await expect(page.getByRole('status')).toContainText('记录已变化')
+    else await expect(remove).toHaveCount(0)
+    expect(await page.evaluate(()=>[!!Reflect.get(window,'readAttempt'),localStorage.getItem('test-purchases')])).toEqual([false,null])
+    await page.reload()
+    await expect(page.locator('.saved-list a[href="'+sameTitle.path+'"]')).toBeVisible()
+    expect(await records()).toEqual(mode==='changed'?[history,newer,latest,[album]]:[[sameTitle],sameTitle,latest,[album]])
+  })
+}
+
+test('Back reveals the selected visit even when it moved within a long album',async({page,context})=>{
+  await prepare(context,{},[own],true,'cn')
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/history')
+  await page.evaluate(path=>{
+    const entries=Array.from({length:41},(_,i)=>({
+      path:i===32?path:path.replace('/one?','/item'+i+'?'),title:'秋天 · 场景 '+i,
+    }))
+    localStorage.setItem('otakuroom-history',JSON.stringify(entries))
+    localStorage.setItem('otakuroom-last-read-v1:"test-user"',JSON.stringify(entries[0]))
+  },sceneLink)
+  await page.reload()
+  await page.locator('.saved-list summary').click()
+  const link=page.locator('.saved-list a[href="'+sceneLink+'"]')
+  await link.evaluate(node=>node.scrollIntoView({block:'center'}))
+  await link.click()
+  await expect(page.locator('.reader-access button')).toBeVisible()
+  await page.goBack()
+  await expect(link).toBeFocused()
+  await expect(link).toBeInViewport()
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
+})
+
+test('clearing a filtered shelf requires consent and never clears changes from another tab', async({page,context})=>{
+  await prepare(context,{},[own],true,'cn')
+  await page.setViewportSize({width:390,height:844})
+  const key = 'otakuroom-history'
+  const entries = [{path:albumLink,title:'春日'},{path:albumLink.replace(own,official),title:'夏夜'}]
+  await page.goto('/history')
+  await page.evaluate(({key,entries})=>localStorage.setItem(key,JSON.stringify(entries)),{key,entries})
+  await page.reload()
+  await page.locator('.list-filter').fill('春日')
+  await expect(page.locator('.saved-list a')).toHaveCount(1)
+  const clear = page.getByRole('button',{name:'清除历史',exact:true})
+  await clear.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('包括筛选外的记录')
+  await page.keyboard.press('Enter')
+  await expect(clear).toBeFocused()
+  const stored = ()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)!),key)
+  expect(await stored()).toEqual(entries)
+  await clear.click()
+  const second=await context.newPage()
+  await second.goto('/config.json')
+  const next=[{path:sceneLink,title:'新进度'},...entries]
+  await second.evaluate(({key,next})=>localStorage.setItem(key,JSON.stringify(next)),{key,next})
+  await dialog.getByRole('button',{name:'全部清除'}).click()
+  await expect(page.getByText('记录已变化，请核对后再清除。')).toBeVisible()
+  expect(await stored()).toEqual(next)
 })

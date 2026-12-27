@@ -273,9 +273,9 @@ main:has(> :is(.home-view, .search-view, .album-view, .source-view)) { width: mi
 @media(max-width:620px) {
   .breadcrumbs a { min-height: 44px; display: inline-flex; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; }
 }
-@media(max-height:480px) {
+@media(max-height:480px), (max-width:620px) {
   .scene-tools { margin: .15rem 0; }
-  .reading-cost { margin: 0 0 .25rem; }
+  .reading-cost { margin: 0 0 .25rem; line-height: 1.35; }
 }
 @media(max-width:620px) {
   .source-view .breadcrumbs { margin-bottom: .8rem; }
@@ -329,6 +329,7 @@ button.random-album { display: inline-flex; align-items: center; gap: .4rem; pad
   .search-view .album-grid { margin-top: .5rem; }
 }
 
+.library-view .section-heading > button { min-width: 44px; min-height: 44px; }
 .home-view .section-heading > :is(button, input) { min-height: 44px; }
 .home-view .section-heading > button { min-width: 44px; }
 .connection-note { color: var(--accent); }

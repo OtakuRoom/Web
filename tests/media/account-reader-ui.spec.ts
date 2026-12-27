@@ -500,6 +500,7 @@ test('continue reading saves only a successful scene for its account and returns
   await page.reload()
   await expect(continuation).toBeVisible()
   await page.getByRole('button',{name:'Clear history',exact:true}).click()
+  await page.getByRole('dialog').getByRole('button',{name:'Clear all'}).click()
   await expect(continuation).toHaveCount(0)
   expect(await count()).toBe(2)
 })

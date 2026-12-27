@@ -61,16 +61,27 @@ function albumCid(value: string) {
   return cid.toV1().toString()
 }
 
-/** A normalized public link can identify a source, but never grant permission to add it. */
-export function sharedSource(link: string | null): string | undefined {
-  if (!link || link !== parseShare(link)) return
+function sharedLocation(link: string | null) {
+  if (!link) return
   try {
     const url = new URL(link, appOrigin)
     const [,kind,,id] = url.pathname.split('/')
-    if (kind === 'album' && !albumCid(id)) return
+    const cid = kind === 'album' ? albumCid(id) : undefined
+    if (kind === 'album' && !cid) return
     const name = kind === 'source' ? id : url.searchParams.get('source')
-    return name ? parseSourceList([name])[0] : undefined
+    if (name) return {source:parseSourceList([name])[0], cid}
   } catch { return undefined }
+}
+
+/** A normalized public link can identify a source, but never grant permission to add it. */
+export function sharedSource(link: string | null): string | undefined {
+  if (link && link === parseShare(link)) return sharedLocation(link)?.source
+}
+
+/** History may contain old or pasted links. Group only a validated source and edition. */
+export function historyAlbumKey(path: string): string | undefined {
+  const location = sharedLocation(parseShare(path))
+  if (location?.cid) return '/album/view/'+location.cid+'?source='+location.source
 }
 
 export function nativeShare(path: string): string | undefined {

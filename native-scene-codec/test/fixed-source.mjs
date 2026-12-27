@@ -168,6 +168,9 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   const clear=page.getByRole('button',{name:'Clear history'})
   await page.locator('.list-filter').fill('no matching title')
   await clear.click()
+  const confirmation=page.getByRole('dialog')
+  assert.match(await confirmation.innerText(), /currently allowed sources/)
+  await confirmation.getByRole('button',{name:'Clear all'}).click()
   assert.equal(await clear.count(),0)
   assert.deepEqual(await page.evaluate(()=>[
     ...JSON.parse(localStorage.getItem('otakuroom-history')).map(item=>item.title),

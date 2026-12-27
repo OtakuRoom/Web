@@ -234,6 +234,20 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     await page.context().setOffline(false)
     await expect(titles).toHaveText(['River revised','Garden'],{timeout:15_000})
     expect(await operations()).toBe(before+1)
+
+    // Discover the signed successor from the saved list without having to
+    // find its new address first. Cancelling leaves the original link alone.
+    await page.locator('.site-nav a[href="/favorites"]').click()
+    await page.locator('.language select').selectOption('cn')
+    await page.getByRole('button',{name:'检查新版'}).click()
+    await page.locator('.saved-list').getByRole('button',{name:/有新版/}).click({timeout:15_000})
+    const replacement = page.getByRole('dialog')
+    await expect(replacement).toContainText('River revised')
+    await replacement.getByRole('button',{name:'取消'}).click()
+    expect(await saved()).toEqual([first])
+    await page.locator('.language select').selectOption('en')
+    await page.goBack()
+    await expect(titles).toHaveText(['River revised','Garden'],{timeout:15_000})
     await titles.first().click()
     const update=page.getByRole('button',{name:'Update favorite'})
     await expect(update).toBeVisible()

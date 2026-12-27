@@ -6,7 +6,8 @@ import { albumDirections, lastAlbumQueries, lastSceneFilters, visit, type CardPo
 import type { ReadingDirection, ReadingPosition } from './reader-state'
 import { t, locale } from './i18n'
 import { accountLink, t as accountLabels } from './account-ui'
-import { clearHistory, favorites, favoritesUnavailable, history, remember, lastReadFor, lastReadForAlbum, forgetLastRead } from './library'
+import { remember, lastReadFor, lastReadForAlbum } from './library'
+import HistoryList from './HistoryList.vue'
 import { nativeShare, parseSceneHint, parseShare, sharedSource, type PublicShareTarget } from './share'
 import { catalogAllowsStoredPath } from './content/source-policy'
 import { retryRead } from './network/read-retry'
@@ -24,7 +25,7 @@ import AlbumGrid from './AlbumGrid.vue'
 import CatalogStatus from './CatalogStatus.vue'
 import SceneReader from './SceneReader.vue'
 import PublicationActions from './PublicationActions.vue'
-import FavoriteNotice from './FavoriteNotice.vue'
+import FavoritesList from './FavoritesList.vue'
 import { favoriteEntry } from './favorite-edition'
 import { useFavorites } from './use-favorites'
 import { emptyAlbumQuery, filterAlbums, filterScenes, sceneEntryTitle, sceneTitle, type AlbumQuery } from './album-query'
@@ -131,26 +132,12 @@ const libraryPath = computed(() => {
 function canShowLocalPath(value: string): boolean {
   return (!production && !fixed) || catalogAllowsStoredPath(value, previewSourceNames())
 }
-const siteItems = computed(() => (route.name === 'favorites' ? favorites.value : history.value)
-  .filter(item => canShowLocalPath(item.path)))
 const continuation = computed(() => {
   const account = accountState.value
   return readerEnabled && account.status === 'signed-in'
     ? lastReadFor(account.userId, path => catalogAllowsStoredPath(path, previewSourceNames())) : undefined
 })
-const matchesTitle = (title: string) => title.toLocaleLowerCase().includes(filter.value.trim().toLocaleLowerCase())
-const historyResume = computed(() => route.name === 'history' && continuation.value && matchesTitle(continuation.value.title)
-  ? continuation.value : undefined)
-const localItems = computed(() => siteItems.value.filter(item => item.path !== historyResume.value?.path && matchesTitle(item.title)))
-const hasHistory = computed(() => fixed ? siteItems.value.length || continuation.value :
-  history.value.length || (accountState.value.status === 'signed-in' && lastReadFor(accountState.value.userId)))
-function clearLocalHistory() {
-  // A fixed deployment cannot delete another catalog's hidden entries.
-  // Search text affects display only.
-  const inScope = fixed ? canShowLocalPath : undefined
-  clearHistory(inScope)
-  if (accountState.value.status === 'signed-in') forgetLastRead(accountState.value.userId, inScope)
-}
+const libraryWaiting = computed(() => production && !currentPolicy.value && !previewSourceNames().length)
 const sourceView = computed(() => route.name === 'source' ? visibleViews.value[0] : undefined)
 const albumView = shallowRef<AlbumView>()
 const loading = ref(false)
@@ -344,7 +331,8 @@ onBeforeUnmount(() => {
 })
 
 const cardSelector = 'main :is(.gallery-link, .library-view .saved-list a)'
-const rowSelector = '.gallery-card, .saved-list li'
+// A history group can span several screens. Anchor the exact visit, not the whole group.
+const rowSelector = '.gallery-card, .saved-list a'
 function galleryLink(href: string) {
   return document.querySelector<HTMLAnchorElement>(`${cardSelector}[href="${CSS.escape(href)}"]`)
 }
@@ -397,6 +385,8 @@ function restoreCard(position: CardPosition | undefined, signal: AbortSignal, us
       const card = link?.closest<HTMLElement>(rowSelector)
       if (!selected || !card || !link?.isConnected || revision !== accountRevision.value ||
           window.scrollY > 1 || document.activeElement !== document.body) return
+      const group = link.closest('details')
+      if (group) group.open = true
       // A partially visible first card should return at the same offset.
       const target = Math.min(Math.max(110 - card.getBoundingClientRect().height,selected.top),innerHeight - 110)
       window.scrollBy(0,card.getBoundingClientRect().top - target)
@@ -640,34 +630,10 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
       :empty-text="albumEntries.length || sourceGroup !== 'all' ? t.noResults : t.noItems" :show-source="!single" />
   </section>
 
-  <section v-else-if="route.name === 'favorites' || route.name === 'history'" class="directory-view library-view">
-    <div class="section-heading heading-page">
-      <h1>{{ route.name === 'favorites' ? t.favorites : t.history }}</h1>
-      <button v-if="route.name === 'history' && hasHistory" class="secondary compact" @click="clearLocalHistory">{{ t.clearHistory }}</button>
-    </div>
-    <template v-if="historyResume">
-      <div class="section-heading"><h2>{{ t.continueReading }}</h2></div>
-      <ul class="saved-list"><li><RouterLink :to="historyResume.path">{{ historyResume.title }} <span aria-hidden="true">›</span></RouterLink></li></ul>
-    </template>
-    <input v-model="filter" :placeholder="t.search" :aria-label="t.search" class="list-filter" />
-    <FavoriteNotice v-if="route.name === 'favorites'" :favorite="favorite" />
-    <div v-if="!localItems.length && !historyResume && (route.name !== 'favorites' || !favoritesUnavailable)" class="empty-state" role="status"><p>{{ filter ? t.noResults : t.noItems }}</p></div>
-    <ul v-if="localItems.length" class="saved-list">
-      <li v-for="(item,index) in localItems" :key="item.path" :class="{ 'favorite-row': route.name === 'favorites' }">
-        <RouterLink :to="item.path">
-          <span><small v-if="route.name === 'history' && item.path.includes('/album/')">{{ item.path.includes('/scene/') ? t.scene : t.categoryLabels[0] }}</small>{{ item.title }}</span>
-          <span v-if="route.name === 'history'" aria-hidden="true">›</span>
-        </RouterLink>
-        <button v-if="route.name === 'favorites'" type="button" class="secondary remove-favorite" data-intent="remove-favorite"
-          :aria-label="t.unsave + ' ' + item.title" :title="t.unsave" :aria-disabled="favorite.busy"
-          @click="favorite.remove(item,index)">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-            <path fill="currentColor" d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z" />
-          </svg>
-        </button>
-      </li>
-    </ul>
-  </section>
+  <HistoryList v-else-if="route.name === 'history'" v-model="filter" :allowed="canShowLocalPath" :continuation="continuation"
+    :waiting="libraryWaiting" :offline="offline" :failed="failed" @retry="reload++" />
+  <FavoritesList v-else-if="route.name === 'favorites'" v-model="filter" :allowed="canShowLocalPath" :favorite="favorite"
+    :waiting="libraryWaiting" :offline="offline" :failed="failed" @retry="reload++" />
 
   <section v-else-if="contentRoute && outsideSite" class="empty-state" role="status">
     <h1>{{ t.siteSourceOnly }}</h1>

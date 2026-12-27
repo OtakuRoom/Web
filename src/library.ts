@@ -1,8 +1,9 @@
 import { ref, shallowReactive } from 'vue'
-import { parseShare } from './share'
+import { historyAlbumKey, parseShare } from './share'
 import { canonicalSource } from './content/source-identity'
 import { abortScope } from './network/abort-scope'
 
+export { historyAlbumKey }
 export interface LibraryEntry { path: string; title: string }
 const lastReadPrefix = 'otakuroom-last-read-v1:'
 const lastReadKey = (userId: string) => lastReadPrefix + JSON.stringify(userId)
@@ -36,13 +37,35 @@ function readPositions(raw: string | null): LibraryEntry[] {
 }
 
 const historyKey = 'otakuroom-history'
+const historyLimit = 100
+
+// Keep each book's latest visit first, then use spare slots for recent scenes.
+// Filtering by index preserves chronological order and the exact original links.
+function limitHistory(entries: LibraryEntry[]) {
+  if (entries.length <= historyLimit) return entries
+  const seen = new Set<string>()
+  const keep = new Set<number>()
+  for (const [i,item] of entries.entries()) {
+    const key = historyAlbumKey(item.path) ?? item.path
+    if (seen.has(key)) continue
+    seen.add(key)
+    keep.add(i)
+    if (keep.size === historyLimit) break
+  }
+  for (let i=0; keep.size < historyLimit; i++) keep.add(i)
+  return entries.filter((_,i) => keep.has(i))
+}
+
+function isHistoryEntry(entry: unknown): entry is LibraryEntry {
+  const item = entry as Partial<LibraryEntry> | null
+  return typeof item?.path === 'string' && !!parseShare(item.path) && typeof item.title === 'string'
+}
+
 function readHistory(fallback: LibraryEntry[] = []): LibraryEntry[] {
   try {
     const entries: unknown = JSON.parse(localStorage.getItem(historyKey) ?? '[]')
     if (!Array.isArray(entries)) return []
-    return entries.filter((entry): entry is LibraryEntry =>
-      typeof entry?.path === 'string' && !!parseShare(entry.path) &&
-      typeof entry?.title === 'string').slice(0, 100)
+    return limitHistory(entries.filter(isHistoryEntry))
   } catch { return fallback }
 }
 
@@ -70,15 +93,13 @@ function positions(key: string, refresh = false): LibraryEntry[] {
   return cached?.entries ?? []
 }
 
-function savePositions(key: string, entries: LibraryEntry[]) {
+function writePositions(key: string, entries: LibraryEntry[]) {
   // Keep the original single-entry format readable by older clients.
   const [first, ...previous] = entries
-  let raw = first ? JSON.stringify(previous.length ? {...first,previous} : first) : null
-  try {
-    if (raw === null) localStorage.removeItem(key)
-    else localStorage.setItem(key, raw)
-  } catch { raw = lastReads.get(key)?.raw ?? null }
-  lastReads.set(key, {raw,entries})
+  const raw = first ? JSON.stringify(previous.length ? {...first,previous} : first) : null
+  if (raw === null) localStorage.removeItem(key)
+  else localStorage.setItem(key, raw)
+  return raw
 }
 
 export function lastReadFor(userId: string, inScope?: (path:string) => boolean): LibraryEntry | undefined {
@@ -96,16 +117,40 @@ export function rememberLastRead(userId: string, entry: LibraryEntry) {
   const key = lastReadKey(userId)
   const album = albumKey(entry.path)
   const previous = positions(key, true).filter(item => albumKey(item.path) !== album)
-  savePositions(key, [{ path: entry.path, title: entry.title }, ...previous].slice(0, albumLimit))
+  const entries = [{ path: entry.path, title: entry.title }, ...previous].slice(0, albumLimit)
+  let raw = lastReads.get(key)?.raw ?? null
+  try { raw = writePositions(key, entries) } catch { /* Keep unsaved progress in this tab. */ }
+  lastReads.set(key, {raw,entries})
 }
 
 export function forgetLastRead(userId: string, inScope?: (path: string) => boolean) {
-  if (!userId) return
+  if (!userId) return true
   const key = lastReadKey(userId)
-  if (!inScope) return savePositions(key, [])
-  const entries = positions(key, true)
-  const remaining = entries.filter(item => !inScope(item.path))
-  if (remaining.length !== entries.length) savePositions(key, remaining)
+  const cached = lastReads.get(key)
+  try {
+    if (!inScope) {
+      localStorage.removeItem(key)
+      lastReads.delete(key)
+      return true
+    }
+    // Never persist unsaved progress from another source during a scoped clear.
+    let raw = localStorage.getItem(key)
+    const entries = cached?.raw === raw ? cached.entries : readPositions(raw)
+    const keep = (item: LibraryEntry) => !inScope(item.path)
+    if (raw !== null) {
+      const { previous = [], ...first } = JSON.parse(raw)
+      if (!validLastRead(first) || !Array.isArray(previous) || !previous.every(validLastRead)) return false
+      const rows = [first,...previous]
+      const remaining = rows.filter(keep)
+      if (remaining.length !== rows.length) raw = writePositions(key, remaining)
+    }
+    lastReads.set(key, {raw, entries:entries.filter(keep)})
+    return true
+  } catch {
+    // A memory-only position can be forgotten even if disk access is blocked.
+    if (!inScope && cached?.raw === null) lastReads.delete(key)
+    return false
+  }
 }
 
 export type FavoriteEntry = LibraryEntry & { album?: { signer:string; identity:string; version:number } }
@@ -121,7 +166,7 @@ function isFavorite(entry: unknown): entry is FavoriteEntry {
 }
 
 // Local metadata can identify a candidate for an explicit update, never authorize a read.
-function albumSource(entry: FavoriteEntry) {
+export function albumSource(entry: FavoriteEntry) {
   const { album, path } = entry
   if (!album || typeof album.signer !== 'string' || !album.signer || typeof album.identity !== 'string' ||
       !album.identity || !Number.isSafeInteger(album.version) || album.version < 1) return
@@ -213,11 +258,33 @@ export function restoreLibrary(signal: AbortSignal) {
 
 export function remember(entry: LibraryEntry) {
   const latest = readHistory(history.value)
-  history.value = [entry, ...latest.filter(item => item.path !== entry.path)].slice(0, 100)
+  history.value = limitHistory([entry, ...latest.filter(item => item.path !== entry.path)])
   saveHistory()
 }
 
+// Compare before a confirmation or retry. A different tab can write
+// before this tab receives the corresponding storage event.
+export function historyVersion(userId?: string): string | undefined {
+  try {
+    return JSON.stringify([localStorage.getItem(historyKey), userId && localStorage.getItem(lastReadKey(userId))])
+  } catch { return undefined }
+}
+
 export function clearHistory(inScope?: (path: string) => boolean) {
-  history.value = inScope ? readHistory(history.value).filter(item => !inScope(item.path)) : []
-  saveHistory()
+  try {
+    if (!inScope) {
+      localStorage.removeItem(historyKey)
+      history.value = []
+      return true
+    }
+    const rows: unknown = JSON.parse(localStorage.getItem(historyKey) ?? '[]')
+    if (!Array.isArray(rows)) return false
+    const remaining = rows.filter(item => !isHistoryEntry(item) || !inScope(item.path))
+    if (remaining.length !== rows.length) {
+      if (remaining.length) localStorage.setItem(historyKey, JSON.stringify(remaining))
+      else localStorage.removeItem(historyKey)
+    }
+    history.value = limitHistory(remaining.filter(isHistoryEntry))
+    return true
+  } catch { return false }
 }

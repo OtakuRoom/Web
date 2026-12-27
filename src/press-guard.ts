@@ -15,3 +15,12 @@ export function createPressGuard() {
     previous = { time, x, y, action }
   }
 }
+
+/** Track the actual control across row removal and dialog open/close. */
+export function guardListPress() {
+  const guard = createPressGuard()
+  return (event:MouseEvent) => {
+    const target = event.target instanceof Element && event.target.closest('a, button, summary, dialog')
+    if (target) guard(event, target)
+  }
+}

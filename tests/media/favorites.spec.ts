@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test'
+import { CID } from 'multiformats/cid'
+import { sha256 } from 'multiformats/hashes/sha2'
 import { fixtureModule } from './reader-fixture'
 
 const key='otakuroom-favorites'
@@ -106,3 +108,100 @@ test('a storage read failure has a recovery action and never reports an empty li
   await page.getByRole('button',{name:'Retry'}).click()
   await expect(page.locator('.saved-list a')).toHaveText(['Local'])
 })
+
+const publisher='k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
+const hashes=await Promise.all(['春','夏','秋','冬'].map(async title=>
+  CID.createV1(0x55,await sha256.digest(new TextEncoder().encode(title))).toString()))
+const editions=hashes.map((ipfsHash,i)=>({
+  path:'/album/view/'+ipfsHash+'?source='+publisher,title:['春','夏','秋','冬'][i],
+  album:{signer:'publisher',identity:i?'series':'stable',version:i||1},
+}))
+const saved=[editions[0],editions[1],{path:'/source/view/'+publisher,title:'本机来源'}]
+const positionKey='otakuroom-last-read-v1:"test-user"'
+
+for(const mode of ['update','changed','partial','stopped','other tab','storage']){
+  test('checking favorite albums: '+mode,async({page,context})=>{
+    await page.setViewportSize(mode==='changed'||mode==='other tab'?{width:1440,height:900}:{width:390,height:844})
+    await context.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort())
+    const body=fixtureModule.replace('loadSource=async()=>({source,albums:[album]})',`loadSource=async address=>{
+      if(address!==name)throw Error('Unexpected source')
+      const reads=window.catalogReads=(window.catalogReads||0)+1
+      if(reads===1&&'${mode}'==='stopped')await new Promise(r=>window.releaseRead=r)
+      const versions=${JSON.stringify(editions)},hashes=${JSON.stringify(hashes)}
+      const albums=[0,reads>1&&'${mode}'==='changed'?3:2].map(i=>({
+        ...album,...versions[i].album,ipfsHash:hashes[i],name:versions[i].title,
+      }))
+      return {source,albums,partial:reads===1&&'${mode}'==='partial'}
+    }`)
+    await page.route('**/src/browse-content.ts*',r=>r.fulfill({contentType:'text/javascript',body}))
+    const position={path:editions[1].path.replace('?','/scene/first?'),title:'夏 · 一'}
+    await page.addInitScript(({key,saved,positionKey,position})=>{
+      if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(saved))
+      if(!localStorage.getItem(positionKey))localStorage.setItem(positionKey,JSON.stringify(position))
+    },{key,saved,positionKey,position})
+    await page.goto('/favorites')
+    await page.locator('.language select').selectOption('cn')
+    const check=page.getByRole('button',{name:/检查.*新版/})
+    const newer=page.locator('.saved-list').getByRole('button',{name:/^有新版/})
+    const dialog=page.getByRole('dialog')
+    const verify=async(reads:number,entries=saved)=>{
+      await expect(page).toHaveURL(/\/favorites$/)
+      expect(await page.evaluate(({key,positionKey})=>[
+        Reflect.get(window,'catalogReads')??0,JSON.parse(localStorage.getItem(key)!),
+        JSON.parse(localStorage.getItem(positionKey)!),localStorage.getItem('test-purchases'),
+      ],{key,positionKey})).toEqual([reads,entries,position,null])
+    }
+    await expect(check).toBeVisible()
+    await verify(0)
+    await check.click()
+    if(mode==='stopped'){
+      await page.waitForFunction(()=>Reflect.has(window,'releaseRead'))
+      await page.getByRole('button',{name:'停止'}).click()
+      await page.evaluate(()=>{Reflect.get(window,'releaseRead')();return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))})
+      await expect(newer).toHaveCount(0)
+      return verify(1)
+    }
+    if(mode==='partial'){
+      const retry=page.getByRole('button',{name:'重试未完成项'})
+      await expect(retry).toBeVisible()
+      await expect(page.getByText('未发现新版')).toHaveCount(0)
+      await expect(newer).toHaveCount(0)
+      await verify(1)
+      await retry.click()
+    }
+    await expect(newer).toHaveCount(1)
+    await newer.click()
+    await expect(dialog).toContainText('秋')
+    if(mode==='partial')return verify(2)
+    if(mode==='other tab'){
+      const second=await context.newPage()
+      await second.goto('/config.json')
+      const replacement=[editions[0],editions[3],saved[2]]
+      await second.evaluate(({key,replacement})=>localStorage.setItem(key,JSON.stringify(replacement)),{key,replacement})
+      await expect(dialog).toHaveCount(0)
+      return verify(1,replacement)
+    }
+    if(mode==='update'){
+      await dialog.getByRole('button',{name:'取消'}).click()
+      await verify(1)
+      await page.getByRole('button',{name:'只看有新版'}).click()
+      await newer.click()
+    }
+    if(mode==='storage')await page.evaluate(key=>{
+      const write=Storage.prototype.setItem
+      Storage.prototype.setItem=function(k,v){
+        if(k!==key)return write.call(this,k,v)
+        Storage.prototype.setItem=write
+        throw new DOMException('Full','QuotaExceededError')
+      }
+    },key)
+    await dialog.getByRole('button',{name:'更新收藏'}).click()
+    if(mode==='changed'||mode==='storage'){
+      await expect(page.getByText(mode==='storage'?/未能保存收藏更改/:/已保留原收藏|版本已变化/)).toBeVisible()
+      return verify(2)
+    }
+    await expect(page.locator('.saved-list a')).toHaveText(['春','秋','本机来源'])
+    await expect(page.locator('.saved-list a').nth(1)).toBeFocused()
+    await verify(2,[editions[0],editions[2],saved[2]])
+  })
+}

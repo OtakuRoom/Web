@@ -378,7 +378,7 @@ describe('verified multi-manifest sources', () => {
       path:'/album/view/'+cid+'?source='+first, title:'River', album:{identity:'river',signer:'publisher',version},
     })
     const before = edition(old,1), after = edition(album,2)
-    const current = {...after.album,ipfsHash:album}
+    const current = {...after.album,ipfsHash:album,sourceName:first,name:after.title}
     favorites.value = [before]
     expect(previousEdition(after)).toEqual(before)
     expect(previousEdition({...after,album:{...after.album,signer:'someone-else'}})).toBeUndefined()
