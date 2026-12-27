@@ -37,21 +37,27 @@ async function catalog(page: Page, path = '/search', delayed = false) {
   return { titles, trigger, dialog, apply }
 }
 
-test('a single match hides shuffle without moving the active search field', async ({ page }) => {
-  await page.setViewportSize({width:390,height:844})
-  const { titles } = await catalog(page)
+test('a long catalog name stays in place as the results narrow to one or none', async ({ page }) => {
+  const name = fixture.match(/const name='([^']+)'/)![1]
+  const body = fixture.replace('Harbor', 'Morning illustrations and evening photography')
+    .replace('[name,"other"]','[name]')
+  await page.route('**/config.json', route => route.fulfill({json:{sources:[name]}}))
+  await page.route('**/src/browse-content.ts*', route => route.fulfill({contentType:'text/javascript',body}))
+  await page.goto('/')
   const shuffle = page.getByRole('button', { name:'Random album' })
   const search = page.getByRole('searchbox', { name:'Search albums' })
   await expect(shuffle).toBeVisible()
-  const top = (await search.boundingBox())!.y
-  await search.fill('Red garden')
-  await expect(titles).toHaveText(['Red garden'])
-  await expect(shuffle).toHaveCount(0)
-  await expect(search).toBeFocused()
-  expect((await search.boundingBox())!.y).toBe(top)
-  await search.clear()
-  await expect(shuffle).toBeVisible()
-  expect((await search.boundingBox())!.y).toBe(top)
+  for (const width of [320,390,1280]) {
+    await page.setViewportSize({width,height:844})
+    const top = (await search.boundingBox())!.y
+    for (const [query, size] of [['Red garden',1],['no matches here',0],['',2]] as const) {
+      await search.fill(query)
+      await expect(page.locator('.album-grid .gallery-link')).toHaveCount(size)
+      await expect(shuffle).toHaveCount(size > 1 ? 1 : 0)
+      await expect(search).toBeFocused()
+      expect((await search.boundingBox())!.y).toBe(top)
+    }
+  }
 })
 
 test('search edits stay in the anchored dialog until apply, and browser Back restores the selection', async ({ page }) => {

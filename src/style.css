@@ -86,10 +86,11 @@ p { color: var(--muted); line-height: 1.65; }
 .scene-grid { grid-template-columns: repeat(auto-fill,minmax(185px,1fr)); }
 .gallery-card {
   position: relative; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
-  transition: border-color .15s ease, transform .15s ease;
+  transition: border-color .15s ease;
 }
 @media (hover: hover) and (pointer: fine) {
-  .gallery-card:hover { transform: translateY(-2px); border-color: #9d7795; }
+  .gallery-card:hover { border-color: #9d7795; }
+  .gallery-link:hover::after { outline: 2px solid #9d7795; outline-offset: -2px; }
 }
 .gallery-link { display: block; color: inherit; text-decoration: none; }
 .gallery-link:empty { position: absolute; inset: 0; }
@@ -279,6 +280,9 @@ html:has(dialog.keep-gutter[open]) { scrollbar-gutter: stable; }
 .continue-link { display: block; margin-bottom: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.random-album { display: inline-flex; align-items: center; gap: .4rem; padding-inline: .2rem; color: var(--muted); border: 0; background: none; flex: none; min-height: 44px; }
 .random-album svg { width: 18px; height: 18px; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; fill: none; }
+/* Reserve the action width so filtering never reflows a long collection title. */
+.random-album:disabled, .album-heading button:disabled { visibility: hidden; }
+.search-view .heading-page .section-count { display: inline-block; min-width: 3ch; font-variant-numeric: tabular-nums; }
 .search-view .heading-page, .album-heading { min-height: 44px; }
 .search-view .heading-page { margin-block: 0 .7rem; }
 .search-view .album-grid { margin-top: .75rem; }
@@ -290,7 +294,8 @@ button.random-album { display: inline-flex; align-items: center; gap: .4rem; pad
   .source-groups { margin: .25rem 0 .65rem; gap: .95rem; }
   .source-groups .chip { font-size: .8rem; }
   .source-groups .chip:first-child { padding-inline-start: 1px; }
-  button.random-album { font-size: .78rem; }
+  .search-view .heading-page .random-album { width: 44px; }
+  .search-view .random-album span { display: none; }
 }
 
 .connection-note { color: var(--accent); }
@@ -313,8 +318,6 @@ button.random-album { display: inline-flex; align-items: center; gap: .4rem; pad
 @media(max-width:360px) {
   .source-groups { gap: .8rem; }
   .source-groups .chip { flex: 1; padding-inline: 0; white-space: normal; text-wrap: balance; }
-  .search-view .heading-page .random-album { width: 44px; }
-  .search-view .random-album span { display: none; }
   .scene-tools .scene-types .chip { padding-inline: .35rem; }
   .scene-tools:has(.scene-types) .list-filter { width: 32vw; }
 }

@@ -394,9 +394,9 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
   <section v-else-if="searching" class="directory-view search-view">
     <div class="section-heading heading-page">
       <h1>{{ single ? availableSources[0]?.source.name || t.albums : t.searchAlbums }}
-        <span v-if="filteredAlbums.length && (!single || albumEntries.length > 1)" class="section-count">{{ filteredAlbums.length }}</span>
+        <span v-if="albumEntries.length && (!single || albumEntries.length > 1)" class="section-count">{{ filteredAlbums.length }}</span>
       </h1>
-      <button v-if="filteredAlbums.length > 1" class="secondary compact random-album" :title="t.randomAlbum" :aria-label="t.randomAlbum" @click="randomAlbum">
+      <button v-if="albumEntries.length > 1" :disabled="filteredAlbums.length < 2" class="secondary compact random-album" :title="t.randomAlbum" :aria-label="t.randomAlbum" @click="randomAlbum">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h3l10 12h5m-3-3 3 3-3 3M3 18h3l3-4m5-6 2-2h5m-3-3 3 3-3 3"/></svg>
         <span>{{ t.randomAlbum }}</span>
       </button>
@@ -469,7 +469,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     <template v-else-if="sourceView">
       <AlbumFilters v-model="albumQuery" :sources="[sourceView.source]" :entries="albumEntries" />
       <div class="section-heading album-heading"><h2>{{ t.albums }} <span class="section-count">{{ filteredAlbums.length }}</span></h2>
-        <button v-if="filteredAlbums.length > 1" class="secondary compact" @click="randomAlbum">{{ t.randomAlbum }}</button>
+        <button v-if="albumEntries.length > 1" :disabled="filteredAlbums.length < 2" class="secondary compact" @click="randomAlbum">{{ t.randomAlbum }}</button>
       </div>
       <AlbumGrid :entries="filteredAlbums" :empty-text="albumEntries.length ? t.noResults : t.noItems" />
     </template>
