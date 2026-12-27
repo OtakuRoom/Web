@@ -55,14 +55,19 @@ try {
 
   const dart = process.env.OTAKU_NATIVE_DART || 'dart'
   const inputs = join(app,'tests/media/fixtures')
-  run(dart,['run','test/production_fixture.dart',fixture,join(inputs,'red.png')],codec)
+  const clip=readFileSync(join(inputs,'colors-vp9.mp4'))
+  const videoRoot=CID.createV1(0x70,await sha256.digest(clip)).toString()
+  const tree=sceneAccess.FileTree.encode({root:{name:'attachment',type:0,children:[
+    {type:2,name:'synthetic.mp4',size:clip.length},
+  ]}}).finish()
+  run(dart,['run','test/production_fixture.dart',fixture,join(inputs,'red.png'),videoRoot,Buffer.from(tree).toString('base64')],codec)
   run('ffmpeg',['-nostdin','-v','error','-i',join(inputs,'colors-vp9.mp4'),
     '-map','0:v:0','-c:v','copy','-an','-encryption_scheme','cenc-aes-ctr',
     '-encryption_key',cencKey,'-encryption_kid',cencKid,join(fixture,'cenc.mp4')],app)
 
   const chunk = readdirSync(join(dist,'assets')).find(name => /^native-frame-.*\.js$/.test(name))
   assert.ok(chunk, 'production native frame entry missing')
-  const csp = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self' blob:; img-src 'self' blob:; style-src 'self'; object-src 'none'"
+  const csp = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self' blob:; img-src 'self' blob:; media-src 'self' blob:; style-src 'self'; object-src 'none'"
   const mime = {'.html':'text/html','.json':'application/json; charset=utf-8','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.hive':'application/octet-stream','.mp4':'video/mp4'}
   let configOverride
   server = createServer((req,res)=>{
@@ -221,7 +226,7 @@ try {
     if (!replacement) console.log('Native scene before CENC:',firstStage.join(' '),' CENC requests:',loaded.slice(firstStage.length).join(' '))
     assert.equal(result.text,'Synthetic text only')
     assert.equal(result.width,16); assert.equal(result.complex,2)
-    assert.equal(result.video,'synthetic.mp4'); assert.equal(result.attachment,'synthetic-root')
+    assert.equal(result.video,'synthetic.mp4'); assert.equal(result.attachment,videoRoot)
     assert.ok(result.wrongKey && framesResult.invalidCenc)
     assert.ok(framesResult.first[0]>220 && framesResult.first[2]<40)
     assert.ok(framesResult.last[2]>220 && framesResult.last[0]<40)
@@ -250,15 +255,21 @@ try {
   const signedPath='/ipfs/'+sourceCid
   // The projections are disjoint except for identity; encode their fields into
   // one actual length-delimited SceneMetaList entry.
-  const sceneRow=Buffer.concat([album.SceneMeta.encode({identity:'test-scene',ipfsHash:sceneCid,version:1,type:0,actionNum:1}).finish(),
-    sceneAccess.SceneMeta.encode({encryptionDataBytes:new Uint8Array([1,2,3])}).finish()])
+  const videoCid=await cid('video')
+  const sceneRow=(identity,ipfsHash,type,packet)=>Buffer.concat([
+    album.SceneMeta.encode({identity,ipfsHash,version:1,type,actionNum:type===2?2:1,attachmentSize:type===2?clip.length:0}).finish(),
+    sceneAccess.SceneMeta.encode({encryptionDataBytes:Uint8Array.from(packet)}).finish(),
+  ])
+  const scenes=protobuf.Writer.create()
+    .uint32(10).bytes(sceneRow('test-scene',sceneCid,0,[1,2,3]))
+    .uint32(10).bytes(sceneRow('test-video',videoCid,2,[4,5,6]))
   const metadata={
-    [signedPath]:[...p2p.Source.encode({name:'Synthetic deployment test',manifests:[{sourceAddress:sourceName,metaIpfsHash:manifestCid,albumNum:1,sceneNum:1}]}).finish()],
-    [manifestCid]:[...album.AlbumMetaList.encode({albums:[{publicKey:publicKeyToProtobuf(key.publicKey),identity:'test-album',signature:await key.sign(encoder.encode('test-album')),ipfsHash:albumCid,ipfsHashSignature:await key.sign(encoder.encode(albumCid+'@1')),version:1,name:'Test album',sceneNum:1}]}).finish()],
-    [`/ipfs/${albumCid}/scene_meta_list`]:[...protobuf.Writer.create().uint32(10).bytes(sceneRow).finish()],
+    [signedPath]:[...p2p.Source.encode({name:'Synthetic deployment test',manifests:[{sourceAddress:sourceName,metaIpfsHash:manifestCid,albumNum:1,sceneNum:2}]}).finish()],
+    [manifestCid]:[...album.AlbumMetaList.encode({albums:[{publicKey:publicKeyToProtobuf(key.publicKey),identity:'test-album',signature:await key.sign(encoder.encode('test-album')),ipfsHash:albumCid,ipfsHashSignature:await key.sign(encoder.encode(albumCid+'@1')),version:1,name:'Test album',sceneNum:2}]}).finish()],
+    [`/ipfs/${albumCid}/scene_meta_list`]:[...scenes.finish()],
   }
   configOverride={status:200,body:JSON.stringify(fixed)}
-  await verifyFixedSource({browser,base,client:chunkNames(dist).client,fixture,sourceName,signedPath,metadata,albumCid,sceneCid})
+  await verifyFixedSource({browser,base,client:chunkNames(dist).client,fixture,sourceName,signedPath,metadata,albumCid,sceneCid,videoCid,videoRoot,clip})
   configOverride=undefined
   async function openPage(root) {
     const context=await browser.newContext()

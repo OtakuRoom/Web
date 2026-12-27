@@ -35,7 +35,7 @@ export class NetworkClient {
   async stop() {}
 }`
 
-export async function verifyFixedSource({browser,base,client,fixture,sourceName,signedPath,metadata,albumCid,sceneCid}) {
+export async function verifyFixedSource({browser,base,client,fixture,sourceName,signedPath,metadata,albumCid,sceneCid,videoCid,videoRoot,clip}) {
   const context=await browser.newContext({locale:'en-US',serviceWorkers:'block'})
   const page=await context.newPage()
   await page.route('**/*',route=>{
@@ -47,7 +47,7 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   // Model a verified Operation whose sole official source is outside this deployment.
   const outside=(await generateKeyPair('Ed25519')).publicKey.toCID().toString(base36)
   const operation=p2p.Operation.encode({source:{official:[outside]}}).finish()
-  const root='/ipfs/'+sceneCid
+  const root='/ipfs/'+sceneCid, video='/ipfs/'+videoCid
   const reads=[]
   const errors=[]
   // The app handles read failures. Preserve fixture violations for the runner too.
@@ -60,12 +60,20 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
     reads.push(path)
     if (kind==='resolve') { assert.equal(path,sourceName); return signedPath }
     if (kind==='file' && Object.hasOwn(metadata,path)) return metadata[path]
-    assert.equal(balance,6,'scene body requested without a synthetic receipt')
+    if (path==='/ipfs/'+videoRoot+'/synthetic.mp4') {
+      assert.equal(balance,4,'attachment fetched before its own purchase')
+      return [...clip]
+    }
+    const isVideo=path===video || path.startsWith(video+'/')
+    assert.equal(balance,isVideo?5:6,'scene body requested without the correct receipt')
     if (kind==='list') {
-      assert.equal(path,root)
+      assert.equal(path,isVideo?video:root)
       return [{name:'sharing_box.hive'},{name:'data_box.hive'}]
     }
-    const files={[root+'/sharing_box.hive']:'image_sharing.hive',[root+'/data_box.hive']:'image_material.hive'}
+    const files={
+      [root+'/sharing_box.hive']:'image_sharing.hive',[root+'/data_box.hive']:'image_material.hive',
+      [video+'/sharing_box.hive']:'video_sharing.hive',[video+'/data_box.hive']:'video_material.hive',
+    }
     assert.ok(Object.hasOwn(files,path))
     return [...readFileSync(join(fixture,files[path]))]
   })
@@ -80,12 +88,21 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
       case 'user_detail': return reply({userDetailResponse:{coinInfo}})
       case 'buy_scene': {
         const purchase=request.buySceneRequest
-        assert.equal(++purchases,1)
+        assert.ok(++purchases<=2)
         assert.equal(purchase.sourceAddress,sourceName)
         assert.equal(purchase.sceneAccess,user.SceneAccess.Enum.BROWSE)
-        assert.deepEqual([...purchase.sceneEncryptionData],[1,2,3])
+        assert.deepEqual([...purchase.sceneEncryptionData],purchases===1?[1,2,3]:[4,5,6])
         balance--
         return reply({buyResourceResponse:{coinInfo:{coin:balance},costCoin:1,costVoucher:0,encryptionKey:'synthetic-key-01'}})
+      }
+      case 'buy_attachment': {
+        const purchase=request.buyAttachmentRequest
+        assert.equal(++purchases,3)
+        assert.equal(purchase.sourceAddress,sourceName)
+        assert.equal(purchase.useVoucher,false)
+        assert.deepEqual([...purchase.attachmentEncryptionData],[1])
+        balance--
+        return reply({buyResourceResponse:{coinInfo:{coin:balance},costCoin:1,costVoucher:0,encryptionKey:'synthetic-key-02'}})
       }
       default: throw Error('Unexpected synthetic account operation')
     }
@@ -142,7 +159,30 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   await page.reload()
   await read.waitFor()
   assert.equal(purchases,1,'a direct link or reload repeated a synthetic purchase')
+  await page.setViewportSize({width:390,height:844})
+  await page.goto(base+'/album/view/'+albumCid+'/scene/test-video?source='+sourceName)
+  await read.click()
+  const player=page.locator('.reader-stage video')
+  await player.waitFor({timeout:8000})
+  await page.waitForFunction(()=>document.querySelector('video')?.videoWidth===32)
+  assert.equal(await page.locator('.reader-thumb').count(),0,'a video poster must not appear as a second page')
+  assert.equal(await page.locator('.account-label').textContent(),'Account · 4 Coins')
+  assert.equal(await player.evaluate(async el=>{
+    const rect=el.getBoundingClientRect()
+    if (document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)!==el) return false
+    await el.play()
+    el.currentTime=1
+    return true
+  }),true)
+  await page.waitForFunction(()=>document.querySelector('video').currentTime>1.05)
+  await page.setViewportSize({width:844,height:390})
+  await player.evaluate(el=>el.pause())
+  await page.waitForFunction(()=>Object.entries(localStorage).some(([key,value])=>
+    key.startsWith('otakuroom-last-read-v1:') && value.includes('/scene/test-video')))
+  assert.equal(purchases,3,'playback, seek and rotation must not request another purchase')
+  assert.equal(reads.filter(path=>path==='/ipfs/'+videoRoot+'/synthetic.mp4').length,1)
   await context.close()
   assert.deepEqual(errors,[])
+  console.log('Fixed video: separate scene and attachment receipts, visible frame, playback, seek and rotation, no repeated charge.')
   console.log('Fixed source: excluded foreign history and link, verified signed album, one synthetic purchase, red image displayed, no replay.')
 }

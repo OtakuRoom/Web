@@ -14,17 +14,17 @@ Future<void> fixture(
   String name,
   Map<String, dynamic> descriptor,
   Map<dynamic, Uint8List> material, {
-  bool attachment = false,
+  String? attachmentRoot,
 }) async {
   final sharing = await Hive.openBox<dynamic>('${name}_sharing');
   final data = await Hive.openBox<dynamic>('${name}_material');
   try {
     await sharing.put('asset', encryptString(jsonEncode(descriptor), key));
-    if (attachment) {
+    if (attachmentRoot != null) {
       await sharing.put('att_encryption_data', Uint8List.fromList([1]));
       await sharing.put(
         'att_encrypted_ipfs_hash',
-        encryptString('synthetic-root', attachmentKey),
+        encryptString(attachmentRoot, attachmentKey),
       );
     }
     await data.putAll(material);
@@ -115,6 +115,12 @@ Future<void> main(List<String> args) async {
             {'runtimeType': 'video', 'materialIndex': 0},
           ],
         },
+        {
+          'index': 1,
+          'layers': [
+            {'runtimeType': 'material', 'materialIndex': 1},
+          ],
+        },
       ],
       'materials': [
         {
@@ -123,11 +129,10 @@ Future<void> main(List<String> args) async {
             'posixFilePath': 'synthetic.mp4',
           },
         },
+        {'background': image},
       ],
     },
-    {
-      'att_file_tree': Uint8List.fromList([1, 2]),
-    },
-    attachment: true,
+    {1: png, 'att_file_tree': base64Decode(args[3])},
+    attachmentRoot: args[2],
   );
 }

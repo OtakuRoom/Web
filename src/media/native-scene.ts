@@ -180,7 +180,13 @@ export async function loadNativeScene(options: {
   // A page retry uses the same signed scene and permissions. Open only the
   // required streams, without decoding or replacing the other pages.
   const retryId = options.retryId
-  const pages = retryId === undefined ? native.actions : native.actions.filter(page => page.id === retryId)
+  // App videos can carry a screenshot at index 1. It is optional artwork,
+  // never another page or proof that the video was displayed.
+  const [clip, still] = native.actions
+  const hasPoster = native.layout === 'video' && native.actions.length === 2 &&
+    clip.id === '0' && clip.videoPath && still.id === '1' && !still.videoPath
+  const content = hasPoster ? [clip] : native.actions
+  const pages = retryId === undefined ? content : content.filter(page => page.id === retryId)
   const imageReader = createImageReader({...native,actions:pages},network,root,key,signal)
   const actions: NativeReaderAction[] = []
   let failure: Error | undefined
@@ -245,7 +251,12 @@ export async function loadNativeScene(options: {
         await addPage(action.id, async () => {
           const media = await readAttachment(file)
           if (!media.type.startsWith('video/')) throw new UnsupportedMediaError('Native video format is unsupported.')
-          return {id:action.id,media,label:file.path.at(-1),path:file.path}
+          let thumbnail: Blob | undefined
+          // Avoid another network read or delaying playback for optional art.
+          if (hasPoster && still.bytes && !still.faces?.length && !still.canvas) {
+            try { thumbnail = imageBlob(base64Bytes(still.bytes)) } catch { /* Play without a poster. */ }
+          }
+          return {id:action.id,media,thumbnail,label:file.path.at(-1),path:file.path}
         }, file.path)
       } else {
         await addPage(action.id, () => decodeAction(action,imageReader))

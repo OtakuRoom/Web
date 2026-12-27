@@ -189,8 +189,10 @@ function mediaReady(id: string) {
 function checkVisibleMedia() {
   if (slideBlocked.value) stopSlides()
   const current = displayed.value[focus.value]
-  const page = current && readyMedia.has(current.id)
-    ? stage.value?.querySelector(`[data-reader-action="${focus.value}"]`)?.firstElementChild : undefined
+  const entry = current && readyMedia.has(current.id)
+    ? stage.value?.querySelector(`[data-reader-action="${focus.value}"]`) : undefined
+  const page = current?.kind === 'video' ? entry?.querySelector('video')
+    : props.layout === 'video' ? undefined : entry?.firstElementChild
   if (observed === page) return updateVisibility()
   visibility.disconnect()
   emit('ready')
@@ -206,11 +208,14 @@ function scheduleSlide() {
     step(1, true)
   }, 4000)
 }
-function markError(id: string) {
+function mediaUnavailable(id: string) {
   stopSlides()
   readyMedia.delete(id)
-  errors.value.add(id)
   if (id === displayed.value[focus.value]?.id) checkVisibleMedia()
+}
+function markError(id: string) {
+  errors.value.add(id)
+  mediaUnavailable(id)
 }
 async function select(index: number, automatic = false) {
   if (!automatic) stopSlides()
@@ -414,8 +419,8 @@ onUnmounted(() => {
             :is="SharedCanvasReadOnly" :scene="action.canvas" :zoom="zoom" :cascade="mode === 'cascade'" :label="action.label || t.actions"
             @ready="mediaReady(action.id)" @error="markError(action.id)" />
           <img v-else-if="action.kind === 'image'" :src="action.url" :alt="action.label || `${t.actions} ${mode === 'single' ? focus + 1 : localIndex + 1}`" draggable="false" @load="mediaReady(action.id)" @error="markError(action.id)" />
-          <ReaderVideo v-else-if="action.kind === 'video' && action.url" :src="action.url" :label="action.label"
-            @ready="mediaReady(action.id)" @error="stopSlides" />
+          <ReaderVideo v-else-if="action.kind === 'video' && action.url" :src="action.url" :label="action.label" :poster="action.thumb"
+            @ready="mediaReady(action.id)" @error="mediaUnavailable(action.id)" />
           <!-- The only HTML sink receives the strict passive-document sanitizer output. -->
           <div v-else-if="action.html !== undefined" class="reader-rich" v-html="action.html"></div>
           <pre v-else-if="action.text !== undefined" class="reader-text">{{ action.text }}</pre>

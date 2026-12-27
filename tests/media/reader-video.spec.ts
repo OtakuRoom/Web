@@ -160,3 +160,21 @@ test('inline playback and 44px video controls fit the reader after rotation', as
     expect(fits, width + '×' + height).toBe(true)
   }
 })
+
+test('a visible still image cannot settle a video purchase after decoding failed',async({page})=>{
+  const body=fixtureModule.replace("layout:'stack',actions:[{id:'one',media:await image()}]",
+    "layout:'video',actions:[{id:'clip',media:"+corrupt+",thumbnail:await image()},{id:'still',media:await image()}]")
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture/scene/one')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  await expect(page.getByRole('button',{name:'Reload video'})).toBeVisible()
+  await page.locator('.reader-thumb').nth(1).click()
+  await page.locator('.reader-stage img').evaluate((image:HTMLImageElement)=>image.decode())
+  await expect(page.locator('.reader-stage img')).toBeInViewport()
+  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  expect(await page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1:')))).toBe(false)
+  await page.reload()
+  await expect(page.getByText(/Access was granted in a different session/)).toBeVisible()
+  expect(await purchases(page)).toBe('1')
+})

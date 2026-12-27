@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { locale, t } from './i18n'
 
 // The scene owns this object URL. A retry must never request access again.
-const props = defineProps<{ src: string; label?: string }>()
+const props = defineProps<{ src: string; label?: string; poster?: string }>()
 const emit = defineEmits<{ ready: []; error: [] }>()
 const messages = {
   en: { waiting: 'Buffering video…', timeout: 'The video is taking too long to load.', failed: 'This video could not be decoded.', retry: 'Reload video' },
@@ -42,6 +42,7 @@ function error() {
   const cause = video.value?.error
   if (!cause || failed.value) return
   clearTimeout(timer)
+  firstFrame = false
   status.value = cause.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED ? 'unsupported' : 'failed'
   emit('error')
 }
@@ -97,7 +98,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="reader-video" @keydown="$event.key !== 'Escape' && $event.stopPropagation()">
     <div class="video-frame">
-      <video :key="src" ref="video" :src="src" :aria-label="label || t.video" :inert="failed" controls playsinline preload="auto"
+      <video :key="src" ref="video" :src="src" :poster="status === 'loading' ? poster : undefined" :aria-label="label || t.video" :inert="failed" controls playsinline preload="auto"
         @loadedmetadata="restore" @loadeddata="available" @canplay="available" @playing="available" @seeked="available"
         @waiting="status === 'ready' && wait('waiting')" @error="error"
         @ratechange="video && (rate = video.playbackRate)" />
