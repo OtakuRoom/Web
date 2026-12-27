@@ -123,6 +123,8 @@ const offline = ref(!navigator.onLine)
 function connectionChanged() {
   const reconnect = offline.value && navigator.onLine
   offline.value = !navigator.onLine
+  // Recheck the signed policy on reconnection, even in a background tab.
+  if (reconnect) refreshPolicy()
   // Only retry catalog reads. Never restart a reader or a wallet operation.
   if (reconnect && !loading.value && (failed.value || failedSources.value)) reload.value++
 }
@@ -269,8 +271,13 @@ const shareTarget = computed<PublicShareTarget | undefined>(() => {
 })
 let policyTimer: ReturnType<typeof setInterval> | undefined
 const policyLifetime = new AbortController()
+function refreshPolicy() {
+  // A known-offline background poll cannot validate a policy and must not
+  // discard already authorized local media. Genuine validation failures still fail closed.
+  if (production && navigator.onLine !== false) void loadSourceNames(policyLifetime.signal, true).catch(() => {})
+}
 function refreshVisiblePolicy() {
-  if (production && !document.hidden) void loadSourceNames(policyLifetime.signal, true).catch(() => {})
+  if (!document.hidden) refreshPolicy()
 }
 onMounted(() => {
   window.addEventListener('scroll', protectCatalog, {passive:true})

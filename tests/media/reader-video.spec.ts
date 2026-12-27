@@ -225,6 +225,89 @@ test('gift and share dialogs pause local video without a hidden resume or second
   expect(await purchases(page)).toBe('1')
 })
 
+// Mock only the publication/validated Operation boundary. The catalog revision,
+// actual reader and object URL are the real application; no live requests or money.
+async function openPolicyVideo(page: Page) {
+  await page.context().route('**/*',route=>{
+    const request=route.request()
+    return new URL(request.url()).hostname==='127.0.0.1' && request.method()==='GET' ? route.continue() : route.abort()
+  })
+  const body=fixtureModule
+    .replace("isProductionReading=()=>false", "isProductionReading=()=>true")
+    .replace("export const previewSourceNames=()=>[name],loadSourceNames=async()=>[name],sourceCatalogRevision={value:0,__v_isRef:true},", `
+      const {shallowRef}=await import('/node_modules/.vite/deps/vue.js')
+      let sources=[name]
+      export const sourceCatalogRevision=shallowRef(0), previewSourceNames=()=>sources
+      export async function loadSourceNames(_signal,refresh){
+        if(!refresh)return sources
+        localStorage.setItem('policy-refreshes',String(Number(localStorage.getItem('policy-refreshes')??0)+1))
+        const outcome=localStorage.getItem('policy-outcome')
+        if(navigator.onLine===false || outcome==='signature' || outcome==='unconfirmed' || outcome==='revoked'){
+          if(sources.length){sources=[];sourceCatalogRevision.value++}
+          if(outcome!=='revoked')throw Error('Synthetic unavailable or invalid signed policy')
+        }
+        return sources
+      }
+      export const `)
+    .replace("loadAlbum=async()=>({source,album,scenes})","loadAlbum=async()=>{if(!sources.length)throw Error('Source is no longer allowed');return {source,album,scenes}}")
+    .replace("layout:'stack',actions:[{id:'one',media:await image()}]", "layout:'video',actions:[{id:'clip',media:"+sample+"}]")
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture/scene/one?source=k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  const video=page.locator('.reader-video video')
+  await expect(video).toHaveJSProperty('videoWidth',32)
+  return video
+}
+const policyRefreshes=(page:Page)=>page.evaluate(()=>Number(localStorage.getItem('policy-refreshes')??0))
+function policyVisibility(page:Page, hidden:boolean) {
+  return page.evaluate(value=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value})
+    document.dispatchEvent(new Event('visibilitychange'))
+  },hidden)
+}
+
+for(const outcome of ['unchanged','revoked','signature','unconfirmed']) test('offline local video and restored signed policy: '+outcome,async({page})=>{
+  const video=await openPolicyVideo(page)
+  await page.getByRole('combobox',{name:'Playback speed'}).selectOption('0.5')
+  await video.evaluate((el:HTMLVideoElement)=>{el.currentTime=.75;el.loop=true})
+  await expect(video).toHaveJSProperty('seeking',false)
+  const src=await video.getAttribute('src')
+  const before=await policyRefreshes(page)
+  await page.clock.install()
+  await page.context().setOffline(true)
+  await page.waitForFunction(()=>!navigator.onLine)
+  await page.clock.fastForward(125_000)
+  await policyVisibility(page,true)
+  await policyVisibility(page,false)
+  await expect(video).toHaveAttribute('src',src!)
+  await expect(video).toHaveJSProperty('currentTime',.75)
+  await expect(video).toHaveJSProperty('playbackRate',.5)
+  expect(await policyRefreshes(page)).toBe(before)
+  await video.evaluate((el:HTMLVideoElement)=>el.play())
+  await expect(video).toHaveJSProperty('paused',false)
+  await video.evaluate((el:HTMLVideoElement)=>el.pause())
+  expect(await purchases(page)).toBe('1')
+  // A background reconnection must revalidate immediately, not at the next
+  // minute tick or only once this tab becomes visible.
+  await policyVisibility(page,true)
+  await page.evaluate(mode=>localStorage.setItem('policy-outcome',mode),outcome)
+  await page.context().setOffline(false)
+  await expect.poll(()=>policyRefreshes(page)).toBeGreaterThan(before)
+  if(outcome==='unchanged'){
+    await expect(video).toHaveAttribute('src',src!)
+    await expect(video).toHaveJSProperty('playbackRate',.5)
+    await expect(video).toHaveJSProperty('paused',true)
+    await policyVisibility(page,false)
+    // An explicit attempt to enter another paid scene offline must not debit.
+    await page.context().setOffline(true)
+    await page.waitForFunction(()=>!navigator.onLine)
+    await page.getByRole('button',{name:'Next scene'}).click()
+    await expect(page).toHaveURL(/\/scene\/two/)
+  }else await expect(video).toHaveCount(0)
+  expect(await purchases(page)).toBe('1')
+})
+
 test('a missing first frame never marks a broken scene as displayed', async ({ page }) => {
   const video = await openVideo(page, corrupt)
   await expect(page.locator('.video-feedback').getByRole('link',{name:'Open in OtakuRoom'})).toBeVisible()
