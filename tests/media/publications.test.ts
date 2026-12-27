@@ -20,7 +20,7 @@ proto.resolveAll();
 const encoder = new TextEncoder();
 const cid = async (label: string) => CID.createV1(0x55, await sha256.digest(encoder.encode(label))).toString();
 
-async function fixture(tampered = false, legacyAlbum = false, nativePrefix = false, nativeKind = 0) {
+async function fixture(tampered = false, legacyAlbum = false, nativePrefix = false, nativeKind = 0, attachmentSize = 0) {
   const key = await generateKeyPair('Ed25519');
   const sourceName = key.publicKey.toCID().toString(base36);
   const foreignName = (await generateKeyPair('Ed25519')).publicKey.toCID().toString(base36);
@@ -55,7 +55,7 @@ async function fixture(tampered = false, legacyAlbum = false, nativePrefix = fal
     }).finish()],
     [manifestCid,type('album.AlbumMetaList').encode({albums:[album]}).finish()],
     [`/ipfs/${canonicalAlbumCid}/scene_meta_list`,type('album.SceneMetaList').encode({scenes:[
-      {identity:'synthetic-scene',ipfsHash:wireRoot(sceneCid),version:1,type:nativeKind,actionNum:2,bookmark:'Test',thumbnailSize:{width:384,height:384},encryptionDataBytes:new Uint8Array([1,2,3])},
+      {identity:'synthetic-scene',ipfsHash:wireRoot(sceneCid),version:1,type:nativeKind,attachmentSize,actionNum:2,bookmark:'Test',thumbnailSize:{width:384,height:384},encryptionDataBytes:new Uint8Array([1,2,3])},
       {identity:'synthetic-attachment',ipfsHash:foreignManifest,version:1,type:1},
     ]}).finish()],
     [`/ipfs/${canonicalAlbumCid}/thumbnail`,cover],
@@ -92,6 +92,22 @@ describe('public publication metadata',()=>{
     await expect(reader.readScenes({...album})).rejects.toThrow('verified');
     await expect(reader.readAlbums({...source},manifestCid)).rejects.toThrow('verified publication');
     expect(network.readFile).toHaveBeenCalledTimes(3);
+  });
+
+  it('blocks scene authorization when signed metadata already exceeds the web attachment limit',async()=>{
+    const limit=32*1024*1024;
+    for (const size of [limit,limit+1,5*1024*1024*1024]) {
+      const {network,sourceName,manifestCid}=await fixture(false,false,false,2,size);
+      const reader=new PublicationReader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
+      const [album]=await reader.readAlbums(await reader.readSource(sourceName),manifestCid);
+      const [scene]=await reader.readScenes(album);
+      if (size===limit) expect(reader.createNativeSceneAccess(scene).sceneKind).toBe(2);
+      else {
+        expect(scene.attachmentTooLarge).toBe(true);
+        expect(()=>reader.createNativeSceneAccess(scene)).toThrow('outside');
+      }
+      expect(network.readFile).toHaveBeenCalledTimes(3);
+    }
   });
 
   it('rejects a tampered version with no scene reads',async()=>{
@@ -352,6 +368,20 @@ describe('explicit native fixture authorization',()=>{
         .mockRejectedValueOnce(new DOMException('Connection closed','NetworkError'));
       const partial=await load(options);
       expect(partial.actions).toMatchObject([{id:'first',media:image},{id:'second',problem:'read'}]);
+      // The overall read deadline may expire during a later page. Keep the
+      // first page, but never publish partial content after explicit cancellation.
+      for (const reason of ['TimeoutError','AbortError']) {
+        const controller=new AbortController();
+        network.readFile.mockResolvedValueOnce(sharing).mockResolvedValueOnce(cipher)
+          .mockImplementationOnce(async()=>{
+            const error=new DOMException('Stopped during page two',reason);
+            controller.abort(error);
+            throw error;
+          });
+        const result=load({...options,signal:controller.signal});
+        if (reason==='TimeoutError') await expect(result).resolves.toMatchObject({actions:partial.actions});
+        else await expect(result).rejects.toThrow('Stopped during page two');
+      }
       const mixed=JSON.parse(twoPages);
       mixed.actions[0]={id:'first',builtinIndex:-1};
       decode.mockReturnValueOnce(JSON.stringify(mixed));
@@ -413,9 +443,10 @@ describe('explicit native fixture authorization',()=>{
     const children=[{type:0,name:'Videos',children:[file]}];
     const tree=(nodes:object[],name='attachment')=>btoa(String.fromCharCode(...proto.lookupType('album.FileTree').encode({root:{type:0,name,children:nodes}}).finish()));
     const decode=vi.fn();
-    const authorize=vi.fn(async()=> '0123456789abcdef');
+    const authorize=vi.fn(async(_request:{kind:string})=> '0123456789abcdef');
+    const resolve=vi.fn(()=>attachmentCid);
     vi.stubGlobal('location',{origin:'http://127.0.0.1'});
-    vi.stubGlobal('window',{decodeNativeTestScene:decode,resolveNativeTestAttachment:()=>attachmentCid});
+    vi.stubGlobal('window',{decodeNativeTestScene:decode,resolveNativeTestAttachment:resolve});
     vi.stubGlobal('document',{createElement:()=>({}),head:{append:(script:{onload:()=>void})=>script.onload()}});
     try {
       const options={network,authorize,access};
@@ -444,6 +475,18 @@ describe('explicit native fixture authorization',()=>{
       setVideo('../Videos/movie.mp4',children,'..');
       await expect(load(options)).rejects.toThrow('Invalid attachment directory root');
       expect(network.readFile.mock.calls.length).toBe(reads+4);
+      // The signed scene contains this metadata. Never charge for an
+      // attachment known to be too large, empty or unsupported.
+      setVideo('movie.mp4',[{...file,size:33*1024*1024}]);
+      await expect(load(options)).rejects.toThrow('Attachment files exceed limit');
+      setVideo('movie.mp4',[]);
+      await expect(load(options)).rejects.toThrow('empty');
+      setVideo('movie.mkv',[{...file,name:'movie.mkv'}]);
+      await expect(load(options)).rejects.toThrow('unsupported');
+      setVideo('movie.mp4',Array.from({length:129},(_,i)=>({...file,name:i+'.mp4'})));
+      await expect(load(options)).rejects.toThrow('Attachment files exceed limit');
+      expect(authorize.mock.calls.filter(([request])=>request.kind==='attachment')).toHaveLength(2);
+      expect(resolve).toHaveBeenCalledTimes(2);
       expect(network.readFile.mock.calls.filter(([path])=>String(path).startsWith(`/ipfs/${attachmentCid}/`)).length).toBe(2);
       expect(network.readFile.mock.calls.some(([path])=>String(path)===`/ipfs/${sceneCid}/attachment/Videos/movie.mp4`)).toBe(false);
     } finally {
@@ -492,6 +535,8 @@ describe('explicit native fixture authorization',()=>{
       network.readFile.mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2]));
       const reads=network.readFile.mock.calls.length;
       await expect(loadNativeScene({network,authorize,access})).rejects.toThrow('Invalid attachment path.');
+      expect(authorize.mock.calls.map(([request])=>request.kind)).toEqual(['scene','attachment','scene','attachment','scene']);
+      expect(root).toHaveBeenCalledTimes(1);
       expect(network.readFile.mock.calls.length).toBe(reads+2);
 
     } finally {

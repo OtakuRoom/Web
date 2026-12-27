@@ -1,13 +1,13 @@
 // Only explicit native reading builds use this adapter.
 import { CID } from 'multiformats/cid'
-import { UnsupportedMediaError, NativeAssetUnavailableError, nativeAssetUrl, waitForNativeAsset } from './native-assets'
+import { UnsupportedMediaError, UnavailableAttachmentError, NativeAssetUnavailableError, nativeAssetUrl, waitForNativeAsset } from './native-assets'
 import type { CanvasConfig } from '@otakuroom/canvas-renderer'
 import type { NativeFrameReference } from './native-frame'
 import type { NetworkClient } from '../network/client'
 import { isTransientRead } from '../network/read-retry'
 import type { ReaderAction, SceneLayout } from '../reader-state'
 import { album } from '../content/schema/scene-access.static.js'
-import { isNativeSceneAccess, type NativeSceneAccess, type PublicationNetwork } from '../content/publications'
+import { isNativeSceneAccess, maxAttachmentBytes, type NativeSceneAccess, type PublicationNetwork } from '../content/publications'
 
 const sceneMeta = album.SceneMetaList
 const fileTree = album.FileTree
@@ -185,11 +185,15 @@ export async function loadNativeScene(options: {
   const actions: NativeReaderAction[] = []
   let failure: Error | undefined
   async function addPage(id: string, load: () => Promise<NativeReaderAction>, path?: readonly string[]) {
-    signal?.throwIfAborted()
     try {
-      actions.push(await load())
-    } catch (error) {
       signal?.throwIfAborted()
+      const page = await load()
+      signal?.throwIfAborted()
+      actions.push(page)
+    } catch (error) {
+      // A read deadline leaves earlier pages usable. An explicit cancellation
+      // must discard the entire result, even if the transport reports a timeout.
+      if (signal?.aborted && signal.reason?.name !== 'TimeoutError') throw signal.reason
       // A malformed scene, failed permission or missing decoder still fails closed.
       if (!isTransientRead(error) && !(error instanceof UnsupportedMediaError)) throw error
       if (!failure || isTransientRead(error)) failure = error
@@ -210,8 +214,11 @@ export async function loadNativeScene(options: {
   if (typeof native.attachmentPacket !== 'string' ||
       !native.attachmentPacket.length || native.attachmentPacket.length>1368 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(native.attachmentPacket)) {
-    throw new Error('Native attachment permission is unavailable.')
+    throw new UnavailableAttachmentError('Native attachment permission is unavailable.')
   }
+  // This directory is already part of the authorized scene. Reject an
+  // unusable attachment before asking the server to charge for it.
+  const {files, videos} = prepareAttachments(native)
   const attachmentKey = await authorizedKey(options.authorize,{...context,kind:'attachment',packet:native.attachmentPacket},signal)
   signal?.throwIfAborted()
   let rootCid: string
@@ -226,7 +233,6 @@ export async function loadNativeScene(options: {
   } catch {
     throw new Error('Native attachment root is invalid.')
   }
-  const {rootName,files} = attachmentFiles(native.attachmentTree)
   const readAttachment = async (file: AttachmentFile) => {
     const bytes = await network.readFile(`/ipfs/${rootCid}/${file.path.join('/')}`,{maxBytes:file.size,signal})
     if (bytes.length!==file.size) throw new Error('Native attachment size does not match its directory.')
@@ -234,14 +240,8 @@ export async function loadNativeScene(options: {
   }
   if (native.layout === 'video') {
     for (const action of pages) {
-      if (typeof action.videoPath === 'string') {
-        // Native actions store scene-relative paths; the authorized CID is
-        // already the attachment directory itself. Older root-relative paths
-        // also remain valid, but must never resolve ambiguously.
-        const matches = files.filter(file=>action.videoPath===file.path.join('/') ||
-          (rootName && action.videoPath===[rootName,...file.path].join('/')))
-        if (matches.length!==1) throw new Error('Native video is not uniquely present in its attachment directory.')
-        const [file] = matches
+      const file = videos.get(action.id)
+      if (file) {
         await addPage(action.id, async () => {
           const media = await readAttachment(file)
           if (!media.type.startsWith('video/')) throw new UnsupportedMediaError('Native video format is unsupported.')
@@ -255,6 +255,10 @@ export async function loadNativeScene(options: {
     for (const [index,file] of files.entries()) {
       const id = String(index)
       if (retryId !== undefined && retryId !== id) continue
+      if (!displayableFile(file)) {
+        actions.push({id, path:file.path, label:file.path.at(-1), problem:'unsupported'})
+        continue
+      }
       await addPage(id, async () => ({id,media:await readAttachment(file),label:file.path.at(-1),path:file.path}), file.path)
     }
   }
@@ -431,6 +435,39 @@ async function decodeAction(action:DecodedAction,read:PreparedImageReader):Promi
 
 interface AttachmentFile {path:string[];size:number}
 
+function playableVideo(file: AttachmentFile) {
+  return file.size > 0 && /\.(mp4|webm)$/i.test(file.path.at(-1)!)
+}
+
+function displayableFile(file: AttachmentFile) {
+  const name = file.path.at(-1)!
+  return playableVideo(file) || (file.size > 0 && /\.(png|jpe?g|gif|webp)$/i.test(name))
+    || (file.size > 0 && file.size <= 2 * 1024 * 1024 && /\.(txt|md)$/i.test(name))
+}
+
+function prepareAttachments(native: DecodedScene) {
+  try {
+    const {rootName, files} = attachmentFiles(native.attachmentTree)
+    if (!files.length) throw new Error('Native attachment directory is empty.')
+    const videos = new Map<string, AttachmentFile>()
+    if (native.layout === 'video') {
+      for (const action of native.actions) {
+        if (action.videoPath === undefined) continue // A still image in a video scene.
+        // Both scene-relative and older root-relative paths exist. Never guess.
+        const matches = files.filter(file => action.videoPath === file.path.join('/') ||
+          (rootName && action.videoPath === [rootName, ...file.path].join('/')))
+        if (matches.length !== 1) throw new Error('Native video is not uniquely present in its attachment directory.')
+        if (!playableVideo(matches[0])) throw new Error('Native video format is unsupported.')
+        videos.set(action.id, matches[0])
+      }
+      if (!videos.size) throw new Error('Native video is missing.')
+    } else if (!files.some(displayableFile)) throw new Error('Native attachment format is unsupported.')
+    return {files, videos}
+  } catch (error) {
+    throw new UnavailableAttachmentError(error instanceof Error ? error.message : 'Invalid attachment directory.')
+  }
+}
+
 /** FileTree describes the authorized root, not arbitrary remote paths. Links are never followed. */
 function attachmentFiles(encoded: unknown): {rootName:string;files:AttachmentFile[]} {
   if (typeof encoded!=='string' || encoded.length>1_400_000) throw new Error('Invalid attachment directory.')
@@ -445,7 +482,7 @@ function attachmentFiles(encoded: unknown): {rootName:string;files:AttachmentFil
       if (typeof node.size!=='string' || !/^\d+$/.test(node.size) || node.children.length || !path.length) throw new Error('Invalid attachment file.')
       const size=Number(node.size)
       total+=size
-      if (!Number.isSafeInteger(size) || total>maxDataBytes || files.length>=128) throw new Error('Attachment files exceed limit.')
+      if (!Number.isSafeInteger(size) || total>maxAttachmentBytes || files.length>=128) throw new Error('Attachment files exceed limit.')
       files.push({path,size})
       return
     }

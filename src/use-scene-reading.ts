@@ -6,9 +6,9 @@ import { initializeConfiguredAccount, loadSceneContent, previewSourceNames, type
 import { catalogAllowsStoredPath } from './content/source-policy'
 import { frameInView, onReadingPause, readingPaused } from './reader-state'
 import { rememberLastRead } from './library'
-import { NativeAssetUnavailableError, UnsupportedMediaError } from './media/native-assets'
+import { NativeAssetUnavailableError, UnavailableAttachmentError, UnsupportedMediaError } from './media/native-assets'
 
-type ReadState = ReadAccess | 'loading' | 'assets' | 'unsupported' | 'failed' | 'reload' | 'attachment'
+type ReadState = ReadAccess | 'loading' | 'assets' | 'unsupported' | 'failed' | 'reload' | 'attachment' | 'unavailable-attachment' | 'attachment-limit'
   | 'insufficient' | 'denied' | 'limit' | 'blocked' | 'busy'
 
 // Reserve the scene before doing any remote work. A second tab must never
@@ -154,6 +154,10 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
       if (!user.value || signal.aborted) return
       const access = await accountSession.readingAccess(item)
       if (signal.aborted) return
+      if (scene.attachmentTooLarge && access === 'new') {
+        state.value = 'attachment-limit'
+        return
+      }
       if (!intent || !reservation || (intent !== 'reload' && !reservation.canSend()) || access === 'pending' || access === 'interrupted') {
         state.value = access
         return
@@ -191,6 +195,7 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
       if (signal.aborted) return
       if (access === 'pending' || access === 'interrupted' || access === 'blocked') state.value = access
       else if (reservation && !reservation.canSend()) state.value = access
+      else if (error instanceof UnavailableAttachmentError) state.value = 'unavailable-attachment'
       else if (error instanceof UnsupportedMediaError) state.value = 'unsupported'
       else if (error instanceof MissingAuthorization) state.value = error.kind === 'attachment' ? 'attachment' : 'interrupted'
       else if (error instanceof PurchaseDenied && error.code === 'not-enough-coin') state.value = 'insufficient'

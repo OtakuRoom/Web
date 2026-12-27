@@ -296,3 +296,29 @@ for (const language of ['cn','tw','ja','en']) test('slow loading message fits a 
       document.documentElement.scrollWidth <= innerWidth
   })).toBe(true)
 })
+
+test('a published size over the web limit never starts a purchase, even after clicking the scene card',async({page})=>{
+  const body=fixtureModule.replace("identity:'one',bookmark:", "identity:'one',attachmentTooLarge:true,bookmark:")
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture')
+  await expect(balance(page)).toContainText('Coins')
+  await page.locator('a[href*="/scene/one"]').click()
+  await expect(page.getByText(/32 MiB web limit/)).toBeVisible()
+  await expect(buy(page)).toHaveCount(0)
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
+})
+
+test('an unreadable attachment found after scene authorization does not offer another payment',async({page})=>{
+  const body=fixtureModule.replace('return {layout:', `
+    const {UnavailableAttachmentError}=await import('/src/media/native-assets.ts')
+    throw new UnavailableAttachmentError()
+    return {layout:`)
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto(path)
+  await buy(page).click()
+  await expect(page.getByText(/No new attachment purchase/)).toBeVisible()
+  await expect(page.locator('.reader-access button')).toHaveCount(0)
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+})

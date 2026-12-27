@@ -9,6 +9,7 @@ const albumsType = album.AlbumMetaList;
 const albumExtendType = album.AlbumExtendList;
 const scenesType = album.SceneMetaList;
 const maxMetadataBytes = 8 * 1024 * 1024;
+export const maxAttachmentBytes = 32 * 1024 * 1024;
 // Missing or oversized optional files will not improve on a second read.
 // Surface other transport failures to the individual card's recovery UI.
 function retryableArtwork(error: unknown) {
@@ -75,6 +76,7 @@ export interface PublicScene {
   bookmark: string;
   actionNum: number;
   thumbnailSize?: ImageDimensions;
+  attachmentTooLarge?: boolean;
 }
 
 /** Opaque packet bound to a verified scene and its authorized source. */
@@ -470,6 +472,9 @@ export class PublicationReader {
       const height = numberField(dimensions?.height);
       const thumbnailSize = width > 0 && height > 0 ? Object.freeze({width, height}) : undefined;
       const kind = typeof scene.type === 'number' && Number.isSafeInteger(scene.type) ? scene.type : -1;
+      // Older directories omit the size. The protected file tree is always
+      // checked independently, even if this early warning was absent.
+      const tooLarge = (kind === 1 || kind === 2) && Number(scene.attachmentSize) > maxAttachmentBytes;
       const entry = Object.freeze({
         identity,
         ipfsHash: validateCid(stringField(scene.ipfsHash)),
@@ -478,10 +483,11 @@ export class PublicationReader {
         bookmark: stringField(scene.bookmark),
         actionNum: numberField(scene.actionNum),
         ...(thumbnailSize ? {thumbnailSize} : {}),
+        ...(tooLarge ? {attachmentTooLarge:true} : {}),
       });
       this.verifiedScenes.set(entry, album.sourceName);
       const packet = packets?.get(identity);
-      if ([0, 1, 2, 3].includes(kind) && packet) {
+      if (!tooLarge && [0, 1, 2, 3].includes(kind) && packet) {
         const access = Object.freeze({sourceAddress: album.sourceName, sceneIdentity: entry.identity, sceneEncryptionData: packet, sceneIpfsHash: entry.ipfsHash, sceneKind: entry.kind});
         verifiedNativeAccesses.set(access, () => this.productionSourceAllowed?.(access.sourceAddress) ?? true);
         this.nativeAccesses.set(entry, access);

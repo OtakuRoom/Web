@@ -252,7 +252,7 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, 
       return transport.listDirectory(...args)
     },
   } : transport
-  return loadNativeScene({network:currentNetwork,access,retryId: intent === 'reload' ? retryId : undefined,authorize: async (request, requestSignal) => {
+  const content = await loadNativeScene({network:currentNetwork,access,retryId: intent === 'reload' ? retryId : undefined,authorize: async (request, requestSignal) => {
     if (productionConfigured) {
       // Scene access was just refreshed above; attachments are a separate decision.
       if (request.kind === 'attachment') await loadSourceNames(requestSignal ?? signal, true)
@@ -262,6 +262,9 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, 
     requireCurrentSource(request.sourceAddress)
     return key
   },signal:AbortSignal.any([signal,AbortSignal.timeout(60_000)])})
+  signal.throwIfAborted()
+  requireCurrentSource(access.sourceAddress)
+  return content
 }
 
 export type SourceView = Awaited<ReturnType<typeof loadSource>>

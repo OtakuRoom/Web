@@ -270,6 +270,11 @@
               "type": "common.Size",
               "id": 31,
               "protoName": "thumbnail_size"
+            },
+            "attachmentSize": {
+              "type": "int64",
+              "id": 23,
+              "protoName": "attachment_size"
             }
           }
         },

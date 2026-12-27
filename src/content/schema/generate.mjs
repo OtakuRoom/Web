@@ -36,7 +36,7 @@ const projection = {
   'album.AlbumExtendList': ['albums'],
   'album.AlbumExtend': ['identity', 'weight', 'rating', 'ratingNum', 'totalRating', 'sceneRatingNumSum', 'sceneTotalRatingSum'],
   'album.SceneMetaList': ['scenes'],
-  'album.SceneMeta': ['identity', 'ipfsHash', 'version', 'type', 'bookmark', 'actionNum', 'thumbnailSize'],
+  'album.SceneMeta': ['identity', 'ipfsHash', 'version', 'type', 'bookmark', 'actionNum', 'thumbnailSize', 'attachmentSize'],
   'album.SceneType': [],
   'common.Size': ['width', 'height'],
 

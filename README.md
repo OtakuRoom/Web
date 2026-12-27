@@ -137,6 +137,14 @@ an uncertain purchase. Clearing site data or using another profile, device
 or origin removes this local protection. Once a frame has been shown, future
 visits follow the normal server purchase rules.
 
+The browser reads MP4 and WebM files into memory. Playback depends on the
+browser's installed codecs. The current limit is 32 MiB across an attachment
+directory, with at most 128 files. If the public scene metadata declares a
+larger size, the page stops before purchasing the scene. Older albums may
+omit that field. In that case the scene can be charged before the page sees
+the directory. It checks the directory and video path before requesting
+separate attachment access. A read timeout preserves pages already loaded.
+
 The gift panel currently shows a clearly labeled sample. It makes no ad
 request and grants no coins. Invitation redemption remains separate.
 
@@ -148,6 +156,11 @@ request and grants no coins. Invitation redemption remains separate.
 切换账户都会丢失内存中的阅读密钥。现有服务端没有购买查单或幂等重试接口，核对余额
 无法恢复授权或确认单笔消费。网页不会重发结果未知的购买。清除站点数据、更换浏览器配置、
 设备或站点后，原有本地标记无法提供保护。正文显示后再次访问仍按正常服务端规则处理。
+
+网页版将 MP4 或 WebM 完整读入内存，播放取决于浏览器支持的编码。附件目录上限为
+32 MiB、128 个文件。若公开目录已声明超限，不会购买场景。旧相册可能缺少大小信息，
+需要先取得场景授权，可能产生场景费用。网页核验目录和视频路径后才会请求单独的
+附件授权。后续页面读取超时时，已加载的页面仍可阅读。
 
 礼物面板现阶段仅展示示例广告，不请求真实广告或发放金币。推荐码兑换独立处理。
 

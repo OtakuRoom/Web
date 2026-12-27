@@ -1293,6 +1293,9 @@ export namespace album {
         /** SceneMeta thumbnailSize. */
         thumbnailSize?: (common.Size.$Properties|null);
 
+        /** SceneMeta attachmentSize. */
+        attachmentSize: (number|Long);
+
         /**
          * Creates a new SceneMeta instance using the specified properties.
          * @param [properties] Properties to set
@@ -1397,6 +1400,9 @@ export namespace album {
 
             /** SceneMeta thumbnailSize */
             thumbnailSize?: (common.Size.$Properties|null);
+
+            /** SceneMeta attachmentSize */
+            attachmentSize?: (number|Long|null);
 
             /** Unknown fields preserved while decoding when enabled */
             $unknowns?: Uint8Array[];

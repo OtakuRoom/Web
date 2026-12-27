@@ -534,6 +534,8 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
             <p>{{ readState === 'busy' ? t.readingElsewhere : t.interruptedGrant }}</p>
             <button type="button" @click="readCurrentScene()">{{ t.checkAccess }}</button>
           </template>
+          <p v-else-if="readState === 'attachment-limit'">{{ t.attachmentLimit }}</p>
+          <p v-else-if="readState === 'unavailable-attachment'">{{ t.unavailableAttachment }}</p>
           <p v-else-if="readState === 'unsupported'">{{ t.unsupportedMedia }}</p>
           <p v-else-if="readState === 'limit'">{{ t.dailyLimit }}</p>
           <template v-else>
