@@ -42,8 +42,8 @@ test('a delayed first directory cannot block the fifth, and recovery only reads 
   expect(log.calls).toEqual({first:1,second:2,third:2,fourth:1,fifth:1})
 })
 
-for(const interaction of ['scroll','focus','touch'] as const) test('late sources wait for acceptance without moving browsed cards: '+interaction,async({browser})=>{
-  const context=await browser.newContext({hasTouch:interaction==='touch',viewport:{width:390,height:844}})
+for(const interaction of ['scroll','focus','touch','search','sort','early-focus','early-touch'] as const) test('late sources wait for acceptance without moving browsed cards: '+interaction,async({browser})=>{
+  const context=await browser.newContext({hasTouch:interaction==='touch'||interaction==='early-touch',viewport:{width:390,height:844}})
   try {
     const page=await context.newPage()
     const fixture=fixtureModule
@@ -51,24 +51,36 @@ for(const interaction of ['scroll','focus','touch'] as const) test('late sources
       .replace('loadAlbumCover=image','loadAlbumCover=async()=>{const c=new OffscreenCanvas(80,100);c.getContext("2d").fillRect(0,0,80,100);return c.convertToBlob()}')
       .replace('loadSource=async()=>({source,albums:[album]})', `loadSource=async(address)=>{
         if(address==='slow'){await new Promise(resolve=>window.releaseLate=resolve);window.lateReady=true}
+        if(address==='fast' && ${interaction.startsWith('early')})await new Promise(resolve=>window.releaseFast=resolve)
         const names=address==='fast'?Array.from({length:18},(_,i)=>'Fast '+i):['First','First','Second']
-        return {source:{...source,sourceName:address,name:address},albums:names.map((label,i)=>({...album,identity:address+label,ipfsHash:address+label,sourceName:address,name:label}))}
+        return {source:{...source,sourceName:address,name:address},albums:names.map((label,i)=>({...album,identity:address+label,ipfsHash:address+label,sourceName:address,name:label,publishedTimestamp:(address==='slow'?200:100)+i}))}
       }`)
     await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
     await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
     await page.goto('/search')
     const cards=page.locator('.album-grid .gallery-link')
-    await expect(cards).toHaveCount(18)
-    await page.waitForFunction(()=>!!Reflect.get(window,'releaseLate'))
+    const search=page.getByRole('searchbox',{name:'Search albums'}),sort=page.getByRole('combobox',{name:'Sort by'})
     let cdp:Awaited<ReturnType<typeof context.newCDPSession>>|undefined
-    if(interaction==='scroll'){
-      await page.evaluate(()=>new Promise<void>(resolve=>{addEventListener('scroll',()=>resolve(),{once:true});scrollTo(0,680)}))
-    }else if(interaction==='focus') await cards.nth(5).focus()
-    else {
-      const box=(await cards.first().boundingBox())!
+    async function touch(target:typeof cards) {
+      const box=(await target.boundingBox())!
       cdp=await context.newCDPSession(page)
       await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2,y:box.y+box.height/2}]})
     }
+    if(interaction.startsWith('early')){
+      await page.waitForFunction(()=>!!Reflect.get(window,'releaseFast'))
+      await expect(cards).toHaveCount(0)
+      if(interaction==='early-focus')await search.focus()
+      else await touch(search)
+      await page.evaluate(()=>Reflect.get(window,'releaseFast')())
+    }
+    await expect(cards).toHaveCount(18)
+    await page.waitForFunction(()=>!!Reflect.get(window,'releaseLate'))
+    if(interaction==='scroll'){
+      await page.evaluate(()=>new Promise<void>(resolve=>{addEventListener('scroll',()=>resolve(),{once:true});scrollTo(0,680)}))
+    }else if(interaction==='focus') await cards.nth(5).focus()
+    else if(interaction==='search')await search.focus()
+    else if(interaction==='sort')await sort.focus()
+    else if(interaction==='touch')await touch(cards.first())
     const layout=()=>page.evaluate(async()=>{
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
       return {scroll:scrollY,focus:document.activeElement?.getAttribute('href'),cards:Array.from(document.querySelectorAll<HTMLAnchorElement>('.album-grid .gallery-link'),a=>{
@@ -90,11 +102,20 @@ for(const interaction of ['scroll','focus','touch'] as const) test('late sources
         expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
       }
     }
-    await notice.click()
+    if(interaction==='search' || interaction==='early-focus'){
+      await expect(search).toBeFocused()
+      await search.fill('First')
+      await expect(cards.locator('strong').first()).toHaveText('First')
+      await expect(notice).toHaveCount(0)
+      await search.fill('')
+    }else if(interaction==='sort'){
+      await expect(sort).toBeFocused()
+      await sort.selectOption('published')
+    }else await notice.click()
     await expect(cards).toHaveCount(20)
-    await expect(cards.locator('strong').first()).toHaveText('First')
-    await expect(cards.locator('strong').nth(1)).toHaveText('Second')
-    await expect(cards.locator('strong').nth(2)).toHaveText('Fast 0')
+    await expect(cards.locator('strong').first()).toHaveText(interaction==='sort'?'Second':'First')
+    await expect(cards.locator('strong').nth(1)).toHaveText(interaction==='sort'?'First':'Second')
+    await expect(cards.locator('strong').nth(2)).toHaveText(interaction==='sort'?'Fast 17':'Fast 0')
     await expect(notice).toHaveCount(0)
     expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
   }finally{await context.close()}

@@ -33,6 +33,13 @@ const readerEnabled=canReadScenes()
 const {cards: homeSources, views: globalViews, visibleViews, pending: pendingSources, protectResults, acceptResults,
   failures: failedSources, load: loadCatalog} = useCatalog()
 const searchView = ref<HTMLElement>()
+const catalogPointers = new Set<number>()
+function catalogPointerDown(event: PointerEvent) {
+  catalogPointers.add(event.pointerId)
+  protectCatalog()
+}
+function catalogPointerEnd(event: PointerEvent) { catalogPointers.delete(event.pointerId) }
+function clearCatalogPointers() { catalogPointers.clear() }
 function protectCatalog() {
   if (searching.value && filteredAlbums.value.length) protectResults()
 }
@@ -215,6 +222,12 @@ const allAlbumEntries = computed(() => collectAlbums(availableSources.value))
 const albumEntries = computed(() => searching.value
   ? collectAlbums(visibleViews.value.filter(view => matchesSourceGroup(view.source.sourceName))) : allAlbumEntries.value)
 const filteredAlbums = computed(() => filterAlbums(albumEntries.value, albumQuery.value))
+// A search field or held pointer can already be active before the first
+// usable batch arrives. Freeze that batch only while the interaction exists.
+watch(filteredAlbums, entries => {
+  if (searching.value && entries.length && !document.hidden &&
+      (catalogPointers.size || searchView.value?.contains(document.activeElement))) protectResults()
+}, {flush:'sync'})
 const sceneKinds = computed(() => [...new Set(albumView.value?.scenes.map(scene => scene.kind) ?? [])].sort())
 const filteredScenes = computed(() => filterScenes(albumView.value?.scenes ?? [], filter.value, sceneKind.value))
 function sceneTitle(scene: PublicScene, index: number) {
@@ -257,6 +270,9 @@ function refreshVisiblePolicy() {
 }
 onMounted(() => {
   window.addEventListener('scroll', protectCatalog, {passive:true})
+  window.addEventListener('pointerup', catalogPointerEnd, true)
+  window.addEventListener('pointercancel', catalogPointerEnd, true)
+  window.addEventListener('blur', clearCatalogPointers)
   window.addEventListener('online', connectionChanged)
   window.addEventListener('offline', connectionChanged)
   if (!production) return
@@ -265,6 +281,9 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', protectCatalog)
+  window.removeEventListener('pointerup', catalogPointerEnd, true)
+  window.removeEventListener('pointercancel', catalogPointerEnd, true)
+  window.removeEventListener('blur', clearCatalogPointers)
   window.removeEventListener('online', connectionChanged)
   window.removeEventListener('offline', connectionChanged)
   policyLifetime.abort()
@@ -303,6 +322,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     if (lastSceneFilters.size > 24) lastSceneFilters.delete(lastSceneFilters.keys().next().value!)
   }
   if (current !== previous?.[0]) {
+    clearCatalogPointers()
     const saved = lastAlbumQueries.get(current)
     sourceGroup.value = saved?.group ?? 'all'
     albumQuery.value = saved?.query ?? emptyAlbumQuery()
@@ -428,7 +448,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     <div v-else class="empty-state" role="status"><p>{{ offline ? t.offline : failed ? t.sourceUnavailable : homeFilter || sourceGroup !== 'all' ? t.noResults : t.noItems }}</p></div>
   </section>
 
-  <section v-else-if="searching" ref="searchView" class="directory-view search-view" tabindex="-1" @focusin="protectCatalog" @pointerdown="protectCatalog">
+  <section v-else-if="searching" ref="searchView" class="directory-view search-view" tabindex="-1" @focusin="protectCatalog" @pointerdown="catalogPointerDown">
     <div class="section-heading heading-page">
       <h1>{{ single ? availableSources[0]?.source.name || t.albums : t.searchAlbums }}
         <span v-if="albumEntries.length && (!single || albumEntries.length > 1)" class="section-count">{{ filteredAlbums.length }}</span>

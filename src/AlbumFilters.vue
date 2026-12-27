@@ -32,6 +32,8 @@ const props = defineProps<{
   allSources?: boolean
 }>()
 const model = defineModel<AlbumQuery>({ required: true })
+const titleQuery = computed({get:()=>model.value.name,set:name=>{model.value={...model.value,name}}})
+const sortOrder = computed({get:()=>model.value.sort,set:sort=>{model.value={...model.value,sort}}})
 const draft = ref(emptyAlbumQuery())
 const editing = ref(false)
 const trigger = ref<HTMLButtonElement>()
@@ -143,7 +145,7 @@ function removeTag(mode: TagMode, key: string) {
     <div class="catalog-search">
       <div class="search-field">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></svg>
-        <input ref="search" v-model.trim="model.name" type="search" maxlength="160"
+        <input ref="search" v-model.trim="titleQuery" type="search" maxlength="160"
           :aria-label="t.searchAlbums" :placeholder="t.searchAlbums" />
         <button v-if="hasActiveFilters" class="icon-button" type="button" :aria-label="t.clearFilters" :title="t.clearFilters" @click="clear">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
@@ -158,7 +160,7 @@ function removeTag(mode: TagMode, key: string) {
       </button>
       <label class="sort-control" :class="{ active: model.sort !== 'relevance' }" :title="t.sortBy">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V4M2 8l4-4 4 4m8-4v16m-4-4 4 4 4-4" /></svg>
-        <select v-model="model.sort" :aria-label="t.sortBy">
+        <select v-model="sortOrder" :aria-label="t.sortBy">
           <option v-for="option in sortOptions" :key="option.value" :value="option.value" :disabled="!option.available">{{ option.name }}</option>
         </select>
       </label>
