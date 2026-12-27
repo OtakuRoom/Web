@@ -55,7 +55,16 @@ Uint8List _entry(Uint8List data, Object key) =>
     _findEntry(data, key) ??
     (throw StateError('Native scene value is missing.'));
 
-JSString _decode(
+JSString _decode(JSUint8Array sharing, JSUint8Array material, JSString key) {
+  try {
+    return _decodeScene(sharing, material, key);
+  } on UnsupportedError {
+    // Dart exception prototypes do not survive the optimized JS bridge.
+    return '{"codecFailure":"unsupported"}'.toJS;
+  }
+}
+
+JSString _decodeScene(
   JSUint8Array sharing,
   JSUint8Array material,
   JSString approvedKey,

@@ -76,6 +76,8 @@ it('never overwrites or resurrects another account when tabs have delayed storag
   const tabA=await import('../../src/library')
   vi.resetModules()
   const tabB=await import('../../src/library')
+  expect(events).toHaveLength(0)
+  for (const tab of [tabA,tabB]) tab.restoreLibrary(new AbortController().signal)
   // Both tabs initially cache both positions. No storage events are delivered yet.
   for(const tab of [tabA,tabB]){
     expect(tab.lastReadFor('account-a')).toEqual(entry('one'))

@@ -1,14 +1,66 @@
 import { test, expect } from '@playwright/test'
 
+test('a failed entry script leaves a keyboard reload link on the same deep link', async ({page}) => {
+  const deepLink = '/album/view/test/scene/one?source=example'
+  let settings = 0
+  page.on('request', request => { if (request.url().endsWith('/config.json')) settings++ })
+  await page.route('**/assets/index-*.js', route => route.abort('connectionreset'), {times:1})
+  await page.goto(deepLink)
+  const reload = page.getByRole('link',{name:'Reload'})
+  await expect(reload).toBeVisible({timeout:7500})
+  expect(settings).toBe(0)
+  await reload.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.site-header')).toBeVisible()
+  expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(deepLink)
+  expect(settings).toBe(1)
+})
+
+test('temporary configuration errors retry once and respect Retry-After', async ({page}) => {
+  let attempts = 0
+  await page.route('**/config.json', route => {
+    attempts++
+    if (attempts === 1) return route.fulfill({status:503,headers:{'retry-after':'60'},body:'Unavailable'})
+    if (attempts === 2) return route.fulfill({status:503,body:'Unavailable'})
+    return route.continue()
+  })
+  await page.goto('/')
+  await expect(page.locator('.site-config-error')).toBeVisible()
+  await page.waitForTimeout(950)
+  expect(attempts).toBe(1)
+  await expect(page.locator('.site-header')).toHaveCount(0)
+  await page.locator('.site-config-error button').click()
+  await expect(page.locator('.site-header')).toBeVisible()
+  expect(attempts).toBe(3)
+})
+
+test('reconnecting resumes only a failed offline startup, once', async ({page,context}) => {
+  let attempts = 0
+  await page.route('**/config.json', async route => {
+    if (++attempts !== 1) return route.continue()
+    await context.setOffline(true)
+    return route.abort('internetdisconnected')
+  })
+  await page.goto('/')
+  await expect(page.getByRole('alert')).toContainText('offline')
+  await expect(page.locator('.site-header')).toHaveCount(0)
+  expect(attempts).toBe(1)
+  await context.setOffline(false)
+  await expect(page.locator('.site-header')).toBeVisible()
+  await page.evaluate(() => dispatchEvent(new Event('online')))
+  expect(attempts).toBe(2)
+})
+
 test('opens native links and fails closed without test configuration', async ({ page }) => {
   await page.addInitScript(() => { localStorage.setItem('otakuroom-language', 'en') })
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Browse' })).toBeVisible()
-  await page.locator('.share-link summary').click()
-  await page.getByLabel('OtakuRoom share link').fill('https://evil.test/album/view/a')
+  await page.getByRole('button', {name:'OtakuRoom share link'}).click()
+  const input = page.getByRole('textbox', {name:'OtakuRoom share link'})
+  await input.fill('https://evil.test/album/view/a')
   await page.getByRole('button', { name: 'Open link' }).click()
   await expect(page.getByRole('alert')).toBeVisible()
-  await page.getByLabel('OtakuRoom share link').fill('https://go.otakuroom.net/source/view/test?_invitation=sample')
+  await input.fill('https://go.otakuroom.net/source/view/test?_invitation=sample')
   await page.getByRole('button', { name: 'Open link' }).click()
   await expect(page).toHaveURL(/source\/view\/test$/)
   await expect(page.getByText('This publication could not be loaded.')).toBeVisible()

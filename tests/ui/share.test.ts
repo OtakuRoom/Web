@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nativeShare, parseShare, publicShareUrl, socialShareLinks } from '../../src/share'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
@@ -33,6 +33,37 @@ const source = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
 const cid = CID.createV1(0x55, await sha256.digest(new TextEncoder().encode('synthetic album'))).toString()
 
 describe('public Web sharing', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('uses the exact HTTPS deployment origin and only the verified public location on every platform', () => {
+    const origin = 'https://shelf.example:8443'
+    vi.stubGlobal('location', new URL(origin + '/search?sign_in_id=private#secret'))
+    const target = { kind: 'scene', sourceName: source, albumCid: cid, sceneIdentity: 'page-two' } as const
+    const path = `/album/view/${cid}/scene/page-two?source=${source}`
+    const links = socialShareLinks(target, [source])!
+    expect(links.url).toBe(origin + path)
+    expect(publicShareUrl({ ...target, kind: 'album' }, [source])).toBe(`${origin}/album/view/${cid}?source=${source}`)
+    expect(publicShareUrl({ kind: 'source', sourceName: source }, [source])).toBe(origin + '/source/view/' + source)
+    for (const value of [links.x, links.telegram, links.facebook]) {
+      expect([...new URL(value).searchParams.values()]).toEqual([origin + path])
+    }
+    expect(parseShare(links.url + '&token=private#skip')).toBe(path)
+    expect(parseShare('https://web.otakuroom.net' + path)).toBe(path)
+    expect(nativeShare(links.url)).toBe(`https://go.otakuroom.net/album/view/${cid}`)
+    for (const other of ['https://shelf.example', 'https://shelf.example.evil.test:8443',
+      'https://abc@shelf.example:8443', 'http://shelf.example:8443']) {
+      expect(parseShare(other + path)).toBeNull()
+    }
+  })
+
+  it.each(['http://127.0.0.1:4179', 'http://insecure.example', 'https://localhost:5173',
+    'https://[::1]', 'https://127.0.0.1'])('does not export a private preview or insecure origin (%s)', origin => {
+    vi.stubGlobal('location', new URL(origin))
+    const path = '/source/view/' + source
+    expect(publicShareUrl({ kind: 'source', sourceName: source }, [source])).toBe('https://web.otakuroom.net' + path)
+    expect(parseShare(origin + path)).toBeNull()
+  })
+
   it('accepts the Web canonical share URL without carrying unrelated fields', () => {
     const shared = `https://web.otakuroom.net/album/view/${cid}/scene/example?source=${source}`
     expect(parseShare(shared + '&sign_in_id=fake&packet=fake&invite=fake#private')).toBe(`/album/view/${cid}/scene/example?source=${source}`)

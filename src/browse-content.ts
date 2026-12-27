@@ -7,9 +7,11 @@ import { CID } from 'multiformats/cid'
 import { base36 } from 'multiformats/bases/base36'
 import { base32 } from 'multiformats/bases/base32'
 import { base58btc } from 'multiformats/bases/base58'
-import { shallowRef } from 'vue'
-import { catalogSources, decodeSourcePolicy, type CatalogSources } from './content/source-policy'
+import { shallowRef, watch } from 'vue'
+import { buildCatalog, fixedSources, customSources } from './source-preferences'
+import { decodeSourcePolicy, type CatalogSources, type SourcePolicy } from './content/source-policy'
 import { NativeAssetUnavailableError } from './media/native-assets'
+import type { ReadIntent } from './account/session'
 
 const allowedSources = [...new Set<string>((import.meta.env.VITE_PREVIEW_SOURCES ?? '').split(',').flatMap((value: string) => {
   try { return [canonicalSource(value.trim())] } catch { return [] }
@@ -33,6 +35,7 @@ const enabled = productionConfigured ||
   (previewConfigured && allowedSources.length > 0 && (publicMetadataOnly ? !isolated : accountConfigured))
 const nativeReaderConfigured = productionConfigured || (accountConfigured && testRequested && isolatedConfigured)
 
+export const currentPolicy = shallowRef<SourcePolicy>()
 const signedCatalog = shallowRef<CatalogSources>()
 let catalogInitialized = false
 const catalogUsable = shallowRef(false)
@@ -41,7 +44,10 @@ export const sourceCatalogRevision = shallowRef(0)
 export function isProductionReading(): boolean { return productionConfigured }
 export function previewSourceNames(group: keyof CatalogSources = 'all'): readonly string[] {
   if (!enabled) return []
-  if (!productionConfigured) return group === 'all' ? allowedSources : []
+  if (!productionConfigured) {
+    if (group !== 'all') return []
+    return fixedSources.value?.filter(name => allowedSources.includes(name)) ?? allowedSources
+  }
   if (!catalogUsable.value || !signedCatalog.value) return []
   return signedCatalog.value[group]
 }
@@ -56,6 +62,10 @@ function updateCatalog(sources: CatalogSources | undefined) {
   catalogInitialized = true
 }
 
+watch([fixedSources, customSources], () => {
+  if (currentPolicy.value) updateCatalog(buildCatalog(currentPolicy.value, 'Unknown'))
+}, {flush:'sync'})
+
 // The App's location lookup falls back to "Unknown". Do not invent a browser
 // country from locale/timezone or query an unapproved third-party service.
 export async function loadSourceNames(signal: AbortSignal, refresh = false): Promise<readonly string[]> {
@@ -64,6 +74,9 @@ export async function loadSourceNames(signal: AbortSignal, refresh = false): Pro
   if (catalogUsable.value && !refresh) return previewSourceNames()
   catalogRefresh ??= (async () => {
     try {
+      // Load local reader code in parallel with the signed catalog. Construction
+      // does no publication I/O, and each read still checks the current policy.
+      if (!reader) void getReader().catch(() => {})
       await (await getNetwork()).readOperation()
       if (!catalogUsable.value) throw Error('No current verified source catalog.')
       return previewSourceNames()
@@ -83,7 +96,7 @@ function sourceAllowed(name: string) {
 }
 
 function requireCurrentSource(name: string) {
-  if (productionConfigured && !sourceAllowed(name)) throw Error('Source is not in the current signed catalog.')
+  if ((productionConfigured || fixedSources.value) && !sourceAllowed(name)) throw Error('Source is not in the current signed catalog.')
 }
 
 let network: Promise<NetworkClient>|undefined
@@ -98,16 +111,22 @@ function getNetwork() {
       if (body === 'pending') {
         // Stop using the old policy immediately, but avoid resetting the reader
         // if the newly verified body preserves exactly the same source list.
+        currentPolicy.value = undefined
         catalogUsable.value = false
       } else {
-        updateCatalog(body ? catalogSources(decodeSourcePolicy(body), 'Unknown') : undefined)
+        const policy = body ? decodeSourcePolicy(body) : undefined
+        currentPolicy.value = policy
+        updateCatalog(policy ? buildCatalog(policy, 'Unknown') : undefined)
       }
     })
     return client
   }).catch(error=>{ network=undefined; throw error })
 }
 let initializingAccount:Promise<void>|undefined
-export function initializeConfiguredAccount() {
+export function initializeConfiguredAccount(retry = false) {
+  // An explicit retry must retry loading a missing adapter as well as signing in.
+  // Normal navigation always shares the initial attempt.
+  if (retry && ['error', 'creation-uncertain'].includes(accountState.value.status)) initializingAccount = undefined
   return initializingAccount ??= (async()=>{
     if (accountConfigured) {
       try {
@@ -118,20 +137,23 @@ export function initializeConfiguredAccount() {
     await accountSession.start()
   })()
 }
-async function getReader() {
-  if (!reader) {
-    if (!enabled) throw new Error('Preview network is not configured.')
-    reader = Promise.all([getNetwork(),import('./content/publications')])
-      .then(async ([client,publication])=>{
-        if ((import.meta.env.VITE_NATIVE_CODEC_TEST==='true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION==='true') && nativeReaderConfigured) {
-          const {decodeScenePackets}=await import('./media/native-scene')
-          return publication.createPublicationReader(client,productionConfigured
-            ? {sourceAllowed,decodeScenePackets} : {nativeTestSourceNames:allowedSources,decodeScenePackets})
-        }
-        return publication.createPublicationReader(client)
-      }).catch(error=>{reader=undefined; throw error })
-  }
-  return reader
+async function createReader() {
+  if (!enabled) throw new Error('Preview network is not configured.')
+  const [client, publication, native] = await Promise.all([
+    getNetwork(),
+    import('./content/publications'),
+    (import.meta.env.VITE_NATIVE_CODEC_TEST === 'true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true') &&
+      nativeReaderConfigured ? import('./media/native-scene') : undefined,
+  ])
+  if (!native) return publication.createPublicationReader(client)
+  const {decodeScenePackets} = native
+  return publication.createPublicationReader(client, productionConfigured
+    ? {sourceAllowed, decodeScenePackets}
+    : {nativeTestSourceNames:previewSourceNames(), decodeScenePackets})
+}
+
+function getReader() {
+  return reader ??= createReader().catch(error => { reader = undefined; throw error })
 }
 
 export async function loadSourceSummary(name: string, signal: AbortSignal) {
@@ -202,7 +224,7 @@ export async function loadAlbum(cid: string, sourceHint: string | undefined, sig
 
 export interface SceneContent { layout: SceneLayout; actions: readonly ReaderAction[] }
 
-export async function loadSceneContent(scene: PublicScene, signal: AbortSignal): Promise<SceneContent> {
+export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, intent: ReadIntent = 'open', beforeSend?: () => void, retryId?: string): Promise<SceneContent> {
   signal.throwIfAborted()
   if ((import.meta.env.VITE_NATIVE_CODEC_TEST!=='true' && import.meta.env.VITE_NATIVE_CODEC_PRODUCTION!=='true') || !nativeReaderConfigured) {
     throw new Error('Scene access is not configured for this build.')
@@ -212,7 +234,11 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal):
   signal.throwIfAborted()
   if (accountState.value.status!=='signed-in') throw new Error('Account is not signed in.')
   const access=client.createNativeSceneAccess(scene)
-  const authorize = accountSession.authorizer(productionConfigured ? request=>requireCurrentSource(request.sourceAddress) : undefined)
+  requireCurrentSource(access.sourceAddress)
+  const authorize = accountSession.authorizer(request => {
+    requireCurrentSource(request.sourceAddress)
+    beforeSend?.()
+  }, intent)
   const currentNetwork = productionConfigured ? {
     readFile: (...args: Parameters<NetworkClient['readFile']>) => {
       requireCurrentSource(access.sourceAddress)
@@ -223,7 +249,7 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal):
       return transport.listDirectory(...args)
     },
   } : transport
-  return loadNativeScene({network:currentNetwork,access,authorize: async (request, requestSignal) => {
+  const content = await loadNativeScene({network:currentNetwork,access,retryId: intent === 'reload' ? retryId : undefined,authorize: async (request, requestSignal) => {
     if (productionConfigured) {
       // Scene access was just refreshed above; attachments are a separate decision.
       if (request.kind === 'attachment') await loadSourceNames(requestSignal ?? signal, true)
@@ -233,6 +259,9 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal):
     requireCurrentSource(request.sourceAddress)
     return key
   },signal:AbortSignal.any([signal,AbortSignal.timeout(60_000)])})
+  signal.throwIfAborted()
+  requireCurrentSource(access.sourceAddress)
+  return content
 }
 
 export type SourceView = Awaited<ReturnType<typeof loadSource>>

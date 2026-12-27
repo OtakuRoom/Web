@@ -6,8 +6,10 @@ export type ReaderCanvas = {
   config: CanvasConfig
   textures: readonly { id: string; width: number; height: number; source: Blob }[]
 }
+export type MediaProblem = 'read' | 'decode' | 'corrupt' | 'unsupported' | 'assets'
 export type ReaderAction = { id: string; thumbnail?: Blob; label?: string; path?: readonly string[] }
-  & ({media: Blob; canvas?: never} | {canvas: ReaderCanvas; media?: never})
+  & ({media: Blob; canvas?: never; problem?: never} | {canvas: ReaderCanvas; media?: never; problem?: never}
+    | {problem: MediaProblem; media?: never; canvas?: never})
 export type ReaderPresentation = "single" | "multiply" | "cascade"
 
 export function presentation(layout: SceneLayout, direction: ReadingDirection): ReaderPresentation {
@@ -75,4 +77,67 @@ export function attachmentRows(actions: readonly ReaderAction[], expanded: Reado
   }
   visit(root, 0)
   return rows
+}
+
+export function hasDisplayableText(value?: string | null) {
+  return !!value?.replace(/[\s\u200b-\u200d\ufeff]/g, '')
+}
+
+// Check the current geometry again at the decision point. A queued observer
+// notification may predate a resize or the closing of a covering dialog.
+export function frameInView(frame?: Element) {
+  if (!frame?.isConnected) return false
+  const reader = frame.closest('.reader-stage')
+  const stage = reader?.getBoundingClientRect()
+  // A strip shorter than a single reader control cannot show a usable page.
+  if (!stage || stage.height < 44 || stage.width < 44) return false
+  if (frame.matches('.reader-rich, .reader-text') && !hasDisplayableText(frame.textContent)) return false
+  for (let element:Element|null = frame; element; element = element.parentElement) {
+    const style = getComputedStyle(element)
+    if (style.visibility !== 'visible' || Number(style.opacity) === 0) return false
+  }
+  const rect = frame.getBoundingClientRect()
+  const intrinsic = frame instanceof HTMLImageElement ? [frame.naturalWidth, frame.naturalHeight]
+    : frame instanceof HTMLVideoElement ? [frame.videoWidth, frame.videoHeight] : undefined
+  let {left,top,width,height} = rect
+  if (intrinsic) {
+    if (!intrinsic[0] || !intrinsic[1]) return false
+    // The reader uses centered object-fit:contain. Letterboxing is not content.
+    if (getComputedStyle(frame).objectFit === 'contain') {
+      const scale = Math.min(width / intrinsic[0], height / intrinsic[1])
+      const contentWidth = intrinsic[0] * scale, contentHeight = intrinsic[1] * scale
+      left += (width - contentWidth) / 2; top += (height - contentHeight) / 2
+      width = contentWidth; height = contentHeight
+    }
+  }
+  const x = Math.max(left, stage.left, 0), y = Math.max(top, stage.top, 0)
+  const visibleWidth = Math.min(left + width, stage.right, innerWidth) - x
+  const visibleHeight = Math.min(top + height, stage.bottom, innerHeight) - y
+  // Require a useful portion of the smaller of the displayed media and the
+  // reading viewport. A fully visible small image is not held to a large page's size.
+  const minWidth = Math.max(16, Math.min(width,stage.width,innerWidth) / 4)
+  const minHeight = Math.max(16, Math.min(height,stage.height,innerHeight) / 4)
+  if (visibleWidth < minWidth || visibleHeight < minHeight) return false
+  // A decoded frame behind other UI, or a tiny exposed sliver, is not a usable page.
+  let visible = 0
+  for (const dy of [.2,.5,.8]) for (const dx of [.2,.5,.8]) {
+    if (frame.contains(document.elementFromPoint(x + visibleWidth * dx, y + visibleHeight * dy)) && ++visible >= 2) return true
+  }
+  return false
+}
+
+/** Leaving a reader cancels consent to future charges, including during a route change. */
+export function readingPaused() {
+  return document.hidden || !navigator.onLine || !!document.querySelector('dialog[open], .account-popover')
+}
+
+export function onReadingPause(pause: () => void, signal: AbortSignal) {
+  const checkOverlay = (event: Event) => {
+    if ((event.target as Element | null)?.closest('dialog[open], .site-tools')) pause()
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause() }, {signal})
+  document.addEventListener('focusin', checkOverlay, {signal})
+  document.addEventListener('click', checkOverlay, {capture:true,signal})
+  window.addEventListener('pagehide', pause, {signal})
+  window.addEventListener('offline', pause, {signal})
 }

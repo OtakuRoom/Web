@@ -1,5 +1,10 @@
 // The deployment wrapper pins the complete production decoder bundle to the
 // HTML/JS build. A running page must never discover a newer decoder at runtime.
+export class UnsupportedMediaError extends Error {}
+export class CorruptMediaError extends Error { readonly name = 'CorruptMediaError' }
+export class DecodeMediaError extends Error { readonly name = 'DecodeMediaError' }
+export class UnavailableAttachmentError extends UnsupportedMediaError {}
+
 export class NativeAssetUnavailableError extends Error {
   constructor() { super('The native reader assets for this page are unavailable.') }
 }

@@ -8,6 +8,7 @@ import { multiaddr } from '@multiformats/multiaddr'
 import { encode } from '@ipld/dag-cbor'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
+import { PurchaseBlockedBeforeSend } from '../../src/account/session'
 import { NetworkClient } from '../../src/network/client'
 import { UserAccountClient } from '../../src/network/user-account'
 import { decodeInvitationRules } from '../../src/account/invitation'
@@ -174,6 +175,77 @@ it('offers signed WSS then WT in one dial and never replays a sent purchase afte
   expect(dial).toHaveBeenCalledWith([wss,wt].map(a=>multiaddr(a+'/p2p/'+peer)),expect.objectContaining({force:true}))
   expect(newStream).toHaveBeenCalledOnce()
   expect(stream.send).toHaveBeenCalledOnce()
+})
+
+it('distinguishes a failure to open the stream from failure after calling send', async () => {
+  const f = clientFixture()
+  const {peer:remotePeer,addresses} = operationEndpoint(endpoint)
+  f.readFile.mockResolvedValue(endpoint as Uint8Array<ArrayBuffer>)
+  const send = vi.fn(() => { throw Error('send interrupted') })
+  const newStream = vi.fn(async () => ({send,abort:vi.fn()}))
+  Object.assign(f.client,{node:{libp2p:{getConnections:()=>[{
+    status:'open',remotePeer,remoteAddr:addresses[0],newStream,
+  }]}}})
+  const channel = await f.client.openUserChannel()
+  for (const method of ['buy_scene','buy_attachment']) {
+    newStream.mockRejectedValueOnce(Error('disconnected'))
+    await expect(channel.request(method,Uint8Array.of(1))).rejects.toBeInstanceOf(PurchaseBlockedBeforeSend)
+    await expect(channel.request(method,Uint8Array.of(1))).rejects.toThrow('send interrupted')
+  }
+  newStream.mockRejectedValueOnce(Error('detail unavailable'))
+  await expect(channel.request('user_detail',Uint8Array.of(1))).rejects.toThrow('detail unavailable')
+  expect(send).toHaveBeenCalledTimes(2)
+})
+
+it('cancels an unsent purchase but drains a sent purchase after the view is cancelled', async () => {
+  const f=clientFixture()
+  f.readFile.mockResolvedValue(endpoint as Uint8Array<ArrayBuffer>)
+  const {peer:remotePeer,addresses}=operationEndpoint(endpoint)
+  const before=new AbortController()
+  const send=vi.fn(()=>true)
+  let deliver!:()=>void, fail!:(reason:Error)=>void
+  const receipt=new Promise<void>((resolve,reject)=>{deliver=resolve;fail=reject})
+  const stream={send,close:vi.fn(),abort:vi.fn((error:Error)=>fail(error)),async *[Symbol.asyncIterator](){await receipt;yield Uint8Array.of(0,0,0,1,7)}}
+  const newStream=vi.fn(async()=>stream)
+  Object.assign(f.client,{node:{libp2p:{getConnections:()=>[{status:'open',remotePeer,remoteAddr:addresses[0],newStream}]}}})
+  const channel=await f.client.openUserChannel()
+  const response=channel.request('buy_scene',Uint8Array.of(1),before.signal)
+  // The remote receives the frame before navigation. Its response belongs to the account, not the view.
+  await vi.waitFor(()=>expect(send).toHaveBeenCalledOnce())
+  before.abort();deliver()
+  await expect(response).resolves.toEqual(Uint8Array.of(7))
+  expect(stream.abort).not.toHaveBeenCalled()
+  const cancelled=new AbortController();cancelled.abort()
+  await expect(channel.request('buy_scene',Uint8Array.of(2),cancelled.signal)).rejects.toBeInstanceOf(PurchaseBlockedBeforeSend)
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it('the original purchase budget still bounds a backpressured attachment after the reader leaves', async () => {
+  const f=clientFixture()
+  f.readFile.mockResolvedValue(endpoint as Uint8Array<ArrayBuffer>)
+  const {peer:remotePeer,addresses}=operationEndpoint(endpoint)
+  const view=new AbortController(), budget=new AbortController()
+  const stream={send:vi.fn(()=>false),close:vi.fn(),abort:vi.fn(),onDrain:vi.fn(({signal}:{signal:AbortSignal})=>new Promise<void>((_,reject)=>{
+    signal.addEventListener('abort',()=>reject(signal.reason),{once:true})
+  }))}
+  const newStream=vi.fn(async()=>stream)
+  Object.assign(f.client,{node:{libp2p:{getConnections:()=>[{status:'open',remotePeer,remoteAddr:addresses[0],newStream}]}}})
+  const channel=await f.client.openUserChannel()
+  const timeout=vi.spyOn(AbortSignal,'timeout').mockReturnValue(budget.signal)
+  try {
+    const rejected=expect(channel.request('buy_attachment',Uint8Array.of(1),view.signal)).rejects.toThrow('budget exhausted')
+    await vi.waitFor(()=>expect(stream.onDrain).toHaveBeenCalledOnce())
+    view.abort()
+    expect(stream.onDrain.mock.calls[0][0].signal.aborted).toBe(false)
+    expect(stream.abort).not.toHaveBeenCalled()
+    budget.abort(Error('budget exhausted'))
+    await rejected
+    expect(timeout).toHaveBeenCalledWith(30_000)
+    expect(newStream).toHaveBeenCalledOnce()
+    expect(stream.send).toHaveBeenCalledOnce()
+    expect(stream.abort).toHaveBeenCalled()
+    expect(stream.close).not.toHaveBeenCalled()
+  } finally { timeout.mockRestore() }
 })
 
 it('rechecks authorization on the actual UserChannel immediately before stream.send',async()=>{

@@ -9,6 +9,7 @@ import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { assetVersion } from '../asset-version.mjs'
+import { verifyFixedSource } from './fixed-source.mjs'
 import { generateKeyPair, publicKeyToProtobuf } from '@libp2p/crypto/keys'
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
@@ -54,22 +55,40 @@ try {
 
   const dart = process.env.OTAKU_NATIVE_DART || 'dart'
   const inputs = join(app,'tests/media/fixtures')
-  run(dart,['run','test/production_fixture.dart',fixture,join(inputs,'red.png')],codec)
+  const clip=readFileSync(join(inputs,'colors-vp9.mp4'))
+  const videoRoot=CID.createV1(0x70,await sha256.digest(clip)).toString()
+  const tree=sceneAccess.FileTree.encode({root:{name:'attachment',type:0,children:[
+    {type:2,name:'synthetic.mp4',size:clip.length},
+  ]}}).finish()
+  run(dart,['run','test/production_fixture.dart',fixture,join(inputs,'red.png'),videoRoot,Buffer.from(tree).toString('base64')],codec)
   run('ffmpeg',['-nostdin','-v','error','-i',join(inputs,'colors-vp9.mp4'),
     '-map','0:v:0','-c:v','copy','-an','-encryption_scheme','cenc-aes-ctr',
     '-encryption_key',cencKey,'-encryption_kid',cencKid,join(fixture,'cenc.mp4')],app)
 
   const chunk = readdirSync(join(dist,'assets')).find(name => /^native-frame-.*\.js$/.test(name))
   assert.ok(chunk, 'production native frame entry missing')
-  const csp = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self' blob:; img-src 'self' blob:; object-src 'none'"
-  const mime = {'.html':'text/html','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.hive':'application/octet-stream','.mp4':'video/mp4'}
+  const csp = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self' blob:; img-src 'self' blob:; media-src 'self' blob:; style-src 'self'; object-src 'none'"
+  const mime = {'.html':'text/html','.json':'application/json; charset=utf-8','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.hive':'application/octet-stream','.mp4':'video/mp4'}
+  let configOverride
   server = createServer((req,res)=>{
     const path = new URL(req.url,'http://127.0.0.1').pathname
     res.setHeader('Content-Security-Policy',csp)
-    if (path === '/') {
+    if (path === '/' || path === '/history' || path.startsWith('/album/view/')) {
       res.setHeader('Content-Type','text/html')
       res.setHeader('Cache-Control','no-cache')
       return res.end(readFileSync(join(activeDist,'index.html')))
+    }
+    if (path === '/config.json') {
+      // Mutable site settings always belong to the active deployment, never an older asset tree.
+      res.setHeader('Content-Type',configOverride?.type ?? mime['.json'])
+      res.setHeader('Cache-Control','no-store')
+      if (configOverride) {
+        res.statusCode=configOverride.status
+        return res.end(configOverride.body)
+      }
+      const file=join(activeDist,'config.json')
+      if (!existsSync(file)) { res.statusCode=404; return res.end() }
+      return res.end(readFileSync(file))
     }
     if (path === '/codec-fixture') {
       res.setHeader('Content-Type','text/html')
@@ -95,16 +114,60 @@ try {
   })
   // Load the real built application shell with every external network path
   // blocked, so this measurement never reaches a public UserServer.
-  const homeContext = await browser.newContext()
+  const homeContext = await browser.newContext({locale:'en-US',serviceWorkers:'block'})
   const home = await homeContext.newPage()
   const homeRequests=[]
   home.on('request',request=>{if(request.url().startsWith(base+'/'))homeRequests.push(new URL(request.url()).pathname)})
   await home.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort())
-  await home.goto(base)
+  async function configResponse(action,status) {
+    const [response]=await Promise.all([home.waitForResponse(base+'/config.json'),action()])
+    assert.equal(response.status(),status)
+    assert.equal(response.request().redirectedFrom(),null)
+    assert.equal(response.headers()['cache-control'],'no-store')
+    return response
+  }
+  const settings=await configResponse(()=>home.goto(base),200)
+  assert.equal(settings.headers()['content-type'],mime['.json'])
+  // Chromium can discard a no-store response before DevTools reads its body.
+  // Verify the exact file over HTTP and the resulting mode in the real page.
+  const served=await home.request.get(base+'/config.json',{maxRedirects:0})
+  assert.deepEqual(await served.body(),readFileSync(join(dist,'config.json')))
+  await home.locator('.site-header').waitFor()
+  await home.locator('.source-tools').waitFor()
   await home.waitForTimeout(800)
   assert.ok(homeRequests.some(path=>path.startsWith('/assets/index-')),'actual application shell did not load')
+  assert.equal(homeRequests.filter(path=>path==='/config.json').length,1)
   assert.equal(homeRequests.filter(path=>path.includes('_native-production')).length,0)
   console.log('Home local requests:', [...new Set(homeRequests)].join(' '))
+
+  // A bad deployment must not fall back to an editable catalog. Exercise the built
+  // entry point, including a hosting provider returning index.html for a missing file.
+  const retry=home.locator('.site-config-error').getByRole('button',{name:'Retry',exact:true})
+  for (const invalid of [
+    {status:404,body:'{}'},
+    {status:200,type:mime['.html'],body:readFileSync(join(dist,'index.html'))},
+    {status:200,body:'{'},
+    {status:200,body:'{"sources":[]}'},
+  ]) {
+    const start=homeRequests.length
+    configOverride=invalid
+    await configResponse(()=>home.reload(),invalid.status)
+    await retry.waitFor()
+    assert.equal(await home.locator('.site-header').count(),0)
+    assert.deepEqual(homeRequests.slice(start).filter(path=>/^\/assets\/(client|user-account|publications|native-scene)-/.test(path)),[])
+  }
+  const key=await generateKeyPair('Ed25519')
+  const sourceName=key.publicKey.toCID().toString(base36)
+  const fixed={sources:[sourceName]}
+  configOverride={status:200,body:JSON.stringify(fixed)}
+  await configResponse(()=>retry.click(),200)
+  await home.locator('.site-header').waitFor()
+  await home.locator('.search-view').waitFor()
+  assert.equal(await home.locator('.source-tools').count(),0)
+  assert.equal(await home.locator('.site-config-error').count(),0)
+  assert.equal(homeRequests.filter(path=>path.includes('_native-production')).length,0)
+  configOverride=undefined
+  console.log('Built site: no-store JSON loaded, missing/HTML/malformed/empty settings blocked, Retry accepted a fixed source.')
   await homeContext.close()
 
   for (const replacement of [false,true]) {
@@ -130,13 +193,14 @@ try {
       const image=await decode('image')
       const complex=await decode('complex')
       const video=await decode('video')
+      const unsupported=await decode('unsupported')
       const attachment=window.resolveNativeTestAttachment(await bytes('video_sharing.hive'),attachmentKey)
       let wrongKey=false
       try { await decode('text','synthetic-key-99') } catch { wrongKey=true }
       return {
         text: atob(text.actions[0].bytes), width:image.actions[0].width,
         complex:complex.actions[0].canvas.config.layers.length, video:video.actions[0].videoPath,
-        attachment, wrongKey,
+        attachment, wrongKey, unsupported,
       }
     })
     const firstStage=requests.filter(path=>path.includes('_native-production'))
@@ -154,7 +218,20 @@ try {
       }
       let invalidCenc=false
       try { await decodeNativeFrames(new Uint8Array([1,2,3]),cencKey,32,32,new Set([0])) } catch { invalidCenc=true }
-      return {invalidCenc,first:await pixel(frames.get(0)),last:await pixel(frames.get(3)),
+      let wrongDeclaredSize, wrongOutputSize
+      try { await decodeNativeFrames(data,cencKey,31,32,new Set([0])) } catch(error) { wrongDeclaredSize=error.name }
+      // The actual decoder still reads the CENC/VP9 fixture. Present a real
+      // decoded VideoFrame with a mismatching display dimension to its owner.
+      const Decoder=window.VideoDecoder
+      window.VideoDecoder=class extends Decoder {
+        constructor(init){super({...init,output:frame=>{
+          try { init.output(new VideoFrame(frame,{timestamp:frame.timestamp,displayWidth:frame.displayWidth+1,displayHeight:frame.displayHeight})) }
+          finally { frame.close() }
+        }})}
+      }
+      try { await decodeNativeFrames(data,cencKey,32,32,new Set([0])) } catch(error) { wrongOutputSize=error.name }
+      finally { window.VideoDecoder=Decoder }
+      return {invalidCenc,wrongDeclaredSize,wrongOutputSize,first:await pixel(frames.get(0)),last:await pixel(frames.get(3)),
         replacement:replacement && window.fixtureLibraryReplaced===true}
     },{chunk,cencKey,replacement})
     const loaded=requests.filter(path=>path.includes('_native-production'))
@@ -163,8 +240,10 @@ try {
     if (!replacement) console.log('Native scene before CENC:',firstStage.join(' '),' CENC requests:',loaded.slice(firstStage.length).join(' '))
     assert.equal(result.text,'Synthetic text only')
     assert.equal(result.width,16); assert.equal(result.complex,2)
-    assert.equal(result.video,'synthetic.mp4'); assert.equal(result.attachment,'synthetic-root')
+    assert.equal(result.video,'synthetic.mp4'); assert.equal(result.attachment,videoRoot)
+    assert.deepEqual(result.unsupported,{codecFailure:'unsupported'})
     assert.ok(result.wrongKey && framesResult.invalidCenc)
+    assert.deepEqual([framesResult.wrongDeclaredSize,framesResult.wrongOutputSize],['CorruptMediaError','CorruptMediaError'],'signed dimensions and actual decoded dimensions must retain corruption classification')
     assert.ok(framesResult.first[0]>220 && framesResult.first[2]<40)
     assert.ok(framesResult.last[2]>220 && framesResult.last[0]<40)
     if (replacement) assert.equal(framesResult.replacement,true)
@@ -182,32 +261,41 @@ try {
     ...process.env,VITE_NATIVE_CODEC_PRODUCTION:'true',VITE_NATIVE_CODEC_ASSET_BASE:nextPath,OTAKU_NATIVE_CODEC_STAGE:nextNative,
   })
   cpSync(nextNative,join(nextDist,nextPath),{recursive:true})
-  const chunkNames=root=>Object.fromEntries(['native-scene','native-frame','publications'].map(name=>{
+  const chunkNames=root=>Object.fromEntries(['native-scene','native-frame','publications','client'].map(name=>{
     const chunk=readdirSync(join(root,'assets')).find(file=>file.startsWith(name+'-') && file.endsWith('.js'))
     assert.ok(chunk,name);return [name,'/assets/'+chunk]
   }))
-  const key=await generateKeyPair('Ed25519')
-  const sourceName=key.publicKey.toCID().toString(base36)
   const encoder=new TextEncoder()
   const cid=async label=>CID.createV1(0x55,await sha256.digest(encoder.encode(label))).toString()
   const [sourceCid,manifestCid,albumCid,sceneCid]=await Promise.all(['source','manifest','album','scene'].map(cid))
   const signedPath='/ipfs/'+sourceCid
   // The projections are disjoint except for identity; encode their fields into
   // one actual length-delimited SceneMetaList entry.
-  const sceneRow=Buffer.concat([album.SceneMeta.encode({identity:'test-scene',ipfsHash:sceneCid,version:1,type:0,actionNum:1}).finish(),
-    sceneAccess.SceneMeta.encode({encryptionDataBytes:new Uint8Array([1,2,3])}).finish()])
+  const videoCid=await cid('video')
+  const sceneRow=(identity,ipfsHash,type,packet)=>Buffer.concat([
+    album.SceneMeta.encode({identity,ipfsHash,version:1,type,actionNum:type===2?2:1,attachmentSize:type===2?clip.length:0}).finish(),
+    sceneAccess.SceneMeta.encode({encryptionDataBytes:Uint8Array.from(packet)}).finish(),
+  ])
+  const scenes=protobuf.Writer.create()
+    .uint32(10).bytes(sceneRow('test-scene',sceneCid,0,[1,2,3]))
+    .uint32(10).bytes(sceneRow('test-video',videoCid,2,[4,5,6]))
   const metadata={
-    [signedPath]:[...p2p.Source.encode({name:'Synthetic deployment test',manifests:[{sourceAddress:sourceName,metaIpfsHash:manifestCid,albumNum:1,sceneNum:1}]}).finish()],
-    [manifestCid]:[...album.AlbumMetaList.encode({albums:[{publicKey:publicKeyToProtobuf(key.publicKey),identity:'test-album',signature:await key.sign(encoder.encode('test-album')),ipfsHash:albumCid,ipfsHashSignature:await key.sign(encoder.encode(albumCid+'@1')),version:1,name:'Test album',sceneNum:1}]}).finish()],
-    [`/ipfs/${albumCid}/scene_meta_list`]:[...protobuf.Writer.create().uint32(10).bytes(sceneRow).finish()],
+    [signedPath]:[...p2p.Source.encode({name:'Synthetic deployment test',manifests:[{sourceAddress:sourceName,metaIpfsHash:manifestCid,albumNum:1,sceneNum:2}]}).finish()],
+    [manifestCid]:[...album.AlbumMetaList.encode({albums:[{publicKey:publicKeyToProtobuf(key.publicKey),identity:'test-album',signature:await key.sign(encoder.encode('test-album')),ipfsHash:albumCid,ipfsHashSignature:await key.sign(encoder.encode(albumCid+'@1')),version:1,name:'Test album',sceneNum:2}]}).finish()],
+    [`/ipfs/${albumCid}/scene_meta_list`]:[...scenes.finish()],
   }
+  configOverride={status:200,body:JSON.stringify(fixed)}
+  await verifyFixedSource({browser,base,client:chunkNames(dist).client,fixture,sourceName,signedPath,metadata,albumCid,sceneCid,videoCid,videoRoot,clip})
+  configOverride=undefined
   async function openPage(root) {
     const context=await browser.newContext()
     const page=await context.newPage(), requests=[]
     page.on('request',request=>{if(request.url().startsWith(base+'/'))requests.push(new URL(request.url()).pathname)})
     await page.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort())
     await page.goto(base)
+    await page.locator('.site-header').waitFor()
     await page.waitForTimeout(300)
+    assert.equal(requests.filter(path=>path==='/config.json').length,1)
     assert.equal(requests.filter(path=>path.includes('_native-production')).length,0)
     return {context,page,requests,chunks:chunkNames(root),timeOrigin:await page.evaluate(()=>performance.timeOrigin)}
   }

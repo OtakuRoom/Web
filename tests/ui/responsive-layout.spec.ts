@@ -8,8 +8,9 @@ test('the same navigation and account controls remain reachable across layouts a
   const language = page.locator('.language select')
   await expect(links).toHaveCount(4)
   // 640 CSS px also exercises the reflow width of a 1280px desktop at 200% zoom.
-  for (const width of [320, 390, 621, 640, 768, 1024, 1440]) {
-    await page.setViewportSize({ width, height: 800 })
+  for (const [width,height] of [[320,568],[390,844],[621,800],[640,800],[768,1024],
+    [844,390],[1024,768],[1280,800],[1440,900],[1920,1080]]) {
+    await page.setViewportSize({ width, height })
     for (const locale of ['en', 'cn', 'tw', 'ja']) {
       await language.selectOption(locale)
       const geometry = await nav.evaluate(element => ({

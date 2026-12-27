@@ -1,4 +1,23 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+
+if (process.env.MEDIA_TEST_CHROMIUM_EXECUTABLE) {
+  test.use({ launchOptions: { executablePath: process.env.MEDIA_TEST_CHROMIUM_EXECUTABLE } })
+}
+
+test.beforeEach(async ({ context, baseURL }) => {
+  const origin = new URL(baseURL!).origin
+  await context.route('**/*', route =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
+})
+
+// Simulate a paste without reading or modifying the host clipboard.
+async function pasteBlocked(input: Locator, value: string) {
+  return input.evaluate((el, text) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', text)
+    return !el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true, bubbles: true }))
+  }, value)
+}
 
 async function prepare(page:Page, url='/tests/media/fixtures/red.png',withInvitations=false) {
   await page.goto(url)
@@ -202,6 +221,171 @@ test('account recovery credential is revealed only on demand and forgotten when 
 })
 
 
+test('account popover keeps the page still, follows rotation and clears secrets on Back',async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.setViewportSize({width:320,height:568})
+  await prepare(page,'/',true);await start(page)
+  await page.locator('.site-nav a[href="/favorites"]').click()
+  await expect(page).toHaveURL(/\/favorites$/)
+  await page.addStyleTag({content:'main { min-height: 200vh; }'})
+  await page.evaluate(async()=>{
+    const {accountState}=await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+    if(accountState.value.status==='signed-in') accountState.value={...accountState.value,coin:1234567890123.75}
+    window.scrollTo(0,110)
+  })
+  const trigger=page.locator('.account-panel > button'),panel=page.locator('.account-popover')
+  const pagePosition=()=>page.evaluate(()=>[window.scrollY,document.documentElement.scrollHeight,document.querySelector('main')!.getBoundingClientRect().top])
+  const before=await pagePosition()
+  await expect(trigger).toHaveAccessibleName('Account · 1234567890123.75 Coins')
+  await expect(trigger).toContainText('1234567890123.75 Coins')
+  expect((await page.locator('.account-panel').boundingBox())!.width).toBeLessThanOrEqual(100)
+  await trigger.press('Enter')
+  await expect(panel.locator('.account-close')).toBeFocused()
+  expect(await pagePosition()).toEqual(before)
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  expect(await pagePosition()).toEqual(before)
+  await trigger.click()
+  await page.mouse.click(2,2)
+  await expect(panel).toHaveCount(0)
+  expect(await pagePosition()).toEqual(before)
+  await trigger.click()
+  for(const [width,height] of [[320,568],[844,390],[768,1024],[1280,720],[320,568]]) {
+    await page.setViewportSize({width,height})
+    await expect.poll(()=>panel.evaluate(el=>{
+      const rect=el.getBoundingClientRect()
+      return rect.top>=document.querySelector('header')!.getBoundingClientRect().bottom && rect.bottom<=innerHeight &&
+        rect.left>=0 && rect.right<=innerWidth && el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth
+    })).toBe(true)
+  }
+  await panel.locator('.account-close').click()
+  await expect(trigger).toBeFocused()
+  await trigger.click()
+  await panel.getByRole('button',{name:'Show login ID'}).click()
+  await expect(panel.locator('.recovery-value')).toHaveText('x'.repeat(32))
+  await page.goBack()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(panel).toHaveCount(0)
+  expect(await page.evaluate(()=>document.body.textContent?.includes('x'.repeat(32)))).toBe(false)
+})
+
+test('switching requires the entire private ID and signing out offers a safe way back',async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.setViewportSize({width:320,height:568})
+  await prepare(page,'/');await start(page)
+  await page.locator('.account-panel > button').click()
+  const panel=page.locator('.account-popover')
+  const button=(name:string)=>panel.getByRole('button',{name,exact:true})
+  const login=panel.locator('#private-sign-in-id'),credential='Z3'.repeat(16)
+  await button('Sign in with an existing ID').click()
+  await expect(login).toBeFocused()
+  await expect(login).toHaveAttribute('type','password')
+  await expect(login).toHaveAccessibleDescription(/32 letters.*digits/)
+  for(const invalid of [credential+'A',credential.slice(1),credential.slice(1)+'_',credential+' ']) {
+    await login.fill(invalid)
+    await expect(login).toHaveValue(invalid)
+    await expect(login).toHaveAttribute('aria-invalid','true')
+    await expect(button('Sign in')).toBeDisabled()
+    await login.press('Enter')
+    expect(await state(page)).toMatchObject({status:'signed-in',userId:'test-user'})
+  }
+  await login.fill(credential)
+  expect(await pasteBlocked(login,credential+'\n')).toBe(true)
+  await expect(login).toHaveValue('')
+  await expect(login).toHaveAttribute('aria-invalid','true')
+  await expect(button('Sign in')).toBeDisabled()
+  await login.fill(credential)
+  await button('Cancel').click()
+  await expect(button('Sign in with an existing ID')).toBeFocused()
+  await button('Sign in with an existing ID').click()
+  await expect(login).toHaveValue('')
+  await login.fill(credential)
+  await login.press('Enter')
+  await expect.poll(()=>state(page)).toMatchObject({status:'signed-in',userId:'test-second-user'})
+  await expect(login).toHaveCount(0)
+  expect(await page.evaluate(id=>[location.href,JSON.stringify({...localStorage,...sessionStorage}),document.body.textContent].every(v=>!v?.includes(id)),credential)).toBe(true)
+  await button('Sign out').click()
+  await expect(button('Cancel')).toBeFocused()
+  await expect(button('Cancel')).toHaveAccessibleDescription(/saved it/)
+  await button('Cancel').click()
+  await expect(button('Sign out')).toBeFocused()
+  expect(await state(page)).toMatchObject({status:'signed-in',userId:'test-second-user'})
+  await button('Sign out').click()
+  await button('Sign out now').click()
+  await expect(panel.getByText('Not signed in',{exact:true})).toBeVisible()
+  await prepare(page,'/');await start(page)
+  expect(await state(page)).toEqual({status:'signed-out'})
+  expect(await page.evaluate(()=>localStorage.getItem('test-create-count'))).toBe('1')
+})
+
+// Simulate the output of the verified operation observer, never a live server.
+async function setRewardRules(page:Page, seconds:number|'pending'=3600) {
+  await page.evaluate(async duration=>{
+    const {observeInvitationRules}=await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+    const {p2p}=await import('/src/content/schema/user.static.js' as string) as typeof import('../../src/content/schema/user.static.js')
+    observeInvitationRules(duration==='pending'?'pending':p2p.Operation.encode({
+      userServer:{inviterCoin:7,inviteeCoin:8,inviterFeedbackDuration:duration}
+    }).finish())
+  },seconds)
+}
+
+test('missing invitation info has one message and no reward claims in every language',async({page})=>{
+  await page.setViewportSize({width:320,height:568})
+  await prepare(page,'/');await start(page)
+  const trigger=page.locator('.account-panel > button'),panel=page.locator('.invitation-panel')
+  for (const [language,message] of [
+    ['cn','推荐码暂不可用，请稍后再试。'],['tw','推薦碼暫時無法使用，請稍後再試。'],
+    ['ja','現在、招待コードは利用できません。しばらくしてからもう一度お試しください。'],
+    ['en','Invitation codes are unavailable. Please try again later.'],
+  ]) {
+    await page.locator('.language select').selectOption(language)
+    await trigger.click()
+    await expect(panel.getByRole('status')).toHaveText(message)
+    await expect(panel.locator('p')).toHaveCount(1)
+    await expect(panel.locator('details, button, input')).toHaveCount(0)
+    expect(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true)
+    await page.keyboard.press('Escape')
+  }
+  await setRewardRules(page)
+  await trigger.click()
+  await expect(panel.locator('details')).toHaveCount(0)
+})
+
+test('invitation field rejects self and overlong codes and clears accidental login IDs',async({page})=>{
+  await page.addInitScript(()=>{
+    localStorage.setItem('otakuroom-language','en')
+    localStorage.setItem('test-invite-direct','yes')
+  })
+  await prepare(page,'/',true);await start(page)
+  await page.locator('.account-panel > button').click()
+  const panel=page.getByRole('region',{name:'Invitation code'}),input=panel.getByRole('textbox')
+  const submit=panel.getByRole('button',{name:'Link code'}),valid='io2r'+'b'.repeat(26)
+  await input.fill(valid+'b')
+  await expect(input).toHaveValue(valid+'b')
+  await expect(submit).toBeDisabled()
+  await input.press('Enter')
+  await input.fill('io2r'+'a'.repeat(26))
+  await expect(input).toHaveAccessibleDescription(/another person/)
+  await expect(submit).toBeDisabled()
+  expect(await pasteBlocked(input,'x'.repeat(32))).toBe(true)
+  await expect(input).toHaveAccessibleDescription(/login ID.*cleared/)
+  await expect(input).toHaveValue('')
+  expect(await pasteBlocked(input,valid+'\n')).toBe(true)
+  await expect(submit).toBeDisabled()
+  await input.fill('x'.repeat(32))
+  await expect(input).toHaveValue('')
+  await expect(input).toHaveAccessibleDescription(/login ID.*cleared/)
+  await expect(input).toHaveAttribute('aria-invalid','true')
+  await expect(submit).toBeDisabled()
+  expect(await page.evaluate(()=>localStorage.getItem('test-invite-count'))).toBeNull()
+  await input.fill(valid)
+  await expect(input).toHaveAttribute('aria-invalid','false')
+  await input.press('Enter')
+  await expect(panel.getByRole('status')).toHaveText('Invitation code linked.')
+  expect(await page.evaluate(()=>localStorage.getItem('test-invite-count'))).toBe('1')
+})
+
 test('invitation UI requires explicit redemption and confirms unknown results without repeating or changing the code',async({page})=>{
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.setViewportSize({width:390,height:844})
@@ -209,23 +393,28 @@ test('invitation UI requires explicit redemption and confirms unknown results wi
   const accountButton=page.getByRole('button',{name:/^Account ·/})
   await accountButton.click()
   const panel=page.getByRole('region',{name:'Invitation code'})
-  const input=panel.getByRole('textbox'),submit=panel.getByRole('button',{name:'Confirm redemption'})
+  const input=panel.getByRole('textbox'),submit=panel.getByRole('button',{name:'Link code'})
   const code='io2r'+'b'.repeat(26)
   const count=()=>page.evaluate(()=>Number(localStorage.getItem('test-invite-count')??0))
-  await expect(panel.getByText('Current signed reward amounts unavailable.')).toBeVisible()
-  await page.evaluate(async()=>{
-    const {observeInvitationRules}=await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
-    const {p2p}=await import('/src/content/schema/user.static.js' as string) as typeof import('../../src/content/schema/user.static.js')
-    observeInvitationRules(p2p.Operation.encode({userServer:{inviterCoin:7,inviteeCoin:8,inviterFeedbackDuration:3600}}).finish())
-  })
-  await expect(panel.getByText('Invitee / inviter coins: 8 / 7')).toBeVisible()
+  await expect(panel.getByText('Reward details are currently unavailable.')).toBeVisible()
+  await expect(panel.locator('details')).toHaveCount(0)
+  await setRewardRules(page)
+  await expect(panel.getByText('The invitee gets 8 coins when they link the code.')).toBeVisible()
+  await expect(panel.getByText(/qualifies for 7 coins only after.*more than 1\s+hour online in total/)).toBeVisible()
+  for (const invalid of ['pending',-1] as const) {
+    await setRewardRules(page,invalid)
+    await expect(panel.locator('details')).toHaveCount(0)
+    await expect(panel).not.toContainText(/coins|online in total/)
+    await setRewardRules(page,0)
+    await expect(panel.getByText(/more than 0\s+seconds online in total/)).toBeVisible()
+  }
   await input.fill(code);await input.press('Enter')
   const result=panel.getByRole('status')
-  await expect(result).toHaveText(/last redemption result is unknown/)
+  await expect(result).toHaveText(/couldn’t confirm.*Refresh your balance.*won’t retry automatically/)
   await expect(result).toBeFocused()
   const refresh=panel.getByRole('button',{name:'Refresh balance'})
   // The recovery action is adjacent and accessible without scrolling to the wallet above.
-  await expect(refresh).toBeInViewport()
+  await expect(refresh).toBeInViewport({ratio:.99})
   expect((await refresh.boundingBox())!.height).toBeGreaterThanOrEqual(44)
   await expect(input).toBeDisabled()
   expect(await count()).toBe(1)
@@ -233,12 +422,12 @@ test('invitation UI requires explicit redemption and confirms unknown results wi
   await expect(input).toBeDisabled()
   expect(await count()).toBe(1)
   await refresh.click()
-  await expect(result).toHaveText(/explicitly submit the same code again/)
+  await expect(result).toHaveText('No code is linked. To try again, submit the same code.')
   await expect(result).toBeFocused()
   await input.fill('io2r'+'c'.repeat(26));await submit.click()
   expect(await count()).toBe(1)
   await input.fill(code);await input.press('Enter')
-  await expect(result).toHaveText('Invitation code successfully bound.')
+  await expect(result).toHaveText('Invitation code linked.')
   await expect(result).toBeFocused()
   await expect(result).toHaveCount(1)
   await expect(accountButton).toContainText('17 Coins')
@@ -259,24 +448,29 @@ test('lost committed invitation receipt resolves at the nearby keyboard refresh 
   const panel=page.getByRole('region',{name:'Invitation code'}),result=panel.getByRole('status')
   const input=panel.getByRole('textbox')
   await input.fill('io2r'+'b'.repeat(26));await input.press('Enter')
-  await expect(result).toHaveText(/last redemption result is unknown/)
+  await expect(result).toHaveText(/couldn’t confirm.*Refresh your balance.*won’t retry automatically/)
   await expect(result).toBeFocused()
-  await page.keyboard.press('Tab')
   const refresh=panel.getByRole('button',{name:'Refresh balance'})
+  await expect(refresh).toBeInViewport({ratio:.99})
+  await page.keyboard.press('Tab')
   await expect(refresh).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(result).toHaveText('Invitation code already bound.')
+  await expect(result).toHaveText('An invitation code is already linked.')
   await expect(result).toBeFocused()
   await expect(account).toContainText('17 Coins')
   await expect(input).toHaveCount(0)
   expect(await page.evaluate(()=>localStorage.getItem('test-invite-count'))).toBe('1')
 })
 
-for (const [language,title,accountName,rulesName,success] of [
-  ['en','Invitation code','Account','Reward rules','Invitation code successfully bound.'],
-  ['cn','推荐码','账户','奖励规则','推荐码绑定成功。'],
-  ['tw','推薦碼','帳戶','獎勵規則','推薦碼綁定成功。'],
-  ['ja','招待コード','アカウント','報酬ルール','招待コードを登録しました。'],
+for (const [language,title,accountName,rulesName,success,once,invitee,inviter] of [
+  ['en','Invitation code','Account','Reward rules','Invitation code linked.',
+    'only once per account','The invitee gets 8 coins','qualifies for 7 coins only after the invitee spends more than 1 hour online in total'],
+  ['cn','推荐码','账户','奖励规则','推荐码绑定成功。',
+    '每个账户只能绑定一次','受邀者绑定后可获得 8 金币','累计在线超过 1小时，邀请者才有资格获得 7 金币'],
+  ['tw','推薦碼','帳戶','獎勵規則','推薦碼綁定成功。',
+    '每個帳戶只能綁定一次','受邀者綁定後可獲得 8 金幣','累計上線時間超過 1 小時，邀請者才有資格獲得 7 金幣'],
+  ['ja','招待コード','アカウント','報酬ルール','招待コードを登録しました。',
+    '1アカウントにつき1回だけ','招待された人は登録後に8コイン','招待した人が7コインの対象になるのは、招待された人の累計オンライン時間が1 時間を超えた後です。'],
 ]) {
   test(`invitation account layout and keyboard result in ${language}`,async({page})=>{
     await page.addInitScript(lang=>{
@@ -285,17 +479,35 @@ for (const [language,title,accountName,rulesName,success] of [
     },language)
     await page.setViewportSize({width:320,height:568})
     await prepare(page,'/',true);await start(page)
-    await page.getByRole('button',{name:new RegExp('^'+accountName+' ·')}).click()
+    const trigger=page.getByRole('button',{name:new RegExp('^'+accountName+' ·')})
+    const triggerBox=(await trigger.boundingBox())!
+    expect(triggerBox.width).toBeLessThanOrEqual(100)
+    expect(triggerBox.height).toBe(44)
+    await trigger.click()
     const popover=page.locator('.account-popover'),panel=page.getByRole('region',{name:title})
     const bounds=(await popover.boundingBox())!
     expect(bounds.x).toBeGreaterThanOrEqual(0)
     expect(bounds.x+bounds.width).toBeLessThanOrEqual(320)
     expect(await popover.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true)
+    expect(await panel.locator('.invitation-code').evaluate(el=>{
+      const text=document.createRange()
+      text.selectNodeContents(el)
+      return text.getClientRects().length
+    })).toBe(1)
+    await expect(panel.locator('button[type="submit"]')).toHaveAccessibleDescription(new RegExp(once))
+    await expect(panel.locator('details')).toHaveCount(0)
+    await setRewardRules(page)
     const rules=panel.getByText(rulesName,{exact:true})
-    await rules.click()
     await expect(panel.locator('details')).toHaveAttribute('open','')
+    await expect(panel.getByText(invitee)).toBeVisible()
+    await expect(panel.getByText(inviter)).toBeVisible()
+    expect(await popover.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true)
     await rules.click()
+    await expect(panel.locator('details')).not.toHaveAttribute('open','')
+    await rules.press('Enter')
+    await expect(panel.locator('details')).toHaveAttribute('open','')
     const input=panel.getByRole('textbox')
+    await expect(input).toHaveAccessibleDescription(/30.*io2r|io2r.*30/)
     await input.fill('io2r'+'b'.repeat(26));await input.press('Enter')
     const result=panel.getByRole('status')
     await expect(result).toBeFocused()

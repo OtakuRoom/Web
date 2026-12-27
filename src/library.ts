@@ -20,22 +20,22 @@ function readLastRead(key: string): LibraryEntry | undefined {
   } catch { return undefined }
 }
 
-function read(key: string): LibraryEntry[] {
+function read(key: string, fallback: LibraryEntry[] = []): LibraryEntry[] {
   try {
     const entries: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
     if (!Array.isArray(entries)) return []
     return entries.filter((entry): entry is LibraryEntry =>
       typeof entry?.path === 'string' && !!parseShare(entry.path) &&
       typeof entry?.title === 'string').slice(0, 100)
-  } catch { return [] }
+  } catch { return fallback }
 }
 
 function save(key: string, entries: LibraryEntry[]) {
   try { localStorage.setItem(key, JSON.stringify(entries)) } catch { /* Browsing still works without storage. */ }
 }
 
-export const favorites = ref(read('otakuroom-favorites'))
-export const history = ref(read('otakuroom-history'))
+export const favorites = ref<LibraryEntry[]>([])
+export const history = ref<LibraryEntry[]>([])
 const lastReads = shallowReactive(new Map<string, LibraryEntry | undefined>())
 
 function refreshLastRead(key: string) {
@@ -59,33 +59,47 @@ export function rememberLastRead(userId: string, entry: LibraryEntry) {
   try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* Browsing still works without storage. */ }
 }
 
-export function forgetLastRead(userId: string) {
+export function forgetLastRead(userId: string, inScope?: (path: string) => boolean) {
   if (!userId) return
   const key = lastReadKey(userId)
+  if (inScope) {
+    // Another tab may have changed the saved source since the page rendered.
+    refreshLastRead(key)
+    const entry = lastReads.get(key)
+    if (!entry || !inScope(entry.path)) return
+  }
   lastReads.set(key, undefined)
   try { localStorage.removeItem(key) } catch { /* Clear the in-memory position even without storage. */ }
 }
 
-if (typeof window !== 'undefined') {
+// Defer saved content and cross-tab updates until the site's scope is known.
+export function restoreLibrary(signal: AbortSignal) {
+  favorites.value = read('otakuroom-favorites')
+  history.value = read('otakuroom-history')
   window.addEventListener('storage', event => {
+    if (event.storageArea && event.storageArea !== localStorage) return
+    if (event.key === null || event.key === 'otakuroom-history') history.value = read('otakuroom-history')
+    if (event.key === null || event.key === 'otakuroom-favorites') favorites.value = read('otakuroom-favorites')
     if (event.key === null) lastReads.clear()
     else if (event.key.startsWith(lastReadPrefix)) refreshLastRead(event.key)
-  })
+  }, {signal})
 }
 
 export function toggleFavorite(entry: LibraryEntry) {
-  favorites.value = favorites.value.some(item => item.path === entry.path)
-    ? favorites.value.filter(item => item.path !== entry.path)
-    : [entry, ...favorites.value].slice(0, 100)
+  const latest = read('otakuroom-favorites', favorites.value)
+  favorites.value = latest.some(item => item.path === entry.path)
+    ? latest.filter(item => item.path !== entry.path)
+    : [entry, ...latest].slice(0, 100)
   save('otakuroom-favorites', favorites.value)
 }
 
 export function remember(entry: LibraryEntry) {
-  history.value = [entry, ...history.value.filter(item => item.path !== entry.path)].slice(0, 100)
+  const latest = read('otakuroom-history', history.value)
+  history.value = [entry, ...latest.filter(item => item.path !== entry.path)].slice(0, 100)
   save('otakuroom-history', history.value)
 }
 
-export function clearHistory() {
-  history.value = []
-  save('otakuroom-history', [])
+export function clearHistory(inScope?: (path: string) => boolean) {
+  history.value = inScope ? read('otakuroom-history', history.value).filter(item => !inScope(item.path)) : []
+  save('otakuroom-history', history.value)
 }

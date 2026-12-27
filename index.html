@@ -3,12 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#15141c" />
     <meta name="description" content="Browse public OtakuRoom publications over the IPFS network." />
     <title>OtakuRoom Web</title>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <!-- Remains usable if the entry bundle is interrupted. Keep the full deep link. -->
+      <main class="site-start">
+        <strong>御宅室<small>OTAKUROOM</small></strong>
+        <a href="" class="button startup-reload" title="重试 · 重試 · 再試行 · Reload"><span aria-hidden="true">↻</span> Reload</a>
+        <noscript>JavaScript is required to open OtakuRoom.</noscript>
+      </main>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

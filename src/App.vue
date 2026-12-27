@@ -1,23 +1,75 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { locale, localeOptions, t } from './i18n'
+import GiftPanel from './GiftPanel.vue'
 import AccountPanel from './AccountPanel.vue'
+import { restoreLibrary } from './library'
+import { retryRead } from './network/read-retry'
+import { loadSiteConfig } from './site-config'
+import { configureSite, fixedSources } from './source-preferences'
 import { initializeConfiguredAccount } from './browse-content'
 const route = useRoute()
-const browsingDetail = computed(() => ['source', 'album', 'scene'].includes(String(route.name)))
-onMounted(() => { void initializeConfiguredAccount() })
+const singleSource = computed(() => fixedSources.value?.length === 1)
+const browsingDetail = computed(() => ['source', 'album', 'scene'].includes(String(route.name)) || (singleSource.value && route.name === 'search'))
+const startup = ref<'loading' | 'ready' | 'error' | 'offline'>()
+const lifetime = new AbortController()
+
+async function start() {
+  if (startup.value === 'loading' || startup.value === 'ready') return
+  startup.value = 'loading'
+  try {
+    // Site scope is required even for stored favorites and direct scene links.
+    const config = await retryRead(() => loadSiteConfig(lifetime.signal), lifetime.signal)
+    if (lifetime.signal.aborted) return
+    configureSite(config)
+  } catch {
+    startup.value = navigator.onLine ? 'error' : 'offline'
+    return
+  }
+  restoreLibrary(lifetime.signal)
+  startup.value = 'ready'
+  void initializeConfiguredAccount()
+}
+onMounted(() => {
+  window.addEventListener('online', () => {
+    if (startup.value === 'offline') void start()
+  }, {signal: lifetime.signal})
+  void start()
+})
+onBeforeUnmount(() => lifetime.abort())
 </script>
 
 <template>
+  <main v-if="startup !== 'ready'" class="site-start">
+    <strong>御宅室<small>OTAKUROOM</small></strong>
+    <section v-if="startup === 'error' || startup === 'offline'" class="site-config-error" role="alert">
+      <h1>{{ startup === 'offline' ? t.offline : t.configProblem }}</h1>
+      <p v-if="startup === 'error'">{{ t.configHint }}</p>
+      <button type="button" @click="start">{{ t.retry }}</button>
+    </section>
+    <p v-else role="status">{{ t.settingUp }}</p>
+  </main>
+  <template v-else>
   <header class="site-header">
-    <RouterLink class="brand" to="/" aria-label="OtakuRoom">御宅室 <span>OTAKUROOM</span></RouterLink>
+    <RouterLink class="brand" to="/" aria-label="OtakuRoom">
+      <svg class="brand-mark" viewBox="0 0 36 36" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="currentColor" />
+        <path d="m8 15 10-7 10 7v12l-10-4-10 4zm0 0 10 4 10-4m-10 4v4"
+          fill="none" stroke="#271d2e" stroke-width="2.2" stroke-linejoin="round" />
+      </svg>
+      <span>御宅室<small>OTAKUROOM</small></span>
+    </RouterLink>
     <div class="site-tools">
-      <label class="language"><span class="sr-only">{{ t.language }}</span>
+      <label class="language" :title="t.language">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" />
+          <path d="M3 12h18M12 3a15 15 0 0 0 0 18m0-18a15 15 0 0 1 0 18"/>
+        </svg>
         <select v-model="locale" :aria-label="t.language">
           <option v-for="(name, code) in localeOptions" :key="code" :value="code">{{ name }}</option>
         </select>
       </label>
+      <GiftPanel />
       <AccountPanel />
     </div>
   </header>
@@ -25,12 +77,12 @@ onMounted(() => { void initializeConfiguredAccount() })
     <RouterLink to="/" custom v-slot="{ href, navigate, isExactActive }">
       <a :href="href" @click="navigate" :aria-current="isExactActive ? 'page' : browsingDetail ? 'location' : undefined">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><path d="M3 10h18M10 10v11" /></svg>
-      <span>{{ t.browse }}</span>
+      <span>{{ singleSource ? t.albums : t.browse }}</span>
       </a>
     </RouterLink>
-    <RouterLink to="/search">
+    <RouterLink v-if="!singleSource" to="/search" :aria-label="t.searchAlbums">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>
-      <span>{{ t.searchAlbums }}</span>
+      <span>{{ t.searchShort }}</span>
     </RouterLink>
     <RouterLink to="/favorites">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4z" /></svg>
@@ -42,5 +94,5 @@ onMounted(() => { void initializeConfiguredAccount() })
     </RouterLink>
   </nav>
   <main><RouterView /></main>
-  <footer class="site-footer">{{ t.noGateway }} <span>·</span> {{ t.publicOnly }}</footer>
+  </template>
 </template>

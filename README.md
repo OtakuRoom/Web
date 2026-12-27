@@ -52,6 +52,129 @@ anonymous access route remains.
 不含原生媒体解码器；正式阅读构建从固定签名 Operation 读取来源并正常授权阅读，
 与自有素材的隔离测试构建严格分离，不存在匿名免费阅读入口。
 
+## Self-hosting and fixed sources / 自部署与专属源
+
+Use the [production reader build](native-scene-codec/README.md) for a
+self-hosted library. With the pinned dependencies and codec prerequisites
+installed, run `corepack pnpm build:native-production` once. Serve the entire
+`dist/` directory, including the decoder, notices and corresponding sources,
+at the root of your own HTTPS origin. Set the production CSP for **your
+hostname**, including `script-src 'self' 'wasm-unsafe-eval'` for the decoder.
+Use the original build output. The official Pages job restricts its `_headers`
+to `web.otakuroom.net` and verifies the whole artifact. Reusing that file on
+another host blocks the app.
+
+Edit `dist/config.json` on the server to change sources without rebuilding.
+The browser reads it on startup. Reload an existing tab to pick up a change.
+The file is public. Never put login IDs, private keys, certificates, API
+credentials or server endpoints in it.
+
+**Default** — [public/config.json](public/config.json) ships with this value.
+The reader shows the official and featured sources from the signed Operation.
+Readers can add or remove their own sources in **Browse → Manage sources**.
+These preferences belong to that browser.
+
+```json
+{}
+```
+
+**Fixed** — replace this example-only IPNS name with the key of a source
+you publish. It does not have to be on the official list.
+
+```json
+{
+  "sources": ["k51qzi5uqu5dgnpdtp269886l6cf4j93haatjnu2lktltd0axi5sba9x1ejt8b"]
+}
+```
+
+- Supply 1–128 IPNS names in display order. Duplicate identities collapse
+  to one. A single source opens directly on its albums. Multiple sources
+  share a catalog. Source management and saved custom subscriptions are disabled.
+- The deployment narrows the allowed set. Signed view restrictions still
+  apply. Non-official sources also require add permission. An unavailable
+  source cannot expand the list. Publisher signatures, authenticated accounts,
+  and separate scene and attachment charges remain in force.
+- Serve `GET /config.json` directly with status 200, UTF-8
+  `Content-Type: application/json` and `Cache-Control: no-store`, before the SPA
+  fallback. A redirect, missing file, HTML fallback, malformed JSON, unknown
+  key, invalid source, empty list or file over 64 KiB blocks startup. Correct
+  the file and select **Retry**. Serve `index.html` for application routes
+  such as `/album/view/<cid>/scene/<id>?source=<ipns-name>`.
+- Verify in a new browser profile. Open a configured album and its shared
+  scene URL, then check a different source is unavailable. Loading a link
+  alone does not authorize a purchase. The offline acceptance test
+  `corepack pnpm test:native-production` uses a signed fixture and simulated
+  server receipts.
+
+**中文说明**　按[正式阅读构建说明](native-scene-codec/README.md)生成一次
+`dist/`，将整个目录部署到独立 HTTPS 站点根目录。直接替换站点
+`/config.json`，刷新网页即可生效。默认值 `{}` 保留官方与精选目录，读者可在
+“浏览 → 管理源”中管理本机添加的源。专属模式使用上面的 `sources` 数组，
+将示例地址替换为自己发布的源。单源直接显示相册，多源按配置顺序展示；
+外源直链、旧订阅和历史收藏不能扩大目录。非官方源仍需符合当前签名策略的
+添加与浏览权限，场景和附件分别通过原账户服务授权。该文件公开可读，
+请勿存放任何凭据。请使用原始构建产物，在自己的域名上配置下文的正式版 CSP，
+解码器需要 `script-src 'self' 'wasm-unsafe-eval'`。官网 Pages 流程生成的
+`_headers` 仅允许官网域名，直接套用会阻止脚本加载。
+让服务器先单独返回 JSON，避免被单页应用的 HTML 回退覆盖。
+文件缺失、格式无效或空列表时页面暂停启动，修好后可直接重试。
+
+### Reading recovery and gifts / 恢复阅读与礼物
+
+A purchase receipt and a visible page are separate events. On a read
+failure, choose **Reload content** in the original tab. The key is held in
+memory for this account, source and scene version. Repairing one page keeps
+the others, the selected page and zoom. A failed slide stays paused after a
+successful retry. The slideshow also pauses if its page is no longer visible
+or the window is resized while waiting to open the next paid scene.
+
+Before the first visible frame, the browser keeps a non-secret record that
+blocks a second purchase in the same browser profile on the same origin.
+Refreshing, closing the tab or switching accounts loses the in-memory key.
+A balance check cannot recover it or settle a missing receipt. The current
+server has no purchase lookup or idempotent retry, so the site never repeats
+an uncertain purchase. Clearing site data or using another profile, device
+or origin removes this local protection. Once a frame has been shown, future
+visits follow the normal server purchase rules.
+
+The browser reads MP4 and WebM files into memory. Playback depends on the
+browser's installed codecs. The current limit is 32 MiB across an attachment
+directory, with at most 128 files. If the public scene metadata declares a
+larger size, the page stops before purchasing the scene. Older albums may
+omit that field. In that case the scene can be charged before the page sees
+the directory. It checks the directory and video path before requesting
+separate attachment access. A read timeout preserves pages already loaded.
+Isolated browser acceptance currently uses Chromium; Firefox and WebKit
+playback, native sharing and real desktop fullscreen remain unverified.
+
+The gift panel can display text-only inventory from an eligible official Source
+selected by the current signed Operation. It reads signed Source metadata and
+shows only the publisher and destination domain. It does not open the
+destination, request advertisement media, send advertising or reward callbacks,
+or grant coins. If there is no eligible inventory, the labeled sample remains;
+an unavailable inventory is reported separately. Invitation redemption remains
+separate. The isolated acceptance fixture uses synthetic signed inventory, not
+live advertisements.
+
+收到购买回执和看到正文是两件事。加载失败时，请在原标签页点“重新加载内容”。
+单页可单独重试，保留其他页面、页码和缩放。正文不可见、加载失败，或在等待下一付费场景时
+改变窗口大小，幻灯片会暂停。恢复后由读者继续播放。
+
+在首次显示正文前，同一浏览器配置下的同一站点会保留防重购标记。刷新、关闭标签页或
+切换账户都会丢失内存中的阅读密钥。现有服务端没有购买查单或幂等重试接口，核对余额
+无法恢复授权或确认单笔消费。网页不会重发结果未知的购买。清除站点数据、更换浏览器配置、
+设备或站点后，原有本地标记无法提供保护。正文显示后再次访问仍按正常服务端规则处理。
+
+网页版将 MP4 或 WebM 完整读入内存，播放取决于浏览器支持的编码。附件目录上限为
+32 MiB、128 个文件。若公开目录已声明超限，不会购买场景。旧相册可能缺少大小信息，
+需要先取得场景授权，可能产生场景费用。网页核验目录和视频路径后才会请求单独的
+附件授权。后续页面读取超时时，已加载的页面仍可阅读。
+隔离浏览器验收目前使用 Chromium；Firefox 和 WebKit 的实际播放、系统分享及真实桌面全屏仍未完成验证。
+
+礼物面板可读取当前签名 Operation 允许的官方来源的签名元数据，仅以文字显示合格广告的发布者和目标域名。
+不会打开目标网站、请求广告媒体、发送广告或领奖回调，也不会发放金币。无合格库存时保留明确标注的示例；
+库存暂不可读时单独提示。推荐码兑换独立处理。隔离验收使用自造签名库存，不代表已验证线上真实广告。
+
 ## Source catalog / 来源目录
 
 The production reader resolves the fixed signed Operation without a test

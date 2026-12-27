@@ -9,6 +9,14 @@ const albumsType = album.AlbumMetaList;
 const albumExtendType = album.AlbumExtendList;
 const scenesType = album.SceneMetaList;
 const maxMetadataBytes = 8 * 1024 * 1024;
+export const maxAttachmentBytes = 32 * 1024 * 1024;
+// Missing or oversized optional files will not improve on a second read.
+// Surface other transport failures to the individual card's recovery UI.
+function retryableArtwork(error: unknown) {
+  return !(error instanceof RangeError || (error instanceof Error &&
+    ['NotFoundError', 'NotAFileError', 'NoContentError'].includes(error.name)));
+}
+
 const maxThumbnailBytes = 2 * 1024 * 1024;
 const restrictedTagId = 100;
 const recognizedTagIds = new Set([0,1,2,3,4,5,6,restrictedTagId,200,201,1000,1001]);
@@ -22,6 +30,8 @@ export interface PublicationNetwork {
 export interface SourceFilter { name: string; identity: string; code: string }
 export interface LocalizedSourceTag { l10nName: Readonly<Record<string, string>> }
 
+export interface GiftAdvertisement { domain: string; weight: number }
+
 export interface PublicationSource {
   sourceName: string;
   signedPath: string;
@@ -34,6 +44,7 @@ export interface PublicationSource {
   filters: readonly SourceFilter[];
   albumCount?: number;
   sceneCount?: number;
+  giftAdvertisements?: readonly GiftAdvertisement[];
 }
 
 export interface PublicAlbum {
@@ -68,6 +79,7 @@ export interface PublicScene {
   bookmark: string;
   actionNum: number;
   thumbnailSize?: ImageDimensions;
+  attachmentTooLarge?: boolean;
 }
 
 /** Opaque packet bound to a verified scene and its authorized source. */
@@ -183,6 +195,23 @@ function sourceFilters(value: unknown): readonly SourceFilter[] {
   }));
 }
 
+/** Gift inventory is display-only: do not retain editor notes, URLs or media references. */
+function giftAdvertisements(value: p2p.ISourceAdvertisementConfig | undefined): readonly GiftAdvertisement[] {
+  if (value?.enabled !== true) return Object.freeze([]);
+  return Object.freeze((value.advertisements ?? []).flatMap(ad => {
+    const weight = numberField(ad.weight);
+    if (ad.r18 || !weight || !ad.url || !/^https:\/\/[^\s\\]+$/i.test(ad.url)) return [];
+    try {
+      const url = new URL(ad.url);
+      const domain = url.hostname;
+      if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+          !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(domain) ||
+          /\.(?:local|localhost|localdomain|internal|lan|home|onion|test|invalid|example)$/i.test(domain)) return [];
+      return [Object.freeze({domain,weight})];
+    } catch { return []; }
+  }));
+}
+
 function publicImage(bytes: unknown): Blob | undefined {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > maxThumbnailBytes) return undefined;
   const match = (offset: number, expected: number[]) =>
@@ -283,6 +312,7 @@ export class PublicationReader {
       filters: sourceFilters(source.filters),
       albumCount: total('albumNum'),
       sceneCount: total('sceneNum'),
+      giftAdvertisements: giftAdvertisements(source.giftAdvertisement),
     };
     Object.freeze(result.manifests);
     Object.freeze(result);
@@ -302,6 +332,7 @@ export class PublicationReader {
   async readAlbumCover(album: PublicAlbum, signal?: AbortSignal): Promise<Blob | undefined> {
     if (!this.verifiedAlbums.has(album)) throw new Error('Album must be verified before reading its cover.');
     this.requireSource(album.sourceName);
+    let failure: unknown;
     for (const name of ['crop_thumbnail', 'thumbnail']) {
       signal?.throwIfAborted();
       try {
@@ -311,12 +342,14 @@ export class PublicationReader {
         signal?.throwIfAborted();
         const image = publicImage(bytes);
         if (image) return image;
-      } catch {
+      } catch (error) {
         signal?.throwIfAborted();
+        if (retryableArtwork(error)) failure = error;
       } finally {
         this.requireSource(album.sourceName);
       }
     }
+    if (failure) throw failure;
     return undefined;
   }
 
@@ -409,18 +442,25 @@ export class PublicationReader {
     if (!network.readFileRange) return undefined;
     const range = network.readFileRange.bind(network);
     const path = `/ipfs/${scene.ipfsHash}/sharing_box.hive`;
+    let failure: unknown;
     try {
-      const bytes = await readThumbnailFrame((offset, length) => {
+      const bytes = await readThumbnailFrame(async (offset, length) => {
         signal?.throwIfAborted();
         this.requireSource(sourceName);
-        return range(path, {offset, length, signal});
+        try {
+          return await range(path, {offset, length, signal});
+        } catch (error) {
+          if (retryableArtwork(error)) failure = error;
+          throw error;
+        }
       });
       signal?.throwIfAborted();
       const image = publicImage(bytes);
       return image?.type === 'image/gif' ? undefined : image;
     } catch {
       signal?.throwIfAborted();
-      return undefined;
+      if (failure) throw failure;
+      return undefined; // Missing or malformed optional thumbnail.
     } finally {
       this.requireSource(sourceName);
     }
@@ -453,6 +493,9 @@ export class PublicationReader {
       const height = numberField(dimensions?.height);
       const thumbnailSize = width > 0 && height > 0 ? Object.freeze({width, height}) : undefined;
       const kind = typeof scene.type === 'number' && Number.isSafeInteger(scene.type) ? scene.type : -1;
+      // Older directories omit the size. The protected file tree is always
+      // checked independently, even if this early warning was absent.
+      const tooLarge = (kind === 1 || kind === 2) && Number(scene.attachmentSize) > maxAttachmentBytes;
       const entry = Object.freeze({
         identity,
         ipfsHash: validateCid(stringField(scene.ipfsHash)),
@@ -461,10 +504,11 @@ export class PublicationReader {
         bookmark: stringField(scene.bookmark),
         actionNum: numberField(scene.actionNum),
         ...(thumbnailSize ? {thumbnailSize} : {}),
+        ...(tooLarge ? {attachmentTooLarge:true} : {}),
       });
       this.verifiedScenes.set(entry, album.sourceName);
       const packet = packets?.get(identity);
-      if ([0, 1, 2, 3].includes(kind) && packet) {
+      if (!tooLarge && [0, 1, 2, 3].includes(kind) && packet) {
         const access = Object.freeze({sourceAddress: album.sourceName, sceneIdentity: entry.identity, sceneEncryptionData: packet, sceneIpfsHash: entry.ipfsHash, sceneKind: entry.kind});
         verifiedNativeAccesses.set(access, () => this.productionSourceAllowed?.(access.sourceAddress) ?? true);
         this.nativeAccesses.set(entry, access);

@@ -25,8 +25,8 @@ it('keeps system language tag identities while translating labels in all four lo
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
   vi.stubGlobal('navigator', { languages: ['en'], language: 'en' })
   vi.stubGlobal('document', { documentElement: { lang: '' } })
-  const { locale } = await import('../../src/i18n')
-  const { default: AlbumFilters } = await import('../../src/AlbumFilters.vue')
+  const { locale, t } = await import('../../src/i18n')
+  const { default: AlbumFilters, albumTagOptions } = await import('../../src/AlbumFilters.vue')
   for (const [language, english, chinese] of [
     ['en', 'English', 'Chinese'],
     ['cn', '英文', '中文'],
@@ -34,12 +34,16 @@ it('keeps system language tag identities while translating labels in all four lo
     ['ja', '英語', '中国語'],
   ] as const) {
     locale.value = language
+    expect([...albumTagOptions([entry], language, t.value)]).toEqual([
+      ['system:200', english], ['system:201', chinese],
+    ])
     const html = await renderToString(createSSRApp({
       render: () => h(AlbumFilters, {
         sources: [source], entries: [entry], modelValue: emptyAlbumQuery(),
       }),
     }))
-    expect(html).toContain(`value="system:200">${english}</option>`)
-    expect(html).toContain(`value="system:201">${chinese}</option>`)
+    expect(html).toContain('aria-haspopup="dialog"')
+    expect(html).not.toContain('value="system:200"')
+    expect(html).not.toContain('value="system:201"')
   }
 })

@@ -35,6 +35,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/kubo.tar.gz" -C "$RUNNER_TEMP" kubo/ipfs
           echo "$RUNNER_TEMP/kubo" >> "$GITHUB_PATH"
       - run: corepack pnpm exec playwright test --config tests/network/playwright.config.ts
+      - run: corepack pnpm exec playwright test --config tests/native/playwright.config.ts gift-publication.spec.ts
       - name: Install pinned Dart SDK for native reader
         run: |
           curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https'             https://storage.googleapis.com/dart-archive/channels/stable/release/3.13.7/sdk/dartsdk-linux-x64-release.zip -o "$RUNNER_TEMP/dart.zip"

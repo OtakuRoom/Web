@@ -12,6 +12,7 @@ import { multiaddr } from '@multiformats/multiaddr'
 import { createHeliaLight } from 'helia/light'
 import { CID } from 'multiformats/cid'
 import { peerIdFromPrivateKey } from '@libp2p/peer-id'
+import { PurchaseBlockedBeforeSend } from '../account/session'
 import { startProjectPeering } from './project-peers'
 import { loadPeerIdentity } from './peer-identity'
 import { denyPublicDial } from './browser-addresses'
@@ -239,24 +240,37 @@ export class NetworkClient {
     }
     return {
       request: async (method, bytes, abort, beforeSend) => {
-        const signal = this.signal(abort)
-        beforeSend?.()
+        const purchase = method === 'buy_scene' || method === 'buy_attachment'
+        const budget = this.signal()
+        const signal = abort ? AbortSignal.any([budget, abort]) : budget
+        const checkSend = () => {
+          beforeSend?.()
+          if (purchase && signal.aborted) throw new PurchaseBlockedBeforeSend('Purchase cancelled before sending.')
+          signal.throwIfAborted()
+        }
+        checkSend()
         const stream = await connection.newStream(userProtocol, { signal }).catch(error => {
-          beforeSend?.() // a failed stream open cannot have sent this request
+          // Opening a stream cannot send the purchase. After stream.send
+          // even a thrown error must be treated as an unknown outcome.
+          if (purchase) {
+            throw new PurchaseBlockedBeforeSend('No stream was opened for this purchase.')
+          }
           throw error
         })
+        // A sent debit belongs to the account, not the reader that initiated it.
+        // Drain its receipt within the same request budget even after navigation.
+        const responseSignal = purchase ? budget : signal
         const cancel = () => stream.abort(new Error('User request cancelled.'))
-        signal.addEventListener('abort', cancel, { once: true })
+        responseSignal.addEventListener('abort', cancel, { once: true })
         try {
-          beforeSend?.()
-          signal.throwIfAborted()
-          if (!stream.send(frameRequest(method, bytes))) await stream.onDrain({ signal })
-          await stream.close({ signal }) // finish the request; the response half remains readable
+          checkSend()
+          if (!stream.send(frameRequest(method, bytes))) await stream.onDrain({ signal:responseSignal })
+          await stream.close({ signal:responseSignal }) // finish the request; the response half remains readable
           return await readReply(stream)
         } catch (error) {
           stream.abort(new Error('User request ended.'))
           throw error
-        } finally { signal.removeEventListener('abort', cancel) }
+        } finally { responseSignal.removeEventListener('abort', cancel) }
       },
     }
   }

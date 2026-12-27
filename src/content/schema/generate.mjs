@@ -27,7 +27,9 @@ export function snapshotChecksums(snapshots) {
 // Keep exactly the fields consumed by the public reader. Wire numbers and types
 // are never specified here; the protocol schema remains their only owner.
 const projection = {
-  'p2p.Source': ['name', 'description', 'publisherName', 'manifests', 'iconBytes', 'tagIds', 'tags', 'filters'],
+  'p2p.Source': ['name', 'description', 'publisherName', 'manifests', 'iconBytes', 'tagIds', 'tags', 'filters', 'giftAdvertisement'],
+  'p2p.SourceAdvertisementConfig': ['enabled', 'advertisements'],
+  'p2p.Advertisement': ['url', 'weight', 'r18'],
   'p2p.Tag': ['l10nName'],
   'album.Filter': ['name', 'identity', 'code'],
   'album.Manifest': ['sourceAddress', 'metaIpfsHash', 'extendIpfsHash', 'albumNum', 'sceneNum'],
@@ -36,7 +38,7 @@ const projection = {
   'album.AlbumExtendList': ['albums'],
   'album.AlbumExtend': ['identity', 'weight', 'rating', 'ratingNum', 'totalRating', 'sceneRatingNumSum', 'sceneTotalRatingSum'],
   'album.SceneMetaList': ['scenes'],
-  'album.SceneMeta': ['identity', 'ipfsHash', 'version', 'type', 'bookmark', 'actionNum', 'thumbnailSize'],
+  'album.SceneMeta': ['identity', 'ipfsHash', 'version', 'type', 'bookmark', 'actionNum', 'thumbnailSize', 'attachmentSize'],
   'album.SceneType': [],
   'common.Size': ['width', 'height'],
 

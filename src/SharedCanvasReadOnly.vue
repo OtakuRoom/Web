@@ -8,7 +8,7 @@ import type { ReaderCanvas } from './reader-state'
 import { t } from './i18n'
 
 const props = defineProps<{ scene: ReaderCanvas; zoom: number; cascade?: boolean; label: string }>()
-const emit = defineEmits<{ error: [reason: unknown] }>()
+const emit = defineEmits<{ error: [reason: unknown]; ready: [] }>()
 const host = ref<HTMLDivElement>()
 const ready = ref(false)
 const failed = ref(false)
@@ -111,6 +111,7 @@ watch([host, () => props.scene], async ([element, scene], _, onCleanup) => {
     })
     observer.observe(element)
     ready.value = true
+    emit('ready')
   } catch (error) {
     if (!closed) {
       dispose()
@@ -124,7 +125,7 @@ watch([host, () => props.scene], async ([element, scene], _, onCleanup) => {
 <template>
   <div class="shared-canvas" :style="hostStyle" :aria-label="label" :aria-busy="!ready && !failed">
     <div ref="host" class="canvas-surface" />
-    <div v-if="!ready" class="canvas-loading" role="status">{{ failed ? t.previewUnavailable : t.loading }}</div>
+    <div v-if="!ready" class="canvas-loading" role="status">{{ failed ? t.authorizedLoadFailed : t.loading }}</div>
   </div>
 </template>
 

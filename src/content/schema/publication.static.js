@@ -3,7 +3,7 @@ import $protobuf from "protobufjs/minimal.js";
 
 // Common aliases
 const $Reader = $protobuf.Reader, $Writer = $protobuf.Writer, $util = $protobuf.util;
-const $Object = $util.global.Object, $undefined = $util.global.undefined, $Error = $util.global.Error, $RangeError = $util.global.RangeError, $Array = $util.global.Array, $TypeError = $util.global.TypeError, $String = $util.global.String, $Number = $util.global.Number, $parseInt = $util.global.parseInt, $BigInt = $util.global.BigInt, $isFinite = $util.global.isFinite;
+const $Object = $util.global.Object, $undefined = $util.global.undefined, $Error = $util.global.Error, $RangeError = $util.global.RangeError, $Array = $util.global.Array, $TypeError = $util.global.TypeError, $String = $util.global.String, $Boolean = $util.global.Boolean, $Number = $util.global.Number, $parseInt = $util.global.parseInt, $BigInt = $util.global.BigInt, $isFinite = $util.global.isFinite;
 
 // Exported root namespace
 const $root = $protobuf.roots["otakuroomPublication"] || ($protobuf.roots["otakuroomPublication"] = {});
@@ -30,6 +30,7 @@ export const p2p = $root.p2p = (() => {
          * @property {Array.<number>|null} [tagIds] Source tagIds
          * @property {Object.<string,p2p.Tag.$Properties>|null} [tags] Source tags
          * @property {Array.<album.Filter.$Properties>|null} [filters] Source filters
+         * @property {p2p.SourceAdvertisementConfig.$Properties|null} [giftAdvertisement] Source giftAdvertisement
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -130,6 +131,14 @@ export const p2p = $root.p2p = (() => {
         Source.prototype.filters = $util.emptyArray;
 
         /**
+         * Source giftAdvertisement.
+         * @member {p2p.SourceAdvertisementConfig.$Properties|null|undefined} giftAdvertisement
+         * @memberof p2p.Source
+         * @instance
+         */
+        Source.prototype.giftAdvertisement = null;
+
+        /**
          * Creates a new Source instance using the specified properties.
          * @function create
          * @memberof p2p.Source
@@ -182,6 +191,8 @@ export const p2p = $root.p2p = (() => {
             if (message.manifests != null && message.manifests.length)
                 for (let i = 0; i < message.manifests.length; ++i)
                     $root.album.Manifest.encode(message.manifests[i], writer.uint32(/* id 20, wireType 2 =*/162).fork(), _depth + 1).ldelim();
+            if (message.giftAdvertisement != null && $Object.hasOwnProperty.call(message, "giftAdvertisement"))
+                $root.p2p.SourceAdvertisementConfig.encode(message.giftAdvertisement, writer.uint32(/* id 55, wireType 2 =*/442).fork(), _depth + 1).ldelim();
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -341,6 +352,12 @@ export const p2p = $root.p2p = (() => {
                         message.filters.push($root.album.Filter.decode(reader, reader.size(), $undefined, _depth + 1));
                         continue;
                     }
+                case 55: {
+                        if (wireType !== 2)
+                            break;
+                        message.giftAdvertisement = $root.p2p.SourceAdvertisementConfig.decode(reader, reader.size(), $undefined, _depth + 1, message.giftAdvertisement);
+                        continue;
+                    }
                 }
                 reader.skipType(wireType, _depth, tag);
                 if (!reader.discardUnknown) {
@@ -436,6 +453,11 @@ export const p2p = $root.p2p = (() => {
                         return "filters." + error;
                 }
             }
+            if (message.giftAdvertisement != null && $Object.hasOwnProperty.call(message, "giftAdvertisement")) {
+                let error = $root.p2p.SourceAdvertisementConfig.verify(message.giftAdvertisement, _depth + 1);
+                if (error)
+                    return "giftAdvertisement." + error;
+            }
             return null;
         };
 
@@ -511,6 +533,11 @@ export const p2p = $root.p2p = (() => {
                     message.filters[i] = $root.album.Filter.fromObject(object.filters[i], _depth + 1);
                 }
             }
+            if (object.giftAdvertisement != null) {
+                if (!$util.isObject(object.giftAdvertisement))
+                    throw $TypeError(".p2p.Source.giftAdvertisement: object expected");
+                message.giftAdvertisement = $root.p2p.SourceAdvertisementConfig.fromObject(object.giftAdvertisement, _depth + 1);
+            }
             return message;
         };
 
@@ -549,6 +576,7 @@ export const p2p = $root.p2p = (() => {
                     if (options.bytes !== $Array)
                         object.iconBytes = $util.newBuffer(object.iconBytes);
                 }
+                object.giftAdvertisement = null;
             }
             if (message.name != null && $Object.hasOwnProperty.call(message, "name"))
                 object.name = message.name;
@@ -582,6 +610,8 @@ export const p2p = $root.p2p = (() => {
                 for (let j = 0; j < message.manifests.length; ++j)
                     object.manifests[j] = $root.album.Manifest.toObject(message.manifests[j], options, _depth + 1);
             }
+            if (message.giftAdvertisement != null && $Object.hasOwnProperty.call(message, "giftAdvertisement"))
+                object.giftAdvertisement = $root.p2p.SourceAdvertisementConfig.toObject(message.giftAdvertisement, options, _depth + 1);
             return object;
         };
 
@@ -611,6 +641,662 @@ export const p2p = $root.p2p = (() => {
         };
 
         return Source;
+    })();
+
+    p2p.SourceAdvertisementConfig = (function() {
+
+        /**
+         * Properties of a SourceAdvertisementConfig.
+         * @typedef {Object} p2p.SourceAdvertisementConfig.$Properties
+         * @property {boolean|null} [enabled] SourceAdvertisementConfig enabled
+         * @property {Array.<p2p.Advertisement.$Properties>|null} [advertisements] SourceAdvertisementConfig advertisements
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of a SourceAdvertisementConfig.
+         * @memberof p2p
+         * @interface ISourceAdvertisementConfig
+         * @augments p2p.SourceAdvertisementConfig.$Properties
+         * @deprecated Use p2p.SourceAdvertisementConfig.$Properties instead.
+         */
+
+        /**
+         * Shape of a SourceAdvertisementConfig.
+         * @typedef {p2p.SourceAdvertisementConfig.$Properties} p2p.SourceAdvertisementConfig.$Shape
+         */
+
+        /**
+         * Constructs a new SourceAdvertisementConfig.
+         * @memberof p2p
+         * @classdesc Represents a SourceAdvertisementConfig.
+         * @constructor
+         * @param {p2p.SourceAdvertisementConfig.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const SourceAdvertisementConfig = function (properties) {
+            this.advertisements = [];
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * SourceAdvertisementConfig enabled.
+         * @member {boolean} enabled
+         * @memberof p2p.SourceAdvertisementConfig
+         * @instance
+         */
+        SourceAdvertisementConfig.prototype.enabled = false;
+
+        /**
+         * SourceAdvertisementConfig advertisements.
+         * @member {Array.<p2p.Advertisement.$Properties>} advertisements
+         * @memberof p2p.SourceAdvertisementConfig
+         * @instance
+         */
+        SourceAdvertisementConfig.prototype.advertisements = $util.emptyArray;
+
+        /**
+         * Creates a new SourceAdvertisementConfig instance using the specified properties.
+         * @function create
+         * @memberof p2p.SourceAdvertisementConfig
+         * @static
+         * @param {p2p.SourceAdvertisementConfig.$Properties=} [properties] Properties to set
+         * @returns {p2p.SourceAdvertisementConfig} SourceAdvertisementConfig instance
+         * @type {{
+         *   (properties: p2p.SourceAdvertisementConfig.$Shape): p2p.SourceAdvertisementConfig & p2p.SourceAdvertisementConfig.$Shape;
+         *   (properties?: p2p.SourceAdvertisementConfig.$Properties): p2p.SourceAdvertisementConfig;
+         * }}
+         */
+        SourceAdvertisementConfig.create = function(properties) {
+            return new SourceAdvertisementConfig(properties);
+        };
+
+        /**
+         * Encodes the specified SourceAdvertisementConfig message. Does not implicitly {@link p2p.SourceAdvertisementConfig.verify|verify} messages.
+         * @function encode
+         * @memberof p2p.SourceAdvertisementConfig
+         * @static
+         * @param {p2p.SourceAdvertisementConfig.$Properties} message SourceAdvertisementConfig message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SourceAdvertisementConfig.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.enabled != null && $Object.hasOwnProperty.call(message, "enabled") && message.enabled !== false)
+                writer.uint32(/* id 1, wireType 0 =*/8).bool(message.enabled);
+            if (message.advertisements != null && message.advertisements.length)
+                for (let i = 0; i < message.advertisements.length; ++i)
+                    $root.p2p.Advertisement.encode(message.advertisements[i], writer.uint32(/* id 2, wireType 2 =*/18).fork(), _depth + 1).ldelim();
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified SourceAdvertisementConfig message, length delimited. Does not implicitly {@link p2p.SourceAdvertisementConfig.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof p2p.SourceAdvertisementConfig
+         * @static
+         * @param {p2p.SourceAdvertisementConfig.$Properties} message SourceAdvertisementConfig message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SourceAdvertisementConfig.encodeDelimited = function(message, writer) {
+            return this.encode(message, (writer || $Writer.create()).fork()).ldelim();
+        };
+
+        /**
+         * Decodes a SourceAdvertisementConfig message from the specified reader or buffer.
+         * @function decode
+         * @memberof p2p.SourceAdvertisementConfig
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {p2p.SourceAdvertisementConfig & p2p.SourceAdvertisementConfig.$Shape} SourceAdvertisementConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SourceAdvertisementConfig.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message, value;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.p2p.SourceAdvertisementConfig();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 0)
+                            break;
+                        if (value = reader.bool())
+                            message.enabled = value;
+                        else
+                            delete message.enabled;
+                        continue;
+                    }
+                case 2: {
+                        if (wireType !== 2)
+                            break;
+                        if (!(message.advertisements && message.advertisements.length))
+                            message.advertisements = [];
+                        message.advertisements.push($root.p2p.Advertisement.decode(reader, reader.size(), $undefined, _depth + 1));
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        /**
+         * Decodes a SourceAdvertisementConfig message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof p2p.SourceAdvertisementConfig
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {p2p.SourceAdvertisementConfig & p2p.SourceAdvertisementConfig.$Shape} SourceAdvertisementConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SourceAdvertisementConfig.decodeDelimited = function(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.size());
+        };
+
+        /**
+         * Verifies a SourceAdvertisementConfig message.
+         * @function verify
+         * @memberof p2p.SourceAdvertisementConfig
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        SourceAdvertisementConfig.verify = function (message, _depth) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                return "max depth exceeded";
+            if (message.enabled != null && $Object.hasOwnProperty.call(message, "enabled"))
+                if (typeof message.enabled !== "boolean")
+                    return "enabled: boolean expected";
+            if (message.advertisements != null && $Object.hasOwnProperty.call(message, "advertisements")) {
+                if (!$Array.isArray(message.advertisements))
+                    return "advertisements: array expected";
+                for (let i = 0; i < message.advertisements.length; ++i) {
+                    let error = $root.p2p.Advertisement.verify(message.advertisements[i], _depth + 1);
+                    if (error)
+                        return "advertisements." + error;
+                }
+            }
+            return null;
+        };
+
+        /**
+         * Creates a SourceAdvertisementConfig message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof p2p.SourceAdvertisementConfig
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {p2p.SourceAdvertisementConfig} SourceAdvertisementConfig
+         */
+        SourceAdvertisementConfig.fromObject = function (object, _depth) {
+            if (object instanceof $root.p2p.SourceAdvertisementConfig)
+                return object;
+            if (!$util.isObject(object))
+                throw $TypeError(".p2p.SourceAdvertisementConfig: object expected");
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let message = new $root.p2p.SourceAdvertisementConfig();
+            if (object.enabled != null)
+                if (object.enabled)
+                    message.enabled = $Boolean(object.enabled);
+            if (object.advertisements) {
+                if (!$Array.isArray(object.advertisements))
+                    throw $TypeError(".p2p.SourceAdvertisementConfig.advertisements: array expected");
+                message.advertisements = $Array(object.advertisements.length);
+                for (let i = 0; i < object.advertisements.length; ++i) {
+                    if (!$util.isObject(object.advertisements[i]))
+                        throw $TypeError(".p2p.SourceAdvertisementConfig.advertisements: object expected");
+                    message.advertisements[i] = $root.p2p.Advertisement.fromObject(object.advertisements[i], _depth + 1);
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a SourceAdvertisementConfig message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof p2p.SourceAdvertisementConfig
+         * @static
+         * @param {p2p.SourceAdvertisementConfig} message SourceAdvertisementConfig
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        SourceAdvertisementConfig.toObject = function (message, options, _depth) {
+            if (!options)
+                options = {};
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let object = {};
+            if (options.arrays || options.defaults)
+                object.advertisements = [];
+            if (options.defaults)
+                object.enabled = false;
+            if (message.enabled != null && $Object.hasOwnProperty.call(message, "enabled"))
+                object.enabled = message.enabled;
+            if (message.advertisements && message.advertisements.length) {
+                object.advertisements = $Array(message.advertisements.length);
+                for (let j = 0; j < message.advertisements.length; ++j)
+                    object.advertisements[j] = $root.p2p.Advertisement.toObject(message.advertisements[j], options, _depth + 1);
+            }
+            return object;
+        };
+
+        /**
+         * Converts this SourceAdvertisementConfig to JSON.
+         * @function toJSON
+         * @memberof p2p.SourceAdvertisementConfig
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        SourceAdvertisementConfig.prototype.toJSON = function() {
+            return SourceAdvertisementConfig.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the type url for SourceAdvertisementConfig
+         * @function getTypeUrl
+         * @memberof p2p.SourceAdvertisementConfig
+         * @static
+         * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns {string} The type url
+         */
+        SourceAdvertisementConfig.getTypeUrl = function(prefix) {
+            if (prefix === $undefined)
+                prefix = "type.googleapis.com";
+            return prefix + "/p2p.SourceAdvertisementConfig";
+        };
+
+        return SourceAdvertisementConfig;
+    })();
+
+    p2p.Advertisement = (function() {
+
+        /**
+         * Properties of an Advertisement.
+         * @typedef {Object} p2p.Advertisement.$Properties
+         * @property {string|null} [url] Advertisement url
+         * @property {number|null} [weight] Advertisement weight
+         * @property {boolean|null} [r18] Advertisement r18
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of an Advertisement.
+         * @memberof p2p
+         * @interface IAdvertisement
+         * @augments p2p.Advertisement.$Properties
+         * @deprecated Use p2p.Advertisement.$Properties instead.
+         */
+
+        /**
+         * Shape of an Advertisement.
+         * @typedef {p2p.Advertisement.$Properties} p2p.Advertisement.$Shape
+         */
+
+        /**
+         * Constructs a new Advertisement.
+         * @memberof p2p
+         * @classdesc Represents an Advertisement.
+         * @constructor
+         * @param {p2p.Advertisement.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const Advertisement = function (properties) {
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * Advertisement url.
+         * @member {string} url
+         * @memberof p2p.Advertisement
+         * @instance
+         */
+        Advertisement.prototype.url = "";
+
+        /**
+         * Advertisement weight.
+         * @member {number} weight
+         * @memberof p2p.Advertisement
+         * @instance
+         */
+        Advertisement.prototype.weight = 0;
+
+        /**
+         * Advertisement r18.
+         * @member {boolean} r18
+         * @memberof p2p.Advertisement
+         * @instance
+         */
+        Advertisement.prototype.r18 = false;
+
+        /**
+         * Creates a new Advertisement instance using the specified properties.
+         * @function create
+         * @memberof p2p.Advertisement
+         * @static
+         * @param {p2p.Advertisement.$Properties=} [properties] Properties to set
+         * @returns {p2p.Advertisement} Advertisement instance
+         * @type {{
+         *   (properties: p2p.Advertisement.$Shape): p2p.Advertisement & p2p.Advertisement.$Shape;
+         *   (properties?: p2p.Advertisement.$Properties): p2p.Advertisement;
+         * }}
+         */
+        Advertisement.create = function(properties) {
+            return new Advertisement(properties);
+        };
+
+        /**
+         * Encodes the specified Advertisement message. Does not implicitly {@link p2p.Advertisement.verify|verify} messages.
+         * @function encode
+         * @memberof p2p.Advertisement
+         * @static
+         * @param {p2p.Advertisement.$Properties} message Advertisement message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Advertisement.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.url != null && $Object.hasOwnProperty.call(message, "url") && message.url !== "")
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.url);
+            if (message.weight != null && $Object.hasOwnProperty.call(message, "weight") && message.weight !== 0)
+                writer.uint32(/* id 2, wireType 0 =*/16).int32(message.weight);
+            if (message.r18 != null && $Object.hasOwnProperty.call(message, "r18") && message.r18 !== false)
+                writer.uint32(/* id 3, wireType 0 =*/24).bool(message.r18);
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified Advertisement message, length delimited. Does not implicitly {@link p2p.Advertisement.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof p2p.Advertisement
+         * @static
+         * @param {p2p.Advertisement.$Properties} message Advertisement message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Advertisement.encodeDelimited = function(message, writer) {
+            return this.encode(message, (writer || $Writer.create()).fork()).ldelim();
+        };
+
+        /**
+         * Decodes an Advertisement message from the specified reader or buffer.
+         * @function decode
+         * @memberof p2p.Advertisement
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {p2p.Advertisement & p2p.Advertisement.$Shape} Advertisement
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Advertisement.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message, value;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.p2p.Advertisement();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 2)
+                            break;
+                        if ((value = reader.stringVerify()).length)
+                            message.url = value;
+                        else
+                            delete message.url;
+                        continue;
+                    }
+                case 2: {
+                        if (wireType !== 0)
+                            break;
+                        if (value = reader.int32())
+                            message.weight = value;
+                        else
+                            delete message.weight;
+                        continue;
+                    }
+                case 3: {
+                        if (wireType !== 0)
+                            break;
+                        if (value = reader.bool())
+                            message.r18 = value;
+                        else
+                            delete message.r18;
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        /**
+         * Decodes an Advertisement message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof p2p.Advertisement
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {p2p.Advertisement & p2p.Advertisement.$Shape} Advertisement
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Advertisement.decodeDelimited = function(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.size());
+        };
+
+        /**
+         * Verifies an Advertisement message.
+         * @function verify
+         * @memberof p2p.Advertisement
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        Advertisement.verify = function (message, _depth) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                return "max depth exceeded";
+            if (message.url != null && $Object.hasOwnProperty.call(message, "url"))
+                if (!$util.isString(message.url))
+                    return "url: string expected";
+            if (message.weight != null && $Object.hasOwnProperty.call(message, "weight"))
+                if (!$util.isInteger(message.weight))
+                    return "weight: integer expected";
+            if (message.r18 != null && $Object.hasOwnProperty.call(message, "r18"))
+                if (typeof message.r18 !== "boolean")
+                    return "r18: boolean expected";
+            return null;
+        };
+
+        /**
+         * Creates an Advertisement message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof p2p.Advertisement
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {p2p.Advertisement} Advertisement
+         */
+        Advertisement.fromObject = function (object, _depth) {
+            if (object instanceof $root.p2p.Advertisement)
+                return object;
+            if (!$util.isObject(object))
+                throw $TypeError(".p2p.Advertisement: object expected");
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let message = new $root.p2p.Advertisement();
+            if (object.url != null)
+                if (typeof object.url !== "string" || object.url.length)
+                    message.url = $String(object.url);
+            if (object.weight != null)
+                if ($Number(object.weight) !== 0)
+                    message.weight = object.weight | 0;
+            if (object.r18 != null)
+                if (object.r18)
+                    message.r18 = $Boolean(object.r18);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from an Advertisement message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof p2p.Advertisement
+         * @static
+         * @param {p2p.Advertisement} message Advertisement
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        Advertisement.toObject = function (message, options, _depth) {
+            if (!options)
+                options = {};
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let object = {};
+            if (options.defaults) {
+                object.url = "";
+                object.weight = 0;
+                object.r18 = false;
+            }
+            if (message.url != null && $Object.hasOwnProperty.call(message, "url"))
+                object.url = message.url;
+            if (message.weight != null && $Object.hasOwnProperty.call(message, "weight"))
+                object.weight = message.weight;
+            if (message.r18 != null && $Object.hasOwnProperty.call(message, "r18"))
+                object.r18 = message.r18;
+            return object;
+        };
+
+        /**
+         * Converts this Advertisement to JSON.
+         * @function toJSON
+         * @memberof p2p.Advertisement
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        Advertisement.prototype.toJSON = function() {
+            return Advertisement.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the type url for Advertisement
+         * @function getTypeUrl
+         * @memberof p2p.Advertisement
+         * @static
+         * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns {string} The type url
+         */
+        Advertisement.getTypeUrl = function(prefix) {
+            if (prefix === $undefined)
+                prefix = "type.googleapis.com";
+            return prefix + "/p2p.Advertisement";
+        };
+
+        return Advertisement;
     })();
 
     p2p.Tag = (function() {
@@ -3772,6 +4458,7 @@ export const album = $root.album = (() => {
          * @property {string|null} [bookmark] SceneMeta bookmark
          * @property {number|null} [actionNum] SceneMeta actionNum
          * @property {common.Size.$Properties|null} [thumbnailSize] SceneMeta thumbnailSize
+         * @property {number|Long|null} [attachmentSize] SceneMeta attachmentSize
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -3860,6 +4547,14 @@ export const album = $root.album = (() => {
         SceneMeta.prototype.thumbnailSize = null;
 
         /**
+         * SceneMeta attachmentSize.
+         * @member {number|Long} attachmentSize
+         * @memberof album.SceneMeta
+         * @instance
+         */
+        SceneMeta.prototype.attachmentSize = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+        /**
          * Creates a new SceneMeta instance using the specified properties.
          * @function create
          * @memberof album.SceneMeta
@@ -3901,6 +4596,8 @@ export const album = $root.album = (() => {
                 writer.uint32(/* id 5, wireType 0 =*/40).int32(message.type);
             if (message.actionNum != null && $Object.hasOwnProperty.call(message, "actionNum") && message.actionNum !== 0)
                 writer.uint32(/* id 20, wireType 0 =*/160).int32(message.actionNum);
+            if (message.attachmentSize != null && $Object.hasOwnProperty.call(message, "attachmentSize") && (typeof message.attachmentSize === "object" ? message.attachmentSize.low || message.attachmentSize.high : message.attachmentSize !== 0))
+                writer.uint32(/* id 23, wireType 0 =*/184).int64(message.attachmentSize);
             if (message.thumbnailSize != null && $Object.hasOwnProperty.call(message, "thumbnailSize"))
                 $root.common.Size.encode(message.thumbnailSize, writer.uint32(/* id 31, wireType 2 =*/250).fork(), _depth + 1).ldelim();
             if (message.bookmark != null && $Object.hasOwnProperty.call(message, "bookmark") && message.bookmark !== "")
@@ -4022,6 +4719,15 @@ export const album = $root.album = (() => {
                         message.thumbnailSize = $root.common.Size.decode(reader, reader.size(), $undefined, _depth + 1, message.thumbnailSize);
                         continue;
                     }
+                case 23: {
+                        if (wireType !== 0)
+                            break;
+                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
+                            message.attachmentSize = value;
+                        else
+                            delete message.attachmentSize;
+                        continue;
+                    }
                 }
                 reader.skipType(wireType, _depth, tag);
                 if (!reader.discardUnknown) {
@@ -4093,6 +4799,9 @@ export const album = $root.album = (() => {
                 if (error)
                     return "thumbnailSize." + error;
             }
+            if (message.attachmentSize != null && $Object.hasOwnProperty.call(message, "attachmentSize"))
+                if (!$util.isInteger(message.attachmentSize) && !(message.attachmentSize && $util.isInteger(message.attachmentSize.low) && $util.isInteger(message.attachmentSize.high)))
+                    return "attachmentSize: integer|Long expected";
             return null;
         };
 
@@ -4156,6 +4865,16 @@ export const album = $root.album = (() => {
                     throw $TypeError(".album.SceneMeta.thumbnailSize: object expected");
                 message.thumbnailSize = $root.common.Size.fromObject(object.thumbnailSize, _depth + 1);
             }
+            if (object.attachmentSize != null)
+                if (typeof object.attachmentSize === "object" ? object.attachmentSize.low || object.attachmentSize.high : $Number(object.attachmentSize) !== 0)
+                    if ($util.Long)
+                        message.attachmentSize = $util.Long.fromValue(object.attachmentSize, false);
+                    else if (typeof object.attachmentSize === "string")
+                        message.attachmentSize = $parseInt(object.attachmentSize, 10);
+                    else if (typeof object.attachmentSize === "number")
+                        message.attachmentSize = object.attachmentSize;
+                    else if (typeof object.attachmentSize === "object")
+                        message.attachmentSize = new $util.LongBits(object.attachmentSize.low >>> 0, object.attachmentSize.high >>> 0).toNumber();
             return message;
         };
 
@@ -4182,6 +4901,11 @@ export const album = $root.album = (() => {
                 object.version = 0;
                 object.type = options.enums === $String ? "NORMAL" : 0;
                 object.actionNum = 0;
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, false);
+                    object.attachmentSize = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
+                } else
+                    object.attachmentSize = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                 object.thumbnailSize = null;
                 object.bookmark = "";
             }
@@ -4195,6 +4919,13 @@ export const album = $root.album = (() => {
                 object.type = options.enums === $String ? $root.album.SceneType.Enum[message.type] === $undefined ? message.type : $root.album.SceneType.Enum[message.type] : message.type;
             if (message.actionNum != null && $Object.hasOwnProperty.call(message, "actionNum"))
                 object.actionNum = message.actionNum;
+            if (message.attachmentSize != null && $Object.hasOwnProperty.call(message, "attachmentSize"))
+                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
+                    object.attachmentSize = typeof message.attachmentSize === "number" ? $BigInt(message.attachmentSize) : $util.Long.fromBits(message.attachmentSize.low >>> 0, message.attachmentSize.high >>> 0, false).toBigInt();
+                else if (typeof message.attachmentSize === "number")
+                    object.attachmentSize = options.longs === $String ? $String(message.attachmentSize) : message.attachmentSize;
+                else
+                    object.attachmentSize = options.longs === $String ? $util.Long.prototype.toString.call(message.attachmentSize) : options.longs === $Number ? new $util.LongBits(message.attachmentSize.low >>> 0, message.attachmentSize.high >>> 0).toNumber() : message.attachmentSize;
             if (message.thumbnailSize != null && $Object.hasOwnProperty.call(message, "thumbnailSize"))
                 object.thumbnailSize = $root.common.Size.toObject(message.thumbnailSize, options, _depth + 1);
             if (message.bookmark != null && $Object.hasOwnProperty.call(message, "bookmark"))
