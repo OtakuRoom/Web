@@ -28,6 +28,43 @@ test('page controls stop at the scene boundary without spending on the next scen
   expect(await count()).toBe(2)
 })
 
+test('RTL page keys stay within the scene while an actual touch swipe can cross it', async ({browser})=>{
+  const context=await browser.newContext({hasTouch:true,viewport:{width:390,height:844}})
+  try {
+    const page=await context.newPage()
+    const fixture=fixtureModule.replaceAll('actionNum:1','actionNum:2')
+      .replace("layout:'stack',actions:[{id:'one',media:await image()}]", "layout:'tileRight',actions:[{id:'one',media:await image()},{id:'two',media:await image()}]")
+      .replace("if(new TextDecoder().decode(body.sceneEncryptionData??body.attachmentEncryptionData)==='two')throw Error('fake response lost');", '')
+    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+    await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+    await page.goto('/album/view/fixture/scene/one')
+    await page.getByRole('button',{name:'Read using coins'}).tap()
+    const reader=page.locator('.scene-reader'),stage=page.locator('.reader-stage')
+    await expect(stage.locator('img')).toHaveCount(2)
+    await expect(page.getByRole('button',{name:'Previous page'})).toBeDisabled()
+    await reader.focus();await page.keyboard.press('ArrowRight')
+    await expect(page.locator('.reader-progress')).toHaveText('1 / 2')
+    await page.keyboard.press('ArrowLeft')
+    await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
+    await expect(page.getByRole('button',{name:'Next page'})).toBeDisabled()
+    await page.keyboard.press('ArrowLeft')
+    await expect(page).toHaveURL(/\/scene\/one$/)
+    expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+    const rect=(await stage.boundingBox())!,y=rect.y+rect.height/2,x=rect.x+rect.width/4
+    const cdp=await context.newCDPSession(page)
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+120,y}]})
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await expect(page).toHaveURL(/\/scene\/two$/)
+    await expect(stage.locator('img')).toHaveCount(2)
+    expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('2')
+    await page.getByRole('button',{name:'Previous scene'}).click()
+    await expect(page).toHaveURL(/\/scene\/one$/)
+    await expect(stage.locator('img')).toHaveCount(2)
+    expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('2')
+  }finally{await context.close()}
+})
+
 test('only fresh reading gestures consume coins; history, reload and unknown targets do not replay',async({page})=>{
   await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))

@@ -78,6 +78,10 @@ export function attachmentRows(actions: readonly ReaderAction[], expanded: Reado
   return rows
 }
 
+export function hasDisplayableText(value?: string | null) {
+  return !!value?.replace(/[\s\u200b-\u200d\ufeff]/g, '')
+}
+
 // Check the current geometry again at the decision point. A queued observer
 // notification may predate a resize or the closing of a covering dialog.
 export function frameInView(frame?: Element) {
@@ -86,7 +90,7 @@ export function frameInView(frame?: Element) {
   const stage = reader?.getBoundingClientRect()
   // A strip shorter than a single reader control cannot show a usable page.
   if (!stage || stage.height < 44 || stage.width < 44) return false
-  if (frame.matches('.reader-rich, .reader-text') && !frame.textContent?.replace(/[\s\u200b-\u200d\ufeff]/g, '')) return false
+  if (frame.matches('.reader-rich, .reader-text') && !hasDisplayableText(frame.textContent)) return false
   for (let element:Element|null = frame; element; element = element.parentElement) {
     const style = getComputedStyle(element)
     if (style.visibility !== 'visible' || Number(style.opacity) === 0) return false

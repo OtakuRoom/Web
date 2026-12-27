@@ -252,7 +252,15 @@ for (const obstruction of ['one-pixel','covered','blank-text'] as const) test('a
   if(obstruction==='one-pixel') await page.addStyleTag({content:'.reader-stage img { width:1px !important; height:1px !important }'})
   if(obstruction==='covered') await page.addStyleTag({content:'.reader-stage::after {content:"";position:absolute;inset:0;z-index:100;background:black}'})
   await buy(page).click()
-  if(obstruction==='blank-text') await expect(page.locator('.reader-rich')).toBeVisible()
+  if(obstruction==='blank-text') {
+    await expect(page.getByText('This page has no displayable content.',{exact:true})).toBeVisible()
+    await expect(page.locator('.reader-rich')).toHaveCount(0)
+    for(const [language,message] of [['cn','此页没有可显示的内容。'],['tw','此頁沒有可顯示的內容。'],['ja','このページに表示できる内容はありません。']]){
+      await page.locator('.language select').selectOption(language)
+      await expect(page.getByText(message,{exact:true})).toBeVisible()
+    }
+    await page.locator('.language select').selectOption('en')
+  }
   else await page.locator('.reader-stage img').evaluate((img:HTMLImageElement)=>img.decode())
   await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
   expect(await page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))).toBe(false)

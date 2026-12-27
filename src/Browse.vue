@@ -105,6 +105,10 @@ const {
   sceneIndex: currentSceneIndex, content: sceneContent, state: readState, stop: stopReading, load: prepareReading,
   read: readCurrentScene, ready: contentReady, resumeSlides, reserveReading, assetsUnavailable: handleAssetsUnavailable,
 } = useSceneReading(albumView)
+const pendingVideo = computed(() => {
+  const scene = albumView.value?.scenes[currentSceneIndex.value]
+  return readState.value === 'attachment' && scene?.kind === 2 ? scene : undefined
+})
 const checking = ref(false)
 async function checkBalance() {
   if (checking.value) return
@@ -146,7 +150,7 @@ function preventRepeatPress(event: MouseEvent) {
   const {timeStamp:time, clientX:x, clientY:y} = event
   const reader = !!sceneContent.value
   // A scene and a video attachment are separate paid actions even on the same route.
-  const accessAction = event.target.closest('.reader-access button') ? readState.value : undefined
+  const accessAction = event.target.closest('.reader-access > button') ? readState.value : undefined
   if (prior && (prior.path !== route.fullPath || prior.reader !== reader || prior.accessAction !== accessAction) &&
       time - prior.time < 400 && Math.hypot(x - prior.x, y - prior.y) < 16) {
     prior.time = time
@@ -550,7 +554,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
           <p v-else-if="readState === 'limit'">{{ t.dailyLimit }}</p>
           <template v-else>
             <p v-if="readState === 'reload'">{{ t.authorizedLoadFailed }}</p>
-            <p v-else-if="readState === 'attachment'">{{ t.attachmentNeeded }}</p>
+            <p v-else-if="readState === 'attachment'">{{ pendingVideo ? t.videoAttachmentNeeded : t.attachmentNeeded }}</p>
             <p v-else-if="readState === 'failed'">{{ t.loadBeforePurchase }}</p>
             <p v-else-if="readState === 'blocked'">{{ t.authorizationBlocked }}</p>
             <p v-else-if="readState === 'denied'">{{ t.deniedRead }}</p>
@@ -560,8 +564,10 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
             </template>
             <button type="button" :disabled="offline" @click="readCurrentScene()">
               {{ readState === 'authorized' ? t.read : readState === 'reload' ? t.reloadContent :
-                readState === 'attachment' ? (albumView.scenes[currentSceneIndex]?.kind === 2 ? t.playWithCoins : t.readAttachment) : readState === 'blocked' ? t.retry : t.readWithCoins }}
+                readState === 'attachment' ? (pendingVideo ? t.playWithCoins : t.readAttachment) : readState === 'blocked' ? t.retry : t.readWithCoins }}
             </button>
+            <CardArtwork v-if="pendingVideo" :key="pendingVideo.ipfsHash" class="video-access-preview" kind="scene"
+              :label="pendingVideo.bookmark || t.video" :load="signal => loadSceneThumbnail(pendingVideo!, signal)" />
           </template>
         </template>
         <p v-else>{{ currentSceneIndex < 0 ? t.sceneUnavailable : t.previewUnavailable }}</p>

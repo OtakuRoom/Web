@@ -63,6 +63,32 @@ test('a failed authorized video read can reload its attachment without another p
   expect(await videoLedger(page)).toEqual([1,1,2])
 })
 
+test('the separate video charge shows a public preview and a keep-tab-open notice in all languages', async ({page})=>{
+  await page.setViewportSize({width:320,height:740})
+  const fixture=paidVideo.replace('loadSceneThumbnail=image',"loadSceneThumbnail=async()=>{localStorage.setItem('public-preview','yes');return await image()}")
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture/scene/one')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  await expect(page.locator('.video-access-preview img')).toBeVisible()
+  for(const [language,message,button] of [
+    ['en','The scene is unlocked. Video playback is charged separately. Keep this tab open.','Play using coins'],
+    ['cn','场景已解锁，视频另计费。请保留本页。','使用金币播放'],
+    ['tw','場景已解鎖，影片另計費。請保留本頁。','使用金幣播放'],
+    ['ja','シーンは解放済みです。動画の再生は別料金です。このタブを開いたままにしてください。','コインで再生'],
+  ]){
+    await page.locator('.language select').selectOption(language)
+    const notice=page.getByText(message,{exact:true})
+    await expect(notice).toBeVisible()
+    await expect(page.getByRole('button',{name:button})).toBeVisible()
+    expect(await notice.evaluate(el=>el.getBoundingClientRect().right<=innerWidth && el.scrollWidth<=el.clientWidth)).toBe(true)
+    expect(await videoLedger(page)).toEqual([1,0,0])
+  }
+  expect(await page.evaluate(()=>localStorage.getItem('public-preview'))).toBe('yes')
+  await expect(page.locator('.reader-video video')).toHaveCount(0)
+  expect(await page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))).toBe(false)
+})
+
 test('slideshow enters a video scene without buying its attachment until Play is clicked', async ({page}) => {
   const fixture=fixtureModule
     .replace("identity:'two',bookmark:'Scene two',ipfsHash:'scene-two',version:1,kind:0", "identity:'two',bookmark:'Video',ipfsHash:'scene-two',version:1,kind:2")

@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from "vue"
 import { t } from "./i18n"
 import ReaderVideo from "./ReaderVideo.vue"
-import { attachmentParentKeys, attachmentRows, frameInView, moveAction, onReadingPause, readingPaused, presentation, rightToLeft, visualMedia, type ReaderAction, type ReadingDirection, type SceneLayout } from "./reader-state"
+import { attachmentParentKeys, attachmentRows, frameInView, hasDisplayableText, moveAction, onReadingPause, readingPaused, presentation, rightToLeft, visualMedia, type ReaderAction, type ReadingDirection, type SceneLayout } from "./reader-state"
 
 const props = defineProps<{
   actions: readonly ReaderAction[]
@@ -75,7 +75,7 @@ function updateVisibility() {
 }
 let lastPan: { id: string; left: number; top: number; zoom: number } | undefined
 const paged = computed(() => props.actions.length > 1 && props.layout !== "attachment")
-type DisplayAction = ReaderAction & { url?: string; thumb?: string; kind: ReturnType<typeof visualMedia> | "canvas"; text?: string; html?: string }
+type DisplayAction = ReaderAction & { url?: string; thumb?: string; kind: ReturnType<typeof visualMedia> | "canvas"; text?: string; html?: string; empty?: boolean }
 const displayed = shallowRef<DisplayAction[]>([])
 function release(entry: DisplayAction) {
   if (entry.url) URL.revokeObjectURL(entry.url)
@@ -92,10 +92,11 @@ async function readText(entry: DisplayAction, index: number) {
     const mime = media.type.split(";")[0].trim().toLowerCase()
     const html = mime === "text/plain" ? undefined : (await import("./reader-text")).sanitizeReadingText(text, mime)
     if (displayed.value[index] !== entry) return
-    const ready = { ...entry, text, html }
+    const empty = !hasDisplayableText(html === undefined ? text : new DOMParser().parseFromString(html,'text/html').body.textContent)
+    const ready = { ...entry, text, html, empty }
     displayed.value = displayed.value.map(item => item === entry ? ready : item)
     await nextTick()
-    if (displayed.value[index] === ready) mediaReady(entry.id)
+    if (displayed.value[index] === ready) (empty ? mediaUnavailable : mediaReady)(entry.id)
   } catch { if (displayed.value[index] === entry) markError(entry.id) }
 }
 watch(() => props.actions, (actions, previous) => {
@@ -122,7 +123,7 @@ watch(() => props.actions, (actions, previous) => {
 }, { immediate: true })
 const slideBlocked = computed(() => {
   const page = displayed.value[focus.value]
-  return !page || page.kind === 'unsupported' || page.kind === 'video' || errors.value.size > 0
+  return !page || page.empty || page.kind === 'unsupported' || page.kind === 'video' || errors.value.size > 0
 })
 const canNext = computed(() => moveAction(focus.value, props.actions.length, 1, props.sceneIndex, props.sceneCount) !== undefined)
 const canNextPage = computed(() => focus.value + 1 < props.actions.length)
@@ -142,7 +143,7 @@ const entries = computed(() => mode.value === "single" ? displayed.value.slice(f
 // Keep the user's magnification for the repaired page, never for its recovery prompt.
 const viewZoom = computed(() => {
   const page = entries.value[0]
-  if (mode.value === 'single' && page && (errors.value.has(page.id) || page.kind === 'unsupported')) return 1
+  if (mode.value === 'single' && page && (page.empty || errors.value.has(page.id) || page.kind === 'unsupported')) return 1
   return zoom.value
 })
 const canPreviousPage = computed(() => focus.value > 0)
@@ -419,6 +420,7 @@ onUnmounted(() => {
             <p>{{ t.authorizedLoadFailed }}</p>
             <button class="reader-button" type="button" :aria-disabled="!!reloading" @click="!reloading && emit('reload', action.id)">{{ reloading ? t.loadingContent : t.reloadContent }}</button>
           </div>
+          <div v-else-if="action.empty" class="reader-message" role="status">{{ t.emptyPageContent }}</div>
           <div v-else-if="action.kind === 'unsupported'" class="reader-message" role="status">{{ action.problem === 'assets' ? t.readerAssetsUnavailable : t.unsupportedMedia }}</div>
           <component v-else-if="action.kind === 'canvas' && action.canvas && SharedCanvasReadOnly"
             :is="SharedCanvasReadOnly" :scene="action.canvas" :zoom="zoom" :cascade="mode === 'cascade'" :label="action.label || t.actions"

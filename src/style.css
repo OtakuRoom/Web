@@ -162,6 +162,7 @@ p { color: var(--muted); line-height: 1.65; }
 .balance-hint { margin: .6rem 0; }
 .reader-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin: 1.25rem 0; }
 .reader-count { font-variant-numeric: tabular-nums; font-size: .93rem; color: var(--muted); }
+.video-access-preview { max-width: 240px; margin-top: .85rem; --art-ratio: 16 / 9; border-radius: 8px; }
 .reader-pagination { margin-left: auto; display: flex; gap: .5rem; }
 .reader-toolbar .button { font-size: .84rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
