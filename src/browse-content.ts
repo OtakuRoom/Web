@@ -188,6 +188,7 @@ export interface SourceView {
   source: PublicationSource
   albums: PublicAlbum[]
   partial: boolean
+  conflictingIdentities?: ReadonlySet<string>
 }
 
 // Keep only the active partial result's verified objects. PublicationReader
@@ -214,7 +215,8 @@ async function sourceAlbums(input: string | PublicationSource, signal: AbortSign
   const client = await getReader()
   const pages = target || limit ? undefined : new Map<string, PublicAlbum[]>()
   const albums: PublicAlbum[] = []
-  const seen = new Set<string>()
+  const seen = new Map<string, PublicAlbum>()
+  const conflictingIdentities = new Set<string>()
   let failure: Error | undefined
   manifests: for (const hash of new Set(source.manifests.map(item => item.metaIpfsHash))) {
     let page = source === prior ? saved?.pages.get(hash) : undefined
@@ -235,14 +237,24 @@ async function sourceAlbums(input: string | PublicationSource, signal: AbortSign
     check()
     pages?.set(hash, page)
     for (const album of page) {
-      if ((target && album.ipfsHash !== target) || seen.has(album.ipfsHash)) continue
-      seen.add(album.ipfsHash)
+      if (target && album.ipfsHash !== target) continue
+      const priorAlbum = seen.get(album.ipfsHash)
+      if (priorAlbum) {
+        // One card per CID. Conflicting signed identities cannot update a saved edition.
+        if (priorAlbum.signer !== album.signer || priorAlbum.identity !== album.identity ||
+            priorAlbum.version !== album.version) {
+          conflictingIdentities.add(priorAlbum.identity)
+          conflictingIdentities.add(album.identity)
+        }
+        continue
+      }
+      seen.set(album.ipfsHash, album)
       albums.push(album)
       if (target || (limit && albums.length >= limit)) break manifests
     }
   }
   check()
-  const view = Object.freeze({source, albums, partial: !!failure})
+  const view = Object.freeze({source, albums, partial: !!failure, conflictingIdentities})
   if (failure && pages) {
     if (!pages.size) throw failure
     partialPages.set(view, {revision, pages})

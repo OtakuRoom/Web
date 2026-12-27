@@ -6,7 +6,7 @@ import { albumDirections, lastAlbumQueries, lastSceneFilters, visit, type CardPo
 import type { ReadingDirection, ReadingPosition } from './reader-state'
 import { t, locale } from './i18n'
 import { accountLink, t as accountLabels } from './account-ui'
-import { clearHistory, favorites, history, remember, toggleFavorite, lastReadFor, lastReadForAlbum, forgetLastRead } from './library'
+import { clearHistory, favorites, favoritesUnavailable, history, remember, lastReadFor, lastReadForAlbum, forgetLastRead } from './library'
 import { nativeShare, parseSceneHint, parseShare, type PublicShareTarget } from './share'
 import { catalogAllowsStoredPath } from './content/source-policy'
 import { retryRead } from './network/read-retry'
@@ -23,6 +23,9 @@ import AlbumGrid from './AlbumGrid.vue'
 import CatalogStatus from './CatalogStatus.vue'
 import SceneReader from './SceneReader.vue'
 import PublicationActions from './PublicationActions.vue'
+import FavoriteNotice from './FavoriteNotice.vue'
+import { favoriteEntry } from './favorite-edition'
+import { useFavorites } from './use-favorites'
 import { emptyAlbumQuery, filterAlbums, filterScenes, sceneEntryTitle, sceneTitle, type AlbumQuery } from './album-query'
 import { loadAlbum, loadSourceIcon, loadSceneThumbnail, previewSourceNames, loadSourceNames, sourceCatalogRevision, currentPolicy, isProductionReading, isPublicMetadataOnly, canReadScenes, type AlbumView, type SourceView, type PublicScene } from './browse-content'
 
@@ -124,7 +127,6 @@ const libraryPath = computed(() => {
   if (production || fixed) url.searchParams.set('source', albumView.value.source.sourceName)
   return url.pathname + url.search
 })
-const saved = computed(() => favorites.value.some(item => item.path === libraryPath.value))
 function canShowLocalPath(value: string): boolean {
   return (!production && !fixed) || catalogAllowsStoredPath(value, previewSourceNames())
 }
@@ -203,12 +205,14 @@ function sourceAdded() {
   sourceGroup.value = 'all'
   homeFilter.value = ''
 }
-function favorite() {
+const favorite = useFavorites(() => {
   if (!libraryPath.value) return
   const title = sourceView.value?.source.name || albumView.value?.album.name || String(route.params.name ?? route.params.cid ?? '')
   const scene = route.name === 'scene' ? albumView.value?.scenes[currentSceneIndex.value] : undefined
-  toggleFavorite({ path: libraryPath.value, title: scene ? sceneEntryTitle(title, scene, currentSceneIndex.value, t.value.scene) : title })
-}
+  const name = scene ? sceneEntryTitle(title, scene, currentSceneIndex.value, t.value.scene) : title
+  return favoriteEntry(libraryPath.value, name, route.name === 'album' ? albumView.value?.album : undefined)
+}, canShowLocalPath)
+
 function albumLink(cid: string, source: string) {
   return { name: 'album', params: { cid }, query: { source } }
 }
@@ -597,13 +601,21 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
       <ul class="saved-list"><li><RouterLink :to="historyResume.path">{{ historyResume.title }} <span aria-hidden="true">›</span></RouterLink></li></ul>
     </template>
     <input v-model="filter" :placeholder="t.search" :aria-label="t.search" class="list-filter" />
-    <div v-if="!localItems.length && !historyResume" class="empty-state" role="status"><p>{{ filter ? t.noResults : t.noItems }}</p></div>
+    <FavoriteNotice v-if="route.name === 'favorites'" :favorite="favorite" />
+    <div v-if="!localItems.length && !historyResume && (route.name !== 'favorites' || !favoritesUnavailable)" class="empty-state" role="status"><p>{{ filter ? t.noResults : t.noItems }}</p></div>
     <ul v-if="localItems.length" class="saved-list">
-      <li v-for="item in localItems" :key="item.path">
+      <li v-for="(item,index) in localItems" :key="item.path" :class="{ 'favorite-row': route.name === 'favorites' }">
         <RouterLink :to="item.path">
           <span><small v-if="route.name === 'history' && item.path.includes('/album/')">{{ item.path.includes('/scene/') ? t.scene : t.categoryLabels[0] }}</small>{{ item.title }}</span>
-          <span aria-hidden="true">›</span>
+          <span v-if="route.name === 'history'" aria-hidden="true">›</span>
         </RouterLink>
+        <button v-if="route.name === 'favorites'" type="button" class="secondary remove-favorite"
+          :aria-label="t.unsave + ' ' + item.title" :title="t.unsave" :aria-disabled="favorite.busy"
+          @click="favorite.remove(item,index)">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path fill="currentColor" d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z" />
+          </svg>
+        </button>
       </li>
     </ul>
   </section>
@@ -629,8 +641,8 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
       <div v-else class="publication-info">
         <h1>{{ albumView?.album.name || (route.name === 'source' ? t.sourceLibrary : t.albums) }}</h1>
       </div>
-      <PublicationActions :can-favorite="!!(sourceView || albumView)" :saved="saved" :native="native"
-        :share-target="shareTarget" :allowed-sources="previewSourceNames()" @favorite="favorite" />
+      <PublicationActions :favorite="sourceView || albumView ? favorite : undefined" :native="native"
+        :share-target="shareTarget" :allowed-sources="previewSourceNames()" />
     </header>
 
     <LoadState v-if="loading && !sourceView" :kind="route.name === 'scene' ? 'reader' : route.name === 'album' ? 'scene' : 'album'" :offline="offline" />
@@ -687,8 +699,8 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
         :title="albumView.scenes[currentSceneIndex]?.bookmark || albumView.album.name" :initial-action="initialAction" :resume-slides="resumeSlides"
         @ready="contentReady" @reload="readCurrentScene" @navigate-scene="navigateScene" @back="backToAlbum" @assets-unavailable="handleAssetsUnavailable">
         <template #options>
-          <PublicationActions :can-favorite="true" :saved="saved" :native="native"
-            :share-target="shareTarget" :allowed-sources="previewSourceNames()" @favorite="favorite" />
+          <PublicationActions :favorite="favorite" :native="native"
+            :share-target="shareTarget" :allowed-sources="previewSourceNames()" />
           <div class="reader-account-links">
             <RouterLink class="button secondary" :to="accountLink(route, '/account')">{{ accountLabels.account }}</RouterLink>
             <RouterLink class="button secondary" :to="accountLink(route, '/gifts')">{{ accountLabels.gifts }}</RouterLink>
@@ -696,8 +708,8 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
         </template>
       </SceneReader>
       <template v-else>
-      <PublicationActions class="scene-actions" :can-favorite="currentSceneIndex >= 0" :saved="saved" :native="native"
-        :share-target="shareTarget" :allowed-sources="previewSourceNames()" @favorite="favorite" />
+      <PublicationActions class="scene-actions" :favorite="currentSceneIndex >= 0 ? favorite : undefined" :native="native"
+        :share-target="shareTarget" :allowed-sources="previewSourceNames()" />
       <h1 class="reader-page-title">{{ albumView.scenes[currentSceneIndex]?.bookmark || albumView.album.name }}</h1>
       <div class="reader-toolbar">
         <RouterLink :to="albumLink(albumView.album.ipfsHash, albumView.source.sourceName)" class="button secondary">{{ t.back }}</RouterLink>

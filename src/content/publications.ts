@@ -49,6 +49,7 @@ export interface PublicationSource {
 
 export interface PublicAlbum {
   identity: string;
+  signer?: string;
   ipfsHash: string;
   name: string;
   version: number;
@@ -225,23 +226,18 @@ function publicImage(bytes: unknown): Blob | undefined {
   return mime ? new Blob([new Uint8Array(bytes).buffer], { type: mime }) : undefined;
 }
 
-async function verifyAlbum(album: AlbumWire): Promise<boolean> {
+async function albumSigner(album: AlbumWire): Promise<string | undefined> {
   if (!album.identity || !album.publicKey?.length || !album.signature?.length ||
-      !album.ipfsHashSignature?.length || !Number.isSafeInteger(album.version) || album.version < 1) {
-    return false;
-  }
+      !album.ipfsHashSignature?.length || !Number.isSafeInteger(album.version) || album.version < 1) return;
   try {
     validateCid(album.ipfsHash);
     const publicKey = publicKeyFromProtobuf(album.publicKey);
     const encoder = new TextEncoder();
-    return await publicKey.verify(encoder.encode(album.identity), album.signature) &&
-      await publicKey.verify(
-        encoder.encode(`${album.ipfsHash}@${album.version}`),
-        album.ipfsHashSignature,
-      );
-  } catch {
-    return false;
-  }
+    if (await publicKey.verify(encoder.encode(album.identity), album.signature) &&
+        await publicKey.verify(encoder.encode(`${album.ipfsHash}@${album.version}`), album.ipfsHashSignature)) {
+      return publicKey.toCID().toString();
+    }
+  } catch { /* A malformed key or signature cannot establish identity. */ }
 }
 
 /** Reads only the publication directory obtained through verified IPNS and CID reads. */
@@ -372,19 +368,21 @@ export class PublicationReader {
       try { systemTagIds = tagIds(album.systemTagIds); }
       catch { continue; } // Unknown classification must not expose this album or its images.
       if (systemTagIds.includes(restrictedTagId)) continue;
-      if (!await verifyAlbum(album)) throw new Error('Album publication signature is invalid.');
+      const signer = await albumSigner(album);
+      if (!signer) throw new Error('Album publication signature is invalid.');
       if (identities.has(album.identity)) throw new Error('Duplicate album identity.');
       identities.add(album.identity);
-      allowed.push({album,systemTagIds});
+      allowed.push({album,signer,systemTagIds});
     }
     const ratings = allowed.length && manifest.extendIpfsHash
       ? await this.readAlbumRatings(manifest.extendIpfsHash, signal)
       : new Map<string, PublishedAlbumRating>();
     this.requireSource(source.sourceName);
     const result: PublicAlbum[] = [];
-    for (const {album,systemTagIds} of allowed) {
+    for (const {album,signer,systemTagIds} of allowed) {
       const entry: PublicAlbum = Object.freeze({
         identity: album.identity,
+        signer,
         ipfsHash: validateCid(album.ipfsHash),
         name: stringField(album.name),
         version: album.version,

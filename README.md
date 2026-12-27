@@ -144,6 +144,14 @@ On a small screen these pages are also reachable from the reader’s **More**
 menu. Back returns to the same tab’s reader, paused, when the account, source
 and scene still match. It can reuse an existing grant but cannot buy one.
 
+Favorites stay in the browser for this site. Adding another favorite never
+truncates the list. A failed save leaves the last saved value in place. You can
+remove a broken link in **Favorites** and undo the removal. For a newer edition,
+**Update favorite** checks the current signed source, publishing key, album
+identity and version before replacing the old link. This check requires a
+complete, unambiguous catalog. Older links without identity data remain separate.
+No charge, reading grant or saved position moves to another edition.
+
 After a scene first becomes visible, this browser remembers the location for
 up to 24 albums per account, keyed by source and album. An incoming App share
 can select a different card explicitly. Neither selection starts a purchase.
@@ -209,6 +217,10 @@ live advertisements.
 换号失败可重新输入登录 ID 或明确返回原账户。刷新仍按已保存的账户登录。
 邀请码绑定结果不明时，可在邀请页核对。刷新余额不会再次提交邀请码。
 部分目录超时仍可浏览已验证的相册。重试时重新核实来源，签名路径未变就只补缺页。
+
+收藏保存在当前浏览器，新增收藏不会挤掉早期条目。保存失败会保留原记录。
+失效链接可在收藏列表移除或撤销移除。新版相册可手动“更新收藏”，核对完整来源目录、
+发布者签名、相册身份及版本后才会替换。旧记录缺少身份信息时保持独立，阅读授权和进度不会转移。
 
 看到正文后，本浏览器会按账户和来源保留最近 24 本相册的阅读位置。
 分享链接指定的场景优先，定位卡片不会自动购买。清除历史时会清除当前站点范围内的进度。

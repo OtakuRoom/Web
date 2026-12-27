@@ -366,6 +366,46 @@ describe('verified multi-manifest sources', () => {
     expect(calls()).toEqual(['a', 'b', 'c', 'a', 'b', 'c', 'a', 'b', 'c'])
   })
 
+  it('requires a unique fully verified edition before replacing a local favorite', async () => {
+    const {readAlbums, readScenes} = await fixture()
+    const {verifyEdition, previousEdition} = await import('../../src/favorite-edition')
+    const {favorites} = await import('../../src/library')
+    const old = CID.createV1(0x55,await sha256.digest(new TextEncoder().encode('old'))).toString()
+    const edition = (cid:string, version:number) => ({
+      path:'/album/view/'+cid+'?source='+first, title:'River', album:{identity:'river',signer:'publisher',version},
+    })
+    const before = edition(old,1), after = edition(album,2)
+    const current = {...after.album,ipfsHash:album}
+    favorites.value = [before]
+    expect(previousEdition(after)).toEqual(before)
+    expect(previousEdition({...after,album:{...after.album,signer:'someone-else'}})).toBeUndefined()
+    expect(previousEdition(edition(album,1))).toBeUndefined()
+    expect(previousEdition({...after,path:after.path.replace(first,second)})).toBeUndefined()
+    favorites.value = [{path:before.path,title:before.title}]
+    expect(previousEdition(after)).toBeUndefined()
+    favorites.value = [before]
+    const check = () => verifyEdition(before,after,signal())
+    readAlbums.mockResolvedValueOnce([current])
+    expect(await check()).toBe(true)
+    readAlbums.mockResolvedValueOnce([current]).mockResolvedValueOnce([{...current,ipfsHash:old}])
+    expect(await check()).toBe(false)
+    const otherTitle = {...current,identity:'different'}
+    const otherPublisher = {...current,signer:'someone-else'}
+    readAlbums.mockResolvedValueOnce([current]).mockResolvedValueOnce([otherTitle])
+    expect(await check()).toBe(false)
+    // A second identity for the same CID must not be hidden by card de-duplication.
+    const alternate = {...otherTitle,ipfsHash:old}
+    const fork = {...current,ipfsHash:old}
+    readAlbums.mockResolvedValueOnce([current]).mockResolvedValueOnce([alternate]).mockResolvedValueOnce([fork])
+    expect(await check()).toBe(false)
+    readAlbums.mockResolvedValueOnce([otherPublisher])
+    expect(await check()).toBe(false)
+    readAlbums.mockResolvedValueOnce([current]).mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+    expect(await check()).toBe(false)
+    expect(readScenes).not.toHaveBeenCalled()
+    expect(favorites.value).toEqual([before])
+  })
+
   it('does not treat a missing page as evidence the target is absent', async () => {
     const {content, readAlbums, calls, readSource, manifests} = await fixture()
     readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)

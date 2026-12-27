@@ -169,6 +169,10 @@ main:has(> :is(.home-view, .search-view, .album-view, .source-view)) { width: mi
 .saved-list { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: .6rem; }
 .saved-list small { display: block; font-size: .8rem; color: var(--muted); margin-bottom:.25rem; }
 .saved-list a { padding: 1rem; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); display: flex; justify-content: space-between; overflow-wrap: anywhere; }
+.favorite-row { display: grid; grid-template-columns: minmax(0, 1fr) 52px; align-items: center; border: 1px solid var(--line); background: var(--surface); border-radius: 9px; }
+.favorite-row a { border: 0; }
+.favorite-row .remove-favorite { width: 44px; height: 44px; padding: 0; color: var(--accent); border: none; background: none; }
+.favorite-row .remove-favorite:hover { background: var(--line); }
 .scene-actions { justify-content: flex-end; margin-bottom: .5rem; }
 .scene-actions > button, .scene-actions > .button { min-height: 44px; padding: .45rem .65rem; }
 .scene-grid .gallery-card:has(.gallery-link[aria-current]) { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -338,6 +342,12 @@ button.random-album { display: inline-flex; align-items: center; gap: .4rem; pad
   box-shadow: 0 4px 24px #100d1c66;
 }
 .catalog-warning button { flex: none; min-width: 44px; min-height: 44px; }
+.favorite-notice.floating { gap: .5rem; }
+.favorite-notice span { flex: 1; overflow-wrap: anywhere; }
+.favorite-notice button { padding: .45rem .65rem; }
+.library-view:has(.favorite-notice) .saved-list { margin-bottom: 8rem; }
+.reader-options-panel .favorite-notice.floating { position: static; transform: none; width: 100%; flex-wrap: wrap; }
+.reader-options-panel .favorite-notice span { flex: 1 0 100%; }
 .catalog-new-results small { display: block; margin-top: .25rem; color: var(--muted); }
 .catalog-new-results button { min-height: 44px; max-width: 62%; white-space: normal; }
 .catalog-warning.floating + .album-grid { margin-bottom: 7rem; }

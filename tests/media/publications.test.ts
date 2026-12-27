@@ -76,19 +76,19 @@ async function fixture(tampered = false, legacyAlbum = false, nativePrefix = fal
       return new Uint8Array(sharing.subarray(options.offset,options.offset+options.length));
     }),
   };
-  return {network,sourceName,foreignName,manifestCid,foreignManifest,albumCid,canonicalAlbumCid,sceneCid,icon,cover,crop};
+  return {signer:key.publicKey.toCID().toString(),network,sourceName,foreignName,manifestCid,foreignManifest,albumCid,canonicalAlbumCid,sceneCid,icon,cover,crop};
 }
 
 describe('public publication metadata',()=>{
   it('resolves actual source identity and reads only its two-signature album and scenes',async()=>{
-    const {network,sourceName,manifestCid,foreignManifest,albumCid,sceneCid}=await fixture();
+    const {signer,network,sourceName,manifestCid,foreignManifest,albumCid,sceneCid}=await fixture();
     const reader = new PublicationReader(network);
     const source = await reader.readSource(`/ipns/${sourceName}`);
     expect(network.resolveName).toHaveBeenCalledWith(sourceName,{signal:undefined});
     expect(source).toMatchObject({name:'Test publisher',publisherName:'Test owner',manifests:[{metaIpfsHash:manifestCid}],albumCount:1,sceneCount:2});
     await expect(reader.readAlbums(source,foreignManifest)).rejects.toThrow('verified publication');
     const [album]=await reader.readAlbums(source,manifestCid);
-    expect(album).toMatchObject({ipfsHash:albumCid,name:'Synthetic album',version:2,thumbnailPath:`/ipfs/${albumCid}/thumbnail`});
+    expect(album).toMatchObject({signer,ipfsHash:albumCid,name:'Synthetic album',version:2,thumbnailPath:`/ipfs/${albumCid}/thumbnail`});
     const scenes=await reader.readScenes(album);
     expect(scenes[0]).toEqual({identity:'synthetic-scene',ipfsHash:sceneCid,version:1,kind:0,bookmark:'Test',actionNum:2,thumbnailSize:{width:384,height:384}});
     await expect(reader.readScenes({...album})).rejects.toThrow('verified');

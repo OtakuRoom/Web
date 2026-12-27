@@ -34,22 +34,22 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     const sign=(value:string)=>key.sign(new TextEncoder().encode(value))
     const cover=new URL('../media/fixtures/red.png',import.meta.url)
     const sceneCid=await network.addFile(fileURLToPath(cover))
-    const manifests: {sourceAddress:string;metaIpfsHash:string;albumNum:number;sceneNum:number}[]=[]
-    for(const identity of ['River','Garden']) {
-      const album=join(network.root,identity)
+    async function publishAlbum(identity:string,version=1) {
+      const album=join(network.root,identity+'-'+version)
       await mkdir(album)
       await copyFile(cover,join(album,'crop_thumbnail'))
       await writeFile(join(album,'scene_meta_list'),canonical.lookupType('album.SceneMetaList').encode({
-        scenes:[{identity,bookmark:identity,version:1,ipfsHash:sceneCid,type:3}],
+        scenes:[{identity,bookmark:identity,version,ipfsHash:sceneCid,type:3}],
       }).finish())
       const ipfsHash=await network.addDirectory(album)
       const file=album+'.pb'
       await writeFile(file,canonical.lookupType('album.AlbumMetaList').encode({albums:[{
-        identity,name:identity,version:1,sceneNum:1,ipfsHash,publicKey:publicKeyToProtobuf(key.publicKey),
-        signature:await sign(identity),ipfsHashSignature:await sign(ipfsHash+'@1'),
+        identity,name:version===1?identity:identity+' revised',version,sceneNum:1,ipfsHash,publicKey:publicKeyToProtobuf(key.publicKey),
+        signature:await sign(identity),ipfsHashSignature:await sign(ipfsHash+'@'+version),
       }]}).finish())
-      manifests.push({sourceAddress:network.sourceName,metaIpfsHash:await network.addFile(file),albumNum:1,sceneNum:1})
+      return {sourceAddress:network.sourceName,metaIpfsHash:await network.addFile(file),albumNum:1,sceneNum:1}
     }
+    const manifests=[await publishAlbum('River'),await publishAlbum('Garden')]
     const bytes=sourceType.encode({
       manifests,
       name:'Synthetic source',publisherName:'Local synthetic publisher',
@@ -193,6 +193,27 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     await titles.first().click()
     await expect(page.locator('.scene-grid .gallery-link')).toHaveCount(1)
     expect(await reads()).toEqual([2,3])
+    // The publisher replaces an album with a different signed CID. Updating a
+    // favorite is an explicit local action, independent of paid scene access.
+    const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('otakuroom-favorites')??'[]'))
+    await page.getByRole('button',{name:'Save to favorites'}).click()
+    await expect(page.locator('.bookmark')).toHaveAttribute('aria-pressed','true')
+    const [first]=await saved()
+    expect(first.album).toEqual({identity:'River',version:1,signer:key.publicKey.toCID().toString()})
+    const revision=await publishAlbum('River',2)
+    await writeFile(sourceFile,sourceType.encode({name:'Synthetic source',manifests:[revision,manifests[1]]}).finish())
+    await network.publishName(await network.addFile(sourceFile))
+    await page.locator('.breadcrumbs a').last().click()
+    await expect(titles).toHaveText(['River revised','Garden'],{timeout:15_000})
+    await titles.first().click()
+    const update=page.getByRole('button',{name:'Update favorite'})
+    await expect(update).toBeVisible()
+    expect(await saved()).toEqual([first])
+    await update.click()
+    await expect(page.locator('.bookmark')).toHaveAttribute('aria-pressed','true')
+    const item={...first,title:'River revised',album:{...first.album,version:2}}
+    expect(await saved()).toEqual([{...item,path:new URL(page.url()).pathname+'?source='+network.sourceName}])
+    expect(item.path).not.toContain(new URL(page.url()).pathname)
     await page.locator('.site-nav a[href="/"]').click()
     await expect(card).toHaveCount(1)
     await publishPolicy({...recommended,blockedViewAndAdd:[network.sourceName]})

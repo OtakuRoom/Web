@@ -1,5 +1,7 @@
 import { ref, shallowReactive } from 'vue'
 import { parseShare } from './share'
+import { canonicalSource } from './content/source-identity'
+import { abortScope } from './network/abort-scope'
 
 export interface LibraryEntry { path: string; title: string }
 const lastReadPrefix = 'otakuroom-last-read-v1:'
@@ -33,9 +35,10 @@ function readPositions(raw: string | null): LibraryEntry[] {
   } catch { return [] }
 }
 
-function read(key: string, fallback: LibraryEntry[] = []): LibraryEntry[] {
+const historyKey = 'otakuroom-history'
+function readHistory(fallback: LibraryEntry[] = []): LibraryEntry[] {
   try {
-    const entries: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
+    const entries: unknown = JSON.parse(localStorage.getItem(historyKey) ?? '[]')
     if (!Array.isArray(entries)) return []
     return entries.filter((entry): entry is LibraryEntry =>
       typeof entry?.path === 'string' && !!parseShare(entry.path) &&
@@ -43,11 +46,10 @@ function read(key: string, fallback: LibraryEntry[] = []): LibraryEntry[] {
   } catch { return fallback }
 }
 
-function save(key: string, entries: LibraryEntry[]) {
-  try { localStorage.setItem(key, JSON.stringify(entries)) } catch { /* Browsing still works without storage. */ }
+function saveHistory() {
+  try { localStorage.setItem(historyKey, JSON.stringify(history.value)) } catch { /* Browsing still works without storage. */ }
 }
 
-export const favorites = ref<LibraryEntry[]>([])
 export const history = ref<LibraryEntry[]>([])
 const lastReads = shallowReactive(new Map<string, {raw:string|null; entries:LibraryEntry[]}>())
 
@@ -106,34 +108,116 @@ export function forgetLastRead(userId: string, inScope?: (path: string) => boole
   if (remaining.length !== entries.length) savePositions(key, remaining)
 }
 
+export type FavoriteEntry = LibraryEntry & { album?: { signer:string; identity:string; version:number } }
+type FavoriteResult = 'saved' | 'unchanged' | 'conflict' | 'storage'
+export type FavoriteEdit = { before?: FavoriteEntry; after?: FavoriteEntry; index?: number }
+const favoriteKey = 'otakuroom-favorites'
+export const favorites = ref<FavoriteEntry[]>([])
+export const favoritesUnavailable = ref(false)
+
+function isFavorite(entry: unknown): entry is FavoriteEntry {
+  const item = entry as Partial<FavoriteEntry> | null
+  return typeof item?.path === 'string' && typeof item.title === 'string' && parseShare(item.path) === item.path
+}
+
+// Local metadata can identify a candidate for an explicit update, never authorize a read.
+function albumSource(entry: FavoriteEntry) {
+  const { album, path } = entry
+  if (!album || typeof album.signer !== 'string' || !album.signer || typeof album.identity !== 'string' ||
+      !album.identity || !Number.isSafeInteger(album.version) || album.version < 1) return
+  const match = /^\/album\/view\/[^/?]+\?source=([^&]+)$/.exec(path)
+  if (match) {
+    try { return canonicalSource(match[1]) } catch { return }
+  }
+}
+
+export function sameFavoriteAlbum(a: FavoriteEntry, b: FavoriteEntry): boolean {
+  if (!a.album || a.album.signer !== b.album?.signer || a.album.identity !== b.album?.identity) return false
+  const source = albumSource(a)
+  return !!source && source === albumSource(b)
+}
+
+function sameEntry(a: FavoriteEntry, b: FavoriteEntry) {
+  return a.path === b.path && a.title === b.title && a.album?.identity === b.album?.identity &&
+    a.album?.signer === b.album?.signer && a.album?.version === b.album?.version
+}
+
+function readFavorites() {
+  try {
+    const entries: unknown = JSON.parse(localStorage.getItem(favoriteKey) ?? '[]')
+    if (!Array.isArray(entries)) throw Error('Invalid favorites')
+    favoritesUnavailable.value = false
+    return entries as unknown[]
+  } catch {
+    favoritesUnavailable.value = true
+  }
+}
+
+export function refreshFavorites() {
+  const entries = readFavorites()
+  if (entries) favorites.value = entries.filter(isFavorite)
+}
+
+// Mutations describe the intended result. Retrying after another tab has made
+// the same change never toggles it back or restores a stale snapshot.
+export async function editFavorite({before, after, index = 0}: FavoriteEdit, allowed?: (path:string) => boolean):
+  Promise<FavoriteResult> {
+  function apply(): FavoriteResult {
+    if (!before && !after) return 'conflict'
+    for (const item of [before, after]) {
+      if (item && (!isFavorite(item) || (allowed && !allowed(item.path)))) return 'conflict'
+    }
+    const rows = readFavorites()
+    if (!rows) return 'storage'
+    const items = rows.filter(isFavorite)
+    // Reflect the latest committed state even when a delayed request is now a no-op.
+    favorites.value = items
+    const current = before && items.find(item => item.path === before.path)
+    if (current && before && !sameEntry(current, before)) return 'conflict'
+    if (after) {
+      const target = items.find(item => item.path === after.path)
+      if (target) return !current && sameEntry(target, after) ? 'unchanged' : 'conflict'
+      if (before && (!current || !sameFavoriteAlbum(before, after) || after.album!.version <= before.album!.version)) return 'conflict'
+      if (items.some(item => item !== current && sameFavoriteAlbum(item, after))) return 'conflict'
+    } else if (!current) {
+      return before && items.some(item => sameFavoriteAlbum(item, before)) ? 'conflict' : 'unchanged'
+    }
+    // Keep unrelated records, including rows from other deployments or newer clients.
+    if (!current) rows.splice(items[index] ? rows.indexOf(items[index]) : rows.length, 0, after)
+    else if (!after) rows.splice(rows.indexOf(current), 1)
+    else rows[rows.indexOf(current)] = {...current, ...after, album:{...current.album,...after.album}}
+    localStorage.setItem(favoriteKey, JSON.stringify(rows))
+    favorites.value = rows.filter(isFavorite)
+    return 'saved'
+  }
+  const scope = abortScope(5_000)
+  try {
+    if (!globalThis.navigator?.locks) return apply()
+    return await navigator.locks.request(favoriteKey, {signal:scope.signal}, apply)
+  } catch { return 'storage' }
+  finally { scope.dispose() }
+}
+
 // Defer saved content and cross-tab updates until the site's scope is known.
 export function restoreLibrary(signal: AbortSignal) {
-  favorites.value = read('otakuroom-favorites')
-  history.value = read('otakuroom-history')
+  refreshFavorites()
+  history.value = readHistory()
   window.addEventListener('storage', event => {
     if (event.storageArea && event.storageArea !== localStorage) return
-    if (event.key === null || event.key === 'otakuroom-history') history.value = read('otakuroom-history')
-    if (event.key === null || event.key === 'otakuroom-favorites') favorites.value = read('otakuroom-favorites')
+    if (event.key === null || event.key === historyKey) history.value = readHistory()
+    if (event.key === null || event.key === favoriteKey) refreshFavorites()
     if (event.key === null) lastReads.clear()
     else if (event.key.startsWith(lastReadPrefix)) positions(event.key, true)
   }, {signal})
 }
 
-export function toggleFavorite(entry: LibraryEntry) {
-  const latest = read('otakuroom-favorites', favorites.value)
-  favorites.value = latest.some(item => item.path === entry.path)
-    ? latest.filter(item => item.path !== entry.path)
-    : [entry, ...latest].slice(0, 100)
-  save('otakuroom-favorites', favorites.value)
-}
-
 export function remember(entry: LibraryEntry) {
-  const latest = read('otakuroom-history', history.value)
+  const latest = readHistory(history.value)
   history.value = [entry, ...latest.filter(item => item.path !== entry.path)].slice(0, 100)
-  save('otakuroom-history', history.value)
+  saveHistory()
 }
 
 export function clearHistory(inScope?: (path: string) => boolean) {
-  history.value = inScope ? read('otakuroom-history', history.value).filter(item => !inScope(item.path)) : []
-  save('otakuroom-history', history.value)
+  history.value = inScope ? readHistory(history.value).filter(item => !inScope(item.path)) : []
+  saveHistory()
 }
