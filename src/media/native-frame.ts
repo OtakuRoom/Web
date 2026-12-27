@@ -72,11 +72,14 @@ export async function decodeNativeFrames(
     context=input
     // Native image streams are VP9 video only. Never process audio or other tracks.
     const stream=streams[0]
+    if (!streams.length) throw new CorruptMediaError('Native image stream is missing.')
     if (streams.length!==1 || stream.codec_type!==libav.AVMEDIA_TYPE_VIDEO ||
-        await libav.avcodec_get_name(stream.codec_id)!=='vp9' ||
-        await libav.AVCodecParameters_width(stream.codecpar)!==width ||
-        await libav.AVCodecParameters_height(stream.codecpar)!==height) {
+        await libav.avcodec_get_name(stream.codec_id)!=='vp9') {
       throw new UnsupportedMediaError('Unsupported native image stream.')
+    }
+    if (await libav.AVCodecParameters_width(stream.codecpar)!==width ||
+        await libav.AVCodecParameters_height(stream.codecpar)!==height) {
+      throw new CorruptMediaError('Native image stream dimensions do not match.')
     }
     const profile=await libav.AVCodecParameters_profile(stream.codecpar)
     const level=await libav.AVCodecParameters_level(stream.codecpar)
@@ -98,7 +101,8 @@ export async function decodeNativeFrames(
     }
     signal?.throwIfAborted()
     const selected=new Map<number,Promise<Blob>>()
-    let index=0,failed=false
+    let index=0
+    let failure:unknown
     decoder=new VideoDecoder({
       output:frame=>{
         try {
@@ -109,9 +113,12 @@ export async function decodeNativeFrames(
             selected.set(index,out)
           }
           index++
-        } catch { failed=true } finally { frame.close() }
+        } catch (error) {
+          // Preserve a proven dimension mismatch even if decoding also fails.
+          if (error instanceof CorruptMediaError || failure === undefined) failure=error
+        } finally { frame.close() }
       },
-      error:()=>{failed=true},
+      error:error=>{failure ??= error},
     })
     decoder.configure(support.config)
     for (const chunk of chunks) {
@@ -123,9 +130,10 @@ export async function decodeNativeFrames(
         data:new Uint8Array(chunk.data),
       }))
     }
-    await decoder.flush()
+    await decoder.flush().catch(error=>{failure ??= error})
     signal?.throwIfAborted()
-    if (failed || selected.size!==requested.size || index>maxFrames) throw new DecodeMediaError('Native frame selection failed.')
+    if (failure !== undefined) throw failure
+    if (selected.size!==requested.size || index>maxFrames) throw new DecodeMediaError('Native frame selection failed.')
     return new Map(await Promise.all([...selected].map(async ([index,blob])=>[index,await blob] as const)))
   } catch (error) {
     signal?.throwIfAborted()

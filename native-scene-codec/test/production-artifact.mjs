@@ -217,7 +217,20 @@ try {
       }
       let invalidCenc=false
       try { await decodeNativeFrames(new Uint8Array([1,2,3]),cencKey,32,32,new Set([0])) } catch { invalidCenc=true }
-      return {invalidCenc,first:await pixel(frames.get(0)),last:await pixel(frames.get(3)),
+      let wrongDeclaredSize, wrongOutputSize
+      try { await decodeNativeFrames(data,cencKey,31,32,new Set([0])) } catch(error) { wrongDeclaredSize=error.name }
+      // The actual decoder still reads the CENC/VP9 fixture. Present a real
+      // decoded VideoFrame with a mismatching display dimension to its owner.
+      const Decoder=window.VideoDecoder
+      window.VideoDecoder=class extends Decoder {
+        constructor(init){super({...init,output:frame=>{
+          try { init.output(new VideoFrame(frame,{timestamp:frame.timestamp,displayWidth:frame.displayWidth+1,displayHeight:frame.displayHeight})) }
+          finally { frame.close() }
+        }})}
+      }
+      try { await decodeNativeFrames(data,cencKey,32,32,new Set([0])) } catch(error) { wrongOutputSize=error.name }
+      finally { window.VideoDecoder=Decoder }
+      return {invalidCenc,wrongDeclaredSize,wrongOutputSize,first:await pixel(frames.get(0)),last:await pixel(frames.get(3)),
         replacement:replacement && window.fixtureLibraryReplaced===true}
     },{chunk,cencKey,replacement})
     const loaded=requests.filter(path=>path.includes('_native-production'))
@@ -228,6 +241,7 @@ try {
     assert.equal(result.width,16); assert.equal(result.complex,2)
     assert.equal(result.video,'synthetic.mp4'); assert.equal(result.attachment,videoRoot)
     assert.ok(result.wrongKey && framesResult.invalidCenc)
+    assert.deepEqual([framesResult.wrongDeclaredSize,framesResult.wrongOutputSize],['CorruptMediaError','CorruptMediaError'],'signed dimensions and actual decoded dimensions must retain corruption classification')
     assert.ok(framesResult.first[0]>220 && framesResult.first[2]<40)
     assert.ok(framesResult.last[2]>220 && framesResult.last[0]<40)
     if (replacement) assert.equal(framesResult.replacement,true)
