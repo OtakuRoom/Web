@@ -89,6 +89,29 @@ test('the separate video charge shows a public preview and a keep-tab-open notic
   expect(await page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))).toBe(false)
 })
 
+test('video preview keeps a 16:9 footprint through loading, invalid artwork and retry', async ({page})=>{
+  await page.setViewportSize({width:320,height:740})
+  const fixture=paidVideo.replace('loadSceneThumbnail=image',`loadSceneThumbnail=async()=>{
+    if(!window.previewAttempt){window.previewAttempt=1;await new Promise(resolve=>window.releasePreview=resolve);return new Blob(['bad'],{type:'image/png'})}
+    return image()
+  }`)
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture/scene/one')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  await page.waitForFunction(()=>!!Reflect.get(window,'releasePreview'))
+  const cover=page.locator('.video-access-preview')
+  const initial=(await cover.boundingBox())!
+  expect(initial.width/initial.height).toBeCloseTo(16/9,2)
+  await page.evaluate(()=>Reflect.get(window,'releasePreview')())
+  await expect(cover.getByText('Invalid image')).toBeVisible()
+  expect(await cover.boundingBox()).toEqual(initial)
+  await cover.getByRole('button').click()
+  await expect(cover.locator('img')).toHaveJSProperty('naturalWidth',16)
+  expect(await cover.boundingBox()).toEqual(initial)
+  expect(await videoLedger(page)).toEqual([1,0,0])
+})
+
 test('slideshow enters a video scene without buying its attachment until Play is clicked', async ({page}) => {
   const fixture=fixtureModule
     .replace("identity:'two',bookmark:'Scene two',ipfsHash:'scene-two',version:1,kind:0", "identity:'two',bookmark:'Video',ipfsHash:'scene-two',version:1,kind:2")
