@@ -447,12 +447,14 @@ async function decodeAction(action:DecodedAction,read:PreparedImageReader):Promi
 interface AttachmentFile {path:string[];size:number}
 
 function playableVideo(file: AttachmentFile) {
-  return file.size > 0 && /\.(mp4|webm)$/i.test(file.path.at(-1)!)
+  const name = file.path.at(-1)!
+  // A shorter file cannot even contain the signature checked by attachmentBlob.
+  return (file.size >= 12 && /\.mp4$/i.test(name)) || (file.size >= 4 && /\.webm$/i.test(name))
 }
 
 function displayableFile(file: AttachmentFile) {
   const name = file.path.at(-1)!
-  return playableVideo(file) || (file.size > 0 && /\.(png|jpe?g|gif|webp)$/i.test(name))
+  return playableVideo(file) || (file.size >= 3 && /\.(png|jpe?g|gif|webp)$/i.test(name))
     || (file.size > 0 && file.size <= 2 * 1024 * 1024 && /\.(txt|md)$/i.test(name))
 }
 

@@ -481,8 +481,10 @@ describe('explicit native fixture authorization',()=>{
       await expect(load(options)).rejects.toThrow('Attachment files exceed limit');
       setVideo('movie.mp4',[]);
       await expect(load(options)).rejects.toThrow('empty');
-      setVideo('movie.mkv',[{...file,name:'movie.mkv'}]);
-      await expect(load(options)).rejects.toThrow('unsupported');
+      for (const [name,size] of [['movie.mkv',100],['movie.mp4',11],['movie.webm',3]] as const) {
+        setVideo(name,[{...file,name,size}]);
+        await expect(load(options)).rejects.toThrow('unsupported');
+      }
       setVideo('movie.mp4',Array.from({length:129},(_,i)=>({...file,name:i+'.mp4'})));
       await expect(load(options)).rejects.toThrow('Attachment files exceed limit');
       expect(authorize.mock.calls.filter(([request])=>request.kind==='attachment')).toHaveLength(2);
@@ -526,19 +528,17 @@ describe('explicit native fixture authorization',()=>{
       expect(await result.actions[0].media!.text()).toBe('hello');
       expect(root).toHaveBeenCalledWith(new Uint8Array([1]),'fedcba9876543210');
       expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${CID.createV1(0x70,directory)}/note.txt`,{maxBytes:5,signal:undefined});
-      const badTree=proto.lookupType('album.FileTree').encode({root:{type:0,name:'attachment',children:[
-        {type:2,name:'../other',size:5},
-      ]}}).finish();
-      decode.mockReturnValueOnce(JSON.stringify({layout:'attachment',actions:[],attachmentPacket:'BAUG',attachmentTree:btoa(String.fromCharCode(...badTree))}));
-      root.mockReturnValueOnce(CID.createV1(0x70,directory).toString());
-      authorize.mockResolvedValueOnce('0123456789abcdef').mockResolvedValueOnce('fedcba9876543210');
-      network.readFile.mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2]));
-      const reads=network.readFile.mock.calls.length;
-      await expect(loadNativeScene({network,authorize,access})).rejects.toThrow('Invalid attachment path.');
-      expect(authorize.mock.calls.map(([request])=>request.kind)).toEqual(['scene','attachment','scene','attachment','scene']);
-      expect(root).toHaveBeenCalledTimes(1);
-      expect(network.readFile.mock.calls.length).toBe(reads+2);
-
+      for (const [name,size,reason] of [['../other',5,'Invalid attachment path.'],['tiny.jpg',2,'unsupported'],['large.txt',2*1024*1024+1,'unsupported']] as const) {
+        const badTree=proto.lookupType('album.FileTree').encode({root:{type:0,name:'attachment',children:[{type:2,name,size}]}}).finish();
+        decode.mockReturnValueOnce(JSON.stringify({layout:'attachment',actions:[],attachmentPacket:'BAUG',attachmentTree:btoa(String.fromCharCode(...badTree))}));
+        authorize.mockClear().mockResolvedValueOnce('0123456789abcdef');
+        network.readFile.mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2]));
+        const reads=network.readFile.mock.calls.length;
+        await expect(loadNativeScene({network,authorize,access})).rejects.toThrow(reason);
+        expect(authorize.mock.calls.map(([request])=>request.kind)).toEqual(['scene']);
+        expect(root).toHaveBeenCalledTimes(1);
+        expect(network.readFile.mock.calls.length).toBe(reads+2);
+      }
     } finally {
       vi.unstubAllGlobals();
     }
