@@ -5,6 +5,7 @@ import type { CanvasConfig } from '@otakuroom/canvas-renderer'
 import type { NativeFrameReference } from './native-frame'
 import type { NetworkClient } from '../network/client'
 import { isTransientRead, retryRead } from '../network/read-retry'
+import { abortScope } from '../network/abort-scope'
 import type { ReaderAction, SceneLayout } from '../reader-state'
 import { album } from '../content/schema/scene-access.static.js'
 import { isNativeSceneAccess, maxAttachmentBytes, type NativeSceneAccess, type PublicationNetwork } from '../content/publications'
@@ -145,18 +146,25 @@ export async function loadNativeScene(options: {
   // Only a complete root listing proves that the optional material box is absent.
   // Retry only a stalled, read-only listing within the original 30s budget.
   // Retrying this listing must never replay authorization or other file reads.
-  const deadline = AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])])
-  const first = AbortSignal.timeout(10_000)
-  const directory = await network.listDirectory(root,{signal:AbortSignal.any([deadline,first])}).catch(async error => {
-    deadline.throwIfAborted()
-    const offline = () => globalThis.navigator?.onLine === false
-    if (offline() || !first.aborted && !isTransientRead(error)) throw error
-    // Let Bitswap flush its cancelled want before requesting the same CID.
-    await new Promise(resolve => setTimeout(resolve, 100))
-    deadline.throwIfAborted()
-    if (offline()) throw error
-    return network.listDirectory(root,{signal:deadline})
-  })
+  const deadline = abortScope(30_000, signal)
+  const first = abortScope(10_000, deadline.signal)
+  let directory: Awaited<ReturnType<NetworkClient['listDirectory']>>
+  try {
+    directory = await network.listDirectory(root,{signal:first.signal}).catch(async error => {
+      deadline.signal.throwIfAborted()
+      const offline = () => globalThis.navigator?.onLine === false
+      if (offline() || !first.signal.aborted && !isTransientRead(error)) throw error
+      first.dispose()
+      // Let Bitswap flush its cancelled want before requesting the same CID.
+      await new Promise(resolve => setTimeout(resolve, 100))
+      deadline.signal.throwIfAborted()
+      if (offline()) throw error
+      return network.listDirectory(root,{signal:deadline.signal})
+    })
+  } finally {
+    first.dispose()
+    deadline.dispose()
+  }
   signal?.throwIfAborted()
   const sharingBoxes=directory.filter(entry=>entry.name==='sharing_box.hive')
   const dataBoxes=directory.filter(entry=>entry.name==='data_box.hive')

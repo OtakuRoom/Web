@@ -187,8 +187,11 @@ test('refresh while the receipt is in transit cannot resubmit the debit',async({
   expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
 })
 
-test('leaving after a sent purchase drains its delayed receipt without displaying the old scene', async ({page,context}) => {
+for (const legacy of [false,true]) test('leaving after a sent purchase drains its delayed receipt without displaying the old scene'+(legacy?' (legacy abort APIs)':''), async ({page,context}) => {
   const {counts}=await setup(context,'wire-delay')
+  if (legacy) await page.addInitScript(() => {
+    for (const name of ['any','timeout']) Object.defineProperty(AbortSignal,name,{value:undefined,configurable:true})
+  })
   await page.goto(path)
   await expect(balance(page)).toContainText('100 Coins')
   await buy(page).click()
@@ -203,8 +206,12 @@ test('leaving after a sent purchase drains its delayed receipt without displayin
   expect(counts).toEqual({requests:1,debits:1,balance:90,frames:1})
 })
 
-for (const transition of ['leave','switch-account','revoke-source','disconnect'] as const) test('sent attachment survives backpressure without replay or exposing a stale frame: '+transition, async ({page,context})=>{
+for (const [transition,legacy] of [['leave',false],['switch-account',false],['revoke-source',false],['disconnect',false],['leave',true]] as const) test(
+  'sent attachment survives backpressure without replay or exposing a stale frame: '+transition+(legacy?' (legacy abort APIs)':''), async ({page,context})=>{
   const {counts,wire}=await setup(context,transition==='disconnect'?'wire-disconnect':'wire-attachment')
+  if (legacy) await page.addInitScript(() => {
+    for (const name of ['any','timeout']) Object.defineProperty(AbortSignal,name,{value:undefined,configurable:true})
+  })
   await page.goto(path)
   await buy(page).click()
   const play=page.getByRole('button',{name:'Play using coins'})

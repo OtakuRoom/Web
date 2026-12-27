@@ -19,6 +19,7 @@ function runArtworkQueue() {
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
 import { t } from './i18n'
+import { abortScope } from './network/abort-scope'
 
 const props = defineProps<{
   kind: 'source' | 'album' | 'scene'
@@ -95,8 +96,9 @@ async function loadArtwork() {
   const attempt = new AbortController()
   const offline = () => attempt.abort()
   window.addEventListener('offline', offline)
+  const scope = abortScope(35_000, lifetime, attempt.signal)
   try {
-    const signal = AbortSignal.any([lifetime, attempt.signal, AbortSignal.timeout(35_000)])
+    const signal = scope.signal
     const blob = await props.load(signal)
     signal.throwIfAborted()
     if (blob) url.value = URL.createObjectURL(blob)
@@ -109,6 +111,7 @@ async function loadArtwork() {
     recover(automaticRetry)
     automaticRetry = false
   } finally {
+    scope.dispose()
     window.removeEventListener('offline', offline)
   }
 }

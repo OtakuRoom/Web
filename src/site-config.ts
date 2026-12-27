@@ -1,6 +1,7 @@
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { canonicalSource } from './content/source-identity'
+import { abortScope } from './network/abort-scope'
 
 export type SiteConfig = { readonly sources?: readonly string[] }
 
@@ -35,36 +36,46 @@ export function parseSourceList(sources: unknown): readonly string[] {
 
 /** Configuration must be available before selecting sources or restoring saved content. */
 export async function loadSiteConfig(signal?: AbortSignal): Promise<SiteConfig> {
-  const timeout = AbortSignal.timeout(10_000)
-  const response = await fetch('/config.json', {
-    mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error',
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-  })
-  const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
-  if (response.status !== 200 || response.redirected || type !== 'application/json' || !response.body ||
-      Number(response.headers.get('content-length')) > maxBytes) {
-    await response.body?.cancel()
-    // Do not retry a bad deployment, a redirect, or a server's explicit backoff.
-    if (!response.redirected && [408, 502, 503, 504].includes(response.status) && !response.headers.has('retry-after')) {
-      throw new DOMException('Site configuration is temporarily unavailable.', 'NetworkError')
+  const scope = abortScope(10_000, signal)
+  try {
+    scope.signal.throwIfAborted()
+    const response = await fetch('/config.json', {
+      mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error',
+      signal: scope.signal,
+    })
+    scope.signal.throwIfAborted()
+    const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
+    if (response.status !== 200 || response.redirected || type !== 'application/json' || !response.body ||
+        Number(response.headers.get('content-length')) > maxBytes) {
+      // A stalled cancellation must not reclassify a known bad response as a timeout.
+      void response.body?.cancel().catch(() => {})
+      // Do not retry a bad deployment, a redirect, or a server's explicit backoff.
+      if (!response.redirected && [408, 502, 503, 504].includes(response.status) && !response.headers.has('retry-after')) {
+        throw new DOMException('Site configuration is temporarily unavailable.', 'NetworkError')
+      }
+      throw Error('Expected /config.json as a small JSON response.')
     }
-    throw Error('Expected /config.json as a small JSON response.')
-  }
 
-  // Check the decoded stream too. A compressed or chunked response can omit its true size.
-  const bytes = new Uint8Array(maxBytes)
-  const reader = response.body.getReader()
-  let offset = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (offset + value.length > maxBytes) {
-      await reader.cancel()
-      throw Error('Site configuration exceeds 64 KiB.')
+    // Check the decoded stream too. A compressed or chunked response can omit its true size.
+    const bytes = new Uint8Array(maxBytes)
+    const reader = response.body.getReader()
+    let offset = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      scope.signal.throwIfAborted()
+      if (done) break
+      if (offset + value.length > maxBytes) {
+        void reader.cancel().catch(() => {})
+        throw Error('Site configuration exceeds 64 KiB.')
+      }
+      bytes.set(value, offset)
+      offset += value.length
     }
-    bytes.set(value, offset)
-    offset += value.length
-  }
-  const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset))
-  return parseSiteConfig(JSON.parse(json))
+    const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset))
+    return parseSiteConfig(JSON.parse(json))
+  } catch (error) {
+    // Some browsers report AbortError instead of the reason on fetch or body reads.
+    scope.signal.throwIfAborted()
+    throw error
+  } finally { scope.dispose() }
 }

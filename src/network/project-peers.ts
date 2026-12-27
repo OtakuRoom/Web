@@ -3,6 +3,7 @@ import { peerIdFromString } from '@libp2p/peer-id'
 import type { Multiaddr } from '@multiformats/multiaddr'
 import { CID } from 'multiformats/cid'
 import { browserAddresses } from './browser-addresses'
+import { abortScope } from './abort-scope'
 
 // The App's project bootstrap and discovery anchors. Addresses and certificates rotate.
 const pin = peerIdFromString('12D3KooWFhSEiH4U5EzsEXgAuVkvhnG4V4QSDi8rFpRqFwAh997J')
@@ -30,31 +31,37 @@ async function connect(network: Network, peer: typeof pin, candidates: Multiaddr
 }
 
 async function connectPin(network: Network, lifetime: AbortSignal) {
-  const signal = AbortSignal.any([lifetime, AbortSignal.timeout(25_000)])
-  const info = await network.peerRouting.findPeer(pin, {signal, useCache: false})
-  if (info.id.equals(pin) && await connect(network, pin, routes(pin, info.multiaddrs), signal)) {
-    signal.throwIfAborted()
-    // Protect against pruning without asking libp2p to redial unfiltered cached addresses.
-    await network.peerStore.merge(pin, {tags: {'otakuroom-pin': {value: 100}}})
-  }
+  const scope = abortScope(25_000, lifetime)
+  const signal = scope.signal
+  try {
+    const info = await network.peerRouting.findPeer(pin, {signal, useCache: false})
+    if (info.id.equals(pin) && await connect(network, pin, routes(pin, info.multiaddrs), signal)) {
+      signal.throwIfAborted()
+      // Protect against pruning without asking libp2p to redial unfiltered cached addresses.
+      await network.peerStore.merge(pin, {tags: {'otakuroom-pin': {value: 100}}})
+    }
+  } finally { scope.dispose() }
 }
 
 async function connectProvider(network: Network, anchor: string, lifetime: AbortSignal) {
-  const signal = AbortSignal.any([lifetime, AbortSignal.timeout(10_000)])
-  let seen = 0
-  let attempts = 0
-  // Browser budget: at most one extra connection per anchor, never fetch the anchor.
-  for await (const {id, multiaddrs} of network.contentRouting.findProviders(CID.parse(anchor), {signal})) {
-    signal.throwIfAborted()
-    const candidates = id.equals(pin) ? [] : routes(id, multiaddrs)
-    if (candidates.length) attempts++
-    if (candidates.length && await connect(network, id, candidates, signal)) {
+  const scope = abortScope(10_000, lifetime)
+  const signal = scope.signal
+  try {
+    let seen = 0
+    let attempts = 0
+    // Browser budget: at most one extra connection per anchor, never fetch the anchor.
+    for await (const {id, multiaddrs} of network.contentRouting.findProviders(CID.parse(anchor), {signal})) {
       signal.throwIfAborted()
-      await network.peerStore.merge(id, {tags: {'otakuroom-provider': {value: 10, ttl: 450_000}}})
-      break
+      const candidates = id.equals(pin) ? [] : routes(id, multiaddrs)
+      if (candidates.length) attempts++
+      if (candidates.length && await connect(network, id, candidates, signal)) {
+        signal.throwIfAborted()
+        await network.peerStore.merge(id, {tags: {'otakuroom-provider': {value: 10, ttl: 450_000}}})
+        break
+      }
+      if (++seen >= 50 || attempts >= 5) break
     }
-    if (++seen >= 50 || attempts >= 5) break
-  }
+  } finally { scope.dispose() }
 }
 
 export function startProjectPeering(network: Network, lifetime: AbortSignal) {
@@ -89,15 +96,19 @@ export function startProjectPeering(network: Network, lifetime: AbortSignal) {
     warm()
     const connecting = pending
     if (!connecting) return
-    const stop = AbortSignal.any([signal, AbortSignal.timeout(5_000)])
-    await new Promise<void>(resolve => {
-      const done = () => {
-        stop.removeEventListener('abort', done)
-        resolve()
-      }
-      stop.addEventListener('abort', done, {once: true})
-      connecting.then(done)
-    })
-    signal.throwIfAborted()
+    const scope = abortScope(5_000, signal)
+    const stop = scope.signal
+    try {
+      await new Promise<void>(resolve => {
+        const done = () => {
+          stop.removeEventListener('abort', done)
+          resolve()
+        }
+        if (stop.aborted) done()
+        else stop.addEventListener('abort', done, {once: true})
+        connecting.then(done)
+      })
+      signal.throwIfAborted()
+    } finally { scope.dispose() }
   }
 }

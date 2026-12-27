@@ -1,6 +1,7 @@
 import type { PublicationReader, PublicAlbum, PublicationSource, PublicScene } from './content/publications'
 import type { ReaderAction, SceneLayout } from './reader-state'
 import type { NetworkClient } from './network/client'
+import { abortScope } from './network/abort-scope'
 import { canonicalSource } from './content/source-identity'
 import { accountSession, accountState, installAccountAdapter, observeInvitationRules } from './account/browser'
 import { CID } from 'multiformats/cid'
@@ -249,19 +250,22 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, 
       return transport.listDirectory(...args)
     },
   } : transport
-  const content = await loadNativeScene({network:currentNetwork,access,retryId: intent === 'reload' ? retryId : undefined,authorize: async (request, requestSignal) => {
-    if (productionConfigured) {
-      // Scene access was just refreshed above; attachments are a separate decision.
-      if (request.kind === 'attachment') await loadSourceNames(requestSignal ?? signal, true)
+  const scope = abortScope(60_000, signal)
+  try {
+    const content = await loadNativeScene({network:currentNetwork,access,retryId: intent === 'reload' ? retryId : undefined,authorize: async (request, requestSignal) => {
+      if (productionConfigured) {
+        // Scene access was just refreshed above; attachments are a separate decision.
+        if (request.kind === 'attachment') await loadSourceNames(requestSignal ?? signal, true)
+        requireCurrentSource(request.sourceAddress)
+      }
+      const key = await authorize(request, requestSignal)
       requireCurrentSource(request.sourceAddress)
-    }
-    const key = await authorize(request, requestSignal)
-    requireCurrentSource(request.sourceAddress)
-    return key
-  },signal:AbortSignal.any([signal,AbortSignal.timeout(60_000)])})
-  signal.throwIfAborted()
-  requireCurrentSource(access.sourceAddress)
-  return content
+      return key
+    },signal:scope.signal})
+    signal.throwIfAborted()
+    requireCurrentSource(access.sourceAddress)
+    return content
+  } finally { scope.dispose() }
 }
 
 export type SourceView = Awaited<ReturnType<typeof loadSource>>
