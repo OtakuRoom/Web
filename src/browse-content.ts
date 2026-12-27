@@ -75,6 +75,9 @@ export async function loadSourceNames(signal: AbortSignal, refresh = false): Pro
   if (catalogUsable.value && !refresh) return previewSourceNames()
   catalogRefresh ??= (async () => {
     try {
+      // Load local reader code in parallel with the signed catalog. Construction
+      // does no publication I/O, and each read still checks the current policy.
+      if (!reader) void getReader().catch(() => {})
       await (await getNetwork()).readOperation()
       if (!catalogUsable.value) throw Error('No current verified source catalog.')
       return previewSourceNames()
@@ -135,20 +138,23 @@ export function initializeConfiguredAccount(retry = false) {
     await accountSession.start()
   })()
 }
-async function getReader() {
-  if (!reader) {
-    if (!enabled) throw new Error('Preview network is not configured.')
-    reader = Promise.all([getNetwork(),import('./content/publications')])
-      .then(async ([client,publication])=>{
-        if ((import.meta.env.VITE_NATIVE_CODEC_TEST==='true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION==='true') && nativeReaderConfigured) {
-          const {decodeScenePackets}=await import('./media/native-scene')
-          return publication.createPublicationReader(client,productionConfigured
-            ? {sourceAllowed,decodeScenePackets} : {nativeTestSourceNames:previewSourceNames(),decodeScenePackets})
-        }
-        return publication.createPublicationReader(client)
-      }).catch(error=>{reader=undefined; throw error })
-  }
-  return reader
+async function createReader() {
+  if (!enabled) throw new Error('Preview network is not configured.')
+  const [client, publication, native] = await Promise.all([
+    getNetwork(),
+    import('./content/publications'),
+    (import.meta.env.VITE_NATIVE_CODEC_TEST === 'true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true') &&
+      nativeReaderConfigured ? import('./media/native-scene') : undefined,
+  ])
+  if (!native) return publication.createPublicationReader(client)
+  const {decodeScenePackets} = native
+  return publication.createPublicationReader(client, productionConfigured
+    ? {sourceAllowed, decodeScenePackets}
+    : {nativeTestSourceNames:previewSourceNames(), decodeScenePackets})
+}
+
+function getReader() {
+  return reader ??= createReader().catch(error => { reader = undefined; throw error })
 }
 
 export async function loadSourceSummary(name: string, signal: AbortSignal) {

@@ -388,9 +388,9 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
       <h1>{{ single ? availableSources[0]?.source.name || t.albums : t.searchAlbums }}
         <span v-if="filteredAlbums.length" class="section-count">{{ filteredAlbums.length }}</span>
       </h1>
-      <button v-if="filteredAlbums.length" class="secondary compact random-album" @click="randomAlbum">
+      <button v-if="filteredAlbums.length" class="secondary compact random-album" :title="t.randomAlbum" :aria-label="t.randomAlbum" @click="randomAlbum">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h3l10 12h5m-3-3 3 3-3 3M3 18h3l3-4m5-6 2-2h5m-3-3 3 3-3 3"/></svg>
-        {{ t.randomAlbum }}
+        <span>{{ t.randomAlbum }}</span>
       </button>
     </div>
     <RouterLink v-if="singleHome && continuation" class="continue-link" :to="continuation.path">{{ t.continueReading }} · {{ continuation.title }}</RouterLink>
@@ -467,12 +467,13 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     </template>
 
     <template v-else-if="albumView && route.name !== 'scene'">
-      <div class="section-heading"><h2>{{ t.scenes }} <span class="section-count">{{ filteredScenes.length }}</span></h2>
-        <input v-model="filter" type="search" :placeholder="t.search" :aria-label="t.search" class="list-filter" />
-      </div>
-      <div v-if="sceneKinds.length > 1 || sceneKind !== null" class="category-tabs scene-types" role="group" :aria-label="t.sceneKind">
-        <button class="chip" type="button" :aria-pressed="sceneKind === null" @click="sceneKind = null">{{ t.all }}</button>
-        <button v-for="kind in sceneKinds" :key="kind" type="button" class="chip" :aria-pressed="sceneKind === kind" @click="sceneKind = kind">{{ t.sceneKinds[kind] }}</button>
+      <div class="scene-tools">
+        <h2>{{ t.scenes }} <span class="section-count">{{ filteredScenes.length }}</span></h2>
+        <div v-if="sceneKinds.length > 1 || sceneKind !== null" class="category-tabs scene-types" role="group" :aria-label="t.sceneKind">
+          <button class="chip" type="button" :aria-pressed="sceneKind === null" @click="sceneKind = null">{{ t.all }}</button>
+          <button v-for="kind in sceneKinds" :key="kind" type="button" class="chip" :aria-pressed="sceneKind === kind" @click="sceneKind = kind">{{ t.sceneKinds[kind] }}</button>
+        </div>
+        <input v-model="filter" type="search" :placeholder="t.filterShort" :aria-label="t.search" class="list-filter" />
       </div>
       <p v-if="readerEnabled && filteredScenes.length" id="reading-cost" class="reading-cost">{{ t.readingCostNotice }}</p>
       <MediaGrid v-if="filteredScenes.length" class="gallery-grid scene-grid" :aria-describedby="readerEnabled ? 'reading-cost' : undefined">

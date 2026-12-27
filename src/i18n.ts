@@ -2,6 +2,8 @@ import { computed, ref, watch } from 'vue'
 
 const messages = {
   en: {
+    filterShort: "Filter",
+    searchShort: "Search",
     readingCostNotice: "Opening a scene or attachment may use coins.",
     offline: "You’re offline. Check your connection.",
     stillLoading: "Still loading. You can go back at any time.",
@@ -58,10 +60,11 @@ const messages = {
     previewUnavailable: 'A web preview is not available for this scene. Open it in the app for the full experience.',
     readerAssetsUnavailable: 'The reader resources for this page are unavailable. Reopen the page; do not repeat a purchase if coins have already been deducted.',
     next: 'Next scene', previous: 'Previous scene', unknown: 'Unknown page', notFound: 'This page does not exist.',
-    noGateway: 'Peer-to-peer · No content gateway', publicOnly: 'Source and account permissions apply.',
     search: 'Filter this list', fullscreen: 'Full screen', exitFullscreen: 'Exit full screen', read: 'Read',
   },
   cn: {
+    filterShort: "筛选",
+    searchShort: "搜索",
     readingCostNotice: "打开场景或附件可能消耗金币。",
     offline: "当前已离线，请检查网络。",
     stillLoading: "加载时间较长，随时可以返回。",
@@ -118,10 +121,11 @@ const messages = {
     previewUnavailable: '该场景暂不提供网页预览，请在客户端查看完整内容。',
     readerAssetsUnavailable: '此页面所需的阅读资源暂不可用，请重新打开页面。如已扣币，请勿重复购买。',
     next: '下一场景', previous: '上一场景', unknown: '未知页面', notFound: '该页面不存在。',
-    noGateway: '点对点连接 · 不使用内容网关', publicOnly: '遵循源内容及账户的访问权限。',
     search: '筛选列表', fullscreen: '全屏', exitFullscreen: '退出全屏', read: '阅读',
   },
   tw: {
+    filterShort: "篩選",
+    searchShort: "搜尋",
     readingCostNotice: "開啟場景或附件可能消耗金幣。",
     offline: "目前已離線，請檢查網路。",
     stillLoading: "載入時間較長，隨時可以返回。",
@@ -178,10 +182,11 @@ const messages = {
     previewUnavailable: '該場景暫不提供網頁預覽，請在客戶端查看完整內容。',
     readerAssetsUnavailable: '此頁面所需的閱讀資源暫時無法使用，請重新開啟頁面。如已扣幣，請勿重複購買。',
     next: '下一個場景', previous: '上一個場景', unknown: '未知頁面', notFound: '此頁面不存在。',
-    noGateway: '點對點連線 · 不使用內容閘道', publicOnly: '遵循源內容及帳戶的存取權限。',
     search: '篩選列表', fullscreen: '全螢幕', exitFullscreen: '離開全螢幕', read: '閱讀',
   },
   ja: {
+    filterShort: "絞り込み",
+    searchShort: "検索",
     readingCostNotice: "シーンや添付ファイルを開くとコインを消費する場合があります。",
     offline: "オフラインです。接続を確認してください。",
     stillLoading: "読み込みに時間がかかっています。いつでも戻れます。",
@@ -238,7 +243,6 @@ const messages = {
     previewUnavailable: 'このシーンの Web プレビューは利用できません。完全な内容はアプリでご覧ください。',
     readerAssetsUnavailable: 'このページの閲覧リソースを利用できません。ページを開き直してください。コインを消費済みの場合は、再度購入しないでください。',
     next: '次のシーン', previous: '前のシーン', unknown: '不明なページ', notFound: 'ページが存在しません。',
-    noGateway: 'ピアツーピア接続 · コンテンツゲートウェイなし', publicOnly: 'ソースとアカウントのアクセス権限が適用されます。',
     search: 'リストを絞り込む', fullscreen: '全画面', exitFullscreen: '全画面を終了', read: '読む',
   },
 }

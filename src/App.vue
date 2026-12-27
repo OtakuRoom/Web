@@ -71,9 +71,9 @@ onBeforeUnmount(() => lifetime.abort())
       <span>{{ singleSource ? t.albums : t.browse }}</span>
       </a>
     </RouterLink>
-    <RouterLink v-if="!singleSource" to="/search">
+    <RouterLink v-if="!singleSource" to="/search" :aria-label="t.searchAlbums">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>
-      <span>{{ t.searchAlbums }}</span>
+      <span>{{ t.searchShort }}</span>
     </RouterLink>
     <RouterLink to="/favorites">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4z" /></svg>
@@ -85,6 +85,5 @@ onBeforeUnmount(() => lifetime.abort())
     </RouterLink>
   </nav>
   <main><RouterView /></main>
-  <footer class="site-footer">{{ t.noGateway }} <span>·</span> {{ t.publicOnly }}</footer>
   </template>
 </template>

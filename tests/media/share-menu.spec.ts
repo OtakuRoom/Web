@@ -14,10 +14,10 @@ async function prepare(page: Page) {
     body: `
       const source = {sourceName:'${source}', name:'Test source', tags:{}, filters:[], tagIds:[]}
       const album = {ipfsHash:'${cid}', name:'Test album', systemTagIds:[], customTagKeys:[], sceneNum:24}
-      const scenes = Array.from({length:24}, (_,i) => ({identity:'page-'+(i+1), bookmark:'Sample '+(i+1), actionNum:1, kind:0}))
+      const scenes = Array.from({length:24}, (_,i) => ({identity:'page-'+(i+1), bookmark:'Sample '+(i+1), actionNum:1, kind:i===3?2:0}))
       export const isProductionReading=()=>true, isPublicMetadataOnly=()=>false, canReadScenes=()=>true
       export const currentPolicy={__v_isRef:true,value:undefined}
-export const previewSourceNames=()=>[source.sourceName], loadSourceNames=async()=>previewSourceNames()
+      export const previewSourceNames=()=>[source.sourceName], loadSourceNames=async()=>previewSourceNames()
       export const sourceCatalogRevision={__v_isRef:true,value:0}, initializeConfiguredAccount=async()=>{}
       export const loadSourceSummary=async()=>source, loadSource=async()=>({source,albums:[album]})
       export const loadAlbum=async()=>({source,album,scenes})
@@ -119,6 +119,39 @@ test.describe('touch sharing', () => {
           return width >= 44 && height >= 44
         }))).toBe(true)
       await dialog.getByRole('button', { name: close, exact: true }).tap()
+    }
+  })
+
+  test('album actions stay compact while the share dialog keeps readable full-size buttons', async ({ page }) => {
+    await prepare(page)
+    await page.goto(album+'?source='+source)
+    const trigger=page.locator('.publication-share')
+    const grid=page.locator('ul.scene-grid')
+    const dialog=page.locator('.share-dialog')
+    for(const [width,height] of [[320,568],[390,844],[621,375],[844,390],[768,1024]]) {
+      await page.setViewportSize({width,height})
+      for(const lang of ['cn','en','tw','ja']) {
+        await page.locator('.language select').selectOption(lang)
+        await expect(trigger).toBeVisible()
+        const position=()=>grid.evaluate(el=>{
+          const {top,width}=el.getBoundingClientRect()
+          return [top,scrollY,width]
+        })
+        const before=await position()
+        expect(before[0]).toBeLessThan(Math.min(300,height-80))
+        await trigger.tap()
+        const copy=dialog.locator('.share-methods button').first()
+        await expect(copy).toBeVisible()
+        expect(await copy.evaluate(el=>{
+          const style=getComputedStyle(el), box=el.getBoundingClientRect()
+          return box.width>=124 && box.height>=44 && box.height<=72 && el.scrollWidth<=el.clientWidth &&
+            style.backgroundColor!=='rgba(0, 0, 0, 0)' && style.color!==style.backgroundColor
+        })).toBe(true)
+        expect(await position()).toEqual(before)
+        await page.keyboard.press('Escape')
+        await expect(trigger).toBeFocused()
+        expect(await position()).toEqual(before)
+      }
     }
   })
 
