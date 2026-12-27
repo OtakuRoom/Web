@@ -20,14 +20,14 @@ function readLastRead(key: string): LibraryEntry | undefined {
   } catch { return undefined }
 }
 
-function read(key: string): LibraryEntry[] {
+function read(key: string, fallback: LibraryEntry[] = []): LibraryEntry[] {
   try {
     const entries: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
     if (!Array.isArray(entries)) return []
     return entries.filter((entry): entry is LibraryEntry =>
       typeof entry?.path === 'string' && !!parseShare(entry.path) &&
       typeof entry?.title === 'string').slice(0, 100)
-  } catch { return [] }
+  } catch { return fallback }
 }
 
 function save(key: string, entries: LibraryEntry[]) {
@@ -68,20 +68,25 @@ export function forgetLastRead(userId: string) {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', event => {
+    if (event.storageArea && event.storageArea !== localStorage) return
+    if (event.key === null || event.key === 'otakuroom-history') history.value = read('otakuroom-history')
+    if (event.key === null || event.key === 'otakuroom-favorites') favorites.value = read('otakuroom-favorites')
     if (event.key === null) lastReads.clear()
     else if (event.key.startsWith(lastReadPrefix)) refreshLastRead(event.key)
   })
 }
 
 export function toggleFavorite(entry: LibraryEntry) {
-  favorites.value = favorites.value.some(item => item.path === entry.path)
-    ? favorites.value.filter(item => item.path !== entry.path)
-    : [entry, ...favorites.value].slice(0, 100)
+  const latest = read('otakuroom-favorites', favorites.value)
+  favorites.value = latest.some(item => item.path === entry.path)
+    ? latest.filter(item => item.path !== entry.path)
+    : [entry, ...latest].slice(0, 100)
   save('otakuroom-favorites', favorites.value)
 }
 
 export function remember(entry: LibraryEntry) {
-  history.value = [entry, ...history.value.filter(item => item.path !== entry.path)].slice(0, 100)
+  const latest = read('otakuroom-history', history.value)
+  history.value = [entry, ...latest.filter(item => item.path !== entry.path)].slice(0, 100)
   save('otakuroom-history', history.value)
 }
 

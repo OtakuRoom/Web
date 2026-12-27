@@ -1,0 +1,137 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { locale, t } from './i18n'
+
+// The scene owns this object URL. A retry must never request access again.
+const props = defineProps<{ src: string; label?: string }>()
+const emit = defineEmits<{ ready: []; error: [] }>()
+const messages = {
+  en: { waiting: 'Buffering video…', timeout: 'The video is taking too long to load.', failed: 'This video could not be decoded.', retry: 'Reload video' },
+  cn: { waiting: '正在缓冲视频…', timeout: '视频加载超时。', failed: '无法解码此视频。', retry: '重新加载视频' },
+  tw: { waiting: '正在緩衝影片…', timeout: '影片載入逾時。', failed: '無法解碼此影片。', retry: '重新載入影片' },
+  ja: { waiting: '動画をバッファリング中…', timeout: '動画の読み込みがタイムアウトしました。', failed: 'この動画をデコードできません。', retry: '動画を再読み込み' },
+}
+const text = computed(() => messages[locale.value])
+const video = ref<HTMLVideoElement>()
+const status = ref<'loading' | 'waiting' | 'timeout' | 'failed' | 'unsupported' | 'ready'>('loading')
+const failed = computed(() => status.value === 'failed' || status.value === 'unsupported')
+const rates = [.5, .75, 1, 1.25, 1.5, 2]
+const rate = ref(1)
+let position = 0
+let firstFrame = false
+let timer: ReturnType<typeof setTimeout> | undefined
+
+function wait(state: 'loading' | 'waiting') {
+  clearTimeout(timer)
+  status.value = state
+  timer = setTimeout(() => { status.value = 'timeout' }, 15_000)
+}
+
+function available() {
+  const player = video.value
+  if (!player || player.error || player.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !player.videoWidth) return
+  clearTimeout(timer)
+  status.value = 'ready'
+  if (!firstFrame) {
+    firstFrame = true
+    emit('ready')
+  }
+}
+
+function error() {
+  const cause = video.value?.error
+  if (!cause || failed.value) return
+  clearTimeout(timer)
+  status.value = cause.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED ? 'unsupported' : 'failed'
+  emit('error')
+}
+
+function seek(seconds: number) {
+  const player = video.value
+  if (player && Number.isFinite(player.duration)) {
+    player.currentTime = Math.max(0, Math.min(player.duration, player.currentTime + seconds))
+  }
+}
+
+function restore() {
+  const player = video.value
+  if (!player) return
+  player.playbackRate = rate.value
+  if (position && Number.isFinite(player.duration)) player.currentTime = Math.min(position, player.duration)
+  position = 0
+}
+
+async function retry() {
+  const player = video.value
+  if (!player) return
+  if (player.currentTime > 0) position = player.currentTime
+  player.pause()
+  player.defaultPlaybackRate = rate.value
+  wait('loading')
+  player.load()
+  await nextTick()
+  if (player === video.value) player.focus({ preventScroll: true })
+}
+
+function pause() { video.value?.pause() }
+function visibilityChanged() { if (document.hidden) pause() }
+watch(() => props.src, () => {
+  pause()
+  rate.value = 1
+  position = 0
+  firstFrame = false
+  wait('loading')
+}, { immediate: true })
+onMounted(() => {
+  document.addEventListener('visibilitychange', visibilityChanged)
+  window.addEventListener('pagehide', pause)
+})
+onBeforeUnmount(() => {
+  clearTimeout(timer)
+  pause()
+  document.removeEventListener('visibilitychange', visibilityChanged)
+  window.removeEventListener('pagehide', pause)
+})
+</script>
+
+<template>
+  <div class="reader-video" @keydown="$event.key !== 'Escape' && $event.stopPropagation()">
+    <div class="video-frame">
+      <video :key="src" ref="video" :src="src" :aria-label="label || t.video" :inert="failed" controls playsinline preload="auto"
+        @loadedmetadata="restore" @loadeddata="available" @canplay="available" @playing="available" @seeked="available"
+        @waiting="status === 'ready' && wait('waiting')" @error="error"
+        @ratechange="video && (rate = video.playbackRate)" />
+      <div v-if="status !== 'ready'" class="video-feedback" :class="{ failed }">
+        <span role="status">{{ status === 'loading' ? t.loadingContent : status === 'unsupported' ? t.unsupportedMedia : text[status] }}</span>
+        <button v-if="failed || status === 'timeout'" type="button" @click="retry">{{ text.retry }}</button>
+      </div>
+    </div>
+    <div v-if="!failed && status !== 'timeout'" class="video-extra">
+      <button type="button" class="reader-button" :disabled="status === 'loading'" :aria-label="t.seekBack5" @click="seek(-5)">−5s</button>
+      <button type="button" class="reader-button" :disabled="status === 'loading'" :aria-label="t.seekForward5" @click="seek(5)">+5s</button>
+      <select v-model.number="rate" :aria-label="t.playbackSpeed" @change="video && (video.playbackRate = rate)">
+        <option v-for="value in rates" :key="value" :value="value">{{ value }}×</option>
+        <option v-if="!rates.includes(rate)" :value="rate">{{ rate }}×</option>
+      </select>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.reader-video {
+  width: min(100%, 80rem); height: 100cqh; min-width: 0;
+  display: grid; grid-template-rows: minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr);
+}
+.video-frame { position: relative; min-height: 0; background: #000; }
+video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.video-feedback {
+  position: absolute; inset: 0 0 auto; padding: .5rem;
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .5rem;
+  background: #0c0a10d9; color: #f2edf5; font-size: .9rem; text-align: center; pointer-events: none;
+}
+.video-feedback.failed { inset: 0; align-content: safe center; pointer-events: auto; overflow: auto; background: #0c0a10; }
+.video-feedback button { pointer-events: auto; }
+.video-extra { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .5rem; padding: .25rem; }
+button, select { min-width: 44px; min-height: 44px; padding: .4rem .6rem; }
+.video-extra > * { border: 1px solid #554b5c; background: #2d2633; color: inherit; border-radius: 8px; font: inherit; }
+</style>

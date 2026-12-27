@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from "vue"
 import { t } from "./i18n"
-import { attachmentParentKeys, attachmentRows, moveAction, presentation, rightToLeft, visualMedia, type ReaderAction, type ReadingDirection, type SceneLayout } from "./reader-state"
+import ReaderVideo from "./ReaderVideo.vue"
+import { attachmentParentKeys, attachmentRows, moveAction, onReadingPause, readingPaused, presentation, rightToLeft, visualMedia, type ReaderAction, type ReadingDirection, type SceneLayout } from "./reader-state"
 
 const props = defineProps<{
   actions: readonly ReaderAction[]
@@ -10,16 +11,19 @@ const props = defineProps<{
   sceneCount: number
   title: string
   initialAction?: "first" | "last"
+  resumeSlides?: boolean
+  reloading?: boolean
 }>()
 // Authorized native builds can mount the shared renderer. Public directory builds
 // never import its WebGL runtime.
-const emit = defineEmits<{ navigateScene: [offset: -1 | 1, initialAction?: "first" | "last"]; back: []; assetsUnavailable: [] }>()
+const emit = defineEmits<{ navigateScene: [offset: -1 | 1, initialAction?: "first" | "last", automatic?: boolean]; reload: []; back: []; assetsUnavailable: []; ready: [] }>()
 const SharedCanvasReadOnly = import.meta.env.VITE_NATIVE_CODEC_TEST === 'true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true'
   ? defineAsyncComponent<Component>(() => import('./SharedCanvasReadOnly.vue').then(module=>module.default).catch(() => {
     emit('assetsUnavailable')
     return {render:()=>null}
   }))
   : undefined
+const life = new AbortController()
 const root = ref<HTMLElement>()
 const stage = ref<HTMLElement>()
 const thumbnails = ref<HTMLElement>()
@@ -51,7 +55,9 @@ const rtl = computed(() => rightToLeft(props.layout, direction.value))
 const isImageLayout = computed(() => ["stack", "tileLeft", "tileRight", "tileTop"].includes(props.layout))
 const maxZoom = computed(() => mode.value === "single" ? 3 : 4)
 let hideTimer: ReturnType<typeof setTimeout> | undefined
-let slideshowTimer: ReturnType<typeof setInterval> | undefined
+let slideshowTimer: ReturnType<typeof setTimeout> | undefined
+const readyMedia = new Set<string>()
+let confirmed = false
 let objectURLs: string[] = []
 type DisplayAction = ReaderAction & { url?: string; thumb?: string; kind: ReturnType<typeof visualMedia> | "canvas"; text?: string; html?: string }
 const displayed = shallowRef<DisplayAction[]>([])
@@ -69,6 +75,8 @@ watch(() => props.actions, actions => {
   const current = ++generation
   clearURLs()
   errors.value = new Set()
+  readyMedia.clear()
+  confirmed = false
   expandedFolders.value = props.layout === "attachment" ? attachmentParentKeys(actions[0]) : new Set()
   const entries: DisplayAction[] = actions.map(action => {
     const kind = action.canvas ? "canvas" : visualMedia(action.media.type)
@@ -85,7 +93,11 @@ watch(() => props.actions, actions => {
       if (current !== generation) return
       const mime = entry.media!.type.split(";")[0].trim().toLowerCase()
       const html = mime === "text/plain" ? undefined : (await import("./reader-text")).sanitizeReadingText(text, mime)
-      if (current === generation) displayed.value = displayed.value.map(item => item === entry ? { ...item, text, html } : item)
+      if (current === generation) {
+        displayed.value = displayed.value.map(item => item === entry ? { ...item, text, html } : item)
+        await nextTick()
+        if (current === generation) mediaReady(entry.id)
+      }
     }).catch(() => { if (current === generation) markError(entry.id) })
   }
 }, { immediate: true })
@@ -93,6 +105,7 @@ watch([() => props.sceneIndex, () => props.actions], () => {
   stopSlides()
   focus.value = props.initialAction === "last" ? Math.max(0, props.actions.length - 1) : 0
   zoom.value = 1
+  if (props.resumeSlides && isImageLayout.value && mode.value !== "cascade" && !readingPaused()) playingSlides.value = true
   if (stage.value) { stage.value.scrollLeft = 0; stage.value.scrollTop = 0 }
 }, { immediate: true })
 watch(mode, () => { stopSlides(); zoom.value = 1; if (mode.value === "cascade") void select(focus.value) })
@@ -101,6 +114,7 @@ const canPrevious = computed(() => moveAction(focus.value, props.actions.length,
 const canNext = computed(() => moveAction(focus.value, props.actions.length, 1, props.sceneIndex, props.sceneCount) !== undefined)
 watch(focus, async index => {
   await nextTick()
+  checkVisibleMedia()
   const list = thumbnails.value
   const selected = list?.children[index] as HTMLElement | undefined
   if (list && selected) list.scrollLeft += selected.getBoundingClientRect().left - list.getBoundingClientRect().left - (list.clientWidth - selected.offsetWidth) / 2
@@ -113,8 +127,32 @@ function followScroll() {
     if (rect.top <= center && rect.bottom > center) { focus.value = Number(child.dataset.readerAction); break }
   }
 }
-function markError(id: string) { errors.value = new Set([...errors.value, id]) }
-async function select(index: number) {
+function mediaReady(id: string) {
+  readyMedia.add(id)
+  if (displayed.value[focus.value]?.id === id) checkVisibleMedia()
+}
+function checkVisibleMedia() {
+  const current = displayed.value[focus.value]
+  if (!current || !readyMedia.has(current.id)) return
+  if (!confirmed) {
+    confirmed = true
+    emit("ready")
+  }
+  if (!playingSlides.value || slideshowTimer !== undefined) return
+  if (!canNext.value || readingPaused() || errors.value.size) return stopSlides()
+  slideshowTimer = setTimeout(() => {
+    slideshowTimer = undefined
+    if (readingPaused() || options.value?.open) return stopSlides()
+    step(1, true)
+  }, 4000)
+}
+function markError(id: string) {
+  stopSlides()
+  readyMedia.delete(id)
+  errors.value.add(id)
+}
+async function select(index: number, automatic = false) {
+  if (!automatic) stopSlides()
   if (index < 0 || index >= props.actions.length) return
   focus.value = index
   if (mode.value === "single") { zoom.value = 1; if (stage.value) { stage.value.scrollTop = 0; stage.value.scrollLeft = 0 } }
@@ -123,23 +161,31 @@ async function select(index: number) {
     stage.value?.querySelector(`[data-reader-action="${index}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" })
   }
 }
-function navigateScene(offset: -1 | 1, boundary?: "first" | "last") {
+function navigateScene(offset: -1 | 1, boundary?: "first" | "last", automatic = false) {
+  stopSlides()
   if (props.sceneIndex + offset >= 0 && props.sceneIndex + offset < props.sceneCount) {
-    emit("navigateScene", offset, boundary)
+    emit("navigateScene", offset, boundary, automatic)
   }
 }
-function step(offset: -1 | 1) {
+function step(offset: -1 | 1, automatic = false) {
   const next = moveAction(focus.value, props.actions.length, offset, props.sceneIndex, props.sceneCount)
-  if (!next) { stopSlides(); return }
-  if ("action" in next) void select(next.action)
-  else { stopSlides(); navigateScene(next.scene, next.scene === -1 ? "last" : "first") }
+  if (!next) return stopSlides()
+  if ("action" in next) void select(next.action, automatic)
+  else navigateScene(next.scene, next.scene === -1 ? "last" : "first", automatic)
 }
-function setZoom(value: number) { zoom.value = Math.min(maxZoom.value, Math.max(1, value)) }
-function stopSlides() { if (slideshowTimer) clearInterval(slideshowTimer); playingSlides.value = false; slideshowTimer = undefined }
+function setZoom(value: number) {
+  stopSlides()
+  zoom.value = Math.min(maxZoom.value, Math.max(1, value))
+}
+function stopSlides() {
+  clearTimeout(slideshowTimer)
+  playingSlides.value = false
+  slideshowTimer = undefined
+}
 function toggleSlides() {
-  if (playingSlides.value) { stopSlides(); return }
+  if (playingSlides.value) return stopSlides()
   playingSlides.value = true
-  slideshowTimer = setInterval(() => step(1), 4000)
+  checkVisibleMedia()
 }
 function reveal() {
   controls.value = true
@@ -164,8 +210,10 @@ async function toggleFull() {
   reveal()
 }
 function keydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing ||
+      (event.target as HTMLElement | null)?.isContentEditable || document.querySelector('dialog[open]')) return
   const key = event.key
-  if (key !== "Escape" && (event.target as Element | null)?.closest(".reader-options")) return
+  if (key !== "Escape" && (options.value?.open || (event.target as Element | null)?.closest(".reader-options"))) return
   if (key !== "Escape" && (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLVideoElement)) return
   if (key === "Escape" && full.value) void toggleFull()
   else if (key === "ArrowRight" && props.layout !== "attachment") step(rtl.value ? -1 : 1)
@@ -215,22 +263,15 @@ function pointerEnd(event: PointerEvent) {
 function onWheel(event: WheelEvent) {
   if (isImageLayout.value && (event.ctrlKey || event.metaKey)) { event.preventDefault(); setZoom(zoom.value + (event.deltaY < 0 ? .25 : -.25)) }
 }
-function seek(event: MouseEvent, amount: number) {
-  const video = (event.currentTarget as HTMLElement).closest(".reader-video")?.querySelector("video")
-  if (video && Number.isFinite(video.duration)) video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + amount))
-}
-function speed(event: Event) {
-  const target = event.currentTarget as HTMLSelectElement
-  const video = target.closest(".reader-video")?.querySelector("video")
-  if (video) video.playbackRate = Number(target.value)
-}
 if (typeof document !== "undefined") document.addEventListener("fullscreenchange", fullscreenChanged)
 // The reader mounts only after an explicit read succeeds. Do not steal focus
 // if the user has already moved to another control while content loads.
 onMounted(() => {
+  onReadingPause(stopSlides, life.signal)
   if (document.activeElement === document.body) root.value?.focus({ preventScroll: true })
 })
 onUnmounted(() => {
+  life.abort()
   generation++; clearURLs(); stopSlides(); clearTimeout(hideTimer)
   document.removeEventListener("fullscreenchange", fullscreenChanged)
   if (document.fullscreenElement === root.value) void document.exitFullscreen().catch(() => {})
@@ -244,7 +285,7 @@ onUnmounted(() => {
         <span aria-hidden="true">‹</span><span class="reader-head-label">{{ t.back }}</span>
       </button>
       <div class="reader-title"><h1>{{ title }}</h1><span>{{ sceneIndex + 1 }} / {{ sceneCount }} · {{ t.scene }}</span></div>
-      <details v-if="$slots.options" ref="options" class="reader-options" @keydown.esc="closeOptions">
+      <details v-if="$slots.options" ref="options" class="reader-options" @toggle="options?.open && stopSlides()" @keydown.esc="closeOptions">
         <summary class="reader-button" :aria-label="t.readerOptions" :title="t.readerOptions">⋯</summary>
         <div class="reader-options-panel"><slot name="options" /></div>
       </details>
@@ -260,26 +301,24 @@ onUnmounted(() => {
           <span>{{ file.name }}</span>
         </button>
       </aside>
-    <div ref="stage" class="reader-stage" :class="{ interactive: isImageLayout && mode !== 'cascade', cascade: mode === 'cascade' }" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerEnd" @pointercancel="pointerEnd" @wheel="onWheel" @scroll="followScroll">
+    <div ref="stage" class="reader-stage" :class="{ 'video-stage': entries.some(action => action.kind === 'video'), interactive: isImageLayout && mode !== 'cascade', cascade: mode === 'cascade' }" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerEnd" @pointercancel="pointerEnd" @wheel="onWheel" @scroll="followScroll">
       <div class="reader-actions-view" :class="[mode, { rtl, document: entries.some(action => action.kind === 'text') }]" :style="{ width: `${zoom * 100}%`, minHeight: mode === 'cascade' ? undefined : `${zoom * 100}%`, '--zoom': zoom }">
         <article v-for="(action, localIndex) in entries" :key="action.id" class="reader-action" :data-reader-action="mode === 'single' ? focus : localIndex">
-          <div v-if="errors.has(action.id) || action.kind === 'unsupported'" class="reader-message" role="status">{{ t.previewUnavailable }}</div>
+          <div v-if="errors.has(action.id)" class="reader-message" role="status">
+            <p>{{ t.authorizedLoadFailed }}</p>
+            <button class="reader-button" type="button" :disabled="reloading" @click="emit('reload')">{{ reloading ? t.loadingContent : t.reloadContent }}</button>
+          </div>
+          <div v-else-if="action.kind === 'unsupported'" class="reader-message" role="status">{{ t.unsupportedMedia }}</div>
           <component v-else-if="action.kind === 'canvas' && action.canvas && SharedCanvasReadOnly"
             :is="SharedCanvasReadOnly" :scene="action.canvas" :zoom="zoom" :cascade="mode === 'cascade'" :label="action.label || t.actions"
-            @error="markError(action.id)" />
-          <img v-else-if="action.kind === 'image'" :src="action.url" :alt="action.label || `${t.actions} ${mode === 'single' ? focus + 1 : localIndex + 1}`" draggable="false" @error="markError(action.id)" />
-          <div v-else-if="action.kind === 'video'" class="reader-video">
-            <video :src="action.url" controls playsinline preload="metadata" @error="markError(action.id)" />
-            <div class="video-extra">
-              <button type="button" class="reader-button" @click="seek($event, -5)" :aria-label="t.seekBack5">−5s</button>
-              <button type="button" class="reader-button" @click="seek($event, 5)" :aria-label="t.seekForward5">+5s</button>
-              <select :aria-label="t.playbackSpeed" @change="speed"><option v-for="rate in [.5,.75,1,1.25,1.5,2]" :key="rate" :value="rate" :selected="rate === 1">{{ rate }}×</option></select>
-            </div>
-          </div>
+            @ready="mediaReady(action.id)" @error="markError(action.id)" />
+          <img v-else-if="action.kind === 'image'" :src="action.url" :alt="action.label || `${t.actions} ${mode === 'single' ? focus + 1 : localIndex + 1}`" draggable="false" @load="mediaReady(action.id)" @error="markError(action.id)" />
+          <ReaderVideo v-else-if="action.kind === 'video' && action.url" :src="action.url" :label="action.label"
+            @ready="mediaReady(action.id)" @error="stopSlides" />
           <!-- The only HTML sink receives the strict passive-document sanitizer output. -->
           <div v-else-if="action.html !== undefined" class="reader-rich" v-html="action.html"></div>
           <pre v-else-if="action.text !== undefined" class="reader-text">{{ action.text }}</pre>
-          <div v-else class="reader-message" role="status">{{ !action.media || action.media.size > 2 * 1024 * 1024 ? t.previewUnavailable : t.loadingContent }}</div>
+          <div v-else class="reader-message" role="status">{{ !action.media || action.media.size > 2 * 1024 * 1024 ? t.unsupportedMedia : t.loadingContent }}</div>
         </article>
       </div>
       <button v-if="full && !controls" type="button" class="restore-tools" @click="reveal" :aria-label="t.restoreControls">⋯</button>
@@ -289,7 +328,7 @@ onUnmounted(() => {
     <footer class="reader-footer">
       <div v-if="actions.length > 1 && layout !== 'attachment'" ref="thumbnails" class="reader-thumbnails">
         <button v-for="(action, index) in displayed" :key="action.id" type="button" class="reader-thumb" :aria-pressed="focus === index" :aria-label="`${t.actions} ${index + 1}`" @click="select(index)">
-          <img v-if="action.thumb || action.kind === 'image'" :src="action.thumb || action.url" alt="" loading="lazy" />
+          <img v-if="action.thumb || action.kind === 'image'" :src="action.thumb || action.url" alt="" loading="lazy" @error="($event.target as HTMLImageElement).hidden = true" />
           <span>{{ index + 1 }}</span>
         </button>
       </div>
@@ -307,7 +346,7 @@ onUnmounted(() => {
           <button type="button" class="reader-button" @click="setZoom(zoom - .25)" :disabled="zoom <= 1" :aria-label="t.zoomOut">−</button>
           <button type="button" class="reader-button" @click="setZoom(1)" :aria-label="t.resetZoom">{{ Math.round(zoom * 100) }}%</button>
           <button type="button" class="reader-button" @click="setZoom(zoom + .25)" :disabled="zoom >= maxZoom" :aria-label="t.zoomIn">+</button>
-          <button v-if="mode !== 'cascade' && actions.length > 1" type="button" class="reader-button" :aria-pressed="playingSlides" :aria-label="t.slideshow" @click="toggleSlides">{{ playingSlides ? '⏸' : '▷' }}</button>
+          <button v-if="mode !== 'cascade' && (actions.length > 1 || canNext)" type="button" :disabled="(!playingSlides && !canNext) || errors.size > 0" class="reader-button" :aria-pressed="playingSlides" :aria-label="t.slideshow" @click="toggleSlides">{{ playingSlides ? '⏸' : '▷' }}</button>
         </template>
       </div>
     </footer>
@@ -335,7 +374,7 @@ onUnmounted(() => {
 .reader-options > summary:focus-visible { outline: 2px solid #f2b5dd; outline-offset: 2px; }
 .reader-options-panel { position: absolute; top: calc(100% + .35rem); inset-inline-end: 0; z-index: 3; width: min(240px, 75vw); max-height: min(55dvh, 360px); overflow: auto; padding: .65rem; border: 1px solid #554b5c; border-radius: 9px; background: #201b25; box-shadow: 0 4px 18px #0006; }
 .reader-options-panel :deep(.actions) { flex-direction: column; align-items: stretch; }
-.reader-options-panel :deep(.actions > button), .reader-options-panel :deep(.actions > a), .reader-options-panel :deep(.publication-share > summary) { min-height: 44px; }
+.reader-options-panel :deep(.actions > button), .reader-options-panel :deep(.actions > a) { min-height: 44px; }
 
 .reader-frame { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .reader-frame.attachments { gap: 1px; background: #39323e; }
@@ -354,9 +393,7 @@ onUnmounted(() => {
 .reader-action { flex: 0 1 auto; min-width: 0; width: 100%; display: grid; place-items: center; }
 .reader-action img { display: block; width: 100%; height: auto; max-height: calc(70vh * var(--zoom, 1)); object-fit: contain; user-select: none; }
 .reader-actions-view.cascade .reader-action img { max-height: none; width: 100%; }
-.reader-video { width: 100%; max-width: 1200px; display: flex; flex-direction: column; align-items: center; }
-.reader-video video { display: block; width: 100%; max-height: 62vh; }
-.video-extra { display: flex; align-items: center; gap: .6rem; margin: .5rem; }
+.reader-stage.video-stage { container-type: size; }
 .reader-text { text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.8; width: min(100%, 75ch); padding: 1.25rem; margin: 0; }
 .reader-rich { text-align: left; overflow-wrap: anywhere; width: min(100%, 75ch); padding: 1.25rem; line-height: 1.75; }
 .reader-rich :deep(pre) { white-space: pre-wrap; background: #201b25; border-radius: 6px; padding: .8rem; }

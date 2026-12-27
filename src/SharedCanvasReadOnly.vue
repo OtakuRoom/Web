@@ -8,7 +8,7 @@ import type { ReaderCanvas } from './reader-state'
 import { t } from './i18n'
 
 const props = defineProps<{ scene: ReaderCanvas; zoom: number; cascade?: boolean; label: string }>()
-const emit = defineEmits<{ error: [reason: unknown] }>()
+const emit = defineEmits<{ error: [reason: unknown]; ready: [] }>()
 const host = ref<HTMLDivElement>()
 const ready = ref(false)
 const failed = ref(false)
@@ -111,6 +111,7 @@ watch([host, () => props.scene], async ([element, scene], _, onCleanup) => {
     })
     observer.observe(element)
     ready.value = true
+    emit('ready')
   } catch (error) {
     if (!closed) {
       dispose()
