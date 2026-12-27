@@ -123,8 +123,12 @@ try {
   }
   const settings=await configResponse(()=>home.goto(base),200)
   assert.equal(settings.headers()['content-type'],mime['.json'])
-  assert.deepEqual(await settings.body(),readFileSync(join(dist,'config.json')))
+  // Chromium can discard a no-store response before DevTools reads its body.
+  // Verify the exact file over HTTP and the resulting mode in the real page.
+  const served=await home.request.get(base+'/config.json',{maxRedirects:0})
+  assert.deepEqual(await served.body(),readFileSync(join(dist,'config.json')))
   await home.locator('.site-header').waitFor()
+  await home.locator('.source-tools').waitFor()
   await home.waitForTimeout(800)
   assert.ok(homeRequests.some(path=>path.startsWith('/assets/index-')),'actual application shell did not load')
   assert.equal(homeRequests.filter(path=>path==='/config.json').length,1)
@@ -149,9 +153,10 @@ try {
   const sourceName=key.publicKey.toCID().toString(base36)
   const fixed={sources:[sourceName]}
   configOverride={status:200,body:JSON.stringify(fixed)}
-  const repaired=await configResponse(()=>retry.click(),200)
-  assert.deepEqual(await repaired.json(),fixed)
+  await configResponse(()=>retry.click(),200)
   await home.locator('.site-header').waitFor()
+  await home.locator('.search-view').waitFor()
+  assert.equal(await home.locator('.source-tools').count(),0)
   assert.equal(await home.locator('.site-config-error').count(),0)
   assert.equal(homeRequests.filter(path=>path.includes('_native-production')).length,0)
   configOverride=undefined
