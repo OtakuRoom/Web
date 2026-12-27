@@ -558,7 +558,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
             </template>
             <button type="button" :disabled="offline" @click="readCurrentScene()">
               {{ readState === 'authorized' ? t.read : readState === 'reload' ? t.reloadContent :
-                readState === 'attachment' ? t.readAttachment : readState === 'blocked' ? t.retry : t.readWithCoins }}
+                readState === 'attachment' ? (albumView.scenes[currentSceneIndex]?.kind === 2 ? t.playWithCoins : t.readAttachment) : readState === 'blocked' ? t.retry : t.readWithCoins }}
             </button>
           </template>
         </template>

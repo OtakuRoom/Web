@@ -7,7 +7,7 @@ export type InvitationReceipt = Wallet & {invitation:InvitationInfo}
 export type InvitationResult = 'redeemed'|'already-bound'|'invalid'|'unavailable'|'unknown-outcome'
 export type PurchaseRequest = {kind: 'scene' | 'attachment'; sourceAddress: string; packet: string; sceneIdentity: string; sceneIpfsHash: string}
 export type ReadingTarget = Omit<PurchaseRequest, 'packet' | 'kind'>
-export type ReadIntent = 'open' | 'reload' | 'attachment'
+export type ReadIntent = 'open' | 'scene' | 'reload' | 'attachment'
 export type ReadAccess = 'new' | 'authorized' | 'pending' | 'interrupted'
 export class MissingAuthorization extends Error {
   constructor(readonly kind: PurchaseRequest['kind']) { super('Reading authorization is unavailable.') }
@@ -494,7 +494,8 @@ export class AccountSession {
         this.publish({...state,issue:'unknown-outcome'})
         throw new Error('Previous purchase outcome is unknown.')
       }
-      if (granted.includes(target) || intent === 'reload' || (intent === 'attachment' && request.kind !== 'attachment')) {
+      if (granted.includes(target) || intent === 'reload' || (intent === 'scene' && request.kind !== 'scene') ||
+          (intent === 'attachment' && request.kind !== 'attachment')) {
         throw new MissingAuthorization(request.kind)
       }
       if (pending.length>=512 || granted.length>=512) throw new Error('Pending purchase limit reached.')

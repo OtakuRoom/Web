@@ -519,6 +519,22 @@ it('limits recovery to this account, source, version and kind while keeping keys
   await expect(retry(scene)).rejects.toThrow('Account changed')
 })
 
+it('opening a video scene only reuses attachment authorization until explicit play', async () => {
+  const {make,adapter}=fixture()
+  const a=adapter(),{session}=make(a)
+  await session.start()
+  const target={sourceAddress:'source',sceneIdentity:'video',sceneIpfsHash:'cid'}
+  const scene={...target,kind:'scene' as const,packet:'scene-packet'}
+  const attachment={...target,kind:'attachment' as const,packet:'file-packet'}
+  const open=session.authorizer(undefined,'scene')
+  await expect(open(scene)).resolves.toBe('0123456789abcdef')
+  await expect(open(attachment)).rejects.toThrow('authorization is unavailable')
+  expect(a.purchase).toHaveBeenCalledTimes(1)
+  await expect(session.authorizer(undefined,'attachment')(attachment)).resolves.toBe('0123456789abcdef')
+  await expect(open(attachment)).resolves.toBe('0123456789abcdef')
+  expect(a.purchase).toHaveBeenCalledTimes(2)
+})
+
 it('keeps a missing attachment receipt separate from a successful scene charge', async () => {
   const {make,adapter} = fixture()
   const a = adapter()

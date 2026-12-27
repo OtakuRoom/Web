@@ -6,6 +6,33 @@ const sample = "await (await fetch('/tests/media/fixtures/colors-vp9.mp4')).blob
 const corrupt = "new Blob(['invalid video'], { type: 'video/mp4' })"
 const purchases = (page: Page) => page.evaluate(() => localStorage.getItem('test-purchases'))
 
+test('slideshow enters a video scene without buying its attachment until Play is clicked', async ({page}) => {
+  const fixture=fixtureModule
+    .replace("identity:'two',bookmark:'Scene two',ipfsHash:'scene-two',version:1,kind:0", "identity:'two',bookmark:'Video',ipfsHash:'scene-two',version:1,kind:2")
+    .replace("if(new TextDecoder().decode(body.sceneEncryptionData??body.attachmentEncryptionData)==='two')throw Error('fake response lost');", '')
+    .replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}", `if(scene.kind===2){
+      await accountSession.authorizer(beforeSend,intent)({kind:'attachment',sourceAddress:name,packet:btoa('video'),sceneIdentity:scene.identity,sceneIpfsHash:scene.ipfsHash},signal);
+      return {layout:'video',actions:[{id:'clip',media:${sample}}]}
+    }return {layout:'stack',actions:[{id:'one',media:await image()}]}`)
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture/scene/one')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  await expect(page.locator('.reader-stage img')).toBeInViewport()
+  await page.clock.install()
+  await page.getByRole('button',{name:'Slideshow'}).click()
+  await page.clock.runFor(4500)
+  await expect(page).toHaveURL(/\/scene\/two$/)
+  const play=page.getByRole('button',{name:'Play using coins'})
+  await expect(play).toBeVisible()
+  expect(await purchases(page)).toBe('2')
+  await page.clock.runFor(12000)
+  expect(await purchases(page)).toBe('2')
+  await play.click()
+  await expect(page.locator('.reader-video video')).toHaveJSProperty('videoWidth',32)
+  expect(await purchases(page)).toBe('3')
+})
+
 async function openVideo(page: Page, media = sample, slideshow = false) {
   const action = "{id:'clip',label:'Silent sample',media:" + media + "}"
   const body = fixtureModule.replace("layout:'stack',actions:[{id:'one',media:await image()}]", slideshow

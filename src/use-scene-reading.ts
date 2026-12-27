@@ -164,7 +164,9 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
       }
       // Never fall through from a cached read to a fresh debit, even if the
       // key is evicted or policy changes while the scene is loading.
-      const mode = intent === 'open' && access === 'authorized' ? 'reload' : intent
+      // Entering a video may unlock its scene, but only an explicit Play
+      // gesture can purchase an attachment that this account does not hold.
+      const mode = intent === 'open' ? access === 'authorized' ? 'reload' : scene.kind === 2 ? 'scene' : 'open' : intent
       const result = await loadSceneContent(scene, signal, mode, () => {
         if (mode !== 'reload' && !reservation.canSend()) throw Error('Reader left the foreground.')
       }, retryId)
