@@ -4,6 +4,8 @@ import { UnsupportedMediaError, NativeAssetUnavailableError, nativeAssetUrl, wai
 import type { CanvasConfig } from '@otakuroom/canvas-renderer'
 import type { NativeFrameReference } from './native-frame'
 import type { NetworkClient } from '../network/client'
+import { isTransientRead } from '../network/read-retry'
+import type { ReaderAction, SceneLayout } from '../reader-state'
 import { album } from '../content/schema/scene-access.static.js'
 import { isNativeSceneAccess, type NativeSceneAccess, type PublicationNetwork } from '../content/publications'
 
@@ -43,15 +45,10 @@ export interface NativeCanvas {
   textures:NativeCanvasTexture[];
 }
 
-export type NativeReaderAction = {
-  id:string;
-  thumbnail?:Blob;
-  label?:string;
-  path?:readonly string[];
-} & ({media:Blob;canvas?:never} | {canvas:NativeCanvas;media?:never})
+export type NativeReaderAction = ReaderAction
 
 export interface NativeReaderScene {
-  layout: 'stack' | 'tileLeft' | 'tileRight' | 'tileTop' | 'text' | 'video' | 'attachment';
+  layout: SceneLayout;
   actions: NativeReaderAction[];
 }
 
@@ -120,6 +117,7 @@ export async function loadNativeScene(options: {
   network: Pick<NetworkClient,'readFile'|'listDirectory'>;
   authorize: SceneAuthorization;
   access: NativeSceneAccess;
+  retryId?: string;
   signal?: AbortSignal;
 }): Promise<NativeReaderScene> {
   const {network,access,signal}=options
@@ -139,7 +137,7 @@ export async function loadNativeScene(options: {
   // Some original scenes store all visual streams as independent files.
   // Only a complete root listing proves that the optional material box is absent.
   // Retry only a stalled, read-only listing within the original 30s budget.
-  // Authorization above and any later file reads must never be replayed.
+  // Retrying this listing must never replay authorization or other file reads.
   const deadline = AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])])
   const first = AbortSignal.timeout(10_000)
   const directory = await network.listDirectory(root,{signal:AbortSignal.any([deadline,first])}).catch(async error => {
@@ -179,12 +177,33 @@ export async function loadNativeScene(options: {
   } catch {
     throw new Error('This authorized native scene format is not yet supported.')
   }
-  const imageReader=createImageReader(native,network,root,key,signal)
-  if (native.layout !== 'attachment' && native.layout !== 'video') {
-    if (!native.actions.length) throw new Error('Native scene has no actions.')
-    const actions:NativeReaderAction[]=[]
-    for (const action of native.actions) actions.push(await decodeAction(action,imageReader))
+  // A page retry uses the same signed scene and permissions. Open only the
+  // required streams, without decoding or replacing the other pages.
+  const retryId = options.retryId
+  const pages = retryId === undefined ? native.actions : native.actions.filter(page => page.id === retryId)
+  const imageReader = createImageReader({...native,actions:pages},network,root,key,signal)
+  const actions: NativeReaderAction[] = []
+  let failure: Error | undefined
+  async function addPage(id: string, load: () => Promise<NativeReaderAction>, path?: readonly string[]) {
+    signal?.throwIfAborted()
+    try {
+      actions.push(await load())
+    } catch (error) {
+      signal?.throwIfAborted()
+      // A malformed scene, failed permission or missing decoder still fails closed.
+      if (!isTransientRead(error) && !(error instanceof UnsupportedMediaError)) throw error
+      if (!failure || isTransientRead(error)) failure = error
+      actions.push({id, path, label:path?.at(-1), problem: error instanceof UnsupportedMediaError ? 'unsupported' : 'read'})
+    }
+  }
+  function finish() {
+    if (!actions.length || (retryId !== undefined && actions.length !== 1)) throw new Error('Missing or ambiguous native page.')
+    if (failure && actions.every(action => action.problem)) throw failure
     return {layout:native.layout,actions}
+  }
+  if (native.layout !== 'attachment' && native.layout !== 'video') {
+    for (const action of pages) await addPage(action.id, () => decodeAction(action,imageReader))
+    return finish()
   }
   // The scene permission never authorizes the attachment. Only after this
   // independent packet is granted can the protected root be resolved or fetched.
@@ -213,9 +232,8 @@ export async function loadNativeScene(options: {
     if (bytes.length!==file.size) throw new Error('Native attachment size does not match its directory.')
     return attachmentBlob(file.path.at(-1)!,bytes)
   }
-  const actions: NativeReaderAction[] = []
   if (native.layout === 'video') {
-    for (const action of native.actions) {
+    for (const action of pages) {
       if (typeof action.videoPath === 'string') {
         // Native actions store scene-relative paths; the authorized CID is
         // already the attachment directory itself. Older root-relative paths
@@ -224,20 +242,23 @@ export async function loadNativeScene(options: {
           (rootName && action.videoPath===[rootName,...file.path].join('/')))
         if (matches.length!==1) throw new Error('Native video is not uniquely present in its attachment directory.')
         const [file] = matches
-        const media = await readAttachment(file)
-        if (!media.type.startsWith('video/')) throw new UnsupportedMediaError('Native video format is unsupported.')
-        actions.push({id:action.id,media,label:file.path.at(-1),path:file.path})
+        await addPage(action.id, async () => {
+          const media = await readAttachment(file)
+          if (!media.type.startsWith('video/')) throw new UnsupportedMediaError('Native video format is unsupported.')
+          return {id:action.id,media,label:file.path.at(-1),path:file.path}
+        }, file.path)
       } else {
-        actions.push(await decodeAction(action,imageReader))
+        await addPage(action.id, () => decodeAction(action,imageReader))
       }
     }
   } else {
     for (const [index,file] of files.entries()) {
-      actions.push({id:String(index),media:await readAttachment(file),label:file.path.at(-1),path:file.path})
+      const id = String(index)
+      if (retryId !== undefined && retryId !== id) continue
+      await addPage(id, async () => ({id,media:await readAttachment(file),label:file.path.at(-1),path:file.path}), file.path)
     }
   }
-  if (!actions.length) throw new Error('Native attachment has no supported actions.')
-  return {layout:native.layout,actions}
+  return finish()
 }
 
 interface DecodedImage {

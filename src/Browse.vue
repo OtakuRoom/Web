@@ -532,7 +532,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
           <p v-else-if="readState === 'assets'">{{ t.readerAssetsUnavailable }}</p>
           <template v-else-if="readState === 'busy' || readState === 'interrupted'">
             <p>{{ readState === 'busy' ? t.readingElsewhere : t.interruptedGrant }}</p>
-            <button type="button" @click="readCurrentScene">{{ t.checkAccess }}</button>
+            <button type="button" @click="readCurrentScene()">{{ t.checkAccess }}</button>
           </template>
           <p v-else-if="readState === 'unsupported'">{{ t.unsupportedMedia }}</p>
           <p v-else-if="readState === 'limit'">{{ t.dailyLimit }}</p>
@@ -546,7 +546,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
               <p>{{ t.notEnoughCoin }}</p>
               <p class="balance-hint">{{ t.refreshBalanceHint }}</p>
             </template>
-            <button type="button" :disabled="offline" @click="readCurrentScene">
+            <button type="button" :disabled="offline" @click="readCurrentScene()">
               {{ readState === 'authorized' ? t.read : readState === 'reload' ? t.reloadContent :
                 readState === 'attachment' ? t.readAttachment : readState === 'blocked' ? t.retry : t.readWithCoins }}
             </button>

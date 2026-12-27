@@ -124,11 +124,30 @@ test('broken video stops a slideshow and retry never authorizes another scene', 
   expect(await purchases(page)).toBe('1')
 })
 
+test('Escape exits fullscreen after the tools hide without a second pointer gesture',async ({page})=>{
+  const video=await openVideo(page)
+  await expect(video).toHaveJSProperty('videoWidth',32)
+  await page.clock.install()
+  await page.getByRole('button',{name:'Full screen'}).click()
+  const reader=page.locator('.scene-reader')
+  await expect(reader).toHaveClass(/\bfull\b/)
+  await page.clock.runFor(2800)
+  await expect(reader).toHaveClass(/tools-hidden/)
+  await expect(page.locator('.video-extra')).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(reader).not.toHaveClass(/\bfull\b/)
+  await expect(page.locator('.video-extra')).toBeVisible()
+  expect(await purchases(page)).toBe('1')
+})
+
 test('inline playback and 44px video controls fit the reader after rotation', async ({ page }) => {
   const video = await openVideo(page)
   await expect(video).toHaveJSProperty('videoWidth', 32)
   for (const [width, height] of [[320, 568], [568, 320], [667, 375], [844, 390], [1280, 720]]) {
     await page.setViewportSize({ width, height })
+    await expect(page.locator('.reader-progress')).toHaveCount(0)
+    await expect(page.locator('.reader-controls button')).toHaveCount(2)
+    await expect(page.getByRole('button',{name:'Next scene'})).toBeInViewport()
     const fits = await page.locator('.reader-stage').evaluate(stage => {
       const frame = stage.getBoundingClientRect()
       return [...stage.querySelectorAll('video, .video-extra > *')].every(control => {

@@ -225,7 +225,7 @@ export async function loadAlbum(cid: string, sourceHint: string | undefined, sig
 
 export interface SceneContent { layout: SceneLayout; actions: readonly ReaderAction[] }
 
-export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, intent: ReadIntent = 'open', beforeSend?: () => void): Promise<SceneContent> {
+export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, intent: ReadIntent = 'open', beforeSend?: () => void, retryId?: string): Promise<SceneContent> {
   signal.throwIfAborted()
   if ((import.meta.env.VITE_NATIVE_CODEC_TEST!=='true' && import.meta.env.VITE_NATIVE_CODEC_PRODUCTION!=='true') || !nativeReaderConfigured) {
     throw new Error('Scene access is not configured for this build.')
@@ -252,7 +252,7 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, 
       return transport.listDirectory(...args)
     },
   } : transport
-  return loadNativeScene({network:currentNetwork,access,authorize: async (request, requestSignal) => {
+  return loadNativeScene({network:currentNetwork,access,retryId: intent === 'reload' ? retryId : undefined,authorize: async (request, requestSignal) => {
     if (productionConfigured) {
       // Scene access was just refreshed above; attachments are a separate decision.
       if (request.kind === 'attachment') await loadSourceNames(requestSignal ?? signal, true)

@@ -123,15 +123,18 @@ you publish. It does not have to be on the official list.
 
 A successful receipt keeps the reading key in memory for this account,
 source and scene version. Reloading a failed frame in the original tab uses
-that access. If the tab closes before the first usable frame, the browser
+that access. If only one page fails, retrying it keeps the other pages,
+zoom and position. A failed slide stops automatic advancement, even after a
+successful retry. If the tab closes before the first usable frame, the browser
 retains a non-secret marker to prevent a new debit. It cannot recover the
 lost key from a balance check. An uncertain purchase is never resubmitted.
 The gift panel currently shows a clearly labeled sample. It makes no ad
 request and grants no coins. Invitation redemption remains separate.
 
-已确认授权后读取失败，请在原标签页重新加载内容。尚未展示就关闭页面时，
-浏览器只保留防重购标记，不保存解密密钥。核对余额不能恢复密钥，也不会重放
-回执未知的购买。礼物面板现阶段仅展示示例广告，不请求真实广告或发放金币，
+已确认授权后读取失败，请在原标签页重新加载内容。单页失败可单独重试，其他
+页面、缩放和阅读位置保持不变。幻灯片遇到失败时停止，重试成功后由读者
+手动恢复播放。尚未展示就关闭页面时，浏览器只保留防重购标记，不保存解密
+密钥。核对余额不能恢复密钥，也不会重放回执未知的购买。礼物面板现阶段仅展示示例广告，不请求真实广告或发放金币，
 推荐码兑换独立处理。
 
 ## Source catalog / 来源目录

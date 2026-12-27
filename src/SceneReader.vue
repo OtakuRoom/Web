@@ -16,7 +16,7 @@ const props = defineProps<{
 }>()
 // Authorized native builds can mount the shared renderer. Public directory builds
 // never import its WebGL runtime.
-const emit = defineEmits<{ navigateScene: [offset: -1 | 1, initialAction?: "first" | "last", automatic?: boolean]; reload: []; back: []; assetsUnavailable: []; ready: [] }>()
+const emit = defineEmits<{ navigateScene: [offset: -1 | 1, initialAction?: "first" | "last", automatic?: boolean]; reload: [id: string]; back: []; assetsUnavailable: []; ready: [] }>()
 const SharedCanvasReadOnly = import.meta.env.VITE_NATIVE_CODEC_TEST === 'true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true'
   ? defineAsyncComponent<Component>(() => import('./SharedCanvasReadOnly.vue').then(module=>module.default).catch(() => {
     emit('assetsUnavailable')
@@ -58,60 +58,76 @@ let hideTimer: ReturnType<typeof setTimeout> | undefined
 let slideshowTimer: ReturnType<typeof setTimeout> | undefined
 const readyMedia = new Set<string>()
 let confirmed = false
-let objectURLs: string[] = []
+const paged = computed(() => props.actions.length > 1 && props.layout !== "attachment")
 type DisplayAction = ReaderAction & { url?: string; thumb?: string; kind: ReturnType<typeof visualMedia> | "canvas"; text?: string; html?: string }
 const displayed = shallowRef<DisplayAction[]>([])
-let generation = 0
-function clearURLs() {
-  for (const url of objectURLs) URL.revokeObjectURL(url)
-  objectURLs = []
+function release(entry: DisplayAction) {
+  if (entry.url) URL.revokeObjectURL(entry.url)
+  if (entry.thumb) URL.revokeObjectURL(entry.thumb)
+  errors.value.delete(entry.id)
+  readyMedia.delete(entry.id)
 }
-function urlFor(blob: Blob) {
-  const url = URL.createObjectURL(blob)
-  objectURLs.push(url)
-  return url
+async function readText(entry: DisplayAction, index: number) {
+  const media = entry.media
+  if (!media || media.size > 2 * 1024 * 1024) return
+  try {
+    const text = await media.text()
+    if (displayed.value[index] !== entry) return
+    const mime = media.type.split(";")[0].trim().toLowerCase()
+    const html = mime === "text/plain" ? undefined : (await import("./reader-text")).sanitizeReadingText(text, mime)
+    if (displayed.value[index] !== entry) return
+    const ready = { ...entry, text, html }
+    displayed.value = displayed.value.map(item => item === entry ? ready : item)
+    await nextTick()
+    if (displayed.value[index] === ready) mediaReady(entry.id)
+  } catch { if (displayed.value[index] === entry) markError(entry.id) }
 }
-watch(() => props.actions, actions => {
-  const current = ++generation
-  clearURLs()
-  errors.value = new Set()
-  readyMedia.clear()
-  confirmed = false
-  expandedFolders.value = props.layout === "attachment" ? attachmentParentKeys(actions[0]) : new Set()
-  const entries: DisplayAction[] = actions.map(action => {
-    const kind = action.canvas ? "canvas" : visualMedia(action.media.type)
-    return {
-      ...action, kind,
-      url: action.media && (kind === "image" || kind === "video") ? urlFor(action.media) : undefined,
-      thumb: action.thumbnail && visualMedia(action.thumbnail.type) === "image" ? urlFor(action.thumbnail) : undefined,
-    }
+watch(() => props.actions, (actions, previous) => {
+  // Move focus only if this update will remove the focused Retry button.
+  const focused = root.value?.querySelector('.reader-message button:focus')
+  const index = Number(focused?.closest<HTMLElement>('[data-reader-action]')?.dataset.readerAction)
+  if (focused && previous?.[index] !== actions[index]) root.value?.focus({preventScroll:true})
+  // A page repair preserves its siblings' object URLs, decoded frames and focus.
+  displayed.value.forEach((item, index) => {
+    if (previous?.[index] !== actions[index]) release(item)
   })
-  displayed.value = entries
-  for (const entry of entries) {
-    if (entry.kind !== "text" || !entry.media || entry.media.size > 2 * 1024 * 1024) continue
-    void entry.media.text().then(async text => {
-      if (current !== generation) return
-      const mime = entry.media!.type.split(";")[0].trim().toLowerCase()
-      const html = mime === "text/plain" ? undefined : (await import("./reader-text")).sanitizeReadingText(text, mime)
-      if (current === generation) {
-        displayed.value = displayed.value.map(item => item === entry ? { ...item, text, html } : item)
-        await nextTick()
-        if (current === generation) mediaReady(entry.id)
-      }
-    }).catch(() => { if (current === generation) markError(entry.id) })
-  }
+  displayed.value = actions.map((action, index) => {
+    if (previous?.[index] === action) return displayed.value[index]
+    if (action.problem === "read") markError(action.id)
+    const kind = action.canvas ? "canvas" : action.media ? visualMedia(action.media.type) : "unsupported"
+    const entry: DisplayAction = {
+      ...action, kind,
+      url: action.media && (kind === "image" || kind === "video") ? URL.createObjectURL(action.media) : undefined,
+      thumb: action.thumbnail && visualMedia(action.thumbnail.type) === "image" ? URL.createObjectURL(action.thumbnail) : undefined,
+    }
+    if (kind === "text") void readText(entry, index)
+    return entry
+  })
 }, { immediate: true })
-watch([() => props.sceneIndex, () => props.actions], () => {
+const slideBlocked = computed(() => {
+  const page = displayed.value[focus.value]
+  return !page || page.kind === 'unsupported' || page.kind === 'video' || errors.value.size > 0
+})
+watch(() => props.sceneIndex, () => {
+  confirmed = false
+  expandedFolders.value = props.layout === "attachment" ? attachmentParentKeys(props.actions[0]) : new Set()
   stopSlides()
   focus.value = props.initialAction === "last" ? Math.max(0, props.actions.length - 1) : 0
   zoom.value = 1
-  if (props.resumeSlides && isImageLayout.value && mode.value !== "cascade" && !readingPaused()) playingSlides.value = true
+  if (props.resumeSlides && isImageLayout.value && mode.value !== "cascade" && !slideBlocked.value && !readingPaused()) {
+    playingSlides.value = true
+  }
   if (stage.value) { stage.value.scrollLeft = 0; stage.value.scrollTop = 0 }
 }, { immediate: true })
 watch(mode, () => { stopSlides(); zoom.value = 1; if (mode.value === "cascade") void select(focus.value) })
 const entries = computed(() => mode.value === "single" ? displayed.value.slice(focus.value, focus.value + 1) : displayed.value)
 const canPrevious = computed(() => moveAction(focus.value, props.actions.length, -1, props.sceneIndex, props.sceneCount) !== undefined)
 const canNext = computed(() => moveAction(focus.value, props.actions.length, 1, props.sceneIndex, props.sceneCount) !== undefined)
+const playButton = ref<HTMLButtonElement>()
+const disableSlides = computed(() => (!playingSlides.value && !canNext.value) || slideBlocked.value)
+watch(disableSlides, disabled => {
+  if (disabled && document.activeElement === playButton.value) root.value?.focus({preventScroll:true})
+})
 watch(focus, async index => {
   await nextTick()
   checkVisibleMedia()
@@ -132,6 +148,7 @@ function mediaReady(id: string) {
   if (displayed.value[focus.value]?.id === id) checkVisibleMedia()
 }
 function checkVisibleMedia() {
+  if (slideBlocked.value) stopSlides()
   const current = displayed.value[focus.value]
   if (!current || !readyMedia.has(current.id)) return
   if (!confirmed) {
@@ -192,7 +209,7 @@ function reveal() {
   clearTimeout(hideTimer)
   if (full.value) hideTimer = setTimeout(() => {
     // Keep keyboard-focused controls in the DOM; pointer use still auto-hides.
-    if (!options.value?.open && !root.value?.querySelector('.reader-head :focus-visible, .reader-footer :focus-visible')) controls.value = false
+    if (!options.value?.open && !root.value?.querySelector('.reader-head :focus-visible, .reader-footer :focus-visible, .video-extra :focus-visible')) controls.value = false
   }, 2500)
 }
 function fullscreenChanged() {
@@ -274,11 +291,18 @@ if (typeof document !== "undefined") document.addEventListener("fullscreenchange
 // if the user has already moved to another control while content loads.
 onMounted(() => {
   onReadingPause(stopSlides, life.signal)
+  // Hiding a pointer-focused toolbar moves focus to the body. Keep Escape
+  // available there, including in browsers using CSS fullscreen.
+  document.addEventListener('keydown', event => {
+    if (full.value && event.target === document.body && event.key === 'Escape') keydown(event)
+  }, {signal: life.signal})
   if (document.activeElement === document.body) root.value?.focus({ preventScroll: true })
 })
 onUnmounted(() => {
   life.abort()
-  generation++; clearURLs(); stopSlides(); clearTimeout(hideTimer)
+  displayed.value.forEach(release)
+  displayed.value = []
+  stopSlides(); clearTimeout(hideTimer)
   document.removeEventListener("fullscreenchange", fullscreenChanged)
   if (document.fullscreenElement === root.value) void document.exitFullscreen().catch(() => {})
 })
@@ -312,9 +336,9 @@ onUnmounted(() => {
         <article v-for="(action, localIndex) in entries" :key="action.id" class="reader-action" :data-reader-action="mode === 'single' ? focus : localIndex">
           <div v-if="errors.has(action.id)" class="reader-message" role="status">
             <p>{{ t.authorizedLoadFailed }}</p>
-            <button class="reader-button" type="button" :disabled="reloading" @click="emit('reload')">{{ reloading ? t.loadingContent : t.reloadContent }}</button>
+            <button class="reader-button" type="button" :aria-disabled="!!reloading" @click="!reloading && emit('reload', action.id)">{{ reloading ? t.loadingContent : t.reloadContent }}</button>
           </div>
-          <div v-else-if="action.kind === 'unsupported'" class="reader-message" role="status">{{ t.unsupportedMedia }}</div>
+          <div v-else-if="action.kind === 'unsupported'" class="reader-message" role="status">{{ action.problem === 'assets' ? t.readerAssetsUnavailable : t.unsupportedMedia }}</div>
           <component v-else-if="action.kind === 'canvas' && action.canvas && SharedCanvasReadOnly"
             :is="SharedCanvasReadOnly" :scene="action.canvas" :zoom="zoom" :cascade="mode === 'cascade'" :label="action.label || t.actions"
             @ready="mediaReady(action.id)" @error="markError(action.id)" />
@@ -331,20 +355,20 @@ onUnmounted(() => {
     </div>
     </div>
     <div class="reader-slideshow-notice" role="status">{{ playingSlides ? t.slideshowCoinNotice : '' }}</div>
-    <footer class="reader-footer">
-      <div v-if="actions.length > 1 && layout !== 'attachment'" ref="thumbnails" class="reader-thumbnails">
+    <footer v-if="sceneCount > 1 || paged || isImageLayout" class="reader-footer">
+      <div v-if="paged" ref="thumbnails" class="reader-thumbnails">
         <button v-for="(action, index) in displayed" :key="action.id" type="button" class="reader-thumb" :aria-pressed="focus === index" :aria-label="`${t.actions} ${index + 1}`" @click="select(index)">
-          <img v-if="action.thumb || action.kind === 'image'" :src="action.thumb || action.url" alt="" loading="lazy" @error="($event.target as HTMLImageElement).hidden = true" />
+          <img v-if="action.thumb || action.kind === 'image'" :key="action.thumb || action.url" :src="action.thumb || action.url" alt="" loading="lazy" @error="($event.target as HTMLImageElement).hidden = true" />
           <span>{{ index + 1 }}</span>
         </button>
       </div>
       <div class="reader-controls">
-        <button type="button" class="reader-button" :disabled="sceneIndex <= 0" @click="navigateScene(-1)" :title="t.previous" :aria-label="t.previous">«</button>
-        <button type="button" v-if="layout !== 'attachment'" class="reader-button" :disabled="!canPrevious" @click="step(-1)" :aria-label="t.previousAction">‹</button>
-        <input v-if="actions.length > 1 && layout !== 'attachment'" type="range" min="0" :max="actions.length - 1" :value="focus" :aria-label="t.actions" @input="select(Number(($event.target as HTMLInputElement).value))" />
-        <span v-if="layout !== 'attachment'" class="reader-progress">{{ actions.length ? focus + 1 : 0 }} / {{ actions.length }}</span>
-        <button type="button" v-if="layout !== 'attachment'" class="reader-button" :disabled="!canNext" @click="step(1)" :aria-label="t.nextAction">›</button>
-        <button type="button" class="reader-button" :disabled="sceneIndex + 1 >= sceneCount" @click="navigateScene(1)" :title="t.next" :aria-label="t.next">»</button>
+        <button v-if="sceneCount > 1" type="button" class="reader-button" :disabled="sceneIndex <= 0" @click="navigateScene(-1)" :title="t.previous" :aria-label="t.previous">{{ paged ? '«' : '‹' }}<span v-if="!paged && !isImageLayout">{{ t.previous }}</span></button>
+        <button type="button" v-if="paged" class="reader-button" :disabled="!canPrevious" @click="step(-1)" :aria-label="t.previousAction">‹</button>
+        <input v-if="paged" type="range" min="0" :max="actions.length - 1" :value="focus" :aria-label="t.actions" @input="select(Number(($event.target as HTMLInputElement).value))" />
+        <span v-if="paged" class="reader-progress">{{ actions.length ? focus + 1 : 0 }} / {{ actions.length }}</span>
+        <button type="button" v-if="paged" class="reader-button" :disabled="!canNext" @click="step(1)" :aria-label="t.nextAction">›</button>
+        <button v-if="sceneCount > 1" type="button" class="reader-button" :disabled="sceneIndex + 1 >= sceneCount" @click="navigateScene(1)" :title="t.next" :aria-label="t.next"><span v-if="!paged && !isImageLayout">{{ t.next }}</span>{{ paged ? '»' : '›' }}</button>
         <select v-if="isTiled" v-model="direction" :aria-label="t.readingDirection">
           <option value="auto">{{ t.automaticDirection }}</option><option value="left">{{ t.leftToRight }}</option><option value="right">{{ t.rightToLeft }}</option><option value="single">{{ t.singlePage }}</option><option value="cascade">{{ t.verticalReading }}</option>
         </select>
@@ -352,7 +376,7 @@ onUnmounted(() => {
           <button type="button" class="reader-button" @click="setZoom(zoom - .25)" :disabled="zoom <= 1" :aria-label="t.zoomOut">−</button>
           <button type="button" class="reader-button" @click="setZoom(1)" :aria-label="t.resetZoom">{{ Math.round(zoom * 100) }}%</button>
           <button type="button" class="reader-button" @click="setZoom(zoom + .25)" :disabled="zoom >= maxZoom" :aria-label="t.zoomIn">+</button>
-          <button v-if="mode !== 'cascade' && (actions.length > 1 || canNext)" type="button" :disabled="(!playingSlides && !canNext) || errors.size > 0" class="reader-button" :aria-pressed="playingSlides" :aria-label="t.slideshow" @click="toggleSlides">{{ playingSlides ? '⏸' : '▷' }}</button>
+          <button v-if="mode !== 'cascade' && (actions.length > 1 || canNext)" ref="playButton" type="button" :disabled="disableSlides" class="reader-button" :aria-pressed="playingSlides" :aria-label="t.slideshow" @click="toggleSlides">{{ playingSlides ? '⏸' : '▷' }}</button>
         </template>
       </div>
     </footer>
@@ -373,7 +397,7 @@ onUnmounted(() => {
 .reader-title h1 { font-size: 1rem; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .reader-title span { opacity: .65; font-size: .75rem; }
 .reader-button, select { border: 1px solid #554b5c; background: #2d2633; color: inherit; border-radius: 7px; padding: .45rem .6rem; font: inherit; cursor: pointer; }
-.reader-button:disabled { opacity: .32; cursor: default; }
+.reader-button:disabled, .reader-button[aria-disabled=true] { opacity: .32; cursor: default; }
 .reader-options { position: relative; flex: 0 0 auto; }
 .reader-head .reader-options > summary { display: flex; align-items: center; justify-content: center; list-style: none; width: 44px; min-height: 44px; max-width: none; }
 .reader-options > summary::-webkit-details-marker { display: none; }
@@ -417,8 +441,9 @@ onUnmounted(() => {
 .reader-controls input { width: min(20vw, 160px); min-width: 55px; }
 .reader-controls select { max-width: min(100%, 15rem); }
 .reader-progress { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: .85rem; }
-.tools-hidden .reader-head, .tools-hidden .reader-footer { display: none; }
-.restore-tools { position: fixed; top: max(1rem, env(safe-area-inset-top)); right: max(1rem, env(safe-area-inset-right)); background: #312c37aa; color: white; border: 1px solid #fff5; border-radius: 12px; padding: .4rem .8rem; }
+.reader-controls > button { gap: .4rem; }
+.tools-hidden .reader-head, .tools-hidden .reader-footer, .tools-hidden :deep(.video-extra) { display: none; }
+.restore-tools { min-width: 44px; min-height: 44px; position: fixed; top: max(1rem, env(safe-area-inset-top)); right: max(1rem, env(safe-area-inset-right)); background: #312c37aa; color: white; border: 1px solid #fff5; border-radius: 12px; padding: .4rem .8rem; }
 @media (max-width: 600px) {
   .reader-frame.attachments { flex-direction: column; }
   .attachment-list { flex: 0 0 min(32%, 160px); min-height: 0; }

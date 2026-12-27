@@ -5,6 +5,10 @@ const transient = new Set([
   'StreamResetError', 'DialError', 'NotConnectedError', 'UnexpectedEOFError',
 ])
 
+export function isTransientRead(error: unknown): error is Error {
+  return error instanceof Error && transient.has(error.name)
+}
+
 const offline = () => globalThis.navigator?.onLine === false
 
 export async function retryRead<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> {
@@ -14,7 +18,7 @@ export async function retryRead<T>(read: () => Promise<T>, signal: AbortSignal):
     return await read()
   } catch (error) {
     signal.throwIfAborted()
-    if (!(error instanceof Error) || !transient.has(error.name) || offline()) throw error
+    if (!isTransientRead(error) || offline()) throw error
     failure = error
   }
   await new Promise<void>(resolve => {

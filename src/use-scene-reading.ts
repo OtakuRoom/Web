@@ -114,7 +114,7 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
     }
   })
 
-  async function load(intent?: ReadIntent, reservation?: ReturnType<typeof reserve>, automatic = false) {
+  async function load(intent?: ReadIntent, reservation?: ReturnType<typeof reserve>, automatic = false, retryId?: string) {
     const item = target()
     const scene = album.value?.scenes[sceneIndex.value]
     if (!item || !scene || unavailable || state.value === 'loading') return
@@ -151,14 +151,29 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
       const mode = intent === 'open' && access === 'authorized' ? 'reload' : intent
       const result = await loadSceneContent(scene, signal, mode, () => {
         if (mode !== 'reload' && !reservation.canSend()) throw Error('Reader left the foreground.')
-      })
+      }, retryId)
       if (signal.aborted) return
       if (!result.actions.length) throw new Error('No readable actions.')
       resumeSlides.value = automatic && reservation.canSend()
-      content.value = result
+      const current = content.value
+      if (retryId !== undefined && current) {
+        const page = result.actions.find(action => action.id === retryId)
+        if (!page || result.layout !== current.layout) throw Error('Missing native page.')
+        content.value = {...current, actions: current.actions.map(action => action.id === retryId ? page : action)}
+      } else content.value = result
       state.value = 'authorized'
     } catch (error) {
       if (signal.aborted || !user.value) return
+      // A single page may fail permanently on the second attempt. Its
+      // siblings are still readable and must not lose their media or grant.
+      const displayed = content.value
+      if (displayed && retryId !== undefined && (error instanceof UnsupportedMediaError || error instanceof NativeAssetUnavailableError)) {
+        const problem = error instanceof NativeAssetUnavailableError ? 'assets' : 'unsupported'
+        content.value = {...displayed, actions: displayed.actions.map(page => page.id === retryId
+          ? {id:page.id, path:page.path, label:page.label, problem} : page)}
+        state.value = 'authorized'
+        return
+      }
       if (error instanceof NativeAssetUnavailableError) return assetsUnavailable()
       const access = await accountSession.readingAccess(item).catch(() => 'blocked' as const)
       if (signal.aborted) return
@@ -176,7 +191,11 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
       if (active === controller && state.value === 'loading') state.value = 'new'
     }
   }
-  function read() {
+  function read(retryId?: string) {
+    if (retryId !== undefined) {
+      if (content.value && held) return load('reload', held, false, retryId)
+      return
+    }
     const current = state.value
     if (current === 'reload' || current === 'authorized') return load('reload')
     if (current === 'attachment') return load('attachment')

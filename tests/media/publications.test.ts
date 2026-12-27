@@ -340,6 +340,28 @@ describe('explicit native fixture authorization',()=>{
       await expect(load(options)).rejects.toThrow('not yet supported');
       expect(decode).toHaveBeenLastCalledWith(sharing,new Uint8Array(),'0123456789abcdef');
       expect(decodeFrames).toHaveBeenCalledTimes(1);
+
+      const other='data_bg_32_32.mp4';
+      const twoPages=JSON.stringify({layout:'stack',actions:[
+        {id:'first',frame:{filename:name,index:0,width:64,height:64}},
+        {id:'second',frame:{filename:other,index:0,width:32,height:32}},
+      ],streams:{[name]:null,[other]:null}});
+      decode.mockReturnValue(twoPages);
+      network.listDirectory.mockResolvedValue([entry('sharing_box.hive'),entry(name),entry(other)]);
+      network.readFile.mockResolvedValueOnce(sharing).mockResolvedValueOnce(cipher)
+        .mockRejectedValueOnce(new DOMException('Connection closed','NetworkError'));
+      const partial=await load(options);
+      expect(partial.actions).toMatchObject([{id:'first',media:image},{id:'second',problem:'read'}]);
+      const mixed=JSON.parse(twoPages);
+      mixed.actions[0]={id:'first',builtinIndex:-1};
+      decode.mockReturnValueOnce(JSON.stringify(mixed));
+      network.readFile.mockResolvedValueOnce(sharing).mockRejectedValueOnce(new DOMException('Retry later','NetworkError'));
+      await expect(load(options)).rejects.toThrow('Retry later');
+      const offset=network.readFile.mock.calls.length;
+      network.readFile.mockResolvedValueOnce(sharing).mockResolvedValueOnce(cipher);
+      const repaired=await load({...options,retryId:'second'});
+      expect(repaired.actions).toMatchObject([{id:'second',media:image}]);
+      expect(network.readFile.mock.calls.slice(offset).map(([path])=>path)).toEqual([`${root}/sharing_box.hive`,`${root}/${other}`]);
     } finally {
       vi.unstubAllGlobals();
       vi.doUnmock('../../src/media/native-frame');
