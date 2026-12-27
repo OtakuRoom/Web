@@ -6,9 +6,10 @@ export type ReaderCanvas = {
   config: CanvasConfig
   textures: readonly { id: string; width: number; height: number; source: Blob }[]
 }
+export type MediaProblem = 'read' | 'decode' | 'corrupt' | 'unsupported' | 'assets'
 export type ReaderAction = { id: string; thumbnail?: Blob; label?: string; path?: readonly string[] }
   & ({media: Blob; canvas?: never; problem?: never} | {canvas: ReaderCanvas; media?: never; problem?: never}
-    | {problem: 'read' | 'unsupported' | 'assets'; media?: never; canvas?: never})
+    | {problem: MediaProblem; media?: never; canvas?: never})
 export type ReaderPresentation = "single" | "multiply" | "cascade"
 
 export function presentation(layout: SceneLayout, direction: ReadingDirection): ReaderPresentation {

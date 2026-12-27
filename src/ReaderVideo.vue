@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { locale, t } from './i18n'
 
 // The scene owns this object URL. A retry must never request access again.
-const props = defineProps<{ src: string; label?: string; poster?: string }>()
+const props = defineProps<{ src: string; label?: string; poster?: string; clientLink?: string }>()
 const emit = defineEmits<{ ready: []; error: [] }>()
 const messages = {
   en: { waiting: 'Buffering video…', timeout: 'The video is taking too long to load.', failed: 'This video could not be decoded.', retry: 'Reload video' },
@@ -13,8 +13,8 @@ const messages = {
 }
 const text = computed(() => messages[locale.value])
 const video = ref<HTMLVideoElement>()
-const status = ref<'loading' | 'waiting' | 'timeout' | 'failed' | 'unsupported' | 'ready'>('loading')
-const failed = computed(() => status.value === 'failed' || status.value === 'unsupported')
+const status = ref<'loading' | 'waiting' | 'timeout' | 'failed' | 'read' | 'unsupported' | 'ready'>('loading')
+const failed = computed(() => status.value === 'failed' || status.value === 'read' || status.value === 'unsupported')
 const rates = [.5, .75, 1, 1.25, 1.5, 2]
 const rate = ref(1)
 let position = 0
@@ -43,7 +43,7 @@ function error() {
   if (!cause || failed.value) return
   clearTimeout(timer)
   firstFrame = false
-  status.value = cause.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED ? 'unsupported' : 'failed'
+  status.value = cause.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED ? 'unsupported' : cause.code === MediaError.MEDIA_ERR_NETWORK ? 'read' : 'failed'
   emit('error')
 }
 
@@ -103,8 +103,9 @@ onBeforeUnmount(() => {
         @waiting="status === 'ready' && wait('waiting')" @error="error"
         @ratechange="video && (rate = video.playbackRate)" />
       <div v-if="status !== 'ready'" class="video-feedback" :class="{ failed }">
-        <span role="status">{{ status === 'loading' ? t.loadingContent : status === 'unsupported' ? t.unsupportedMedia : text[status] }}</span>
-        <button v-if="failed || status === 'timeout'" type="button" @click="retry">{{ text.retry }}</button>
+        <span role="status">{{ status === 'loading' ? t.loadingContent : status === 'unsupported' ? t.unsupportedMedia : status === 'read' ? t.readFailed : text[status] }}</span>
+        <a v-if="status === 'unsupported' && clientLink" class="reader-button" :href="clientLink">{{ t.openClient }}</a>
+        <button v-else-if="status === 'failed' || status === 'read' || status === 'timeout'" type="button" @click="retry">{{ text.retry }}</button>
       </div>
     </div>
     <div v-if="!failed && status !== 'timeout'" class="video-extra">
@@ -131,7 +132,8 @@ video { display: block; width: 100%; height: 100%; object-fit: contain; }
   background: #0c0a10d9; color: #f2edf5; font-size: .9rem; text-align: center; pointer-events: none;
 }
 .video-feedback.failed { inset: 0; align-content: safe center; pointer-events: auto; overflow: auto; background: #0c0a10; }
-.video-feedback button { pointer-events: auto; }
+.video-feedback :is(button, a) { pointer-events: auto; }
+.video-feedback a { display: inline-flex; align-items: center; min-height: 44px; padding: .4rem .6rem; border: 1px solid #554b5c; border-radius: 8px; color: inherit; }
 .video-extra { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .5rem; padding: .25rem; }
 button, select { min-width: 44px; min-height: 44px; padding: .4rem .6rem; }
 .video-extra > * { border: 1px solid #554b5c; background: #2d2633; color: inherit; border-radius: 8px; font: inherit; }

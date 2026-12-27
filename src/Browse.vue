@@ -511,7 +511,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
 
     <template v-else-if="albumView">
       <SceneReader v-if="sceneContent && currentSceneIndex >= 0 && accountState.status==='signed-in'"
-        :reloading="readState === 'loading'" :actions="sceneContent.actions" :layout="sceneContent.layout" :scene-index="currentSceneIndex" :scene-count="albumView.scenes.length"
+        :client-link="native || download" :reloading="readState === 'loading'" :actions="sceneContent.actions" :layout="sceneContent.layout" :scene-index="currentSceneIndex" :scene-count="albumView.scenes.length"
         :title="albumView.scenes[currentSceneIndex]?.bookmark || albumView.album.name" :initial-action="initialAction" :resume-slides="resumeSlides"
         @ready="contentReady" @reload="readCurrentScene" @navigate-scene="navigateScene" @back="backToAlbum" @assets-unavailable="handleAssetsUnavailable">
         <template #options>
@@ -550,10 +550,14 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
           </template>
           <p v-else-if="readState === 'attachment-limit'">{{ t.attachmentLimit }}</p>
           <p v-else-if="readState === 'unavailable-attachment'">{{ t.unavailableAttachment }}</p>
-          <p v-else-if="readState === 'unsupported'">{{ t.unsupportedMedia }}</p>
+          <template v-else-if="readState === 'unsupported' || readState === 'corrupt'">
+            <p>{{ readState === 'corrupt' ? t.corruptMedia : t.unsupportedMedia }}</p>
+            <a class="button secondary" :href="native || download">{{ t.openClient }}</a>
+          </template>
           <p v-else-if="readState === 'limit'">{{ t.dailyLimit }}</p>
           <template v-else>
             <p v-if="readState === 'reload'">{{ t.authorizedLoadFailed }}</p>
+            <p v-else-if="readState === 'decode' || readState === 'read'">{{ readState === 'decode' ? t.decodeFailed : t.readFailed }}</p>
             <p v-else-if="readState === 'attachment'">{{ pendingVideo ? t.videoAttachmentNeeded : t.attachmentNeeded }}</p>
             <p v-else-if="readState === 'failed'">{{ t.loadBeforePurchase }}</p>
             <p v-else-if="readState === 'blocked'">{{ t.authorizationBlocked }}</p>
@@ -563,7 +567,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
               <p class="balance-hint">{{ t.refreshBalanceHint }}</p>
             </template>
             <button type="button" :disabled="offline" @click="readCurrentScene()">
-              {{ readState === 'authorized' ? t.read : readState === 'reload' ? t.reloadContent :
+              {{ readState === 'authorized' ? t.read : readState === 'reload' || readState === 'decode' || readState === 'read' ? t.reloadContent :
                 readState === 'attachment' ? (pendingVideo ? t.playWithCoins : t.readAttachment) : readState === 'blocked' ? t.retry : t.readWithCoins }}
             </button>
             <CardArtwork v-if="pendingVideo" :key="pendingVideo.ipfsHash" class="video-access-preview" kind="scene"

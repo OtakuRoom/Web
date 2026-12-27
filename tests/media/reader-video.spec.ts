@@ -191,7 +191,8 @@ test('inline video keeps its native controls, seek bounds, rate and pause on lea
 
 test('a missing first frame never marks a broken scene as displayed', async ({ page }) => {
   const video = await openVideo(page, corrupt)
-  await expect(page.getByRole('button', { name: 'Reload video' })).toBeVisible()
+  await expect(page.locator('.video-feedback').getByRole('link',{name:'Open in OtakuRoom'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Reload video'})).toHaveCount(0)
   // Late player events cannot substitute for a decoded frame.
   await video.dispatchEvent('loadedmetadata')
   await video.dispatchEvent('loadeddata')
@@ -230,7 +231,7 @@ test('buffering can recover or reload the same object URL at the saved time and 
   expect(await purchases(page)).toBe('1')
 })
 
-test('broken video stops a slideshow and retry never authorizes another scene', async ({ page }) => {
+test('unsupported video stops a slideshow, offers the App and never authorizes another scene', async ({ page }) => {
   const video = await openVideo(page, corrupt, true)
   await expect(page.locator('.reader-stage img')).toBeVisible()
   await page.clock.install()
@@ -241,15 +242,16 @@ test('broken video stops a slideshow and retry never authorizes another scene', 
   await expect(status).toHaveText('This browser cannot display this format.')
   await expect(slides).toHaveAttribute('aria-pressed', 'false')
   const url = await video.getAttribute('src')
-  const retry = page.getByRole('button', { name: 'Reload video' })
+  const client = page.locator('.video-feedback').getByRole('link',{name:'Open in OtakuRoom'})
+  await expect(page.getByRole('button',{name:'Reload video'})).toHaveCount(0)
+  await expect(client).toHaveAttribute('href', /otakuroom/)
   for (const [width, height] of [[320, 568], [568, 320]]) {
     await page.setViewportSize({ width, height })
-    expect(await retry.evaluate(el => {
+    expect(await client.evaluate(el => {
       const box = el.getBoundingClientRect()
       return box.height >= 44 && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
     })).toBe(true)
   }
-  await retry.click()
   await expect(status).toHaveText('This browser cannot display this format.')
   await expect(video).toHaveAttribute('src', url!)
   await page.clock.fastForward(20_000)
@@ -301,7 +303,7 @@ test('a visible still image cannot settle a video purchase after decoding failed
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.goto('/album/view/fixture/scene/one')
   await page.getByRole('button',{name:'Read using coins'}).click()
-  await expect(page.getByRole('button',{name:'Reload video'})).toBeVisible()
+  await expect(page.locator('.video-feedback').getByRole('link',{name:'Open in OtakuRoom'})).toBeVisible()
   await page.locator('.reader-thumb').nth(1).click()
   await page.locator('.reader-stage img').evaluate((image:HTMLImageElement)=>image.decode())
   await expect(page.locator('.reader-stage img')).toBeInViewport()

@@ -2,6 +2,8 @@ import { expect, it, vi } from 'vitest'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { NetworkClient } from '../../src/network/client'
+import { retryRead } from '../../src/network/read-retry'
+import { CorruptMediaError, DecodeMediaError, UnsupportedMediaError } from '../../src/media/native-assets'
 
 const root = CID.createV1(0x70, await sha256.digest(Uint8Array.of(1)))
 const other = CID.createV1(0x70, await sha256.digest(Uint8Array.of(2)))
@@ -68,4 +70,36 @@ it('does not reuse a failed thumbnail as the result of a directory read or a lat
   f.release()
   await expect(f.thumbnail(new AbortController().signal)).resolves.toHaveLength(4)
   expect(f.stat).toHaveBeenCalledTimes(3)
+})
+
+it('only temporary online reads receive one bounded retry; cancellation and permanent failures never repeat', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.stubGlobal('navigator',{onLine:true})
+    for (const name of ['NetworkError','TimeoutError']) {
+      const failure=new DOMException('Synthetic read failed',name)
+      const read=vi.fn().mockRejectedValueOnce(failure).mockResolvedValueOnce('recovered')
+      const recovered=expect(retryRead(read,new AbortController().signal)).resolves.toBe('recovered')
+      await Promise.all([vi.advanceTimersByTimeAsync(1000),recovered])
+      expect(read).toHaveBeenCalledTimes(2)
+    }
+    const failure=new DOMException('Synthetic disconnect','NetworkError')
+    const exhausted=vi.fn().mockRejectedValue(failure)
+    await Promise.all([vi.advanceTimersByTimeAsync(1000),expect(retryRead(exhausted,new AbortController().signal)).rejects.toBe(failure)])
+    expect(exhausted).toHaveBeenCalledTimes(2)
+    for (const error of [new CorruptMediaError(),new DecodeMediaError(),new UnsupportedMediaError()]) {
+      const permanent=vi.fn().mockRejectedValue(error)
+      await expect(retryRead(permanent,new AbortController().signal)).rejects.toBe(error)
+      expect(permanent).toHaveBeenCalledOnce()
+    }
+    vi.stubGlobal('navigator',{onLine:false})
+    const offline=vi.fn().mockRejectedValue(failure)
+    await expect(retryRead(offline,new AbortController().signal)).rejects.toBe(failure)
+    expect(offline).toHaveBeenCalledOnce()
+    vi.stubGlobal('navigator',{onLine:true})
+    const cancelled=new AbortController(),read=vi.fn().mockRejectedValue(failure)
+    const result=expect(retryRead(read,cancelled.signal)).rejects.toHaveProperty('name','AbortError')
+    await vi.advanceTimersByTimeAsync(1);cancelled.abort();await result
+    expect(read).toHaveBeenCalledOnce()
+  } finally {vi.unstubAllGlobals();vi.useRealTimers()}
 })

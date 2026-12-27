@@ -1,6 +1,5 @@
 import type { PublicationReader, PublicAlbum, PublicationSource, PublicScene } from './content/publications'
 import type { ReaderAction, SceneLayout } from './reader-state'
-import { retryRead } from './network/read-retry'
 import type { NetworkClient } from './network/client'
 import { canonicalSource } from './content/source-identity'
 import { accountSession, accountState, installAccountAdapter, observeInvitationRules } from './account/browser'
@@ -242,10 +241,8 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, 
   }, intent)
   const currentNetwork = productionConfigured ? {
     readFile: (...args: Parameters<NetworkClient['readFile']>) => {
-      return retryRead(() => {
-        requireCurrentSource(access.sourceAddress)
-        return transport.readFile(...args)
-      }, args[1].signal ?? signal)
+      requireCurrentSource(access.sourceAddress)
+      return transport.readFile(...args)
     },
     listDirectory: (...args: Parameters<NetworkClient['listDirectory']>) => {
       requireCurrentSource(access.sourceAddress)

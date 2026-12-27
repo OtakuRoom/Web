@@ -1,7 +1,7 @@
 // Use the same-origin FFmpeg MOV demuxer only after the server authorizes
 // this exact scene. WebCodecs owns VP9 decoding.
 import type LibAV from '@libav.js/variant-webcodecs'
-import { nativeAssetUrl, waitForNativeAsset } from './native-assets'
+import { nativeAssetUrl, waitForNativeAsset, UnsupportedMediaError, CorruptMediaError, DecodeMediaError } from './native-assets'
 
 const libraryFile='libav-6.11.9.0.2-webcodecs.mjs'
 const maxFrames=4096
@@ -21,7 +21,7 @@ function colorSpace(matrix:number,range:number,primaries:number,transfer:number)
   const transfers:Record<number,VideoTransferCharacteristics>={1:'bt709',6:'smpte170m',13:'iec61966-2-1'}
   if (!matrices[matrix] || ![0,1,2].includes(range) ||
       (primaries!==2 && !primary[primaries]) || (transfer!==2 && !transfers[transfer])) {
-    throw new Error('Unsupported native frame color format.')
+    throw new UnsupportedMediaError('Unsupported native frame color format.')
   }
   return {
     matrix:matrices[matrix],
@@ -32,14 +32,14 @@ function colorSpace(matrix:number,range:number,primaries:number,transfer:number)
 }
 
 function frameBlob(frame:VideoFrame,width:number,height:number):Promise<Blob> {
-  if (frame.displayWidth!==width || frame.displayHeight!==height) throw new Error('Native frame dimensions do not match.')
+  if (frame.displayWidth!==width || frame.displayHeight!==height) throw new CorruptMediaError('Native frame dimensions do not match.')
   const canvas=document.createElement('canvas')
   canvas.width=width
   canvas.height=height
   const context=canvas.getContext('2d')
-  if (!context) throw new Error('Native frame canvas is unavailable.')
+  if (!context) throw new DecodeMediaError('Native frame canvas is unavailable.')
   context.drawImage(frame,0,0)
-  return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob ? resolve(blob) : reject(new Error('Native frame is unavailable.')),'image/png'))
+  return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob ? resolve(blob) : reject(new DecodeMediaError('Native frame is unavailable.')),'image/png'))
 }
 
 /** No decoder or decryption key is loaded by public metadata or a denied scene. */
@@ -53,6 +53,7 @@ export async function decodeNativeFrames(
     throw new Error('Invalid native frame request.')
   }
   signal?.throwIfAborted()
+  if (typeof VideoDecoder === 'undefined') throw new UnsupportedMediaError('Native VP9 decoder is unavailable.')
   const url=nativeAssetUrl('libav/'+libraryFile)
   const library = await waitForNativeAsset(import(/* @vite-ignore */ url), signal) as typeof LibAV
   signal?.throwIfAborted()
@@ -75,11 +76,11 @@ export async function decodeNativeFrames(
         await libav.avcodec_get_name(stream.codec_id)!=='vp9' ||
         await libav.AVCodecParameters_width(stream.codecpar)!==width ||
         await libav.AVCodecParameters_height(stream.codecpar)!==height) {
-      throw new Error('Unsupported native image stream.')
+      throw new UnsupportedMediaError('Unsupported native image stream.')
     }
     const profile=await libav.AVCodecParameters_profile(stream.codecpar)
     const level=await libav.AVCodecParameters_level(stream.codecpar)
-    if (profile>1) throw new Error('Unsupported native VP9 profile.')
+    if (profile>1) throw new UnsupportedMediaError('Unsupported native VP9 profile.')
     const codec=`vp09.${profile===1?'01':'00'}.${[10,11,20,21,30,31,40,41,50,51,52,60,61,62].includes(level)?level:10}.08`
     const colors=colorSpace(
       await libav.AVCodecParameters_color_space(stream.codecpar),
@@ -88,12 +89,12 @@ export async function decodeNativeFrames(
       await libav.AVCodecParameters_color_trc(stream.codecpar),
     )
     const support=await VideoDecoder.isConfigSupported({codec,codedWidth:width,codedHeight:height,colorSpace:colors})
-    if (!support.supported || !support.config) throw new Error('Native VP9 decoder is unavailable.')
+    if (!support.supported || !support.config) throw new UnsupportedMediaError('Native VP9 decoder is unavailable.')
     pkt=await libav.av_packet_alloc()
     const [result,packets]=await libav.ff_read_frame_multi(context,pkt)
     const chunks=packets[stream.index] ?? []
     if (result!==libav.AVERROR_EOF || !chunks.length || chunks.length>maxFrames) {
-      throw new Error('Invalid native image stream.')
+      throw new CorruptMediaError('Invalid native image stream.')
     }
     signal?.throwIfAborted()
     const selected=new Map<number,Promise<Blob>>()
@@ -124,8 +125,12 @@ export async function decodeNativeFrames(
     }
     await decoder.flush()
     signal?.throwIfAborted()
-    if (failed || selected.size!==requested.size || index>maxFrames) throw new Error('Native frame selection failed.')
+    if (failed || selected.size!==requested.size || index>maxFrames) throw new DecodeMediaError('Native frame selection failed.')
     return new Map(await Promise.all([...selected].map(async ([index,blob])=>[index,await blob] as const)))
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (error instanceof UnsupportedMediaError || error instanceof CorruptMediaError || error instanceof DecodeMediaError) throw error
+    throw new DecodeMediaError('Native frame decoding failed.')
   } finally {
     signal?.removeEventListener('abort',abort)
     if (decoder && decoder.state!=='closed') decoder.close()

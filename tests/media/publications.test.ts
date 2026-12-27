@@ -336,9 +336,22 @@ describe('explicit native fixture authorization',()=>{
       expect(decodeFrames).toHaveBeenCalledWith(cipher,'0123456789abcdef',64,64,new Set([0]),undefined);
       expect(result.actions[0].media).toBe(image);
 
+      // A real authorized file read can recover a transient failure once, not a new authorization.
+      const beforeReads=network.readFile.mock.calls.length, beforeAuth=authorize.mock.calls.length;
+      network.listDirectory.mockResolvedValueOnce([entry('sharing_box.hive'),entry(name)]);
+      network.readFile.mockResolvedValueOnce(sharing).mockRejectedValueOnce(new DOMException('Disconnected','NetworkError')).mockResolvedValueOnce(cipher);
+      vi.useFakeTimers();
+      try {
+        const pending=load(options);
+        const checked=expect(pending).resolves.toMatchObject({actions:[{id:'0',media:image}]});
+        await Promise.all([vi.advanceTimersByTimeAsync(1000),checked]);
+      } finally {vi.useRealTimers()}
+      expect(network.readFile.mock.calls.slice(beforeReads).map(([path])=>path)).toEqual([`${root}/sharing_box.hive`,`${root}/${name}`,`${root}/${name}`]);
+      expect(authorize).toHaveBeenCalledTimes(beforeAuth+1);
+
       network.readFile.mockResolvedValueOnce(sharing).mockRejectedValueOnce(new Error('Material read timed out.'));
       await expect(load(options)).rejects.toThrow('Material read timed out.');
-      expect(decode).toHaveBeenCalledTimes(1);
+      expect(decode).toHaveBeenCalledTimes(2);
 
       network.listDirectory.mockRejectedValueOnce(new Error('Directory read timed out.'));
       const reads=network.readFile.mock.calls.length;
@@ -353,9 +366,9 @@ describe('explicit native fixture authorization',()=>{
       network.readFile.mockResolvedValueOnce(sharing);
       // The unchanged Dart decoder rejects missing required embedded material.
       decode.mockImplementationOnce(()=>{throw new Error('Native scene value is missing.')});
-      await expect(load(options)).rejects.toThrow('not yet supported');
+      await expect(load(options)).rejects.toThrow('Unable to decode the authorized native scene');
       expect(decode).toHaveBeenLastCalledWith(sharing,new Uint8Array(),'0123456789abcdef');
-      expect(decodeFrames).toHaveBeenCalledTimes(1);
+      expect(decodeFrames).toHaveBeenCalledTimes(2);
 
       const other='data_bg_32_32.mp4';
       const twoPages=JSON.stringify({layout:'stack',actions:[
@@ -365,7 +378,7 @@ describe('explicit native fixture authorization',()=>{
       decode.mockReturnValue(twoPages);
       network.listDirectory.mockResolvedValue([entry('sharing_box.hive'),entry(name),entry(other)]);
       network.readFile.mockResolvedValueOnce(sharing).mockResolvedValueOnce(cipher)
-        .mockRejectedValueOnce(new DOMException('Connection closed','NetworkError'));
+        .mockRejectedValueOnce(new DOMException('Connection closed','NetworkError')).mockRejectedValueOnce(new DOMException('Connection closed','NetworkError'));
       const partial=await load(options);
       expect(partial.actions).toMatchObject([{id:'first',media:image},{id:'second',problem:'read'}]);
       // The overall read deadline may expire during a later page. Keep the
@@ -385,7 +398,7 @@ describe('explicit native fixture authorization',()=>{
       const mixed=JSON.parse(twoPages);
       mixed.actions[0]={id:'first',builtinIndex:-1};
       decode.mockReturnValueOnce(JSON.stringify(mixed));
-      network.readFile.mockResolvedValueOnce(sharing).mockRejectedValueOnce(new DOMException('Retry later','NetworkError'));
+      network.readFile.mockResolvedValueOnce(sharing).mockRejectedValueOnce(new DOMException('Retry later','NetworkError')).mockRejectedValueOnce(new DOMException('Retry later','NetworkError'));
       await expect(load(options)).rejects.toThrow('Retry later');
       const offset=network.readFile.mock.calls.length;
       network.readFile.mockResolvedValueOnce(sharing).mockResolvedValueOnce(cipher);
@@ -528,6 +541,10 @@ describe('explicit native fixture authorization',()=>{
       expect(await result.actions[0].media!.text()).toBe('hello');
       expect(root).toHaveBeenCalledWith(new Uint8Array([1]),'fedcba9876543210');
       expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${CID.createV1(0x70,directory)}/note.txt`,{maxBytes:5,signal:undefined});
+      root.mockReturnValueOnce(CID.createV1(0x70,directory).toString());
+      authorize.mockResolvedValueOnce('0123456789abcdef').mockResolvedValueOnce('fedcba9876543210');
+      network.readFile.mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2])).mockResolvedValueOnce(encoder.encode('x'));
+      await expect(loadNativeScene({network,authorize,access})).rejects.toHaveProperty('name','CorruptMediaError');
       for (const [name,size,reason] of [['../other',5,'Invalid attachment path.'],['tiny.jpg',2,'unsupported'],['large.txt',2*1024*1024+1,'unsupported']] as const) {
         const badTree=proto.lookupType('album.FileTree').encode({root:{type:0,name:'attachment',children:[{type:2,name,size}]}}).finish();
         decode.mockReturnValueOnce(JSON.stringify({layout:'attachment',actions:[],attachmentPacket:'BAUG',attachmentTree:btoa(String.fromCharCode(...badTree))}));
@@ -536,7 +553,7 @@ describe('explicit native fixture authorization',()=>{
         const reads=network.readFile.mock.calls.length;
         await expect(loadNativeScene({network,authorize,access})).rejects.toThrow(reason);
         expect(authorize.mock.calls.map(([request])=>request.kind)).toEqual(['scene']);
-        expect(root).toHaveBeenCalledTimes(1);
+        expect(root).toHaveBeenCalledTimes(2);
         expect(network.readFile.mock.calls.length).toBe(reads+2);
       }
     } finally {

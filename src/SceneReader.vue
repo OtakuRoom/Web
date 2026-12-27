@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from "vue"
 import { t } from "./i18n"
 import ReaderVideo from "./ReaderVideo.vue"
-import { attachmentParentKeys, attachmentRows, frameInView, hasDisplayableText, moveAction, onReadingPause, readingPaused, presentation, rightToLeft, visualMedia, type ReaderAction, type ReadingDirection, type SceneLayout } from "./reader-state"
+import { attachmentParentKeys, attachmentRows, frameInView, hasDisplayableText, moveAction, onReadingPause, readingPaused, presentation, rightToLeft, visualMedia, type ReaderAction, type MediaProblem, type ReadingDirection, type SceneLayout } from "./reader-state"
 
 const props = defineProps<{
   actions: readonly ReaderAction[]
@@ -13,6 +13,7 @@ const props = defineProps<{
   initialAction?: "first" | "last"
   resumeSlides?: boolean
   reloading?: boolean
+  clientLink?: string
 }>()
 // Authorized native builds can mount the shared renderer. Public directory builds
 // never import its WebGL runtime.
@@ -48,7 +49,7 @@ function toggleFolder(key: string) {
   if (next.has(key)) next.delete(key); else next.add(key)
   expandedFolders.value = next
 }
-const errors = ref(new Set<string>())
+const errors = ref(new Map<string, MediaProblem>())
 const mode = computed(() => presentation(props.layout, direction.value))
 const isTiled = computed(() => props.layout === "tileLeft" || props.layout === "tileRight")
 const rtl = computed(() => rightToLeft(props.layout, direction.value))
@@ -110,7 +111,7 @@ watch(() => props.actions, (actions, previous) => {
   })
   displayed.value = actions.map((action, index) => {
     if (previous?.[index] === action) return displayed.value[index]
-    if (action.problem === "read") markError(action.id)
+    if (action.problem === 'read' || action.problem === 'decode') markError(action.id, action.problem)
     const kind = action.canvas ? "canvas" : action.media ? visualMedia(action.media.type) : "unsupported"
     const entry: DisplayAction = {
       ...action, kind,
@@ -218,8 +219,9 @@ function mediaUnavailable(id: string) {
   readyMedia.delete(id)
   if (id === displayed.value[focus.value]?.id) checkVisibleMedia()
 }
-function markError(id: string) {
-  errors.value.add(id)
+function problemFor(action: DisplayAction) { return errors.value.get(action.id) ?? action.problem }
+function markError(id: string, problem: MediaProblem = 'decode') {
+  errors.value.set(id, problem)
   mediaUnavailable(id)
 }
 async function select(index: number, automatic = false) {
@@ -416,17 +418,21 @@ onUnmounted(() => {
     <div ref="stage" class="reader-stage" :class="{ interactive: isImageLayout && mode !== 'cascade', cascade: mode === 'cascade' }" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerEnd" @pointercancel="pointerEnd" @wheel="onWheel" @scroll="followScroll">
       <div class="reader-actions-view" :class="[mode, { rtl, document: entries.some(action => action.kind === 'text') }]" :style="{ width: `${viewZoom * 100}%`, '--zoom': viewZoom }">
         <article v-for="(action, localIndex) in entries" :key="action.id" class="reader-action" :data-reader-action="mode === 'single' ? focus : localIndex">
-          <div v-if="errors.has(action.id)" class="reader-message" role="status">
-            <p>{{ t.authorizedLoadFailed }}</p>
-            <button class="reader-button" type="button" :aria-disabled="!!reloading" @click="!reloading && emit('reload', action.id)">{{ reloading ? t.loadingContent : t.reloadContent }}</button>
+          <div v-if="problemFor(action)" class="reader-message" role="status">
+            <p>{{ problemFor(action) === 'read' ? t.readFailed : problemFor(action) === 'decode' ? t.decodeFailed :
+              problemFor(action) === 'corrupt' ? t.corruptMedia : problemFor(action) === 'assets' ? t.readerAssetsUnavailable : t.unsupportedMedia }}</p>
+            <button v-if="problemFor(action) === 'read' || problemFor(action) === 'decode'" class="reader-button" type="button" :aria-disabled="!!reloading" @click="!reloading && emit('reload', action.id)">{{ reloading ? t.loadingContent : t.reloadContent }}</button>
+            <a v-else-if="clientLink" class="reader-button" :href="clientLink">{{ t.openClient }}</a>
           </div>
           <div v-else-if="action.empty" class="reader-message" role="status">{{ t.emptyPageContent }}</div>
-          <div v-else-if="action.kind === 'unsupported'" class="reader-message" role="status">{{ action.problem === 'assets' ? t.readerAssetsUnavailable : t.unsupportedMedia }}</div>
+          <div v-else-if="action.kind === 'unsupported'" class="reader-message" role="status">
+            <p>{{ t.unsupportedMedia }}</p><a v-if="clientLink" class="reader-button" :href="clientLink">{{ t.openClient }}</a>
+          </div>
           <component v-else-if="action.kind === 'canvas' && action.canvas && SharedCanvasReadOnly"
             :is="SharedCanvasReadOnly" :scene="action.canvas" :zoom="zoom" :cascade="mode === 'cascade'" :label="action.label || t.actions"
             @ready="mediaReady(action.id)" @error="markError(action.id)" />
           <img v-else-if="action.kind === 'image'" :src="action.url" :alt="action.label || `${t.page} ${mode === 'single' ? focus + 1 : localIndex + 1}`" draggable="false" @load="mediaReady(action.id)" @error="markError(action.id)" />
-          <ReaderVideo v-else-if="action.kind === 'video' && action.url" :src="action.url" :label="action.label" :poster="action.thumb"
+          <ReaderVideo v-else-if="action.kind === 'video' && action.url" :src="action.url" :label="action.label" :poster="action.thumb" :client-link="clientLink"
             @ready="mediaReady(action.id)" @error="mediaUnavailable(action.id)" />
           <!-- The only HTML sink receives the strict passive-document sanitizer output. -->
           <div v-else-if="action.html !== undefined" class="reader-rich" v-html="action.html"></div>

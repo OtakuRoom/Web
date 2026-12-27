@@ -821,6 +821,7 @@ for (const layout of ['tileTop', 'tileLeft', 'tileRight']) test(`${layout} keeps
   await page.getByRole('button',{name:'Read using coins'}).click()
   const retry=page.getByRole('button',{name:'Reload content'})
   await expect(retry).toBeVisible()
+  await expect(page.locator('.reader-message')).toContainText('This page could not be decoded.')
   await expect(page.locator('.reader-stage img')).toBeVisible()
   const progress=()=>page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('otakuroom-last-read-v1')).length)
   expect(await progress()).toBe(0)
@@ -889,6 +890,38 @@ test('repairing the second page keeps the chosen page, zoom, first image and exi
   await expect(stage.locator('img')).toBeVisible()
   await expect.poll(pan).toEqual([350,420])
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+})
+
+test('four reader failure categories remain distinct and actionable in every language',async({page})=>{
+  await page.setViewportSize({width:320,height:740})
+  // The native-adapter tests establish read/corrupt results from actual failed
+  // reads and byte validation. Here the real Vue reader consumes that contract;
+  // the invalid PNG additionally exercises Chromium's own decode failure.
+  const mixed=fixtureModule.replace("layout:'stack',actions:[{id:'one',media:await image()}]",`layout:'stack',actions:[
+    {id:'one',problem:'read'},{id:'two',media:new Blob(['bad'],{type:'image/png'})},
+    {id:'three',problem:'corrupt'},{id:'four',media:new Blob(['inert'],{type:'application/octet-stream'})}]`)
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:mixed}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture/scene/one')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  const message=page.locator('.reader-message')
+  for(const [lang,labels] of [
+    ['en',['Network read failed.','This page could not be decoded.','This content is damaged.','This browser cannot display this format.']],
+    ['cn',['网络读取失败。','此页解码失败。','内容已损坏','当前浏览器不支持此格式。']],
+    ['tw',['網路讀取失敗。','此頁解碼失敗。','內容已損壞','目前的瀏覽器不支援此格式。']],
+    ['ja',['ネットワークの読み込みに失敗しました。','このページをデコードできません。','コンテンツが破損','この形式はブラウザーで表示できません。']],
+  ] as const){
+    await page.locator('.language select').selectOption(lang)
+    for(const [index,label] of labels.entries()){
+      await page.locator('.reader-thumb').nth(index).click()
+      await expect(message).toContainText(label)
+      await expect(message.locator('button')).toHaveCount(index<2?1:0)
+      await expect(message.locator('a')).toHaveCount(index<2?0:1)
+      expect(await message.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().width<=innerWidth)).toBe(true)
+    }
+  }
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+  expect(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('otakuroom-last-read-v1')))).toBe(false)
 })
 
 test('a slideshow stops on an unsupported page without skipping it or unlocking a later scene',async({page})=>{
