@@ -798,12 +798,13 @@ test('a verified frame waits for the same catalog to return before saving progre
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
 
-test('a held navigation key cannot spend its way through successive scenes', async ({page}) => {
-  const catalog = fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})',
+const sequentialScenes = fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})',
     `loadAlbum=async()=>({source,album,scenes:Array.from({length:9},(_,i)=>({
       ...scenes[0],identity:'p'+i,ipfsHash:'page-'+i,bookmark:'Frame '+i
     }))})`)
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:catalog}))
+
+test('a held navigation key cannot spend its way through successive scenes', async ({page}) => {
+  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:sequentialScenes}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.goto('/album/view/fixture/scene/p3')
   await page.getByRole('button',{name:'Read using coins'}).click()
@@ -848,3 +849,26 @@ for (const close of [true,false]) {
     expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
   })
 }
+
+test('a second click landing on a newly mounted Next button cannot unlock another scene', async ({page}) => {
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:sequentialScenes}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/album/view/fixture/scene/p3')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  const next = page.getByRole('button',{name:'Next scene'})
+  await expect(next).toBeVisible()
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)))
+  await next.click()
+  await expect(page).toHaveURL(/scene\/p4$/)
+  await expect(page.locator('.reader-stage img')).toBeVisible()
+  await page.clock.fastForward(150)
+  await next.click()
+  await expect(page).toHaveURL(/scene\/p4$/)
+  await page.clock.fastForward(450)
+  await next.click()
+  await expect(page).toHaveURL(/scene\/p5$/)
+  await expect(page.locator('.reader-stage img')).toBeVisible()
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('3')
+})

@@ -128,6 +128,21 @@ function albumLink(cid: string, source: string) {
 function sceneLink(sceneIdentity: string) {
   return { name: 'scene', params: { cid: route.params.cid, sceneIdentity }, query: { source: route.query.source } }
 }
+// A fast transition can put the next paid control under the second click
+// of a double click. The DOM node may be new, so event.detail can reset.
+let lastPress: {time: number; x: number; y: number; path: string} | undefined
+function preventRepeatPress(event: MouseEvent) {
+  if (!event.detail || !(event.target instanceof Element) ||
+      !event.target.closest('.scene-grid .gallery-link, .reader-controls button, .reader-pagination a, .reader-access button')) return
+  const prior = lastPress
+  const {timeStamp:time, clientX:x, clientY:y} = event
+  if (prior && prior.path !== route.fullPath && time - prior.time < 400 && Math.hypot(x - prior.x, y - prior.y) < 16) {
+    event.preventDefault()
+    event.stopPropagation()
+    return
+  }
+  lastPress = {time, x, y, path:route.fullPath}
+}
 function markRead(sceneIdentity:string, event?:MouseEvent, action: 'first' | 'last' = 'first', automatic = false) {
   if (event && (event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.defaultPrevented)) return
   const destination=router.resolve(sceneLink(sceneIdentity)).fullPath
@@ -411,7 +426,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     <h1>{{ t.siteSourceOnly }}</h1>
     <RouterLink to="/" class="button">{{ t.browse }}</RouterLink>
   </section>
-  <section v-else-if="contentRoute && path" class="directory-view" :class="{ 'source-view': route.name === 'source', 'album-view': route.name === 'album' }">
+  <section v-else-if="contentRoute && path" class="directory-view" @click.capture="preventRepeatPress" :class="{ 'source-view': route.name === 'source', 'album-view': route.name === 'album' }">
     <nav v-if="route.name !== 'scene' || !albumView" class="breadcrumbs" :aria-label="t.browse">
       <RouterLink to="/">{{ single ? t.albums : t.sourceLibrary }}</RouterLink>
       <span v-if="albumView && !single" aria-hidden="true">›</span>
