@@ -173,18 +173,24 @@ describe('public publication metadata',()=>{
     expect(network.readFile).toHaveBeenCalledTimes(3);
     expect(network.readFileRange).not.toHaveBeenCalled();
     const blob = await reader.readAlbumCover(album);
+    expect(await reader.readAlbumCover(album)).toBe(blob);
+    expect(network.readFile).toHaveBeenCalledTimes(4);
     expect(new Uint8Array(await blob!.arrayBuffer())).toEqual(new Uint8Array(crop));
-    expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${albumCid}/crop_thumbnail`,{maxBytes:2*1024*1024,signal:undefined});
+    expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${albumCid}/crop_thumbnail`,{maxBytes:2*1024*1024,signal:expect.any(AbortSignal)});
     await expect(reader.readAlbumCover({...album})).rejects.toThrow('verified');
     const controller = new AbortController();controller.abort();
     await expect(reader.readAlbumCover(album,controller.signal)).rejects.toThrow();
+    reader.clearArtwork();
     network.readFile.mockImplementationOnce(async()=>new TextEncoder().encode('bad crop'));
     network.readFile.mockImplementationOnce(async()=>cover);
     const fallback=await reader.readAlbumCover(album);
     expect(new Uint8Array(await fallback!.arrayBuffer())).toEqual(new Uint8Array(cover));
-    expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${albumCid}/thumbnail`,{maxBytes:2*1024*1024,signal:undefined});
+    expect(network.readFile).toHaveBeenLastCalledWith(`/ipfs/${albumCid}/thumbnail`,{maxBytes:2*1024*1024,signal:expect.any(AbortSignal)});
     await expect(reader.readSceneThumbnail({...scene})).rejects.toThrow('verified');
     const thumb=await reader.readSceneThumbnail(scene);
+    const ranges=network.readFileRange.mock.calls.length;
+    expect(await reader.readSceneThumbnail(scene)).toBe(thumb);
+    expect(network.readFileRange).toHaveBeenCalledTimes(ranges);
     expect(new Uint8Array(await thumb!.arrayBuffer())).toEqual(new Uint8Array(crop));
     expect(network.readFileRange.mock.calls.every(([path])=>path===`/ipfs/${sceneCid}/sharing_box.hive`)).toBe(true);
     expect(network.readFile.mock.calls.some(([path])=>/sharing_box|data_box|attachment/.test(path))).toBe(false);
@@ -230,6 +236,9 @@ describe('explicit native fixture authorization',()=>{
     const [scene]=await reader.readScenes(album);
     const access=reader.createNativeSceneAccess(scene);
     expect(access.sourceAddress).toBe(sourceName);
+    await reader.readAlbumCover(album);
+    await reader.readSceneThumbnail(scene);
+    const ranges = network.readFileRange.mock.calls.length;
     allowed=false;
     expect(isNativeSceneAccess(access)).toBe(false);
     const authorize=vi.fn(async()=> '0123456789abcdef');
@@ -243,8 +252,8 @@ describe('explicit native fixture authorization',()=>{
     await expect(reader.readSceneThumbnail(scene)).rejects.toThrow('current signed catalog');
     expect(()=>reader.createNativeSceneAccess(scene)).toThrow('current signed catalog');
     expect(network.resolveName).toHaveBeenCalledTimes(1);
-    expect(network.readFile).toHaveBeenCalledTimes(3);
-    expect(network.readFileRange).not.toHaveBeenCalled();
+    expect(network.readFile).toHaveBeenCalledTimes(4);
+    expect(network.readFileRange).toHaveBeenCalledTimes(ranges);
   });
 
   it('binds the exact verified native scene packet and never reads its body when authorization is denied',async()=>{

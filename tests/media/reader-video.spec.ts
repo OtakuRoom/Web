@@ -352,6 +352,19 @@ test('buffering can recover or reload the same object URL at the saved time and 
   expect(await purchases(page)).toBe('1')
 })
 
+test('actual playback progress clears waiting without a second playing event', async ({page}) => {
+  const video=await openVideo(page)
+  await expect(video).toHaveJSProperty('readyState',4)
+  await video.evaluate(async (el:HTMLVideoElement)=>{
+    await el.play()
+    el.dispatchEvent(new Event('waiting'))
+  })
+  const status=page.locator('.reader-video [role=status]')
+  await expect(status).toHaveText('Buffering video…')
+  await expect(status).toHaveCount(0)
+  await expect(video).toHaveJSProperty('paused',false)
+})
+
 test('an unresolved video retry holds keyboard focus and rejects a repeat until timeout', async ({page})=>{
   const video=await openVideo(page)
   await expect(video).toHaveJSProperty('videoWidth',32)
@@ -455,14 +468,20 @@ test('a visible still image cannot settle a video purchase after decoding failed
   expect(await purchases(page)).toBe('1')
 })
 
-const streamed = `import {prepareVideo} from '/src/media/video-bridge.ts';\n` + paidVideo
+const streamed = `import {videoFile} from '/src/media/video-range.ts';import {prepareVideo} from '/src/media/video-bridge.ts';\n` + paidVideo
   .replace("await accountSession.authorizer(beforeSend,intent)({kind:'scene'", "await prepareVideo(signal); await accountSession.authorizer(beforeSend,intent)({kind:'scene'")
   .replace("await accountSession.authorizer(beforeSend,intent)({kind:'attachment'", "await prepareVideo(signal,'video/mp4'); await accountSession.authorizer(beforeSend,intent)({kind:'attachment'")
-  .replace("media:"+sample, `video:{type:'video/mp4',size:957,async read(offset,length,signal){
-    if(localStorage.getItem('interrupt')==='yes')throw new DOMException('Temporary read outage','NetworkError');
-    const bytes=await (await fetch('/tests/media/fixtures/colors-vp9.mp4',{signal})).arrayBuffer()
-    return new Uint8Array(bytes.slice(offset,offset+length))
-  }}`)
+  .replace("media:"+sample, `video:videoFile({
+    async statFile() {return {size:957n,cid:'clip'}},
+    async readFileRange(cid,{offset,length,signal}){
+      if(localStorage.getItem('interrupt')==='yes'){
+        localStorage.setItem('range-failures',String(Number(localStorage.getItem('range-failures'))+1))
+        throw new DOMException('Temporary read outage','NetworkError')
+      }
+      const bytes=await (await fetch('/tests/media/fixtures/colors-vp9.mp4',{signal})).arrayBuffer()
+      return new Uint8Array(bytes.slice(offset,offset+length))
+    }
+  },signal=>signal.throwIfAborted(),'clip',957,'video/mp4')`)
   .replace("coin:9", "coin:100").replace("coin:8},costCoin:1","coin:90-10*n},costCoin:10")
 
 async function videoPage(page:Page, body:string) {
@@ -489,6 +508,79 @@ test('native range failure after payment can restart without a second authorizat
   await expect.poll(()=>player.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(.1)
   await expect(player).toHaveAttribute('src',/^\/_media\/[0-9a-f-]{36}$/)
   await expect(page.getByRole('button',{name:/Account.*80/})).toBeVisible()
+  expect(await videoLedger(page)).toEqual([1,1,1])
+})
+
+test('native range reopens do not renew an exhausted read budget before reconnect', async ({page,context}) => {
+  await videoPage(page,streamed)
+  await page.getByRole('button',{name:'Play using coins'}).click()
+  const player=page.locator('.reader-video video')
+  await expect(player).toHaveJSProperty('readyState',4)
+  const failures=()=>page.evaluate(()=>Number(localStorage.getItem('range-failures')))
+  await page.evaluate(()=>localStorage.setItem('interrupt','yes'))
+  // Hold backoff open while Chromium cancels and reopens the failed GET.
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)))
+  const reopen=()=>player.evaluate((video:HTMLVideoElement)=>new Promise<void>(resolve=>{
+    navigator.serviceWorker.addEventListener('message',()=>resolve(),{once:true})
+    video.load()
+  }))
+  await reopen()
+  await expect.poll(failures).toBe(1)
+  await reopen()
+  await page.clock.fastForward(1_000)
+  await expect.poll(failures).toBe(2)
+  await reopen()
+  await page.clock.resume()
+  await context.setOffline(true)
+  await page.waitForFunction(()=>!navigator.onLine)
+  await player.dispatchEvent('waiting')
+  await expect(page.locator('.reader-video [role=status]')).toHaveText('Loading will resume when you’re online.')
+  await page.evaluate(()=>localStorage.removeItem('interrupt'))
+  await context.setOffline(false)
+  await expect(player).toHaveJSProperty('readyState',4)
+  await expect(page.locator('.reader-video [role=status]')).toHaveCount(0)
+  expect(await failures()).toBe(2)
+  expect(await videoLedger(page)).toEqual([1,1,1])
+})
+
+test('a paused native seek shares one deadline and retries the latest frame in the same grant', async ({page}) => {
+  await videoPage(page,streamed)
+  await page.getByRole('button',{name:'Play using coins'}).click()
+  const player=page.locator('.reader-video video')
+  await expect(player).toHaveJSProperty('readyState',4)
+  const url=await player.getAttribute('src')
+  await page.getByRole('combobox',{name:'Playback speed'}).selectOption('1.5')
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)))
+  const status=page.locator('.reader-video [role=status]')
+  // Hold the native seek open without waiting or playing. A previous frame
+  // and late metadata must not settle the new target.
+  await player.evaluate((video:HTMLVideoElement)=>{
+    Object.defineProperty(video,'seeking',{value:true})
+    Object.defineProperty(video,'currentTime',{writable:true,value:.25})
+    video.dispatchEvent(new Event('seeking'))
+  })
+  await page.clock.fastForward(250)
+  await expect(status).toHaveCount(0)
+  await page.clock.fastForward(100)
+  await expect(status).toHaveText('Seeking to 0:00…')
+  await page.clock.fastForward(10_000)
+  await player.evaluate((video:HTMLVideoElement)=>{video.currentTime=1.5})
+  for(const event of ['seeking','waiting','loadedmetadata','canplay','seeked']) await player.dispatchEvent(event)
+  await expect(status).toHaveText('Seeking to 0:01…')
+  await page.clock.fastForward(4_700)
+  await player.dispatchEvent('loadedmetadata')
+  await expect(status).toHaveText('Couldn’t load the frame at 0:01.')
+  await page.clock.resume()
+  await page.getByRole('button',{name:'Reload video'}).click()
+  await expect(player).not.toHaveAttribute('src',url!)
+  await expect(player).toHaveJSProperty('seeking',false)
+  await expect(player).toHaveJSProperty('currentTime',1.5)
+  await expect(player).toHaveJSProperty('playbackRate',1.5)
+  await expect(player).toHaveJSProperty('paused',true)
+  await expect(player).toBeFocused()
+  await expect(status).toHaveCount(0)
   expect(await videoLedger(page)).toEqual([1,1,1])
 })
 

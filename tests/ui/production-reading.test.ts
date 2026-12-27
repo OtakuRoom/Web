@@ -53,7 +53,7 @@ describe('formal production reading mode', () => {
     }}))
     vi.doMock('../../src/content/publications',()=>({createPublicationReader:(_network:unknown,options:{sourceAllowed:(s:string)=>boolean})=>{
       expect(options.sourceAllowed(first)).toBe(true)
-      return {readSource,readAlbums,readScenes}
+      return {readSource,readAlbums,readScenes,clearArtwork:vi.fn()}
     }}))
     const content=await import('../../src/browse-content')
     expect(content.isProductionReading()).toBe(true)
@@ -160,7 +160,7 @@ it.each([true,false])('rechecks source after real account preflight reauthentica
   vi.doMock('../../src/account/browser',()=>({accountState:state,accountRevision:shallowRef(0),accountSession:session,installAccountAdapter:()=>{},observeInvitationRules:()=>{}}))
   vi.doMock('../../src/network/client',()=>({NetworkClient:function(){return network}}))
   const access={sourceAddress:first,sceneIdentity:'synthetic-scene',sceneIpfsHash:album,sceneEncryptionData:'AQID',sceneKind:0}
-  vi.doMock('../../src/content/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access})}))
+  vi.doMock('../../src/content/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access,clearArtwork:vi.fn()})}))
   const protectedBody=vi.fn()
   vi.doMock('../../src/media/native-scene',()=>({decodeScenePackets:()=>new Map(),loadNativeScene:async({authorize}:{authorize: (request:import('../../src/account/session').PurchaseRequest)=>Promise<string>})=>{
     await authorize({kind:'scene',sourceAddress:first,sceneIdentity:access.sceneIdentity,sceneIpfsHash:album,packet:'AQID'})
@@ -207,7 +207,8 @@ it.each(['revocation','invalid policy','account change','leave'])('holds paid vi
   vi.doMock('../../src/account/browser',()=>({accountState:shallowRef({status:'signed-in'}),accountRevision,
     accountSession:{authorizer:()=>authorize},observeInvitationRules:()=>{}}))
   const access={sourceAddress:first,sceneIdentity:'video',sceneIpfsHash:album,packet:'AQID'}
-  vi.doMock('../../src/content/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access})}))
+  const clearArtwork=vi.fn()
+  vi.doMock('../../src/content/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access,clearArtwork})}))
   type Options=Parameters<typeof import('../../src/media/native-scene').loadNativeScene>[0]
   vi.doMock('../../src/media/native-scene',()=>({decodeScenePackets:vi.fn(),loadNativeScene:async({authorize,video}:Options)=>{
     await authorize({...access,kind:'scene'})
@@ -242,12 +243,14 @@ it.each(['revocation','invalid policy','account change','leave'])('holds paid vi
     seek.abort(new DOMException('stopped',name))
     await expect(cancelled).rejects.toBe(seek.signal.reason)
   }
+  expect(clearArtwork).not.toHaveBeenCalled()
   const revoked=video.read(8,4,signal())
   if(ending==='revocation') observe(policy({official:[second]}))
   if(ending==='invalid policy') observe(undefined)
   if(ending==='account change') accountRevision.value++
   if(ending==='leave') reader.abort()
   await expect(revoked).rejects.toThrow()
+  expect(clearArtwork).toHaveBeenCalledTimes(ending==='leave'?0:1)
   observe(same)
   await expect(video.read(8,4,signal())).rejects.toThrow()
   expect(readFileRange).toHaveBeenCalledTimes(3)
@@ -296,7 +299,7 @@ describe('verified multi-manifest sources', () => {
     const readAlbums = vi.fn(async (_source: unknown, hash: string) => hash === 'a' ? [entry] : [{ipfsHash:hash}])
     const readScenes = vi.fn(async () => [])
     vi.doMock('../../src/content/publications', () => ({
-      createPublicationReader: () => ({readSource, readAlbums, readScenes}),
+      createPublicationReader: () => ({readSource, readAlbums, readScenes, clearArtwork:vi.fn()}),
     }))
     const content = await import('../../src/browse-content')
     await content.loadSourceNames(signal())

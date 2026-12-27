@@ -1,4 +1,5 @@
 import { abortScope } from '../network/abort-scope'
+import { isTransientRead, retryRead } from '../network/read-retry'
 import { UnsupportedMediaError } from './native-assets'
 import { parseVideoRange, rangeBytes, type VideoFile, type VideoType } from './video-range'
 
@@ -86,6 +87,29 @@ export async function prepareVideo(signal: AbortSignal, type?: VideoType) {
 // old request. Drop superseded readers before admitting another one.
 export function openVideo(file: VideoFile, signal: AbortSignal, failed: (error: unknown) => void) {
   const pending = new Set<() => void>()
+  // WebKit may cancel and reopen a GET during retry backoff. Charge only
+  // actual failures to this URL and offset, never a cancelled request.
+  let delivered = false
+  const failures = new Map<number, 'retry' | 'reconnect' | 'permanent'>()
+  const reads = new Map<number, Promise<Uint8Array>>()
+  window.addEventListener('offline', () => {
+    for (const [offset,reason] of failures) if (reason !== 'permanent') failures.delete(offset)
+  }, {signal})
+  function readChunk(offset: number, count: number, signal: AbortSignal) {
+    const attempt = async () => {
+      try {
+        const bytes = await file.read(offset,count,signal)
+        failures.delete(offset)
+        return bytes
+      } catch (error) {
+        if (navigator.onLine && !signal.aborted && isTransientRead(error)) {
+          failures.set(offset, failures.has(offset) ? 'reconnect' : 'retry')
+        }
+        throw error
+      }
+    }
+    return failures.has(offset) ? attempt() : retryRead(attempt,signal)
+  }
   return register(({range,head}, port) => {
     const headers: Record<string,string> = {
       'Accept-Ranges':'bytes', 'Content-Type':file.type, 'Cache-Control':'no-store',
@@ -116,12 +140,29 @@ export function openVideo(file: VideoFile, signal: AbortSignal, failed: (error: 
     if (range) headers['Content-Range'] = 'bytes ' + offset + '-' + (offset+length-1) + '/' + file.size
     headers['Content-Length'] = String(length)
     port.postMessage({status:range ? 206 : 200,headers,length})
+    function awaitConnection() {
+      port.postMessage('offline')
+      window.addEventListener('online',pull,{once:true,signal:request.signal})
+    }
     async function pull() {
+      const start = offset
+      let read: Promise<Uint8Array> | undefined
       const scope = abortScope(30_000,request.signal)
       try {
         const count = Math.min(rangeBytes,length)
-        const bytes = await file.read(offset,count,scope.signal)
+        const prior = reads.get(offset)
+        if (prior) {
+          // Wait for the outcome, never reuse a transferred or stale buffer.
+          await prior.catch(() => {})
+          scope.signal.throwIfAborted()
+        }
+        const reason = failures.get(offset)
+        if (reason && reason !== 'retry') return awaitConnection()
+        read = readChunk(offset,count,scope.signal)
+        reads.set(offset,read)
+        const bytes = await read
         scope.signal.throwIfAborted()
+        delivered = true
         port.postMessage(bytes,[bytes.buffer])
         offset += count
         length -= count
@@ -130,15 +171,20 @@ export function openVideo(file: VideoFile, signal: AbortSignal, failed: (error: 
         if (request.signal.aborted) return
         // Prefetch can pass the end of an offline cache while the player has
         // usable frames. Keep its request pending until reconnect or teardown.
-        if (navigator.onLine === false && error instanceof Error &&
-            (error.name === 'BlockNotFoundWhileOfflineError' || error.name === 'NetworkError')) {
-          port.postMessage('offline')
-          window.addEventListener('online',pull,{once:true,signal:request.signal})
-          return
+        if (!navigator.onLine && error instanceof Error &&
+            (error.name === 'BlockNotFoundWhileOfflineError' || isTransientRead(error))) return awaitConnection()
+        if (isTransientRead(error)) {
+          failures.set(offset,'reconnect')
+          if (delivered) return awaitConnection()
+        } else if (!(error instanceof Error && error.name === 'AbortError')) {
+          failures.set(offset,'permanent')
         }
         failed(error)
         close()
-      } finally { scope.dispose() }
+      } finally {
+        if (reads.get(start) === read) reads.delete(start)
+        scope.dispose()
+      }
     }
     port.onmessage = ({data}) => data === 'pull' ? void pull() : close()
   }, signal)

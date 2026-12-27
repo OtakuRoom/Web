@@ -10,10 +10,10 @@ import { CorruptMediaError } from './media/native-assets'
 const props = defineProps<{ src?: string; file?: VideoFile; position?: {time:number; rate:number}; label?: string; poster?: string; clientLink?: string }>()
 const emit = defineEmits<{ ready: []; error: [] }>()
 const messages = {
-  en: { waiting: 'Buffering video…', timeout: 'The video is taking too long to load.', failed: 'This video could not be decoded.', retry: 'Reload video' },
-  cn: { waiting: '正在缓冲视频…', timeout: '视频加载超时。', failed: '无法解码此视频。', retry: '重新加载视频' },
-  tw: { waiting: '正在緩衝影片…', timeout: '影片載入逾時。', failed: '無法解碼此影片。', retry: '重新載入影片' },
-  ja: { waiting: '動画をバッファリング中…', timeout: '動画の読み込みがタイムアウトしました。', failed: 'この動画をデコードできません。', retry: '動画を再読み込み' },
+  en: { seeking: (at:string) => `Seeking to ${at}…`, stalled: (at:string) => `Couldn’t load the frame at ${at}.`, offline: 'Loading will resume when you’re online.', waiting: 'Buffering video…', timeout: 'The video is taking too long to load.', failed: 'This video could not be decoded.', retry: 'Reload video' },
+  cn: { seeking: (at:string) => `正在定位到 ${at}…`, stalled: (at:string) => `未能加载 ${at} 的画面。`, offline: '联网后继续加载。', waiting: '正在缓冲视频…', timeout: '视频加载超时。', failed: '无法解码此视频。', retry: '重新加载视频' },
+  tw: { seeking: (at:string) => `正在定位至 ${at}…`, stalled: (at:string) => `無法載入 ${at} 的畫面。`, offline: '連線後繼續載入。', waiting: '正在緩衝影片…', timeout: '影片載入逾時。', failed: '無法解碼此影片。', retry: '重新載入影片' },
+  ja: { seeking: (at:string) => `${at} に移動中…`, stalled: (at:string) => `${at} の映像を読み込めませんでした。`, offline: 'オンラインに戻ると読み込みを再開します。', waiting: '動画をバッファリング中…', timeout: '動画の読み込みがタイムアウトしました。', failed: 'この動画をデコードできません。', retry: '動画を再読み込み' },
 }
 const text = computed(() => messages[locale.value])
 const video = ref<HTMLVideoElement>()
@@ -39,18 +39,80 @@ const rates = [.5, .75, 1, 1.25, 1.5, 2]
 const rate = ref(1)
 let position = 0
 let firstFrame = false
+let stalledAt = 0
 let timer: ReturnType<typeof setTimeout> | undefined
+let reveal: ReturnType<typeof setTimeout> | undefined
+const showSeek = ref(false)
+const target = ref<number>()
+const offline = ref(!navigator.onLine)
+const progress = computed(() => {
+  const state = status.value
+  if (state === 'loading') return t.value.loadingContent
+  if (state === 'unsupported') return t.value.unsupportedMedia
+  if (state === 'read') return t.value.readFailed
+  if (state === 'corrupt') return t.value.corruptMedia
+  if (state === 'ready') return ''
+  if (state === 'waiting' && offline.value && props.file) return text.value.offline
+  if (target.value !== undefined && (state === 'waiting' || state === 'timeout')) {
+    const seconds = Math.floor(target.value)
+    const at = `${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`
+    return state === 'waiting' ? text.value.seeking(at) : text.value.stalled(at)
+  }
+  return text.value[state]
+})
+
+function clearTimers() {
+  clearTimeout(timer)
+  clearTimeout(reveal)
+  timer = reveal = undefined
+  showSeek.value = false
+}
 
 function wait(state: 'loading' | 'waiting') {
-  clearTimeout(timer)
+  if (state === 'loading') {
+    clearTimers()
+    target.value = undefined
+  }
+  if (state === 'waiting' && status.value !== state) stalledAt = video.value?.currentTime ?? 0
   status.value = state
-  timer = setTimeout(() => { status.value = 'timeout' }, 15_000)
+  // Repeated waiting / seeking events belong to one outstanding frame.
+  if (timer !== undefined) return
+  timer = setTimeout(() => {
+    timer = undefined
+    if (offline.value && props.file && status.value === 'waiting') return
+    position = target.value ?? (video.value?.currentTime || position)
+    status.value = 'timeout'
+    pause()
+    stream?.abort()
+  }, 15_000)
+}
+
+function seeking() {
+  const player = video.value
+  if (!player || controlsUnavailable.value) return
+  target.value = player.currentTime
+  wait('waiting')
+  reveal ??= setTimeout(() => { showSeek.value = true }, 300)
+}
+
+function connectionChanged() {
+  offline.value = !navigator.onLine
+  if (!offline.value && status.value === 'waiting') wait('waiting')
+}
+
+// Some WebKit players resume advancing without another playing/canplay.
+function progressed() {
+  const player = video.value
+  if (status.value === 'waiting' && target.value === undefined && player &&
+      !player.paused && player.currentTime > stalledAt) available()
 }
 
 function available() {
   const player = video.value
-  if (!player || player.error || player.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !player.videoWidth) return
-  clearTimeout(timer)
+  if (!player || controlsUnavailable.value || player.seeking || player.error ||
+      player.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !player.videoWidth) return
+  clearTimers()
+  target.value = undefined
   status.value = 'ready'
   if (!firstFrame) {
     firstFrame = true
@@ -60,8 +122,8 @@ function available() {
 
 function error() {
   const cause = video.value?.error
-  if (!cause || failed.value) return
-  clearTimeout(timer)
+  if (!cause || controlsUnavailable.value) return
+  clearTimers()
   firstFrame = false
   status.value = readFailure ?? (cause.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED ? 'unsupported' :
     cause.code === MediaError.MEDIA_ERR_NETWORK ? 'read' : 'failed')
@@ -77,10 +139,13 @@ function seek(seconds: number) {
 
 function restore() {
   const player = video.value
-  if (!player) return
+  if (!player || controlsUnavailable.value) return
   // Metadata alone is not a paid frame. A browser may wait for Play before
   // decoding one, especially on mobile or in data-saver mode.
-  if (props.file && player.paused) { clearTimeout(timer); status.value = 'ready' }
+  if (props.file && player.paused && !position && !player.seeking && target.value === undefined) {
+    clearTimers()
+    status.value = 'ready'
+  }
   player.playbackRate = rate.value
   if (position && Number.isFinite(player.duration)) player.currentTime = Math.min(position, player.duration)
   position = 0
@@ -90,12 +155,13 @@ function retry() {
   const player = video.value
   if (!player || retrying.value) return
   retrying.value = true
-  if (player.currentTime > 0) position = player.currentTime
+  if (status.value !== 'timeout' && player.currentTime > 0) position = player.currentTime
   player.pause()
   readFailure = undefined
   player.defaultPlaybackRate = rate.value
   wait('loading')
-  player.load()
+  if (props.file) attach()
+  else player.load()
 }
 // Keep Retry focused and unavailable during the read. Repeated failure leaves it
 // in place; only replace its focus when it is actually removed.
@@ -127,11 +193,13 @@ onMounted(() => {
   onReadingPause(pauseWhenCovered, life.signal)
   pauseWhenCovered()
   window.addEventListener('pagehide', pause, { signal: life.signal })
+  window.addEventListener('offline', connectionChanged, { signal: life.signal })
+  window.addEventListener('online', connectionChanged, { signal: life.signal })
 })
 onBeforeUnmount(() => {
   life.abort()
   stream?.abort()
-  clearTimeout(timer)
+  clearTimers()
   pause()
   video.value?.removeAttribute('src')
   video.value?.load()
@@ -141,12 +209,12 @@ onBeforeUnmount(() => {
 <template>
   <div class="reader-video" @keydown="$event.key !== 'Escape' && $event.stopPropagation()">
     <div class="video-frame">
-      <video :key="url" ref="video" :src="url" :poster="status === 'loading' ? poster : undefined" :aria-label="label || t.video" :inert="failed" controls playsinline :preload="file ? 'metadata' : 'auto'"
-        @loadedmetadata="restore" @loadeddata="available" @canplay="available" @playing="available" @seeked="available"
+      <video :key="url" ref="video" :src="url" :poster="status === 'loading' ? poster : undefined" :aria-label="label || t.video" :inert="controlsUnavailable" controls playsinline :preload="file ? 'metadata' : 'auto'"
+        @loadedmetadata="restore" @loadeddata="available" @canplay="available" @playing="available" @timeupdate="progressed" @seeking="seeking" @seeked="available"
         @waiting="status === 'ready' && wait('waiting')" @error="error" @play="pauseWhenCovered"
-        @ratechange="video && (rate = video.playbackRate)" />
-      <div v-if="status !== 'ready'" class="video-feedback" :class="{ failed }">
-        <span role="status">{{ status === 'loading' ? t.loadingContent : status === 'unsupported' ? t.unsupportedMedia : status === 'read' ? t.readFailed : status === 'corrupt' ? t.corruptMedia : text[status] }}</span>
+        @ratechange="video && status !== 'loading' && !controlsUnavailable && (rate = video.playbackRate)" />
+      <div v-if="status !== 'ready' && (status !== 'waiting' || target === undefined || showSeek || retrying)" class="video-feedback" :class="{ failed }">
+        <span role="status">{{ progress }}</span>
         <a v-if="(status === 'unsupported' || status === 'corrupt') && clientLink" ref="client" class="reader-button" :href="clientLink">{{ t.openClient }}</a>
         <button v-else-if="retrying || status === 'failed' || status === 'read' || status === 'timeout'" ref="retryButton" type="button" :aria-disabled="retrying || undefined" :aria-busy="retrying" @click="retry">{{ text.retry }}</button>
       </div>

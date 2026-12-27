@@ -1,5 +1,4 @@
 import type { NetworkClient } from '../network/client'
-import { retryRead } from '../network/read-retry'
 import { CorruptMediaError } from './native-assets'
 
 export const rangeBytes = 256 * 1024
@@ -44,24 +43,23 @@ export function videoFile(
       // Only a pending policy yields. Always recheck synchronously before
       // starting a read or delivering bytes, including after each wake-up.
       let pending: void | Promise<void>
-      const bytes = await retryRead(async () => {
+      signal.throwIfAborted()
+      while ((pending = verify(signal))) await pending
+      if (!cid) {
+        const file = await network.statFile(path, {signal})
+        signal.throwIfAborted()
         while ((pending = verify(signal))) await pending
-        if (!cid) {
-          const file = await network.statFile(path, {signal})
-          signal.throwIfAborted()
-          while ((pending = verify(signal))) await pending
-          if (file.size !== BigInt(size)) throw new CorruptMediaError('Video size mismatch.')
-          cid = file.cid
-        }
-        // Safari can start with a two-byte probe, then seek to the tail index.
-        if (!checked && (offset !== 0 || length < prefix)) {
-          const start = await network.readFileRange(cid, {offset:0, length:prefix, signal})
-          signal.throwIfAborted()
-          while ((pending = verify(signal))) await pending
-          checkHeader(start)
-        }
-        return network.readFileRange(cid, {offset, length, signal})
-      }, signal)
+        if (file.size !== BigInt(size)) throw new CorruptMediaError('Video size mismatch.')
+        cid = file.cid
+      }
+      // Safari can start with a two-byte probe, then seek to the tail index.
+      if (!checked && (offset !== 0 || length < prefix)) {
+        const start = await network.readFileRange(cid, {offset:0, length:prefix, signal})
+        signal.throwIfAborted()
+        while ((pending = verify(signal))) await pending
+        checkHeader(start)
+      }
+      const bytes = await network.readFileRange(cid, {offset, length, signal})
       signal.throwIfAborted()
       while ((pending = verify(signal))) await pending
       if (bytes.length !== length) throw new CorruptMediaError('Short video data.')

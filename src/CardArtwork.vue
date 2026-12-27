@@ -1,6 +1,6 @@
 <script lang="ts">
-// Album manifests have no pixel dimensions. Keep only decoded ratios, never
-// image data or URLs, and let the existing artwork queue own every read.
+// Album manifests have no pixel dimensions. Keep their measured proportions
+// independently of the image data so eviction never changes a card's footprint.
 const coverRatios = new Map<string, number>()
 const maxCoverRatios = 1024
 
@@ -20,6 +20,9 @@ function runArtworkQueue() {
 import { computed, ref, useId, watch } from 'vue'
 import { t } from './i18n'
 import { abortScope } from './network/abort-scope'
+import { discardArtwork } from './artwork-cache'
+import { accountRevision } from './account/browser'
+import { sourceCatalogRevision } from './browse-content'
 
 const props = defineProps<{
   kind: 'source' | 'album' | 'scene'
@@ -47,13 +50,37 @@ const message = computed(() => {
 })
 let controller: AbortController
 let observer: IntersectionObserver | undefined
-let near = false
+const near = ref(false)
 let automaticRetry = true
 let timer: number | undefined
+let retireTimer: number | undefined
+let blob: Blob | undefined
+let measuredOnce = false
+
+function releaseImage() {
+  if (url.value) URL.revokeObjectURL(url.value)
+  url.value = ''
+  blob = undefined
+}
+
+function retire() {
+  if (near.value || controller.signal.aborted || !(loading.value || url.value || status.value === 'offline')) return
+  const focused = document.activeElement
+  if (focused && artwork.value?.closest('.gallery-card')?.contains(focused)) {
+    focused.addEventListener('blur', retire, { once: true, signal: controller.signal })
+    return
+  }
+  window.clearTimeout(timer)
+  controller.abort()
+  controller = new AbortController()
+  releaseImage()
+  retrying.value = false
+  status.value = 'queued'
+}
 
 function enqueue() {
   status.value = 'queued'
-  if (!near) return
+  if (!near.value) return
   jobs.add(loadArtwork)
   runArtworkQueue()
 }
@@ -76,13 +103,18 @@ watch(status, value => {
 })
 
 // Backoff and offline waits never occupy one of the four read slots.
-function recover(canRead: boolean) {
+function scheduleRetry() {
+  status.value = 'loading'
+  timer = window.setTimeout(enqueue, 350 + Math.random() * 450)
+}
+
+function recover() {
   if (!navigator.onLine) {
     status.value = 'offline'
-    window.addEventListener('online', () => recover(canRead), { once: true, signal: controller.signal })
-  } else if (canRead) {
-    status.value = 'loading'
-    timer = window.setTimeout(enqueue, 350 + Math.random() * 450)
+    window.addEventListener('online', scheduleRetry, { once: true, signal: controller.signal })
+  } else if (automaticRetry) {
+    automaticRetry = false
+    scheduleRetry()
   } else {
     status.value = 'failed'
   }
@@ -91,7 +123,6 @@ function recover(canRead: boolean) {
 async function loadArtwork() {
   const lifetime = controller.signal
   if (lifetime.aborted || !props.load) return
-  if (!navigator.onLine && props.kind !== 'source') return recover(true)
   status.value = 'loading'
   const attempt = new AbortController()
   const offline = () => attempt.abort()
@@ -99,17 +130,18 @@ async function loadArtwork() {
   const scope = abortScope(35_000, lifetime, attempt.signal)
   try {
     const signal = scope.signal
-    const blob = await props.load(signal)
+    const image = await props.load(signal)
     signal.throwIfAborted()
-    if (blob) url.value = URL.createObjectURL(blob)
-    else {
+    if (image) {
+      blob = image
+      url.value = URL.createObjectURL(image)
+    } else {
       status.value = 'missing'
       observer?.disconnect()
     }
   } catch {
     if (lifetime.aborted) return
-    recover(automaticRetry)
-    automaticRetry = false
+    recover()
   } finally {
     scope.dispose()
     window.removeEventListener('offline', offline)
@@ -117,28 +149,36 @@ async function loadArtwork() {
 }
 
 // Parent keys identify the publication. Inline load closures change on every render.
-watch([artwork, () => !!props.load], ([element, enabled], _, cleanup) => {
+watch([artwork, () => !!props.load, () => accountRevision.value, () => sourceCatalogRevision.value], ([element, enabled], _, cleanup) => {
   if (!element || !enabled) return
   controller = new AbortController()
-  const lifetime = controller.signal
+  let disposed = false
   automaticRetry = true
-  near = false
+  near.value = false
   status.value = 'queued'
   cleanup(() => {
+    disposed = true
     observer?.disconnect()
     jobs.delete(loadArtwork)
     window.clearTimeout(timer)
+    window.clearTimeout(retireTimer)
     controller.abort()
-    if (url.value) URL.revokeObjectURL(url.value)
-    url.value = ''
+    releaseImage()
+    retrying.value = false
     status.value = 'missing'
   })
-  if (!('IntersectionObserver' in window)) { near = true; enqueue(); return }
+  if (!('IntersectionObserver' in window)) { near.value = true; enqueue(); return }
   observer = new IntersectionObserver(entries => {
-    if (lifetime.aborted) return
-    near = entries[entries.length - 1].isIntersecting
-    if (!near) jobs.delete(loadArtwork)
-    else if (status.value === 'queued') enqueue()
+    if (disposed) return
+    window.clearTimeout(retireTimer)
+    if (entries[entries.length - 1].isIntersecting) {
+      near.value = true
+      if (status.value === 'queued') enqueue()
+    } else if (near.value) {
+      near.value = false
+      jobs.delete(loadArtwork)
+      retireTimer = window.setTimeout(retire, 300)
+    }
   }, { rootMargin: props.kind === 'album' && matchMedia('(max-width: 620px)').matches ? '100px 0px 360px' : '100px' })
   observer.observe(element)
 }, { flush: 'post' })
@@ -153,16 +193,16 @@ function imageLoaded(event: Event) {
     coverRatios.set(cid, measured)
     // Preloaded rows below the viewport can use their natural height now.
     // Packing proceeds in order so earlier links cannot move.
-    if (!ratio.value && artwork.value && artwork.value.getBoundingClientRect().top >= innerHeight) ratio.value = measured
+    if (!measuredOnce && !ratio.value && artwork.value && artwork.value.getBoundingClientRect().top >= innerHeight) ratio.value = measured
+    measuredOnce = true
     if (coverRatios.size > maxCoverRatios) coverRatios.delete(coverRatios.keys().next().value!)
   }
   status.value = 'ready'
-  observer?.disconnect()
 }
-function imageFailed() {
-  if (!url.value) return
-  URL.revokeObjectURL(url.value)
-  url.value = ''
+function imageFailed(event: Event) {
+  if (!url.value || (event.currentTarget as HTMLImageElement).src !== url.value) return
+  if (blob) discardArtwork(blob)
+  releaseImage()
   status.value = 'invalid'
 }
 </script>
@@ -171,7 +211,7 @@ function imageFailed() {
   <div ref="artwork" class="card-artwork" tabindex="-1" :class="[kind, { loading }]" :aria-busy="loading"
     :style="ratio ? { '--art-ratio': ratio } : undefined">
     <img v-if="url" :src="url" :alt="label" decoding="async" @load="imageLoaded" @error="imageFailed" />
-    <div v-else class="artwork-placeholder">
+    <div v-else-if="near || status !== 'queued'" class="artwork-placeholder">
       <svg v-if="kind === 'source'" width="42" height="42" viewBox="0 0 48 48" fill="none" aria-hidden="true">
         <rect x="9" y="9" width="30" height="30" rx="8" stroke="currentColor" stroke-width="2" />
         <path d="M9 24h30M24 9v30" stroke="currentColor" stroke-width="2" />

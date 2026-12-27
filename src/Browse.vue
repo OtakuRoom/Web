@@ -39,7 +39,7 @@ const production = isProductionReading()
 const metadataOnly = isPublicMetadataOnly()
 const readerEnabled=canReadScenes()
 const {cards: homeSources, views: globalViews, visibleViews, pending: pendingSources, protectResults, acceptResults,
-  failures: failedSources, load: loadCatalog, clear: clearCatalog} = useCatalog()
+  failures: failedSources, load: loadCatalog, clear: clearCatalog, restore: restoreCatalog} = useCatalog()
 const searchView = ref<HTMLElement>()
 const listingAlbums = computed(() => searching.value || route.name === 'source')
 const catalogPointers = new Set<number>()
@@ -159,11 +159,26 @@ const catalogWarning = computed(() => {
   if (failedSources.value) return globalViews.value.some(view => view.partial) ? t.value.partialAlbums : t.value.partialCatalog
 })
 const offline = ref(!navigator.onLine)
+// Keep only the last public listing as the reader opens an album. Preserve
+// verified object identity. No scene, purchase or access key belongs here.
+let lastListing: { path: string; views: SourceView[] } | undefined
+let restored = false
+function forgetListing() {
+  lastListing = undefined
+  if (restored || (offline.value && listingAlbums.value)) {
+    restored = false
+    clearCatalog()
+    failed.value = true
+  }
+}
+const listingUser = () => accountState.value.status === 'signed-in' ? accountState.value.userId : undefined
+watch([accountRevision, sourceCatalogRevision, listingUser], forgetListing, {flush:'sync'})
+watch(currentPolicy, policy => { if (!policy) forgetListing() }, {flush:'sync'})
 function connectionChanged() {
   const reconnect = offline.value && navigator.onLine
   offline.value = !navigator.onLine
   // Only retry catalog reads. Never restart a reader or a wallet operation.
-  if (reconnect && !loading.value && (failed.value || failedSources.value)) reload.value++
+  if (reconnect && !loading.value && (restored || failed.value || failedSources.value)) reload.value++
 }
 const {
   sceneIndex: currentSceneIndex, content: sceneContent, state: readState, stop: stopReading, load: prepareReading,
@@ -332,6 +347,7 @@ onMounted(() => {
   window.addEventListener('pointerup', catalogPointerEnd, true)
   window.addEventListener('pointercancel', catalogPointerEnd, true)
   window.addEventListener('blur', clearCatalogPointers)
+  window.addEventListener('pagehide', forgetListing)
   window.addEventListener('online', connectionChanged)
   window.addEventListener('offline', connectionChanged)
 })
@@ -340,6 +356,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerup', catalogPointerEnd, true)
   window.removeEventListener('pointercancel', catalogPointerEnd, true)
   window.removeEventListener('blur', clearCatalogPointers)
+  window.removeEventListener('pagehide', forgetListing)
   window.removeEventListener('online', connectionChanged)
   window.removeEventListener('offline', connectionChanged)
 })
@@ -414,7 +431,14 @@ function restoreCard(position: CardPosition | undefined, signal: AbortSignal, us
 watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], async ([current], previous, onCleanup) => {
   const from = previous?.[0] && current !== previous[0] ? router.resolve(previous[0]) : undefined
   const previousAlbum = from?.name === 'scene' && albumView.value ? albumFilterKey(albumView.value) : undefined
-  if (from) rememberGallery(from.fullPath, from.name, current)
+  if (from) {
+    rememberGallery(from.fullPath, from.name, current)
+    if (visibleViews.value.length) {
+      lastListing = {path: from.fullPath, views: visibleViews.value}
+    }
+    restored = false
+  }
+  const revalidate = restored && !offline.value
   // Keep this position through a failed directory read, but never carry it
   // to a different history entry or account.
   if (visit.reader?.path !== current || visit.reader.index !== window.history.state?.position) visit.reader = undefined
@@ -448,11 +472,27 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
   try {
     if (outsideSite.value) return
     const {signal} = controller
+    if (offline.value && (production || listingAlbums.value)) {
+      reservation?.controller.abort()
+      if (route.name === 'history' || route.name === 'favorites') {
+        restoreCard(lastAlbumQueries.get(current)?.card, signal)
+      } else if (listingAlbums.value && lastListing?.path === current &&
+          lastListing.views.every(view => previewSourceNames().includes(view.source.sourceName))) {
+        restored = true
+        restoreCard(lastAlbumQueries.get(current)?.card, signal)
+        restoreCatalog(lastListing.views)
+      } else failed.value = true
+      return
+    }
+    if (listingAlbums.value) lastListing = undefined
     const sources = await retryRead(() => loadSourceNames(signal, production && !homeUpdate), signal)
     if (signal.aborted) return
+    restored = false
+    failed.value = false
+    const mode = revalidate ? 'refresh' : partialRetry ? 'retry' : 'initial'
     if (searching.value || route.name === 'home') {
       if (current !== previous?.[0]) restoreCard(lastAlbumQueries.get(current)?.card,signal)
-      await loadCatalog(homeNames.value ?? sources, searching.value, signal, partialRetry)
+      await loadCatalog(homeNames.value ?? sources, searching.value, signal, mode)
       return
     }
     if (route.name === 'favorites' || route.name === 'history') {
@@ -461,7 +501,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
     }
     if (!contentRoute.value || !path.value) return
     if (route.name === 'source') {
-      await loadCatalog([String(route.params.name)], true, signal, partialRetry)
+      await loadCatalog([String(route.params.name)], true, signal, mode)
       if (signal.aborted) return
       const result = sourceView.value
       if (!result) { failed.value = true; return }
@@ -472,6 +512,8 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
       if (hint !== undefined && typeof hint !== 'string') throw new Error('Invalid source link.')
       const result = await loadAlbum(String(route.params.cid), hint, signal)
       if (controller.signal.aborted) return
+      if (lastListing?.views.some(({source}) => source.sourceName === result.source.sourceName &&
+          source.signedPath !== result.source.signedPath)) lastListing = undefined
       albumView.value = result
       if (linkedScene.value) {
         restoreCard(scenePosition(linkedScene.value.identity),signal)
@@ -516,7 +558,10 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
     }
   } catch {
     reservation?.controller.abort()
-    if (!controller.signal.aborted) failed.value = true
+    if (!controller.signal.aborted) {
+      if (revalidate) clearCatalog()
+      failed.value = true
+    }
   } finally {
     if (!controller.signal.aborted) loading.value = false
   }

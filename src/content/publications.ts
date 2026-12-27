@@ -3,6 +3,7 @@ import { CID } from 'multiformats/cid';
 import { canonicalSource } from './source-identity';
 import { p2p, album } from './schema/publication.static.js';
 import { readThumbnailFrame } from './scene-thumbnail';
+import { createArtworkCache } from '../artwork-cache';
 
 const sourceType = p2p.Source;
 const albumsType = album.AlbumMetaList;
@@ -245,6 +246,7 @@ export class PublicationReader {
   private readonly verifiedSources = new WeakSet<PublicationSource>();
   private readonly sourceIcons = new WeakMap<PublicationSource, Blob>();
   private readonly verifiedAlbums = new WeakSet<PublicAlbum>();
+  private readonly artwork = createArtworkCache();
   private readonly verifiedScenes = new WeakMap<PublicScene, string>();
   private readonly nativeAccesses = new WeakMap<PublicScene, NativeSceneAccess>();
   private readonly nativeTestSources: ReadonlySet<string>;
@@ -328,10 +330,26 @@ export class PublicationReader {
     return this.sourceIcons.get(source);
   }
 
+  clearArtwork() { this.artwork.clear(); }
+
+  // Recheck the current policy on hits as well as loads. No private scene data
+  // or authorization packet enters this cache.
+  private async readArtwork(source: string, key: string, signal: AbortSignal | undefined,
+      read: (signal: AbortSignal) => Promise<Blob | undefined>) {
+    this.requireSource(source);
+    const image = await this.artwork.read(source + '/' + key, signal, read);
+    signal?.throwIfAborted();
+    this.requireSource(source);
+    return image;
+  }
+
   /** Reads only standalone public album metadata images, never scene bodies. */
   async readAlbumCover(album: PublicAlbum, signal?: AbortSignal): Promise<Blob | undefined> {
     if (!this.verifiedAlbums.has(album)) throw new Error('Album must be verified before reading its cover.');
-    this.requireSource(album.sourceName);
+    return this.readArtwork(album.sourceName, 'cover/' + album.ipfsHash, signal, active => this.loadCover(album, active));
+  }
+
+  private async loadCover(album: PublicAlbum, signal: AbortSignal) {
     let failure: unknown;
     for (const name of ['crop_thumbnail', 'thumbnail']) {
       signal?.throwIfAborted();
@@ -439,7 +457,10 @@ export class PublicationReader {
   async readSceneThumbnail(scene: PublicScene, signal?: AbortSignal): Promise<Blob | undefined> {
     const sourceName = this.verifiedScenes.get(scene);
     if (!sourceName) throw new Error('Scene must be verified before reading its thumbnail.');
-    this.requireSource(sourceName);
+    return this.readArtwork(sourceName, 'scene/' + scene.ipfsHash, signal, active => this.loadThumbnail(scene, sourceName, active));
+  }
+
+  private async loadThumbnail(scene: PublicScene, sourceName: string, signal: AbortSignal) {
     const network = this.network;
     if (!network.readFileRange) return undefined;
     const range = network.readFileRange.bind(network);

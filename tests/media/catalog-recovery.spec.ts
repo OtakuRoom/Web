@@ -379,3 +379,43 @@ for (const url of ['/search','/source/view/fixture']) test('retrying a partial s
   await expect(page.locator('.catalog-warning')).toHaveCount(0)
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
 })
+
+for (const change of ['account','policy','catalog']) {
+  test('offline search preserves position and drops the previous list on '+change+' change',async({page,context})=>{
+    const body = "import {shallowRef} from '/node_modules/.vite/deps/vue.js'\n" + fixtureModule
+      .replace('currentPolicy={__v_isRef:true,value:undefined}', 'currentPolicy=shallowRef({})')
+      .replace('sourceCatalogRevision={value:0,__v_isRef:true}', 'sourceCatalogRevision=shallowRef(0)')
+      .replace('loadSource=async()=>({source,albums:[album]})',`loadSource=async()=>{
+        window.visits=(window.visits||0)+1
+        return {source,albums:Array.from({length:30},(_,i)=>({...album,ipfsHash:'v'+i,name:'Volume '+i}))}
+      }`)
+      .replace('loadAlbumCover=image','loadAlbumCover=async()=>undefined')
+    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
+    await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+    await page.setViewportSize({width:390,height:844})
+    await page.goto('/search')
+    const query=page.getByRole('searchbox',{name:'Search albums'})
+    await query.fill('Volume')
+    const link=page.getByRole('link',{name:/^Volume 20 /})
+    const y=()=>link.evaluate(el=>el.closest('li')!.getBoundingClientRect().top)
+    await link.evaluate(el=>el.scrollIntoView({block:'center'}))
+    const before=await y()
+    await link.click()
+    await expect(page.locator('.scene-grid')).toBeVisible()
+    await context.setOffline(true)
+    await page.goBack()
+    await expect(page.locator('.offline-list')).toBeVisible()
+    await expect(query).toHaveValue('Volume')
+    await expect(link).toBeFocused()
+    expect(Math.abs((await y())-before)).toBeLessThanOrEqual(2)
+    await page.evaluate(async change=>{
+      const path=change==='account'?'/src/account/browser.ts':'/src/browse-content.ts'
+      const state=await import(path)
+      if(change==='account') state.accountRevision.value++
+      else if(change==='catalog') state.sourceCatalogRevision.value++
+      else state.currentPolicy.value=undefined
+    },change)
+    await expect(page.locator('.album-grid')).toHaveCount(0)
+    expect(await page.evaluate(()=>[Reflect.get(window,'visits'),localStorage.getItem('test-purchases')])).toEqual([1,null])
+  })
+}

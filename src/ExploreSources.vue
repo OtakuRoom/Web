@@ -66,7 +66,8 @@ watch([() => names.value.join(','), sourceCatalogRevision, retryRows], async ([k
   cleanup(() => controller.abort())
   listSignal = controller.signal
   loading.value = true
-  await load(names.value, false, controller.signal, key === previous[0] && revision === previous[1])
+  const retry = key === previous[0] && revision === previous[1]
+  await load(names.value, false, controller.signal, retry ? 'retry' : 'initial')
   if (!controller.signal.aborted) loading.value = false
 })
 

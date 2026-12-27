@@ -145,9 +145,23 @@ test('signed isolated publications control gifts, subscriptions and partial albu
         export * from '/src/network/client.ts?local'
         import {NetworkClient as Client} from '/src/network/client.ts?local'
         const counts=window.manifestReads=[0,0]
+        window.coverReads=0
+        window.offlineReads=0
+        window.operationReads=0
         export class NetworkClient extends Client {
           constructor(){super(${JSON.stringify(loopback)})}
+          async readOperation(...args) {
+            if (!navigator.onLine) { window.offlineReads++; throw Error('Operation offline') }
+            window.operationReads++
+            return super.readOperation(...args)
+          }
+          async resolveName(...args) {
+            if (!navigator.onLine) { window.offlineReads++; throw Error('Source offline') }
+            return super.resolveName(...args)
+          }
           async readFile(path,options){
+            if (!navigator.onLine) { window.offlineReads++; throw Error('Publication offline') }
+            if(path.endsWith('/crop_thumbnail'))window.coverReads++
             const page=${JSON.stringify(manifests.map(m=>m.metaIpfsHash))}.indexOf(path)
             if(page>=0)counts[page]++
             if(page===1 && counts[page]<=2)throw new DOMException('Delayed manifest','TimeoutError')
@@ -190,6 +204,9 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     await page.locator('.catalog-new-results button').click()
     await expect(titles).toHaveText(['River','Garden'])
     expect(await reads()).toEqual([1,3])
+    const covers = page.locator('.album-grid .card-artwork[aria-busy="false"] img')
+    await expect(covers).toHaveCount(2)
+    expect(await page.evaluate(()=>Reflect.get(window,'coverReads'))).toBe(2)
     await titles.first().click()
     await expect(page.locator('.scene-grid .gallery-link')).toHaveCount(1)
     expect(await reads()).toEqual([2,3])
@@ -200,11 +217,21 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     await expect(page.locator('.bookmark')).toHaveAttribute('aria-pressed','true')
     const [first]=await saved()
     expect(first.album).toEqual({identity:'River',version:1,signer:key.publicKey.toCID().toString()})
+    // The last visible public catalog remains available in this tab only.
+    const operations = () => page.evaluate(() => Reflect.get(window,'operationReads'))
+    const before = await operations()
+    await page.context().setOffline(true)
+    await page.goBack()
+    await expect(titles).toHaveText(['River','Garden'],{timeout:4000})
+    await expect(covers).toHaveCount(2)
+    expect(await page.evaluate(()=>Reflect.get(window,'offlineReads'))).toBe(0)
+    expect(await page.evaluate(()=>Reflect.get(window,'coverReads'))).toBe(2)
     const revision=await publishAlbum('River',2)
     await writeFile(sourceFile,sourceType.encode({name:'Synthetic source',manifests:[revision,manifests[1]]}).finish())
     await network.publishName(await network.addFile(sourceFile))
-    await page.locator('.breadcrumbs a').last().click()
+    await page.context().setOffline(false)
     await expect(titles).toHaveText(['River revised','Garden'],{timeout:15_000})
+    expect(await operations()).toBe(before+1)
     await titles.first().click()
     const update=page.getByRole('button',{name:'Update favorite'})
     await expect(update).toBeVisible()

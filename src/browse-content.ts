@@ -151,11 +151,13 @@ async function createReader() {
     (import.meta.env.VITE_NATIVE_CODEC_TEST === 'true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true') &&
       nativeReaderConfigured ? import('./media/native-scene') : undefined,
   ])
-  if (!native) return publication.createPublicationReader(client)
-  const {decodeScenePackets} = native
-  return publication.createPublicationReader(client, productionConfigured
-    ? {sourceAllowed, decodeScenePackets}
-    : {nativeTestSourceNames:previewSourceNames(), decodeScenePackets})
+  const result = publication.createPublicationReader(client, !native ? undefined : productionConfigured
+    ? {sourceAllowed, decodeScenePackets:native.decodeScenePackets}
+    : {nativeTestSourceNames:previewSourceNames(), decodeScenePackets:native.decodeScenePackets})
+  const clear = () => result.clearArtwork()
+  watch([accountRevision, sourceCatalogRevision], clear, {flush:'sync'})
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', clear)
+  return result
 }
 
 function getReader() {

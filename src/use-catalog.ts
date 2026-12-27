@@ -39,12 +39,20 @@ export function useCatalog() {
     accepted.value = undefined
   }
 
-  async function load(names: readonly string[], albums: boolean, signal: AbortSignal, retry = false) {
-    if (!retry) accepted.value = undefined
-    const keep = new Map(retry ? cards.value.filter(card => card.source).map(card => [card.address,card]) : [])
+  function restore(views: readonly SourceView[]) {
+    cards.value = views.map(view => ({
+      address: view.source.sourceName, source: view.source, view, failed: view.partial, loading: false,
+    }))
+  }
+
+  // Reconnect keeps the layout while checking every source. A manual retry
+  // only fills gaps in a verified publication.
+  async function load(names: readonly string[], albums: boolean, signal: AbortSignal, mode: 'initial' | 'retry' | 'refresh') {
+    if (mode === 'initial') accepted.value = undefined
+    const keep = new Map(mode !== 'initial' ? cards.value.filter(card => card.source).map(card => [card.address,card]) : [])
     const entries: SourceCard[] = [...new Set(names)].map(address => {
       const saved = keep.get(address)
-      return saved && !saved.view?.partial ? saved : {...saved,address,loading:true}
+      return saved && mode === 'retry' && !saved.view?.partial ? saved : {...saved,address,loading:true}
     })
     cards.value = entries
 
@@ -58,7 +66,7 @@ export function useCatalog() {
         if (!loading) continue
         try {
           if (albums) {
-            const view = await loadSource(address, signal, entries[index].view)
+            const view = await loadSource(address, signal, mode === 'retry' ? entries[index].view : undefined)
             entries[index] = {address, loading:false, source:view.source, view, failed:view.partial}
           } else {
             const source = await retryRead(() => loadSourceSummary(address, signal), signal)
@@ -73,5 +81,5 @@ export function useCatalog() {
     await Promise.all(Array.from({length: Math.min(4,entries.length)}, worker))
   }
 
-  return { cards, views, visibleViews, pending, protectResults, acceptResults, failures, load, clear }
+  return { cards, views, visibleViews, pending, protectResults, acceptResults, failures, load, clear, restore }
 }

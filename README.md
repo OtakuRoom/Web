@@ -197,6 +197,16 @@ excludes decoding surfaces and browser playback buffers. The client clears
 the cache on account or catalog invalidation and when leaving the site.
 The cache grants no access. Cached frames can remain usable offline, but
 missing blocks need a connection. There is no persistent offline library.
+
+A stalled seek shows its target time. Reloading after a timeout resumes at
+that position, paused, using the same in-memory authorization. Repeated
+requests for an unavailable range share a bounded retry budget.
+
+The publication reader also keeps up to **8 MiB and 96 public covers and
+thumbnails** in memory. Cards release their image URLs when far off screen.
+Returning from an album while offline can show the last verified list in
+the same tab. The list is checked again on reconnect. Switching accounts or
+losing the source policy drops this snapshot. It cannot unlock a scene.
 Isolated acceptance uses Chromium. WebKitGTK has been tested with synthetic
 media. Firefox, mobile Safari, native sharing and OS fullscreen need separate
 device checks.
@@ -247,6 +257,12 @@ MP4 和 WebM 视频场景读取前先检查播放通道。取得场景后，再�
 图片和视频共用标签页内存中的 UnixFS 块缓存，最多 **48 MiB、512 块**，优先淘汰最久未用的块。
 解码画面和浏览器播放缓冲另占内存。换号、目录失效或离开站点时清空缓存。
 缓存不能代替授权。断网时仅可继续使用已缓存内容，缺少的数据需要联网后读取。
+视频跳转卡住时显示目标时间。超时后可在原授权下从该位置重新加载，保留倍速并暂停。
+播放器会限制同一段视频的自动重试次数。
+
+标签页还会在内存中保留最多 **8 MiB、96 张**公开封面和缩略图，远离屏幕的卡片释放图片链接。
+断网时从相册返回，可查看本标签页上次已验证的列表，联网后重新核验。换号或来源策略失效时
+清除该列表。离线列表不能用于解锁场景。
 隔离验收使用 Chromium，另用 WebKitGTK 验证合成视频。Firefox、手机 Safari、
 系统分享和操作系统级全屏仍需独立设备验收。
 
