@@ -1,25 +1,34 @@
 import { CID } from 'multiformats/cid'
 import { canonicalSource } from './content/source-identity'
 
-const shareHost = 'go.otakuroom.net'
-const appHost = 'app.otakuroom.net'
-const webHost = 'web.otakuroom.net'
+const shareOrigin = 'https://go.otakuroom.net'
+const appOrigin = 'https://app.otakuroom.net'
+const officialWeb = 'https://web.otakuroom.net'
 const address = /^[a-zA-Z0-9_-]{1,160}$/
+
+// Use only the deployment's own HTTPS origin, never its path, query or fragment.
+// Local previews and non-browser clients produce the official, reachable URL.
+function webOrigin(): string {
+  const site = globalThis.location
+  if (site?.protocol !== 'https:') return officialWeb
+  const loopback = /^(?:127(?:\.\d+){3}|0\.0\.0\.0|\[::1\])$|(?:^|\.)localhost\.?$/i
+  if (loopback.test(site.hostname)) return officialWeb
+  return site.origin
+}
 
 export function parseShare(value: string): string | null {
   try {
     const input = value.trim()
     if (!input || (!input.startsWith('/') && !input.startsWith('https://'))) return null
-    const url = new URL(input, 'https://' + appHost)
-    if (url.protocol !== 'https:' || ![shareHost, appHost, webHost].includes(url.hostname) ||
-        url.username || url.password || url.port) return null
+    const url = new URL(input, appOrigin)
+    if (url.username || url.password || ![shareOrigin, appOrigin, officialWeb, webOrigin()].includes(url.origin)) return null
     if (input.startsWith('//')) return null
     const parts = url.pathname.split('/').filter(Boolean)
     if (parts[1] !== 'view' || !address.test(parts[2] ?? '')) return null
     if (!(parts.length === 3 && ['source', 'album'].includes(parts[0])) &&
         !(parts.length === 5 && parts[0] === 'album' && parts[3] === 'scene' && address.test(parts[4]))) return null
     const query = new URLSearchParams()
-    if ([appHost, webHost].includes(url.hostname) && parts[0] === 'album' && url.searchParams.has('source')) {
+    if (url.origin !== shareOrigin && parts[0] === 'album' && url.searchParams.has('source')) {
       const sources = url.searchParams.getAll('source')
       const source = sources[0].replace(/^\/ipns\//, '')
       if (sources.length !== 1 || !address.test(source)) return null
@@ -35,7 +44,7 @@ export function parseShare(value: string): string | null {
 export function nativeShare(path: string): string | undefined {
   const url = parseShare(path)
   if (!url) return undefined
-  const parsed = new URL(url, 'https://' + shareHost)
+  const parsed = new URL(url, shareOrigin)
   parsed.searchParams.delete('source')
   const parts = parsed.pathname.split('/')
   if (parts.length === 6 && parts[4] === 'scene') parsed.pathname = parts.slice(0, 4).join('/')
@@ -52,11 +61,11 @@ export function publicShareUrl(target: PublicShareTarget, allowedSources: readon
   try {
     const source = canonicalSource(target.sourceName)
     if (!address.test(source) || !allowedSources.includes(source)) return undefined
-    if (target.kind === 'source') return new URL('/source/view/' + source, 'https://' + webHost).href
+    if (target.kind === 'source') return new URL('/source/view/' + source, webOrigin()).href
     if (target.kind !== 'album' && target.kind !== 'scene') return undefined
     const cid = CID.parse(target.albumCid)
     if (![0x55, 0x70].includes(cid.code) || cid.multihash.code !== 0x12 || cid.multihash.digest.length !== 32) return undefined
-    const url = new URL('/album/view/' + cid.toV1().toString(), 'https://' + webHost)
+    const url = new URL('/album/view/' + cid.toV1().toString(), webOrigin())
     if (target.kind === 'scene') {
       if (!address.test(target.sceneIdentity)) return undefined
       url.pathname += '/scene/' + target.sceneIdentity

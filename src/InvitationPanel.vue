@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { accountRevision, accountSession, accountState, invitationRules } from './account/browser'
 import { validInvitationCode } from './account/invitation'
-import type { InvitationResult } from './account/session'
+import { validSignInId, type InvitationResult } from './account/session'
 import { locale } from './i18n'
 
 const props=defineProps<{disabled:boolean;refreshLabel:string;refreshBalance:(signal?:AbortSignal)=>Promise<void>}>()
@@ -12,13 +12,41 @@ const labels={
   tw:{title:'推薦碼',rules:'獎勵規則',own:'我的推薦碼',copy:'複製推薦碼',copied:'已複製。',copyFailed:'無法複製，請選取推薦碼手動複製。',invited:'已邀請人數',bound:'已綁定推薦碼。',placeholder:'輸入推薦碼',submit:'確認兌換',explanation:'每個帳戶只能綁定一個推薦碼。受邀者綁定後獲得設定的獎勵，邀請者在受邀者累計上線時間超過設定要求後才有資格獲得獎勵。',amounts:'受邀者 / 邀請者金幣',duration:'邀請者獎勵條件',rulesUnavailable:'暫無目前已簽署的獎勵數值。',unavailable:'推薦碼服務暫不可用。',redeemed:'推薦碼綁定成功。',alreadyBound:'此帳戶已綁定推薦碼。',invalid:'推薦碼無效。',unknown:'上次兌換結果未知，請重新整理餘額核實，不會自動重試。',retry:'已確認帳戶尚未綁定，可再次明確提交同一個推薦碼。'},
   ja:{title:'招待コード',rules:'報酬ルール',own:'自分の招待コード',copy:'招待コードをコピー',copied:'コピーしました。',copyFailed:'コピーできませんでした。コードを選択して手動でコピーしてください。',invited:'招待人数',bound:'招待コードは登録済みです。',placeholder:'招待コードを入力',submit:'引き換えを確定',explanation:'1アカウントにつき1つのコードを登録できます。被招待者は登録後に設定された報酬を受け取り、招待者は被招待者の累計オンライン時間が設定値を超えた後に報酬を受け取る資格を得ます。',amounts:'被招待者 / 招待者のコイン',duration:'招待者の報酬条件',rulesUnavailable:'現在の署名済み報酬額は確認できません。',unavailable:'招待コードサービスを利用できません。',redeemed:'招待コードを登録しました。',alreadyBound:'このアカウントには招待コードが登録済みです。',invalid:'無効な招待コードです。',unknown:'前回の引き換え結果は不明です。残高を更新して確認してください。自動的に再試行しません。',retry:'未登録であることを確認しました。同じコードをもう一度明示的に送信できます。'},
 }
-const t=computed(()=>labels[locale.value])
+const guide={
+  en:{format:'Enter io2r followed by 26 lowercase letters or digits (30 characters in all).',ownCode:'Enter another person’s invitation code.',private:'This looks like a login ID. It was cleared to keep it private.'},
+  cn:{format:'推荐码共 30 位，以 io2r 开头，后接 26 位小写英文字母或数字。',ownCode:'请输入他人的推荐码。',private:'输入的内容可能是登录 ID，已清除。请勿分享登录 ID。'},
+  tw:{format:'推薦碼共 30 位，以 io2r 開頭，後接 26 位小寫英文字母或數字。',ownCode:'請輸入他人的推薦碼。',private:'輸入的內容可能是登入 ID，已清除。請勿分享登入 ID。'},
+  ja:{format:'招待コードは io2r で始まり、半角英小文字または数字 26 文字が続く全 30 文字です。',ownCode:'他の人の招待コードを入力してください。',private:'ログイン ID の可能性があるため入力を消去しました。ログイン ID は共有しないでください。'},
+}
+const t=computed(()=>({...labels[locale.value],...guide[locale.value]}))
 const state=computed(()=>accountState.value.status==='signed-in'?accountState.value:undefined)
 const info=computed(()=>state.value?.invitation)
 const code=ref('')
+const pasteWarning=ref<'private'|'format'>()
 const pending=ref(false)
 const status=ref<InvitationResult|'copied'|'copyFailed'>()
 const result=ref<HTMLElement>()
+const blocked=computed(()=>props.disabled || pending.value || Boolean(state.value?.invitationUncertain && !state.value.invitationRetryAllowed))
+const canRedeem=computed(()=>validInvitationCode(code.value) && code.value!==info.value?.code)
+const invalid=computed(()=>Boolean(pasteWarning.value) || (code.value!=='' && !canRedeem.value))
+const hint=computed(()=>pasteWarning.value ? t.value[pasteWarning.value] : code.value===info.value?.code ? t.value.ownCode : t.value.format)
+// Reject a pasted credential even if the invitation field already has a prefix.
+function guardPaste(event:ClipboardEvent) {
+  const raw=event.clipboardData?.getData('text/plain') ?? ''
+  if (validSignInId(raw.trim())) pasteWarning.value='private'
+  else if (/[\r\n]/.test(raw)) pasteWarning.value='format'
+  else return
+  event.preventDefault()
+  code.value=''
+  status.value=undefined
+}
+function editCode(event:Event) {
+  const field=event.target as HTMLInputElement
+  pasteWarning.value=validSignInId(field.value.trim())?'private':undefined
+  if (pasteWarning.value) field.value=''
+  code.value=field.value
+  status.value=undefined
+}
 const statusText=computed(()=>{
   if (info.value?.bound) {
     if (status.value==='redeemed') return t.value.redeemed
@@ -43,6 +71,7 @@ function reset() {
   request=undefined
   pending.value=false
   code.value=''
+  pasteWarning.value=undefined
   status.value=undefined
 }
 watch(accountRevision,reset,{flush:'sync'})
@@ -84,8 +113,7 @@ async function refresh() {
   }
 }
 async function redeem() {
-  if (props.disabled || pending.value || !state.value || !info.value || info.value.bound ||
-      !validInvitationCode(code.value) || (state.value.invitationUncertain && !state.value.invitationRetryAllowed)) return
+  if (blocked.value || !state.value || !info.value || info.value.bound || !canRedeem.value) return
   const controller=request=new AbortController(),userId=state.value.userId,previous=document.activeElement
   pending.value=true
   status.value=undefined
@@ -119,9 +147,10 @@ async function redeem() {
     <button v-if="state?.invitationUncertain" type="button" class="secondary" :disabled="disabled || pending" @click="refresh">{{ refreshLabel }}</button>
     <form v-if="info && !info.bound" @submit.prevent="redeem">
       <label for="invitation-input">{{ t.placeholder }}</label>
-      <input id="invitation-input" v-model.trim="code" type="text" maxlength="30" autocomplete="off" spellcheck="false"
-        :disabled="disabled || pending || (state?.invitationUncertain && !state.invitationRetryAllowed)" />
-      <button type="submit" :disabled="disabled || pending || !validInvitationCode(code) || (state?.invitationUncertain && !state.invitationRetryAllowed)">{{ t.submit }}</button>
+      <input id="invitation-input" :value="code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+        aria-describedby="invitation-format" :aria-invalid="invalid" :disabled="blocked" @paste="guardPaste" @input="editCode" />
+      <p id="invitation-format" class="invitation-hint" aria-live="polite" :class="{error:invalid}">{{ hint }}</p>
+      <button type="submit" :disabled="blocked || !canRedeem">{{ t.submit }}</button>
     </form>
     <div v-if="invitationRules" class="invitation-hint">
       <p>{{ t.amounts }}: {{ invitationRules.inviteeCoin }} / {{ invitationRules.inviterCoin }}</p>
@@ -136,14 +165,14 @@ async function redeem() {
 </template>
 
 <style scoped>
-.invitation-panel,.invitation-panel form { display:grid; gap:.5rem; }
+.invitation-panel,.invitation-panel form { display:grid; grid-template-columns:minmax(0,1fr); gap:.5rem; }
 .invitation-panel { border-block-start:1px solid var(--line); padding-block-start:.7rem; }
 .invitation-panel h3 { font-size:1rem; }
 .invitation-hint { font-size:.82rem; }
-.invitation-own { display:grid; gap:.35rem; }
+.invitation-own { display:grid; grid-template-columns:minmax(0,1fr); gap:.35rem; }
 .invitation-own button { justify-self:start; }
 .invitation-result { border-inline-start:3px solid var(--line); padding:.35rem .6rem; }
-.invitation-result:focus-visible { outline:2px solid #f2b5dd; outline-offset:2px; }
+.invitation-result:focus-visible,.invitation-panel summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .invitation-panel summary { cursor:pointer; min-height:44px; align-content:center; }
-.invitation-code { user-select:all; }
+.invitation-code { display:block; overflow-wrap:anywhere; user-select:all; color:var(--accent); }
 </style>
