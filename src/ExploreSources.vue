@@ -128,7 +128,9 @@ function connectionChanged() {
   if (previewFailed.value) retryPreview.value++
 }
 onMounted(() => {
-  if (page.value) sizes.observe(page.value)
+  // The header follows the available width without resizing as preview cards load.
+  const header = page.value?.querySelector('header')
+  if (header) sizes.observe(header)
   window.addEventListener('online', connectionChanged)
   window.addEventListener('offline', connectionChanged)
 })

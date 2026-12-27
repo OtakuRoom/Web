@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 import { useRouter } from 'vue-router'
 import { currentPolicy, type PublicationSource } from './browse-content'
-import { addSource, customSources, fixedSources, removeSource } from './source-preferences'
+import { addSource, customSources, fixedSources, moveSource, orderableSources, removeSource } from './source-preferences'
+import { guardListPress } from './press-guard'
 import { parseShare, sharedSource } from './share'
 import { t } from './i18n'
 
@@ -14,13 +15,36 @@ const panel = ref<HTMLDialogElement>()
 const managing = ref(false)
 const saving = ref(false)
 const input = ref('')
-const message = ref<'invalid'|'sourceInvalid'|'sourceBlocked'|'sourceDuplicate'|'sourceStorage'|'sourceAdded'|'sourceRemoved'>()
-const error = computed(() => message.value && !['sourceAdded','sourceRemoved'].includes(message.value))
-const names = computed(() => new Map(props.sources.map(({source}) => [source?.sourceName, source?.name])))
+const message = ref<'invalid'|'sourceInvalid'|'sourceBlocked'|'sourceDuplicate'|'sourceStorage'|'sourceAdded'>()
+const error = computed(() => message.value && message.value !== 'sourceAdded')
+const names = computed(() => {
+  const saved = props.sources.flatMap(({source}) => source?.name && customSources.value.includes(source.sourceName) ? [source] : [])
+  return new Map(saved.map(({sourceName, name}) => {
+    const others = saved.filter(s => s.name === name && s.sourceName !== sourceName)
+    if (!others.length) return [sourceName, name]
+    const suffix = sourceName.slice(-6)
+    const hint = others.some(s => s.sourceName.endsWith(suffix)) ? sourceName : '…' + suffix
+    return [sourceName, name + ' · ' + hint]
+  }))
+})
+const order = computed(() => orderableSources(customSources.value, currentPolicy.value))
+const listNote = ref<'orderSaved'|'orderChanged'|'sourceRemoved'|'sourceStorage'>()
+const listError = computed(() => listNote.value === 'orderChanged' || listNote.value === 'sourceStorage')
+const guard = guardListPress()
+let edits: AbortController
+
+function close() {
+  edits?.abort()
+  saving.value = false
+  panel.value?.close()
+}
+onBeforeUnmount(close)
 
 async function open(manage: boolean) {
   if (saving.value || fixedSources.value || (manage && !props.editable)) return
   managing.value = manage
+  edits = new AbortController()
+  listNote.value = undefined
   message.value = undefined
   input.value = ''
   await nextTick()
@@ -36,7 +60,7 @@ async function submit() {
   const link = parseShare(input.value)
   if (!managing.value) {
     if (!link) { message.value = 'invalid'; return }
-    panel.value?.close()
+    close()
     void router.push(link)
     return
   }
@@ -44,7 +68,10 @@ async function submit() {
   const address = sharedSource(link) ?? input.value.trim()
   saving.value = true
   message.value = undefined
-  const result = await addSource(address, currentPolicy, 'Unknown')
+  listNote.value = undefined
+  const { signal } = edits
+  const result = await addSource(address, currentPolicy, 'Unknown', signal)
+  if (signal.aborted) return
   saving.value = false
   message.value = ({
     added:'sourceAdded', invalid:'sourceInvalid', duplicate:'sourceDuplicate',
@@ -55,14 +82,37 @@ async function submit() {
     emit('added')
   }
 }
-async function remove(name: string) {
+
+async function edit(name: string, event: MouseEvent, direction?: -1 | 1) {
   if (saving.value || fixedSources.value || !props.editable) return
+  const position = customSources.value.indexOf(name)
+  const index = order.value.indexOf(name)
+  if (direction && (index < 0 || !order.value[index + direction])) return
+  const button = event.currentTarget as HTMLButtonElement
+  button.focus({preventScroll:true})
+  const { signal } = edits
   saving.value = true
   message.value = undefined
-  const removed = await removeSource(name)
+  listNote.value = undefined
+  if (direction) {
+    const first = direction < 0 ? index - 1 : index
+    const result = await moveSource(order.value[first], order.value[first + 1], currentPolicy, signal)
+    if (signal.aborted) return
+    listNote.value = ({saved:'orderSaved', changed:'orderChanged', storage:'sourceStorage'} as const)[result]
+  } else {
+    const removed = await removeSource(name, signal)
+    if (signal.aborted) return
+    listNote.value = removed || !customSources.value.includes(name) ? 'sourceRemoved' : 'sourceStorage'
+  }
   saving.value = false
-  message.value = removed || !customSources.value.includes(name) ? 'sourceRemoved' : 'sourceStorage'
-  panel.value?.querySelector('input')?.focus({preventScroll:true})
+  await nextTick()
+  const dialog = panel.value
+  if (signal.aborted || !dialog?.open || (document.activeElement !== button && document.activeElement !== document.body)) return
+  // If the control disappeared, focus a row, never the next destructive action.
+  const rows = dialog.querySelectorAll('li')
+  const target = button.isConnected ? button : rows[Math.min(position, rows.length - 1)] ?? dialog.querySelector('input')!
+  target.focus({preventScroll:true})
+  target.scrollIntoView({block:'nearest'})
 }
 </script>
 
@@ -82,11 +132,11 @@ async function remove(name: string) {
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h7M4 19h6m8-7v8m-4-4h8"/></svg>
       <span>{{ t.manageSources }}</span>
     </button>
-    <dialog :id="id" ref="panel" class="source-dialog" :aria-labelledby="id+'-title'" @click.self="panel?.close()">
+    <dialog :id="id" ref="panel" class="source-dialog" :aria-labelledby="id+'-title'" @click.self="close" @cancel.prevent="close">
       <section :aria-busy="saving">
         <header>
           <h2 :id="id+'-title'">{{ managing ? t.manageSources : t.linkLabel }}</h2>
-          <button type="button" class="secondary" :aria-label="t.close" @click="panel?.close()">×</button>
+          <button type="button" class="secondary" :aria-label="t.close" @click="close">×</button>
         </header>
         <form @submit.prevent="submit">
           <label v-if="managing" :for="id+'-value'">{{ t.sourceAddress }}</label>
@@ -98,11 +148,22 @@ async function remove(name: string) {
           <button :disabled="saving || !input.trim() || (managing && !currentPolicy)" type="submit">{{ managing ? t.addSource : t.open }}</button>
         </form>
         <template v-if="managing">
-          <p>{{ t.sourcesLocal }}</p>
-          <ul>
-            <li v-for="name in customSources" :key="name">
+          <p v-if="listNote" class="list-note" :role="listError ? 'alert' : 'status'" :class="{error:listError}">{{ t[listNote] }}</p>
+          <p v-else>{{ t.sourcesLocal }}</p>
+          <ul @click.capture="guard">
+            <li v-for="name in customSources" :key="name" tabindex="-1">
               <div><strong v-if="names.get(name)">{{ names.get(name) }}</strong><code>{{ name }}</code></div>
-              <button type="button" class="secondary compact" :disabled="saving" :aria-label="t.removeSource + ' · ' + (names.get(name) || name)" @click="remove(name)">{{ t.removeSource }}</button>
+              <template v-if="order.length > 1 && order.includes(name)">
+                <button type="button" class="secondary move" :aria-label="t.moveUp + ' · ' + (names.get(name) || name)" :title="t.moveUp"
+                  :aria-disabled="saving || order[0] === name" @click="edit(name,$event,-1)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l7-7 7 7M12 5v14"/></svg>
+                </button>
+                <button type="button" class="secondary move" :aria-label="t.moveDown + ' · ' + (names.get(name) || name)" :title="t.moveDown"
+                  :aria-disabled="saving || order.at(-1) === name" @click="edit(name,$event,1)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l7 7 7-7M12 19V5"/></svg>
+                </button>
+              </template>
+              <button type="button" class="secondary compact" :disabled="saving" :aria-label="t.remove + ' · ' + (names.get(name) || name)" @click="edit(name,$event)">{{ t.remove }}</button>
             </li>
           </ul>
         </template>
@@ -128,10 +189,13 @@ header, li { justify-content: space-between; }
 header button { padding: 0; font-size: 1.4rem; }
 form, input { width: 100%; min-width: 0; }
 ul { padding: 0; margin: 0; }
-li { padding-block: .8rem; border-top: 1px solid var(--line); }
-li div { min-width: 0; }
-li code { display: block; overflow-wrap: anywhere; font-size: .78rem; color: var(--muted); }
-li button { flex-shrink: 0; }
+li { padding-block: .8rem; border-top: 1px solid var(--line); scroll-margin-block: 3rem .5rem; }
+li div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+li code { display: block; font-size: .76rem; color: var(--muted); }
+li button { flex-shrink: 0; scroll-margin-block: 3rem .5rem; }
+button.move { padding: 0; background: none; border: 0; }
+.move[aria-disabled=true] { opacity: .38; cursor: default; }
+.list-note { position: sticky; top: 0; background: var(--surface); z-index: 1; padding: .35rem 0; border-bottom: 1px solid var(--line); }
 p { font-size: .88rem; }
 @media (max-width: 620px) {
   .share-link span { display: none; }

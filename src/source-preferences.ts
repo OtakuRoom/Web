@@ -23,6 +23,12 @@ function publish(names: readonly string[]) {
   }
 }
 
+function writeSaved(names: readonly string[]) {
+  if (names.length) localStorage.setItem(key, JSON.stringify(names))
+  else localStorage.removeItem(key)
+  publish(names)
+}
+
 function sync(event?: StorageEvent) {
   if (fixed.value || (event && event.key !== key && event.key !== null)) return
   try {
@@ -46,7 +52,8 @@ export function configureSite(config: SiteConfig) {
 
 /** Recheck every preference against the current signed policy, including after revocation. */
 export function buildCatalog(policy: SourcePolicy, countryCode: string): CatalogSources {
-  return catalogSources(policy, countryCode, { fixed: fixed.value, custom: custom.value })
+  // A display-only reorder must not invalidate an active reader in another tab.
+  return catalogSources(policy, countryCode, { fixed: fixed.value, custom: [...custom.value].sort() })
 }
 
 // Storage events update other tabs after a write. Serialize the whole read/modify/write
@@ -68,6 +75,34 @@ export function canSubscribe(address: string, policy: SourcePolicy | undefined, 
     policy.great.includes(address) && canListSource(policy, address, countryCode)
 }
 
+export function orderableSources(names: readonly string[], policy: SourcePolicy | undefined): readonly string[] {
+  if (fixed.value || !policy) return []
+  return names.filter(name => !policy.official.includes(name) && canListSource(policy, name, 'Unknown'))
+}
+
+// The two addresses describe the original visible order, never a stale list of indexes.
+export async function moveSource(first: string, second: string, policy: MaybeRef<SourcePolicy | undefined>, signal?: AbortSignal):
+  Promise<'saved' | 'changed' | 'storage'> {
+  if (fixed.value) return 'changed'
+  try {
+    return await editSources(() => {
+      if (fixed.value) return 'changed'
+      const saved = readSaved()
+      const names = orderableSources(saved, unref(policy))
+      const index = names.indexOf(first)
+      if (index < 0 || names[index + 1] !== second) {
+        publish(saved)
+        return 'changed'
+      }
+      const next = [...saved]
+      next[saved.indexOf(first)] = second
+      next[saved.indexOf(second)] = first
+      writeSaved(next)
+      return 'saved'
+    }, signal)
+  } catch { return signal?.aborted ? 'changed' : 'storage' }
+}
+
 async function editPreference(source: string, add: boolean,
     check?: (address: string) => 'blocked' | 'duplicate' | undefined, signal?: AbortSignal):
   Promise<'saved' | 'duplicate' | 'invalid' | 'blocked' | 'storage'> {
@@ -86,9 +121,7 @@ async function editPreference(source: string, add: boolean,
         return 'duplicate'
       }
       const next = add ? parseSourceList([...saved, address]) : saved.filter(name => name !== address)
-      if (next.length) localStorage.setItem(key, JSON.stringify(next))
-      else localStorage.removeItem(key)
-      publish(next)
+      writeSaved(next)
       return 'saved'
     }, signal)
   } catch { return signal?.aborted ? 'blocked' : 'storage' }
@@ -108,7 +141,7 @@ export async function addSource(source: string, policy: MaybeRef<SourcePolicy | 
   return result === 'saved' ? 'added' : result
 }
 
-export async function removeSource(source: string): Promise<boolean> {
+export async function removeSource(source: string, signal?: AbortSignal): Promise<boolean> {
   // Manual management must also let users forget obsolete local entries.
-  return await editPreference(source, false) === 'saved'
+  return await editPreference(source, false, undefined, signal) === 'saved'
 }

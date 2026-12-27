@@ -8,7 +8,8 @@ import { create } from 'multiformats/hashes/digest'
 import { p2p } from '../../src/content/schema/user.static.js'
 import { catalogAllowsStoredPath, decodeSourcePolicy } from '../../src/content/source-policy'
 import {
-  addSource, buildCatalog, canSubscribe, configureSite, customSources, fixedSources, removeSource, setSubscription,
+  addSource, buildCatalog, canSubscribe, configureSite, customSources, fixedSources, moveSource, orderableSources,
+  removeSource, setSubscription,
 } from '../../src/source-preferences'
 
 const key = 'otakuroom-custom-sources-v1'
@@ -88,6 +89,73 @@ describe('source preferences and signed catalog', () => {
     expect(customSources.value).toEqual([c])
     expect(await setSubscription(b, false, signed)).toBe('duplicate')
     expect(buildCatalog(signed, 'Unknown')).toEqual({ all: [a, b, c], official: [a], great: [b, c] })
+  })
+
+  it('moves only the two visible subscriptions and keeps the network catalog stable', async () => {
+    const { values, storage } = browser()
+    const signed = policy({ official: [d, c], great: [b, a], blockedAdd: [id(5)] })
+    const first = id(7), second = id(6)
+    values.set(key, JSON.stringify([first, c, id(5), second, a]))
+    configureSite({})
+    expect(orderableSources(customSources.value, signed)).toEqual([first, second, a])
+    const catalog = buildCatalog(signed, 'Unknown')
+    expect(catalog).toEqual({ all: [d, c, b, a, second, first], official: [d, c], great: [b, a] })
+    const pending = moveSource(first, second, signed)
+    // A subscription saved in another tab before we obtained the lock must survive.
+    values.set(key, JSON.stringify([...customSources.value, b]))
+    expect(await pending).toBe('saved')
+    expect(customSources.value).toEqual([second, c, id(5), first, a, b])
+    expect(await moveSource(a, b, signed)).toBe('saved')
+    expect(storage.setItem).toHaveBeenCalledTimes(2)
+    expect(values.get(key)).toBe(JSON.stringify([second, c, id(5), first, b, a]))
+    configureSite({})
+    expect(orderableSources(customSources.value, signed)).toEqual([second, first, b, a])
+    expect(buildCatalog(signed, 'Unknown')).toEqual(catalog)
+  })
+
+  it('refreshes a stale move without overriding a removal, reverse move or insertion in another tab', async () => {
+    const { values, storage } = browser()
+    for (const latest of [[b], [b, a], [a, c, b]]) {
+      values.set(key, JSON.stringify([a, b]))
+      configureSite({})
+      const pending = moveSource(a, b, policy())
+      values.set(key, JSON.stringify(latest))
+      expect(await pending).toBe('changed')
+      expect(customSources.value).toEqual(latest)
+    }
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(storage.removeItem).not.toHaveBeenCalled()
+  })
+
+  it('rechecks permissions, cancellation and site mode under the lock and publishes only successful moves', async () => {
+    const { values, storage } = browser()
+    values.set(key, JSON.stringify([a, b]))
+    configureSite({})
+    const current = shallowRef<ReturnType<typeof policy>>()
+    for (const revoked of [undefined, policy({ official: [a] }), policy({ blockedAdd: [b] }),
+      policy({ blockedViewAndAdd: [a] })]) {
+      current.value = policy()
+      const pending = moveSource(a, b, current)
+      current.value = revoked
+      expect(await pending).toBe('changed')
+    }
+    const route = new AbortController()
+    const cancelled = moveSource(a, b, policy(), route.signal)
+    route.abort()
+    expect(await cancelled).toBe('changed')
+    expect(storage.setItem).not.toHaveBeenCalled()
+    storage.setItem.mockImplementationOnce(() => { throw Error('quota') })
+    expect(await moveSource(a, b, policy())).toBe('storage')
+    expect(customSources.value).toEqual([a, b])
+    storage.getItem.mockClear()
+    const pending = moveSource(a, b, policy())
+    configureSite({ sources: [b, a] })
+    expect(await pending).toBe('changed')
+    expect(orderableSources([a, b], policy())).toEqual([])
+    expect(await moveSource(a, b, policy())).toBe('changed')
+    expect(storage.getItem).not.toHaveBeenCalled()
+    expect(storage.setItem).toHaveBeenCalledTimes(1)
+    expect(buildCatalog(policy(), 'Unknown').all).toEqual([b, a])
   })
 
   it('rechecks signed membership, view and add permission inside the lock for both subscription actions', async () => {
@@ -236,7 +304,7 @@ describe('source preferences and signed catalog', () => {
     expect(values.get(key)).toBe(JSON.stringify([c, b]))
   })
 
-  it('does not write after navigation cancels a waiting add, even if the lock grants late', async () => {
+  it('does not write after cancellation, even if the lock grants late', async () => {
     const { request, storage } = browser()
     configureSite({})
     const route = new AbortController()
@@ -247,6 +315,12 @@ describe('source preferences and signed catalog', () => {
     expect(storage.setItem).not.toHaveBeenCalled()
     expect(customSources.value).toEqual([])
     expect(await addSource(a, policy(), 'Unknown')).toBe('added')
+    const dialog = new AbortController()
+    const removal = removeSource(a, dialog.signal)
+    dialog.abort()
+    expect(await removal).toBe(false)
+    expect(storage.removeItem).not.toHaveBeenCalled()
+    expect(customSources.value).toEqual([a])
   })
 
   it('never writes without the shared lock or after a lock timeout', async () => {

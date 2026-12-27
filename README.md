@@ -76,7 +76,11 @@ IPNS summaries. Expand a source to preview up to two rows of albums, then
 choose **Subscribe** to keep it on the home page. This list does not use the
 native World Store. Search and direct links can still open other allowed
 recommendations without subscribing. Use **Manage sources** for an IPNS name
-or a source, album or scene link that includes the source address.
+or a source, album or scene link that includes the source address. Move a
+subscription up or down to change its place below the official sources in
+**Browse**. This does not change access or restart a reader in another tab.
+For links without a source, lookup follows the signed official and featured
+lists, then custom sources in canonical address order.
 
 When a link points to a permitted custom source outside your catalog, check
 the address and choose **Add and open**. The browser checks the signed policy
@@ -127,6 +131,8 @@ you publish. It does not have to be on the official list.
 “探索源”按签名推荐名单读取已验证的 IPNS 简介，可预览相册并订阅；
 这里没有接入客户端的 World Store。搜索和打开链接不会自动订阅。
 “管理源”支持粘贴 IPNS 名称，以及含源地址的源、相册或场景链接。
+上移或下移订阅可调整它在首页官方源之后的显示顺序，不会打断其他标签页正在播放的视频。
+未指定来源的链接先按签名名单查找官方源和精选源，再按规范地址顺序查找自定义源。
 收到允许访问但尚未添加的自定义源链接时，确认地址后选择“添加并打开”。
 网页会再次核对签名策略，保存该源后继续打开原链接。确认前不会读取该源，
 打开链接不会自动购买场景。同站点的标签页会同步更新。

@@ -90,10 +90,10 @@ const sourceGroups = computed(() => ({
 // the full verified catalog, independent of this browser’s home collection.
 const homeGroups = computed(() => ({all:t.value.all, official:t.value.officialSources, subscribed:t.value.subscriptions}))
 const subscriptions = computed(() => route.name === 'home' && production && !fixed ? customSources.value : undefined)
+const homeOrder = computed(() => subscriptions.value && new Set([...previewSourceNames('official'), ...subscriptions.value]))
 const homeNames = computed(() => {
-  if (!subscriptions.value) return
-  const names = new Set([...previewSourceNames('official'), ...subscriptions.value])
-  return previewSourceNames().filter(name => names.has(name))
+  const shown = homeOrder.value
+  if (shown) return previewSourceNames().filter(name => shown.has(name))
 })
 // Reclassifying a source can change the home list without revoking a reader.
 // Hide unverified cards while pending and keep the current load until resolved.
@@ -289,7 +289,10 @@ function sceneLabel(scene: PublicScene, index: number) {
 }
 const filteredHomeSources = computed(() => {
   const query = homeFilter.value.trim().toLocaleLowerCase()
-  return homeSources.value.filter(card => matchesSourceGroup(card.address) && (!query || [card.address,card.source?.name,card.source?.publisherName].some(value => value?.toLocaleLowerCase().includes(query))))
+  // Moving a subscription affects this shelf only, never catalog reads or active grants.
+  const byName = new Map(homeSources.value.map(card => [card.address,card]))
+  const cards = homeOrder.value ? [...homeOrder.value].flatMap(name => byName.get(name) ?? []) : homeSources.value
+  return cards.filter(card => matchesSourceGroup(card.address) && (!query || [card.address,card.source?.name,card.source?.publisherName].some(value => value?.toLocaleLowerCase().includes(query))))
 })
 function randomAlbum() {
   const entries = filteredAlbums.value
