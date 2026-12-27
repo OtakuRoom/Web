@@ -4,6 +4,30 @@ import { sha256 } from 'multiformats/hashes/sha2'
 
 import { fixtureModule } from './reader-fixture'
 
+test('page controls stop at the scene boundary without spending on the next scene', async ({page}) => {
+  const fixture=fixtureModule.replaceAll('actionNum:1','actionNum:2')
+    .replace("actions:[{id:'one',media:await image()}]", "actions:[{id:'one',media:await image()},{id:'two',media:await image()}]")
+    .replace("if(new TextDecoder().decode(body.sceneEncryptionData??body.attachmentEncryptionData)==='two')throw Error('fake response lost');", '')
+  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture/scene/one')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  await expect(page.locator('.reader-stage img')).toBeVisible()
+  const count=()=>page.evaluate(()=>Number(localStorage.getItem('test-purchases')??0))
+  const next=page.getByRole('button',{name:'Next page'})
+  await next.click()
+  await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
+  await expect(next).toBeDisabled()
+  await page.locator('.scene-reader').focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(page).toHaveURL(/\/scene\/one$/)
+  expect(await count()).toBe(1)
+  await page.getByRole('button',{name:'Next scene'}).click()
+  await expect(page).toHaveURL(/\/scene\/two$/)
+  await expect(page.locator('.reader-stage img')).toBeVisible()
+  expect(await count()).toBe(2)
+})
+
 test('only fresh reading gestures consume coins; history, reload and unknown targets do not replay',async({page})=>{
   await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))

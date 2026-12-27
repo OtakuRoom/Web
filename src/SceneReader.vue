@@ -123,6 +123,7 @@ const slideBlocked = computed(() => {
   return !page || page.kind === 'unsupported' || page.kind === 'video' || errors.value.size > 0
 })
 const canNext = computed(() => moveAction(focus.value, props.actions.length, 1, props.sceneIndex, props.sceneCount) !== undefined)
+const canNextPage = computed(() => focus.value + 1 < props.actions.length)
 watch(() => props.sceneIndex, () => {
   lastPan = undefined
   expandedFolders.value = props.layout === "attachment" ? attachmentParentKeys(props.actions[0]) : new Set()
@@ -142,7 +143,7 @@ const viewZoom = computed(() => {
   if (mode.value === 'single' && page && (errors.value.has(page.id) || page.kind === 'unsupported')) return 1
   return zoom.value
 })
-const canPrevious = computed(() => moveAction(focus.value, props.actions.length, -1, props.sceneIndex, props.sceneCount) !== undefined)
+const canPreviousPage = computed(() => focus.value > 0)
 const playButton = ref<HTMLButtonElement>()
 const disableSlides = computed(() => (!playingSlides.value && !canNext.value) || slideBlocked.value)
 watch(disableSlides, disabled => {
@@ -239,6 +240,7 @@ function step(offset: -1 | 1, automatic = false) {
   if ("action" in next) void select(next.action, automatic)
   else navigateScene(next.scene, next.scene === -1 ? "last" : "first", automatic)
 }
+function stepPage(offset: -1 | 1) { void select(focus.value + offset) }
 function setZoom(value: number, point?: { x: number; y: number }) {
   stopSlides()
   const el = stage.value
@@ -308,8 +310,8 @@ function keydown(event: KeyboardEvent) {
     return
   }
   if (key === "Escape" && full.value) void toggleFull()
-  else if (key === "ArrowRight" && props.layout !== "attachment") step(rtl.value ? -1 : 1)
-  else if (key === "ArrowLeft" && props.layout !== "attachment") step(rtl.value ? 1 : -1)
+  else if (key === "ArrowRight" && props.layout !== "attachment") (paged.value ? stepPage : step)(rtl.value ? -1 : 1)
+  else if (key === "ArrowLeft" && props.layout !== "attachment") (paged.value ? stepPage : step)(rtl.value ? 1 : -1)
   else if (key === "PageUp") navigateScene(-1)
   else if (key === "PageDown") navigateScene(1)
   else if (key === "+" || key === "=") setZoom(zoom.value + .25)
@@ -441,10 +443,10 @@ onUnmounted(() => {
       <div class="reader-controls">
         <div v-if="paged || sceneCount > 1" class="reader-navigation">
           <button v-if="sceneCount > 1" type="button" class="reader-button" :disabled="sceneIndex <= 0" @click="navigateScene(-1)" :title="t.previous" :aria-label="t.previous">{{ paged ? '«' : '‹' }}<span v-if="!paged && !isImageLayout">{{ t.previous }}</span></button>
-          <button type="button" v-if="paged" class="reader-button" :disabled="!canPrevious" @click="step(-1)" :aria-label="t.previousAction">‹</button>
+          <button type="button" v-if="paged" class="reader-button" :disabled="!canPreviousPage" @click="stepPage(-1)" :aria-label="t.previousAction">‹</button>
           <input v-if="paged" type="range" min="0" :max="actions.length - 1" :value="focus" :aria-label="t.actions" @input="select(Number(($event.target as HTMLInputElement).value))" />
           <span v-if="paged" class="reader-progress">{{ actions.length ? focus + 1 : 0 }} / {{ actions.length }}</span>
-          <button type="button" v-if="paged" class="reader-button" :disabled="!canNext" @click="step(1)" :aria-label="t.nextAction">›</button>
+          <button type="button" v-if="paged" class="reader-button" :disabled="!canNextPage" @click="stepPage(1)" :aria-label="t.nextAction">›</button>
           <button v-if="sceneCount > 1" type="button" class="reader-button" :disabled="sceneIndex + 1 >= sceneCount" @click="navigateScene(1)" :title="t.next" :aria-label="t.next"><span v-if="!paged && !isImageLayout">{{ t.next }}</span>{{ paged ? '»' : '›' }}</button>
         </div>
         <select v-if="isTiled" v-model="direction" :aria-label="t.readingDirection">
