@@ -26,9 +26,8 @@ const props = defineProps<{
   coverCid?: string
   load?: (signal: AbortSignal) => Promise<Blob | undefined>
 }>()
-// Snapshot once per keyed card. Even a later crop/thumbnail fallback must
-// not change the layout of cards the reader can already see.
-const ratio = props.coverCid && coverRatios.get(props.coverCid)
+// A card already in view keeps its original footprint for this visit.
+const ratio = ref(props.coverCid ? coverRatios.get(props.coverCid) : undefined)
 const artwork = ref<HTMLElement>()
 const retryButton = ref<HTMLButtonElement>()
 const messageId = useId()
@@ -137,7 +136,7 @@ watch([artwork, () => !!props.load], ([element, enabled], _, cleanup) => {
     near = entries[entries.length - 1].isIntersecting
     if (!near) jobs.delete(loadArtwork)
     else if (status.value === 'queued') enqueue()
-  }, { rootMargin: '100px' })
+  }, { rootMargin: props.kind === 'album' && matchMedia('(max-width: 620px)').matches ? '100px 0px 360px' : '100px' })
   observer.observe(element)
 }, { flush: 'post' })
 
@@ -147,7 +146,11 @@ function imageLoaded(event: Event) {
   const cid = props.coverCid
   if (cid && image.naturalWidth > 0 && image.naturalHeight > 0) {
     coverRatios.delete(cid)
-    coverRatios.set(cid, Math.max(.4, Math.min(2.3, image.naturalWidth / image.naturalHeight)))
+    const measured = Math.max(.4, Math.min(2.3, image.naturalWidth / image.naturalHeight))
+    coverRatios.set(cid, measured)
+    // Preloaded rows below the viewport can use their natural height now.
+    // Packing proceeds in order so earlier links cannot move.
+    if (!ratio.value && artwork.value && artwork.value.getBoundingClientRect().top >= innerHeight) ratio.value = measured
     if (coverRatios.size > maxCoverRatios) coverRatios.delete(coverRatios.keys().next().value!)
   }
   status.value = 'ready'

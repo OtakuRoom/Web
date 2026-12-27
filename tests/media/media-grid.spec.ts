@@ -147,6 +147,28 @@ test('album covers use decoded proportions on return without moving this visitâ€
   fresh.cards.forEach(card => expect(card.ratio).toBeCloseTo(.8))
 })
 
+test('phone album covers below the fold use natural proportions on the first visit without moving visible links',async({page})=>{
+  const body = fixtureModule.replace('loadAlbumCover=image', 'loadAlbumCover=async()=>{await allow;return image()}')
+    .replace('loadSource=async()=>({source,albums:[album]})', 'loadSource=async()=>({source,albums:covers})') + `
+    const covers=Array.from({length:12},(_,i)=>({...album,identity:'item-'+i,ipfsHash:'frame-'+i,name:'Cover '+i}))
+    const allow=new Promise(resolve=>addEventListener('allow',resolve,{once:true}))`
+  await page.route('**/src/browse-content.ts*', route => route.fulfill({contentType:'text/javascript',body}))
+  await page.setViewportSize({width:390,height:720})
+  await page.goto('/search')
+  const grid=page.locator('ul.album-grid')
+  await expect(grid.locator('li')).toHaveCount(12)
+  const before=await measure(page,'ul.album-grid')
+  const top=(await grid.boundingBox())!.y
+  const below=before.cards.findIndex(card=>top+card.y>=720)
+  expect(below).toBeGreaterThan(0)
+  await page.evaluate(()=>dispatchEvent(new Event('allow')))
+  await expect(grid.locator('li').nth(below).locator('[aria-busy="false"]')).toHaveCount(1)
+  const after=await measure(page,'ul.album-grid')
+  expect(after.cards.slice(0,below)).toEqual(before.cards.slice(0,below))
+  expect(after.cards[below].ratio).toBeCloseTo(1)
+  checkColumns(after)
+})
+
 test('scene cards reserve both columns before staggered image decoding and keep document order', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 1900 })
   await openScenes(page)
