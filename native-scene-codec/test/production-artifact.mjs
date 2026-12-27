@@ -193,13 +193,14 @@ try {
       const image=await decode('image')
       const complex=await decode('complex')
       const video=await decode('video')
+      const unsupported=await decode('unsupported')
       const attachment=window.resolveNativeTestAttachment(await bytes('video_sharing.hive'),attachmentKey)
       let wrongKey=false
       try { await decode('text','synthetic-key-99') } catch { wrongKey=true }
       return {
         text: atob(text.actions[0].bytes), width:image.actions[0].width,
         complex:complex.actions[0].canvas.config.layers.length, video:video.actions[0].videoPath,
-        attachment, wrongKey,
+        attachment, wrongKey, unsupported,
       }
     })
     const firstStage=requests.filter(path=>path.includes('_native-production'))
@@ -240,6 +241,7 @@ try {
     assert.equal(result.text,'Synthetic text only')
     assert.equal(result.width,16); assert.equal(result.complex,2)
     assert.equal(result.video,'synthetic.mp4'); assert.equal(result.attachment,videoRoot)
+    assert.deepEqual(result.unsupported,{codecFailure:'unsupported'})
     assert.ok(result.wrongKey && framesResult.invalidCenc)
     assert.deepEqual([framesResult.wrongDeclaredSize,framesResult.wrongOutputSize],['CorruptMediaError','CorruptMediaError'],'signed dimensions and actual decoded dimensions must retain corruption classification')
     assert.ok(framesResult.first[0]>220 && framesResult.first[2]<40)

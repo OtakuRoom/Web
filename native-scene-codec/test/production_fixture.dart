@@ -44,6 +44,7 @@ Future<void> main(List<String> args) async {
     'bytesId': 1,
   };
   final layer = {'runtimeType': 'material', 'materialIndex': 0};
+  await fixture('unsupported', {'layout': 'futureLayout'}, {1: png});
   await fixture(
     'text',
     {

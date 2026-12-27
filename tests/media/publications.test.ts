@@ -369,6 +369,11 @@ describe('explicit native fixture authorization',()=>{
       await expect(load(options)).rejects.toThrow('Unable to decode the authorized native scene');
       expect(decode).toHaveBeenLastCalledWith(sharing,new Uint8Array(),'0123456789abcdef');
       expect(decodeFrames).toHaveBeenCalledTimes(2);
+      const errors=await import('../../src/media/native-assets');
+      network.listDirectory.mockResolvedValueOnce([entry('sharing_box.hive')]);
+      network.readFile.mockResolvedValueOnce(sharing);
+      decode.mockReturnValueOnce(JSON.stringify({codecFailure:'unsupported'}));
+      await expect(load(options)).rejects.toBeInstanceOf(errors.UnsupportedMediaError);
 
       const other='data_bg_32_32.mp4';
       const twoPages=JSON.stringify({layout:'stack',actions:[
@@ -400,11 +405,36 @@ describe('explicit native fixture authorization',()=>{
       decode.mockReturnValueOnce(JSON.stringify(mixed));
       network.readFile.mockResolvedValueOnce(sharing).mockRejectedValueOnce(new DOMException('Retry later','NetworkError')).mockRejectedValueOnce(new DOMException('Retry later','NetworkError'));
       await expect(load(options)).rejects.toThrow('Retry later');
+      // A decoder failure can be retried. An earlier unsupported page must not hide it.
+      for (const order of [mixed.actions,[...mixed.actions].reverse()]) {
+        const failure=new errors.DecodeMediaError('synthetic decoder failure');
+        decode.mockReturnValueOnce(JSON.stringify({...mixed,actions:order}));
+        network.readFile.mockResolvedValueOnce(sharing).mockResolvedValueOnce(cipher);
+        decodeFrames.mockRejectedValueOnce(failure);
+        await expect(load(options)).rejects.toBe(failure);
+      }
       const offset=network.readFile.mock.calls.length;
       network.readFile.mockResolvedValueOnce(sharing).mockResolvedValueOnce(cipher);
       const repaired=await load({...options,retryId:'second'});
       expect(repaired.actions).toMatchObject([{id:'second',media:image}]);
       expect(network.readFile.mock.calls.slice(offset).map(([path])=>path)).toEqual([`${root}/sharing_box.hive`,`${root}/${other}`]);
+
+      // Going offline during the original directory backoff must not start another read.
+      const online={onLine:true};vi.stubGlobal('navigator',online);
+      const directories=network.listDirectory.mock.calls.length, readsBeforeOffline=network.readFile.mock.calls.length;
+      network.listDirectory.mockImplementationOnce(async()=>{
+        setTimeout(()=>{online.onLine=false},10);
+        throw new DOMException('Disconnected during directory read','NetworkError');
+      });
+      vi.useFakeTimers();
+      try {
+        const outcome=load(options).catch(error=>error);
+        await vi.advanceTimersByTimeAsync(200);
+        const failure=await outcome;
+        expect(network.listDirectory.mock.calls.length).toBe(directories+1);
+        expect(network.readFile.mock.calls.length).toBe(readsBeforeOffline);
+        expect(failure).toHaveProperty('name','NetworkError');
+      } finally {vi.useRealTimers()}
     } finally {
       vi.unstubAllGlobals();
       vi.doUnmock('../../src/media/native-frame');

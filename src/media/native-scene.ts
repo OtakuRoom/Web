@@ -149,10 +149,12 @@ export async function loadNativeScene(options: {
   const first = AbortSignal.timeout(10_000)
   const directory = await network.listDirectory(root,{signal:AbortSignal.any([deadline,first])}).catch(async error => {
     deadline.throwIfAborted()
-    if (globalThis.navigator?.onLine === false || !first.aborted && !isTransientRead(error)) throw error
+    const offline = () => globalThis.navigator?.onLine === false
+    if (offline() || !first.aborted && !isTransientRead(error)) throw error
     // Let Bitswap flush its cancelled want before requesting the same CID.
     await new Promise(resolve => setTimeout(resolve, 100))
     deadline.throwIfAborted()
+    if (offline()) throw error
     return network.listDirectory(root,{signal:deadline})
   })
   signal?.throwIfAborted()
@@ -171,9 +173,10 @@ export async function loadNativeScene(options: {
   signal?.throwIfAborted()
   const codec = readyCodec ?? await loadCodec(signal)
   signal?.throwIfAborted()
-  let native: DecodedScene
-  try { native = JSON.parse(codec.decode(sharing,data,key)) as DecodedScene }
+  let native: DecodedScene & {codecFailure?: unknown}
+  try { native = JSON.parse(codec.decode(sharing,data,key)) }
   catch { throw new DecodeMediaError('Unable to decode the authorized native scene.') }
+  if (native?.codecFailure === 'unsupported') throw new UnsupportedMediaError('Unsupported native scene format.')
   const expectedLayouts = [
     ['stack','tileLeft','tileRight','tileTop'], ['attachment'], ['video'], ['text'],
   ]
@@ -206,7 +209,8 @@ export async function loadNativeScene(options: {
       const problem = isTransientRead(error) ? 'read' : error instanceof UnsupportedMediaError ? 'unsupported' :
         error instanceof CorruptMediaError ? 'corrupt' : error instanceof DecodeMediaError ? 'decode' : undefined
       if (!problem) throw error
-      if (!failure || problem === 'read') failure = error as Error
+      // If every page failed, keep a recoverable scene-level action regardless of page order.
+      if (!failure || problem === 'read' || (problem === 'decode' && !isTransientRead(failure))) failure = error as Error
       actions.push({id, path, label:path?.at(-1), problem})
     }
   }
