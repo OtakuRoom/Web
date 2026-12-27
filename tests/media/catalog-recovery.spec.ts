@@ -31,12 +31,73 @@ test('a delayed first directory cannot block the fifth, and recovery only reads 
   const first = await cards.first().elementHandle()
   await search.fill('i')
   await retry.click()
+  await expect(page.getByRole('button',{name:'Show new results'})).toBeVisible()
+  await expect(cards).toHaveText(['first','fifth'])
+  await page.getByRole('button',{name:'Show new results'}).click()
   await expect(cards).toHaveText(['first','third','fifth'])
   await expect(search).toHaveValue('i')
   expect(await first?.evaluate(node=>node.isConnected)).toBe(true)
   const log = await page.evaluate(()=>Reflect.get(window,'log'))
   expect(log.peak).toBeLessThanOrEqual(4)
   expect(log.calls).toEqual({first:1,second:2,third:2,fourth:1,fifth:1})
+})
+
+for(const interaction of ['scroll','focus','touch'] as const) test('late sources wait for acceptance without moving browsed cards: '+interaction,async({browser})=>{
+  const context=await browser.newContext({hasTouch:interaction==='touch',viewport:{width:390,height:844}})
+  try {
+    const page=await context.newPage()
+    const fixture=fixtureModule
+      .replace('previewSourceNames=()=>[name],loadSourceNames=async()=>[name]','previewSourceNames=()=>["slow","fast"],loadSourceNames=async()=>["slow","fast"]')
+      .replace('loadAlbumCover=image','loadAlbumCover=async()=>{const c=new OffscreenCanvas(80,100);c.getContext("2d").fillRect(0,0,80,100);return c.convertToBlob()}')
+      .replace('loadSource=async()=>({source,albums:[album]})', `loadSource=async(address)=>{
+        if(address==='slow'){await new Promise(resolve=>window.releaseLate=resolve);window.lateReady=true}
+        const names=address==='fast'?Array.from({length:18},(_,i)=>'Fast '+i):['First','First','Second']
+        return {source:{...source,sourceName:address,name:address},albums:names.map((label,i)=>({...album,identity:address+label,ipfsHash:address+label,sourceName:address,name:label}))}
+      }`)
+    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+    await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+    await page.goto('/search')
+    const cards=page.locator('.album-grid .gallery-link')
+    await expect(cards).toHaveCount(18)
+    await page.waitForFunction(()=>!!Reflect.get(window,'releaseLate'))
+    let cdp:Awaited<ReturnType<typeof context.newCDPSession>>|undefined
+    if(interaction==='scroll'){
+      await page.evaluate(()=>new Promise<void>(resolve=>{addEventListener('scroll',()=>resolve(),{once:true});scrollTo(0,680)}))
+    }else if(interaction==='focus') await cards.nth(5).focus()
+    else {
+      const box=(await cards.first().boundingBox())!
+      cdp=await context.newCDPSession(page)
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2,y:box.y+box.height/2}]})
+    }
+    const layout=()=>page.evaluate(async()=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+      return {scroll:scrollY,focus:document.activeElement?.getAttribute('href'),cards:Array.from(document.querySelectorAll<HTMLAnchorElement>('.album-grid .gallery-link'),a=>{
+        const r=a.closest('li')!.getBoundingClientRect();return [a.getAttribute('href'),r.x,r.y,r.width,r.height]
+      })}
+    })
+    const before=await layout()
+    await page.evaluate(()=>Reflect.get(window,'releaseLate')())
+    await page.waitForFunction(()=>Reflect.get(window,'lateReady'))
+    expect(await layout()).toEqual(before)
+    const notice=page.getByRole('button',{name:'Show new results'})
+    await expect(notice).toBeVisible()
+    if(cdp)await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]})
+    expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
+    if(interaction==='focus'){
+      for(const [language,label] of [['cn','查看新结果'],['tw','查看新結果'],['ja','新しい結果を表示'],['en','Show new results']]){
+        await page.locator('.language select').selectOption(language)
+        await expect(page.getByRole('button',{name:label})).toBeVisible()
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      }
+    }
+    await notice.click()
+    await expect(cards).toHaveCount(20)
+    await expect(cards.locator('strong').first()).toHaveText('First')
+    await expect(cards.locator('strong').nth(1)).toHaveText('Second')
+    await expect(cards.locator('strong').nth(2)).toHaveText('Fast 0')
+    await expect(notice).toHaveCount(0)
+    expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
+  }finally{await context.close()}
 })
 
 test('going offline during backoff retains the directory, then reconnects without purchasing', async ({page}) => {

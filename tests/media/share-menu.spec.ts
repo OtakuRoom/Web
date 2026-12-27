@@ -79,6 +79,28 @@ test('source, album and scene share the exact verified location and keep the des
   }
 })
 
+test('wide desktop sharing leaves every visible scene card and the scroll offset unchanged',async({page})=>{
+  await prepare(page)
+  await page.goto(album+'?source='+source)
+  const trigger=page.locator('.publication-share'), grid=page.locator('.scene-grid')
+  await expect(grid.locator('li')).toHaveCount(24)
+  for(const [width,height] of [[1440,900],[1920,1080],[2560,1440]]){
+    await page.setViewportSize({width,height})
+    await trigger.focus()
+    const layout=()=>grid.evaluate(el=>({scroll:scrollY,cards:[...el.children].map(card=>{
+      const r=card.getBoundingClientRect();return [card.querySelector('a')?.getAttribute('href'),r.x,r.y,r.width,r.height]
+    })}))
+    const before=await layout()
+    await trigger.press('Enter')
+    await expect(page.getByRole('dialog',{name:'Share',exact:true})).toBeVisible()
+    expect(await layout()).toEqual(before)
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+    expect(await layout()).toEqual(before)
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  }
+})
+
 test('fullscreen menu restores focus and ignores a late clipboard rejection after reopening', async ({ page }) => {
   await prepare(page)
   await page.goto(scene + '?source=' + source)

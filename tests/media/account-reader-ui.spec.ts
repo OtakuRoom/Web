@@ -615,6 +615,9 @@ test('global search presents fast sources while preserving catalog order and ign
   await release('old')
   await expect(cards).toHaveText(['Alpha new','Beta new'])
   await release('new')
+  await expect(page.getByRole('button',{name:'Show new results'})).toBeVisible()
+  await expect(cards).toHaveText(['Alpha new','Beta new'])
+  await page.getByRole('button',{name:'Show new results'}).click()
   await expect(cards).toHaveText(['Slow new','Alpha new','Beta new'])
   await expect(page.getByText('Some sources could not be loaded.')).toBeVisible()
 })
@@ -655,6 +658,18 @@ test('focused short reader retains accessible controls and shares only the visib
     expect(geometry.stage).toBeGreaterThan(150)
     expect(geometry).toMatchObject({reachable:true,touch:true})
   }
+  const priorFrame=await page.locator('.reader-stage img').getAttribute('src')
+  for(const [width,height] of [[768,1024],[1024,768],[1280,800],[1440,900],[1920,1080],[2560,1440]]) {
+    await page.setViewportSize({width,height})
+    await expect(reader.locator('.reader-progress')).toHaveText('2 / 2')
+    await expect(page.locator('.reader-stage img')).toHaveAttribute('src',priorFrame!)
+    const geometry=await reader.locator('.reader-stage').evaluate(el=>({width:el.clientWidth,height:el.clientHeight,document:document.documentElement.scrollWidth}))
+    expect(geometry.height).toBeGreaterThan(150)
+    expect(geometry.width).toBeLessThanOrEqual(1360)
+    expect(geometry.document).toBeLessThanOrEqual(width)
+    expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+  }
+  await page.setViewportSize({width:844,height:390})
   const options=reader.locator('.reader-options>summary')
   const share=reader.locator('button.publication-share')
   await options.click()

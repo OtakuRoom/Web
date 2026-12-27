@@ -315,6 +315,8 @@ button.random-album { display: inline-flex; align-items: center; gap: .4rem; pad
   box-shadow: 0 4px 24px #100d1c66;
 }
 .catalog-warning button { flex: none; }
+.catalog-new-results small { display: block; margin-top: .25rem; color: var(--muted); }
+.catalog-new-results button { min-height: 44px; max-width: 62%; white-space: normal; }
 .catalog-warning.floating + .album-grid { margin-bottom: 7rem; }
 @media(max-width:620px) {
   .catalog-warning.floating { width: calc(100% - 2rem); left: 50%; bottom: calc(var(--bottom-nav-height) + .75rem); }

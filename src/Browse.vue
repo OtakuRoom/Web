@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { accountRevision, accountSession, accountState } from './account/browser'
 import { useRoute, useRouter } from 'vue-router'
 import { t, locale } from './i18n'
@@ -30,7 +30,25 @@ const searching = computed(() => route.name === 'search' || singleHome.value)
 const production = isProductionReading()
 const metadataOnly = isPublicMetadataOnly()
 const readerEnabled=canReadScenes()
-const {cards: homeSources, views: globalViews, failures: failedSources, load: loadCatalog} = useCatalog()
+const {cards: homeSources, views: globalViews, visibleViews, pending: pendingSources, protectResults, acceptResults,
+  failures: failedSources, load: loadCatalog} = useCatalog()
+const searchView = ref<HTMLElement>()
+function protectCatalog() {
+  if (searching.value && filteredAlbums.value.length) protectResults()
+}
+async function showNewResults() {
+  const restoreFocus = searchView.value?.querySelector('.catalog-new-results button:focus')
+  acceptResults()
+  if (restoreFocus) {
+    await nextTick()
+    searchView.value?.focus({preventScroll:true})
+  }
+}
+function applySearch(query: AlbumQuery) {
+  // Changing filters is an explicit request for a new ordered result list.
+  if (pendingSources.value) acceptResults()
+  albumQuery.value = query
+}
 const filter = ref('')
 const albumQuery = ref<AlbumQuery>(emptyAlbumQuery())
 const lastAlbumQueries = new Map<string, {query: AlbumQuery; group: SourceGroup; top?: number}>()
@@ -52,7 +70,7 @@ function matchesSourceGroup(address: string) {
 function selectSourceGroup(group: SourceGroup) {
   if (group === sourceGroup.value) return
   sourceGroup.value = group
-  if (route.name === 'search') albumQuery.value = { ...albumQuery.value, sources: [] }
+  if (route.name === 'search') applySearch({ ...albumQuery.value, sources: [] })
 }
 const descriptionExpanded = ref(false)
 const path = computed(() => parseShare(route.fullPath))
@@ -184,7 +202,18 @@ function navigateScene(offset: -1 | 1, action: 'first' | 'last' = 'first', autom
   else void router.push(location)
 }
 const availableSources = computed(() => searching.value ? globalViews.value.filter(view => matchesSourceGroup(view.source.sourceName)) : sourceView.value ? [sourceView.value] : [])
-const albumEntries = computed(() => availableSources.value.flatMap(view => view.albums.map(album => ({ source: view.source, album }))))
+function collectAlbums(views: readonly SourceView[]) {
+  const unique = new Set<string>()
+  return views.flatMap(view => view.albums.flatMap(album => {
+    const key = JSON.stringify([view.source.sourceName,album.ipfsHash])
+    if (unique.has(key)) return []
+    unique.add(key)
+    return [{source:view.source,album}]
+  }))
+}
+const allAlbumEntries = computed(() => collectAlbums(availableSources.value))
+const albumEntries = computed(() => searching.value
+  ? collectAlbums(visibleViews.value.filter(view => matchesSourceGroup(view.source.sourceName))) : allAlbumEntries.value)
 const filteredAlbums = computed(() => filterAlbums(albumEntries.value, albumQuery.value))
 const sceneKinds = computed(() => [...new Set(albumView.value?.scenes.map(scene => scene.kind) ?? [])].sort())
 const filteredScenes = computed(() => filterScenes(albumView.value?.scenes ?? [], filter.value, sceneKind.value))
@@ -227,6 +256,7 @@ function refreshVisiblePolicy() {
   if (production && !document.hidden) void loadSourceNames(policyLifetime.signal, true).catch(() => {})
 }
 onMounted(() => {
+  window.addEventListener('scroll', protectCatalog, {passive:true})
   window.addEventListener('online', connectionChanged)
   window.addEventListener('offline', connectionChanged)
   if (!production) return
@@ -234,6 +264,7 @@ onMounted(() => {
   policyTimer = setInterval(refreshVisiblePolicy, 60_000)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('scroll', protectCatalog)
   window.removeEventListener('online', connectionChanged)
   window.removeEventListener('offline', connectionChanged)
   policyLifetime.abort()
@@ -397,7 +428,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     <div v-else class="empty-state" role="status"><p>{{ offline ? t.offline : failed ? t.sourceUnavailable : homeFilter || sourceGroup !== 'all' ? t.noResults : t.noItems }}</p></div>
   </section>
 
-  <section v-else-if="searching" class="directory-view search-view">
+  <section v-else-if="searching" ref="searchView" class="directory-view search-view" tabindex="-1" @focusin="protectCatalog" @pointerdown="protectCatalog">
     <div class="section-heading heading-page">
       <h1>{{ single ? availableSources[0]?.source.name || t.albums : t.searchAlbums }}
         <span v-if="albumEntries.length && (!single || albumEntries.length > 1)" class="section-count">{{ filteredAlbums.length }}</span>
@@ -409,12 +440,16 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
     </div>
     <RouterLink v-if="singleHome && continuation" class="continue-link" :to="continuation.path">{{ t.continueReading }} · {{ continuation.title }}</RouterLink>
     <p v-if="metadataOnly" class="mode-banner" role="status">{{ t.metadataOnly }}</p>
-    <AlbumFilters v-model="albumQuery" :sources="availableSources.map(view => view.source)" :entries="albumEntries" :all-sources="!single" />
+    <AlbumFilters :model-value="albumQuery" @update:model-value="applySearch" :sources="availableSources.map(view => view.source)" :entries="allAlbumEntries" :all-sources="!single" />
     <div v-if="production && !fixed" class="category-tabs source-groups" role="group" :aria-label="t.sourceLibrary">
       <button v-for="(label, group) in sourceGroups" :key="group" type="button" class="chip"
         :aria-pressed="sourceGroup === group" @click="selectSourceGroup(group)">{{ label }}</button>
     </div>
-    <LoadState v-if="loading" :kind="filteredAlbums.length ? 'progress' : 'album'" :offline="offline" />
+    <div v-if="pendingSources" class="catalog-warning floating catalog-new-results" role="status">
+      <span>{{ t.newCatalogResults }}<small v-if="failedSources || failed">{{ t.partialCatalog }}</small></span>
+      <button class="secondary compact" type="button" @click="showNewResults">{{ t.showNewResults }}</button>
+    </div>
+    <LoadState v-else-if="loading" :kind="filteredAlbums.length ? 'progress' : 'album'" :offline="offline" />
     <div v-else-if="failed || failedSources" class="catalog-warning" :class="{ floating: filteredAlbums.length }" role="status">
       <span>{{ offline ? t.offline : failed || !globalViews.length ? t.sourceUnavailable : t.partialCatalog }}</span>
       <button class="secondary compact" :disabled="loading || offline" @click="reload++">{{ t.retry }}</button>
