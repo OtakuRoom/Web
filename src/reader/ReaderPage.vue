@@ -23,7 +23,7 @@ import ReaderList from './ReaderList.vue'
 import ReaderStage from './ReaderStage.vue'
 import ZoomControls from './ZoomControls.vue'
 import { useReaderSession, videoAction } from './session'
-import { canRetryPage, moveAction, onReadingPause, presentation, readingPaused, rightToLeft, type ReaderAction, type ReadingDirection } from './state'
+import { moveAction, onReadingPause, presentation, readingPaused, rightToLeft, type ReaderAction, type ReadingDirection } from './state'
 import './reader.css'
 
 const props = defineProps<{ view: AlbumView; scene: PublicScene; visits?: SceneHistory }>()
@@ -87,8 +87,10 @@ const recoveryNote = computed(() => {
   return accessNotice(reader.awaitingDisplay.value, failure.retryable ? action : undefined)
 })
 const files = computed(() => content.value?.layout === 'attachment')
-const canSlide = computed(() => !receiptFailed.value && !!content.value && ['stack', 'tileLeft', 'tileRight'].includes(content.value.layout) &&
-  !video.value && mode.value !== 'cascade' && (index.value + 1 < pages.value.length || slideScenes.value > 0))
+const slideLayout = computed(() => !!content.value && ['stack', 'tileLeft', 'tileRight'].includes(content.value.layout) &&
+  mode.value !== 'cascade')
+const canSlide = computed(() => !receiptFailed.value && slideLayout.value && !video.value &&
+  (index.value + 1 < pages.value.length || slideScenes.value > 0))
 const canTurn = computed(() => content.value?.layout === 'tileLeft' || content.value?.layout === 'tileRight')
 const showList = computed(() => desktop.value && details.value && !full.value)
 const blocked = computed(() => hidden.value || !allowed.value || !!overlay.value)
@@ -303,6 +305,9 @@ watch(phase, status => {
 })
 watch(content, async (data, previous) => {
   if (!data || previous) return
+  // End the slideshow before choosing a file. Its first frame would
+  // otherwise replace the saved position in a video or attachment.
+  if (run.value && !slideLayout.value) stopSlides()
   // Content already has its own grant. A position can select a decoded
   // action, never a scene, a purchase or a file to load.
   const last = track.value
@@ -310,10 +315,8 @@ watch(content, async (data, previous) => {
     : recall(position.value, props.visits?.positions)
   const target = last && !run.value ? data.actions.findIndex(page => {
     if (page.id !== last.action) return false
-    // A partial read should offer Retry here. Showing a different page
-    // would overwrite the position before the reader has made a choice.
-    if (page.problem) return canRetryPage(page.problem)
-    return !('x' in last) || videoAction(page) === !!last.video
+    // Keep an unavailable file selected until the reader chooses another.
+    return !!page.problem || !('x' in last) || videoAction(page) === !!last.video
   }) : -1
   initial.value = target >= 0 ? last : undefined
   index.value = Math.max(0, target)
