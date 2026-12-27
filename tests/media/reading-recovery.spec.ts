@@ -8,19 +8,24 @@ const interrupted = (page: Page) => page.getByText(/Access was granted in a diff
 
 // This ledger outlives tabs and reloads. Sending a request, charging the wallet
 // and presenting a readable image are three separate observations.
-async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'|'no-charge'|'normal'|'unsent'|'next'|'wire-delay'|'blank-text', language='en') {
+async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'|'no-charge'|'normal'|'unsent'|'next'|'wire-delay'|'wire-attachment'|'wire-disconnect'|'blank-text', language='en') {
   const counts = { requests:0, debits:0, balance:100, frames:0 }
+  const wire = { sent:0, debits:0, receipts:0, draining:0, reads:0 }
+  const attachment = mode === 'wire-attachment' || mode === 'wire-disconnect'
+  await context.exposeFunction('wireEvent', (event: keyof typeof wire) => { wire[event]++ })
   let release = () => {}
   const gate = new Promise<void>(resolve => { release = resolve })
   await context.exposeFunction('wallet', () => counts.balance)
-  await context.exposeFunction('debit', async () => {
+  await context.exposeFunction('debit', async (method?:string) => {
     counts.requests++
     if (mode !== 'no-charge') {
       counts.balance -= 10
       counts.debits++
     }
     if (mode === 'delay') await gate
-    if (mode === 'wire-delay') await new Promise(resolve=>setTimeout(resolve,3000))
+    if (method === 'buy_attachment') wire.debits++
+    if (mode === 'wire-delay' || attachment && method === 'buy_attachment') await new Promise(resolve=>setTimeout(resolve,3000))
+    if (mode === 'wire-disconnect' && method === 'buy_attachment') throw Error('Synthetic stream disconnected after debit')
     if (mode === 'lost' || mode === 'no-charge') throw Error('No receipt')
     return counts.balance
   })
@@ -48,7 +53,7 @@ async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'
       : 'loadAlbum=async()=>({source,album,scenes})')
     .replace('coinInfo:{coin:9}', "coinInfo:{coin:id==='x'.repeat(32)?await window.wallet():200}")
     .replace('coinInfo:{coin:7}', 'coinInfo:{coin:await window.wallet()}')
-    .replace('coinInfo:{coin:8},costCoin:1', 'coinInfo:{coin:await window.debit()},costCoin:10')
+    .replace('coinInfo:{coin:8},costCoin:1', 'coinInfo:{coin:await window.debit(method)},costCoin:10')
     .replace('const n=Number(', mode === 'unsent' ? `
       if (!window.blockedOnce) {
         window.blockedOnce = true
@@ -59,7 +64,7 @@ async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'
     .replace('return {layout:', mode === 'hold'
       ? 'await new Promise(resolve=>window.deliver=resolve);return {layout:'
       : mode === 'fail' ? "if(intent==='open') throw Error('Synthetic read failure'); return {layout:" : 'return {layout:')
-  if (mode === 'wire-delay') {
+  if (mode === 'wire-delay' || attachment) {
     body=body.replace("import {user}","import {p2p,user}")
       .replace("installAccountAdapter(new UserAccountClient({peerIdentity:async()=> 'fixture-authenticated-peer',openUserChannel:async()=>({request:async(method,wire)=>{",'const respond=async(method,wire)=>{')
       .replace('  }})}))',`  }
@@ -71,16 +76,27 @@ async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'
         const network=new NetworkClient({isolated:true});
         network.readOperation=async()=>operationBytes;network.peerIdentity=async()=>peer;
         network.node={libp2p:{getConnections:()=>[{status:'open',remotePeer:endpoint.peer,remoteAddr:endpoint.addresses[0],newStream:async()=>{
-          let reply,rejectAbort;const cancelled=new Promise((_,reject)=>rejectAbort=reject);cancelled.catch(()=>{});
-          return {send:frame=>{const lengths=new DataView(frame.buffer,frame.byteOffset,frame.byteLength);const end=4+lengths.getUint32(0);reply=respond(new TextDecoder().decode(frame.subarray(4,end)),frame.subarray(end+4));return true},
-            close:async()=>{},abort:rejectAbort,async *[Symbol.asyncIterator](){const bytes=await Promise.race([reply,cancelled]);const result=new Uint8Array(4+bytes.length);new DataView(result.buffer).setUint32(0,bytes.length);result.set(bytes,4);yield result}};
+          let method,reply,rejectAbort;const cancelled=new Promise((_,reject)=>rejectAbort=reject);cancelled.catch(()=>{});
+          return {send:frame=>{const lengths=new DataView(frame.buffer,frame.byteOffset,frame.byteLength);const end=4+lengths.getUint32(0);method=new TextDecoder().decode(frame.subarray(4,end));
+              if(method==='buy_attachment')void window.wireEvent('sent');reply=respond(method,frame.subarray(end+4));reply.catch(()=>{});return method!=='buy_attachment'},
+            onDrain:async({signal})=>{await window.wireEvent('draining');await new Promise((resolve,reject)=>{window.releaseDrain=resolve;if(signal.aborted)reject(signal.reason);else signal.addEventListener('abort',()=>reject(signal.reason),{once:true})})},
+            close:async()=>{},abort:rejectAbort,async *[Symbol.asyncIterator](){const bytes=await Promise.race([reply,cancelled]);if(method==='buy_attachment')await window.wireEvent('receipts');const result=new Uint8Array(4+bytes.length);new DataView(result.buffer).setUint32(0,bytes.length);result.set(bytes,4);yield result}};
         }}]}};
         installAccountAdapter(new UserAccountClient(network));`)
   }
+  if (attachment) body=body
+    .replace("identity:'one',bookmark:'Scene one',ipfsHash:'scene-one',version:1,kind:0", "identity:'one',bookmark:'Video',ipfsHash:'scene-one',version:1,kind:2")
+    .replace("export const previewSourceNames=()=>[name],loadSourceNames=async()=>[name],sourceCatalogRevision={value:0,__v_isRef:true}",
+      "export const sourceCatalogRevision=(await import('/node_modules/.vite/deps/vue.js')).ref(0);window.revokeSource=()=>sourceCatalogRevision.value++;export const previewSourceNames=()=>sourceCatalogRevision.value?[]:[name],loadSourceNames=async()=>previewSourceNames()")
+    .replace('loadAlbum=async()=>({source,album,scenes})',"loadAlbum=async()=>{if(sourceCatalogRevision.value)throw Error('Source revoked');return {source,album,scenes}}")
+    .replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}", `const guard=()=>{if(sourceCatalogRevision.value)throw Error('Source revoked');beforeSend?.()};
+      await accountSession.authorizer(guard,intent)({kind:'attachment',sourceAddress:name,packet:btoa('video'),sceneIdentity:scene.identity,sceneIpfsHash:scene.ipfsHash},signal);
+      if(sourceCatalogRevision.value)throw Error('Source revoked');signal.throwIfAborted();await window.wireEvent('reads');
+      return {layout:'video',actions:[{id:'clip',media:await(await fetch('/tests/media/fixtures/colors-vp9.mp4')).blob()}]}`)
   if (mode === 'blank-text') body=body.replace("layout:'stack',actions:[{id:'one',media:await image()}]",
     "layout:'text',actions:[{id:'one',media:new Blob(['<p>&nbsp;</p><br>'],{type:'text/html'})}]")
   await context.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body}))
-  return {counts,release}
+  return {counts,release,wire}
 }
 
 test('a confirmed 100 → 90 purchase only reloads content, even with a second tab', async ({page,context}) => {
@@ -185,6 +201,63 @@ test('leaving after a sent purchase drains its delayed receipt without displayin
   await page.locator('a[href*="/scene/one"]').click()
   await expect.poll(()=>counts.frames).toBe(1)
   expect(counts).toEqual({requests:1,debits:1,balance:90,frames:1})
+})
+
+for (const transition of ['leave','switch-account','revoke-source','disconnect'] as const) test('sent attachment survives backpressure without replay or exposing a stale frame: '+transition, async ({page,context})=>{
+  const {counts,wire}=await setup(context,transition==='disconnect'?'wire-disconnect':'wire-attachment')
+  await page.goto(path)
+  await buy(page).click()
+  const play=page.getByRole('button',{name:'Play using coins'})
+  await play.focus();await play.press('Enter')
+  await expect.poll(()=>[wire.sent,wire.debits,wire.draining]).toEqual([1,1,1])
+  await page.waitForFunction(()=>!!Reflect.get(window,'releaseDrain'))
+  expect(wire.receipts).toBe(0)
+  expect(counts.balance).toBe(80)
+  if(transition==='switch-account'){
+    await balance(page).click()
+    await page.getByRole('button',{name:'Sign in with an existing ID'}).click()
+    const input=page.locator('#private-sign-in-id')
+    await input.fill('z'.repeat(32));await input.press('Enter')
+  } else if(transition==='revoke-source') await page.evaluate(()=>Reflect.get(window,'revokeSource')())
+  else {
+    await page.getByRole('link',{name:'Back to album'}).click()
+    await expect(page).toHaveURL(/\/album\/view\/fixture(?:\?|$)/)
+  }
+  await page.evaluate(()=>Reflect.get(window,'releaseDrain')())
+  if(transition==='disconnect'){
+    await page.locator('a[href*="/scene/one"]').click()
+    const check=page.getByRole('button',{name:/Check balance/})
+    await expect(check).toBeVisible({timeout:8000});await check.click()
+    await expect(check).toContainText('80')
+    expect(wire.receipts).toBe(0)
+  }else{
+    await expect.poll(()=>wire.receipts,{timeout:8000}).toBe(1)
+    if(transition==='switch-account'){
+      await expect(balance(page)).toContainText('200 Coins')
+      await page.keyboard.press('Escape')
+      await expect(buy(page)).toBeVisible()
+      await balance(page).click()
+      await page.getByRole('button',{name:'Sign in with an existing ID'}).click()
+      const input=page.locator('#private-sign-in-id')
+      await input.fill('x'.repeat(32));await input.press('Enter')
+      await expect(balance(page)).toContainText('80 Coins')
+      await page.keyboard.press('Escape')
+      await expect(interrupted(page)).toBeVisible()
+    }else await expect(balance(page)).toContainText('80 Coins')
+  }
+  await expect(page.locator('.reader-stage video')).toHaveCount(0)
+  expect(wire.reads).toBe(0)
+  expect([counts.requests,counts.debits,wire.sent,wire.debits]).toEqual([2,2,1,1])
+  if(transition==='leave'){
+    await page.locator('a[href*="/scene/one"]').click()
+    const video=page.locator('.reader-stage video')
+    await expect(video).toHaveJSProperty('videoWidth',32)
+    await expect(video).toBeInViewport()
+    await expect.poll(()=>video.evaluate((el:HTMLVideoElement)=>el.readyState)).toBeGreaterThanOrEqual(2)
+    await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('otakuroom-last-read-v1')))).toBe(true)
+    expect(wire.reads).toBe(1)
+    expect([counts.requests,counts.debits,wire.sent,wire.debits,wire.receipts]).toEqual([2,2,1,1,1])
+  }
 })
 
 test('a delayed receipt cannot queue a purchase in another window',async({page,context})=>{

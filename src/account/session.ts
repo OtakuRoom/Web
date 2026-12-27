@@ -62,6 +62,7 @@ interface Options {
   adapter: () => AccountAdapter | undefined
   onState: (state: AccountState) => void
   onWalletChange?: () => void
+  onAccountChangeRequested?: () => void
 }
 
 /** Recover uncertain creation only through the exact persisted authenticated peer. */
@@ -191,6 +192,9 @@ export class AccountSession {
 
   signIn(signInId: string) {
     if (!validSignInId(signInId)) return Promise.resolve(false)
+    // Cancel the old reader now, even if a sent purchase holds the account lock.
+    // Its receipt still has to be recorded against that account.
+    this.options.onAccountChangeRequested?.()
     return this.action(async () => {
       const current = await this.read()
       const record = !current || current.phase === 'new'
@@ -202,6 +206,7 @@ export class AccountSession {
   }
 
   signOut() {
+    this.options.onAccountChangeRequested?.()
     return this.action(async () => {
       const record = await this.read()
       // A sign-out must not reset first-run creation and silently create a new wallet.

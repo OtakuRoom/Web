@@ -36,6 +36,7 @@ export const accountSession = new AccountSession({
   newInstallationId: () => crypto.randomUUID(),
   adapter: () => adapter,
   onWalletChange: () => notifyPeers('wallet'),
+  onAccountChangeRequested: () => { accountRevision.value++ },
   onState: value => {
     const previous=accountState.value
     if (previous.status==='signed-in' && (value.status!=='signed-in' || previous.userId!==value.userId)) accountRevision.value++

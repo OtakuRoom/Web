@@ -220,6 +220,34 @@ it('cancels an unsent purchase but drains a sent purchase after the view is canc
   expect(send).toHaveBeenCalledOnce()
 })
 
+it('the original purchase budget still bounds a backpressured attachment after the reader leaves', async () => {
+  const f=clientFixture()
+  f.readFile.mockResolvedValue(endpoint as Uint8Array<ArrayBuffer>)
+  const {peer:remotePeer,addresses}=operationEndpoint(endpoint)
+  const view=new AbortController(), budget=new AbortController()
+  const stream={send:vi.fn(()=>false),close:vi.fn(),abort:vi.fn(),onDrain:vi.fn(({signal}:{signal:AbortSignal})=>new Promise<void>((_,reject)=>{
+    signal.addEventListener('abort',()=>reject(signal.reason),{once:true})
+  }))}
+  const newStream=vi.fn(async()=>stream)
+  Object.assign(f.client,{node:{libp2p:{getConnections:()=>[{status:'open',remotePeer,remoteAddr:addresses[0],newStream}]}}})
+  const channel=await f.client.openUserChannel()
+  const timeout=vi.spyOn(AbortSignal,'timeout').mockReturnValue(budget.signal)
+  try {
+    const rejected=expect(channel.request('buy_attachment',Uint8Array.of(1),view.signal)).rejects.toThrow('budget exhausted')
+    await vi.waitFor(()=>expect(stream.onDrain).toHaveBeenCalledOnce())
+    view.abort()
+    expect(stream.onDrain.mock.calls[0][0].signal.aborted).toBe(false)
+    expect(stream.abort).not.toHaveBeenCalled()
+    budget.abort(Error('budget exhausted'))
+    await rejected
+    expect(timeout).toHaveBeenCalledWith(30_000)
+    expect(newStream).toHaveBeenCalledOnce()
+    expect(stream.send).toHaveBeenCalledOnce()
+    expect(stream.abort).toHaveBeenCalled()
+    expect(stream.close).not.toHaveBeenCalled()
+  } finally { timeout.mockRestore() }
+})
+
 it('rechecks authorization on the actual UserChannel immediately before stream.send',async()=>{
   const f=clientFixture()
   const {peer:remotePeer,addresses}=operationEndpoint(endpoint)
