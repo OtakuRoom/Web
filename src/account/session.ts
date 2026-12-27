@@ -513,6 +513,7 @@ export class AccountSession {
       let receipt:PurchaseReceipt
       try {
         guard?.()
+        if (signal?.aborted) throw new PurchaseBlockedBeforeSend('Purchase cancelled before sending.')
         const purchase={kind:request.kind,sourceAddress:request.sourceAddress,packet:request.packet}
         receipt=guard ? await adapter.purchase(purchase,signal,guard) : await adapter.purchase(purchase,signal)
         if (!receipt || typeof receipt.key!=='string' || ![16,24,32].includes(new TextEncoder().encode(receipt.key).byteLength) ||

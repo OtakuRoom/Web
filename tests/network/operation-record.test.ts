@@ -197,6 +197,29 @@ it('distinguishes a failure to open the stream from failure after calling send',
   expect(send).toHaveBeenCalledTimes(2)
 })
 
+it('cancels an unsent purchase but drains a sent purchase after the view is cancelled', async () => {
+  const f=clientFixture()
+  f.readFile.mockResolvedValue(endpoint as Uint8Array<ArrayBuffer>)
+  const {peer:remotePeer,addresses}=operationEndpoint(endpoint)
+  const before=new AbortController()
+  const send=vi.fn(()=>true)
+  let deliver!:()=>void, fail!:(reason:Error)=>void
+  const receipt=new Promise<void>((resolve,reject)=>{deliver=resolve;fail=reject})
+  const stream={send,close:vi.fn(),abort:vi.fn((error:Error)=>fail(error)),async *[Symbol.asyncIterator](){await receipt;yield Uint8Array.of(0,0,0,1,7)}}
+  const newStream=vi.fn(async()=>stream)
+  Object.assign(f.client,{node:{libp2p:{getConnections:()=>[{status:'open',remotePeer,remoteAddr:addresses[0],newStream}]}}})
+  const channel=await f.client.openUserChannel()
+  const response=channel.request('buy_scene',Uint8Array.of(1),before.signal)
+  // The remote receives the frame before navigation. Its response belongs to the account, not the view.
+  await vi.waitFor(()=>expect(send).toHaveBeenCalledOnce())
+  before.abort();deliver()
+  await expect(response).resolves.toEqual(Uint8Array.of(7))
+  expect(stream.abort).not.toHaveBeenCalled()
+  const cancelled=new AbortController();cancelled.abort()
+  await expect(channel.request('buy_scene',Uint8Array.of(2),cancelled.signal)).rejects.toBeInstanceOf(PurchaseBlockedBeforeSend)
+  expect(send).toHaveBeenCalledOnce()
+})
+
 it('rechecks authorization on the actual UserChannel immediately before stream.send',async()=>{
   const f=clientFixture()
   const {peer:remotePeer,addresses}=operationEndpoint(endpoint)

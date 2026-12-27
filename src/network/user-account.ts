@@ -183,7 +183,7 @@ export class UserAccountClient implements AccountAdapter {
         (request.kind !== 'scene' && request.kind !== 'attachment')) throw new UserServiceError(10002)
     const packet = Uint8Array.from(atob(request.packet), c=>c.charCodeAt(0))
     if (!packet.length) throw new UserServiceError(10002)
-    signal?.throwIfAborted()
+    if (signal?.aborted) throw new PurchaseBlockedBeforeSend('Purchase cancelled before sending.')
     let receipt: Body
     try {
       receipt = request.kind === 'scene'

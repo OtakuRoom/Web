@@ -8,7 +8,7 @@ const interrupted = (page: Page) => page.getByText(/Access was granted in a diff
 
 // This ledger outlives tabs and reloads. Sending a request, charging the wallet
 // and presenting a readable image are three separate observations.
-async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'|'no-charge'|'normal'|'unsent'|'next', language='en') {
+async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'|'no-charge'|'normal'|'unsent'|'next'|'wire-delay', language='en') {
   const counts = { requests:0, debits:0, balance:100, frames:0 }
   let release = () => {}
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -20,6 +20,7 @@ async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'
       counts.debits++
     }
     if (mode === 'delay') await gate
+    if (mode === 'wire-delay') await new Promise(resolve=>setTimeout(resolve,3000))
     if (mode === 'lost' || mode === 'no-charge') throw Error('No receipt')
     return counts.balance
   })
@@ -40,7 +41,7 @@ async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'
       })
     }, true)
   }, language)
-  const body = fixtureModule
+  let body = fixtureModule
     .replace("if(new TextDecoder().decode(body.sceneEncryptionData??body.attachmentEncryptionData)==='two')throw Error('fake response lost');", '')
     .replace('loadAlbum=async()=>({source,album,scenes})', mode === 'next'
       ? "loadAlbum=async()=>{if(location.pathname.endsWith('/two'))await new Promise(resolve=>window.releaseAlbum=resolve);return {source,album,scenes}}"
@@ -58,6 +59,24 @@ async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'
     .replace('return {layout:', mode === 'hold'
       ? 'await new Promise(resolve=>window.deliver=resolve);return {layout:'
       : mode === 'fail' ? "if(intent==='open') throw Error('Synthetic read failure'); return {layout:" : 'return {layout:')
+  if (mode === 'wire-delay') {
+    body=body.replace("import {user}","import {p2p,user}")
+      .replace("installAccountAdapter(new UserAccountClient({peerIdentity:async()=> 'fixture-authenticated-peer',openUserChannel:async()=>({request:async(method,wire)=>{",'const respond=async(method,wire)=>{')
+      .replace('  }})}))',`  }
+        const {NetworkClient}=await import('/src/network/client.ts');
+        const {operationEndpoint}=await import('/src/network/user-wire.ts');
+        const peer='12D3KooWBA3FCXd5bLFGejGJZDpLgUZotC2tgetbRSn6NPGUQaoL';
+        const operationBytes=p2p.Operation.encode({userServer:{webPeerId:peer,webPeerAddrs:['/ip4/127.0.0.1/udp/41001/quic-v1/webtransport/certhash/uEiDMHvzk-J0XPTmoTjwhuTNeVOv8xcSqLX0dxz-jDOOHcQ/certhash/uEiBfI0Ud4GMHlWnEuo9GrJYIvUjAzJaWc1BsN6PLNAtwnQ']}}).finish();
+        const endpoint=operationEndpoint(operationBytes);
+        const network=new NetworkClient({isolated:true});
+        network.readOperation=async()=>operationBytes;network.peerIdentity=async()=>peer;
+        network.node={libp2p:{getConnections:()=>[{status:'open',remotePeer:endpoint.peer,remoteAddr:endpoint.addresses[0],newStream:async()=>{
+          let reply,rejectAbort;const cancelled=new Promise((_,reject)=>rejectAbort=reject);cancelled.catch(()=>{});
+          return {send:frame=>{const lengths=new DataView(frame.buffer,frame.byteOffset,frame.byteLength);const end=4+lengths.getUint32(0);reply=respond(new TextDecoder().decode(frame.subarray(4,end)),frame.subarray(end+4));return true},
+            close:async()=>{},abort:rejectAbort,async *[Symbol.asyncIterator](){const bytes=await Promise.race([reply,cancelled]);const result=new Uint8Array(4+bytes.length);new DataView(result.buffer).setUint32(0,bytes.length);result.set(bytes,4);yield result}};
+        }}]}};
+        installAccountAdapter(new UserAccountClient(network));`)
+  }
   await context.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body}))
   return {counts,release}
 }
@@ -148,6 +167,22 @@ test('refresh while the receipt is in transit cannot resubmit the debit',async({
   await expect(buy(page)).toHaveCount(0)
   await expect(page.locator('.reader-stage')).toHaveCount(0)
   expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
+})
+
+test('leaving after a sent purchase drains its delayed receipt without displaying the old scene', async ({page,context}) => {
+  const {counts}=await setup(context,'wire-delay')
+  await page.goto(path)
+  await expect(balance(page)).toContainText('100 Coins')
+  await buy(page).click()
+  await expect.poll(()=>counts.debits).toBe(1)
+  await page.getByRole('link',{name:'Back to album'}).click()
+  await expect(page).toHaveURL(/\/album\/view\/fixture(?:\?|$)/)
+  await expect(balance(page)).toContainText('90 Coins',{timeout:10_000})
+  await expect(page.locator('.reader-stage')).toHaveCount(0)
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
+  await page.locator('a[href*="/scene/one"]').click()
+  await expect.poll(()=>counts.frames).toBe(1)
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:1})
 })
 
 test('a delayed receipt cannot queue a purchase in another window',async({page,context})=>{
