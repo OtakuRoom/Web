@@ -236,27 +236,6 @@ function albumLink(cid: string, source: string) {
 function sceneLink(sceneIdentity: string) {
   return { name: 'scene', params: { cid: route.params.cid, sceneIdentity }, query: { source: route.query.source } }
 }
-// A fast transition can put the next paid control under the second click
-// of a double click. The DOM node may be new, so event.detail can reset.
-let lastPress: {time: number; x: number; y: number; path: string; reader: boolean; accessAction?: string} | undefined
-function preventRepeatPress(event: MouseEvent) {
-  if (!event.detail || !(event.target instanceof Element) ||
-      !event.target.closest('.source-dialog button[type=submit], .add-shared-source, .scene-grid .gallery-link, .reader-controls button, .reader-pagination a, .reader-access button')) return
-  const prior = lastPress
-  const {timeStamp:time, clientX:x, clientY:y} = event
-  const reader = !!sceneContent.value
-  // A scene and a video attachment are separate paid actions even on the same route.
-  const accessAction = event.target.closest('.add-shared-source') ? 'add-source' :
-    event.target.closest('.reader-access > button') ? readState.value : undefined
-  if (prior && (prior.path !== route.fullPath || prior.reader !== reader || prior.accessAction !== accessAction) &&
-      time - prior.time < 400 && Math.hypot(x - prior.x, y - prior.y) < 16) {
-    prior.time = time
-    event.preventDefault()
-    event.stopPropagation()
-    return
-  }
-  lastPress = {time, x, y, path:route.fullPath, reader, accessAction}
-}
 function markRead(sceneIdentity:string, event?:MouseEvent, action: 'first' | 'last' = 'first', automatic = false) {
   if (event && (event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.defaultPrevented)) return
   const destination=router.resolve(sceneLink(sceneIdentity)).fullPath
@@ -597,7 +576,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
   <section v-if="route.name === 'home' && !single" class="home-view">
     <div class="home-intro">
       <h1>{{ t.browse }}</h1>
-      <SourceTools v-if="!fixed" :editable="production" :sources="homeSources" @added="sourceAdded" @click.capture="preventRepeatPress" />
+      <SourceTools v-if="!fixed" :editable="production" :sources="homeSources" @added="sourceAdded" />
     </div>
 
     <p v-if="metadataOnly" class="mode-banner" role="status">{{ t.metadataOnly }}</p>
@@ -679,7 +658,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
           <span><small v-if="route.name === 'history' && item.path.includes('/album/')">{{ item.path.includes('/scene/') ? t.scene : t.categoryLabels[0] }}</small>{{ item.title }}</span>
           <span v-if="route.name === 'history'" aria-hidden="true">›</span>
         </RouterLink>
-        <button v-if="route.name === 'favorites'" type="button" class="secondary remove-favorite"
+        <button v-if="route.name === 'favorites'" type="button" class="secondary remove-favorite" data-intent="remove-favorite"
           :aria-label="t.unsave + ' ' + item.title" :title="t.unsave" :aria-disabled="favorite.busy"
           @click="favorite.remove(item,index)">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
@@ -695,10 +674,10 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
     <RouterLink to="/" class="button">{{ t.browse }}</RouterLink>
   </section>
   <SharedSourceNotice v-else-if="sourceRequest" :key="route.fullPath" :address="sourceRequest.address" :signal="sourceRequest.signal"
-    :offline="offline" @click.capture="preventRepeatPress" />
+    :offline="offline" />
   <section v-else-if="contentRoute && path" ref="searchView" class="directory-view" tabindex="-1"
     :class="{ 'source-view': route.name === 'source', 'album-view': route.name === 'album' }"
-    @focusin="protectCatalog" @pointerdown="catalogPointerDown" @click.capture="preventRepeatPress">
+    @focusin="protectCatalog" @pointerdown="catalogPointerDown">
     <nav v-if="route.name !== 'scene' || !albumView" class="breadcrumbs" :aria-label="t.browse">
       <RouterLink to="/">{{ single ? t.albums : t.sourceLibrary }}</RouterLink>
       <span v-if="albumView && !single" aria-hidden="true">›</span>
@@ -757,7 +736,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
               <template v-else>{{ t.sceneKinds[scene.kind] }}</template>
             </span>
           </CardArtwork>
-          <RouterLink :to="sceneLink(scene.identity)" class="gallery-link" :aria-current="(linkedScene || albumResume) === scene ? 'location' : undefined" :aria-label="sceneLabel(scene, index)" @click.capture="markRead(scene.identity,$event)">
+          <RouterLink :to="sceneLink(scene.identity)" :data-intent="'scene:' + scene.identity" class="gallery-link" :aria-current="(linkedScene || albumResume) === scene ? 'location' : undefined" :aria-label="sceneLabel(scene, index)" @click.capture="markRead(scene.identity,$event)">
             <div v-if="sceneTitle(scene,index)" class="card-meta"><strong :title="scene.bookmark">{{ sceneTitle(scene,index) }}</strong></div>
           </RouterLink>
         </li>
@@ -788,8 +767,8 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
         <RouterLink :to="albumLink(albumView.album.ipfsHash, albumView.source.sourceName)" class="button secondary">{{ t.back }}</RouterLink>
         <span v-if="currentSceneIndex >= 0" class="reader-count">{{ currentSceneIndex + 1 }} / {{ albumView.scenes.length }}</span>
         <div class="reader-pagination">
-          <RouterLink v-if="currentSceneIndex > 0" :to="sceneLink(albumView.scenes[currentSceneIndex - 1].identity)" class="button secondary" @click.capture="markRead(albumView.scenes[currentSceneIndex - 1].identity,$event)">‹ {{ t.previous }}</RouterLink>
-          <RouterLink v-if="currentSceneIndex >= 0 && currentSceneIndex + 1 < albumView.scenes.length" :to="sceneLink(albumView.scenes[currentSceneIndex + 1].identity)" class="button secondary" @click.capture="markRead(albumView.scenes[currentSceneIndex + 1].identity,$event)">{{ t.next }} ›</RouterLink>
+          <RouterLink v-if="currentSceneIndex > 0" :to="sceneLink(albumView.scenes[currentSceneIndex - 1].identity)" class="button secondary" data-intent="previous" @click.capture="markRead(albumView.scenes[currentSceneIndex - 1].identity,$event)">‹ {{ t.previous }}</RouterLink>
+          <RouterLink v-if="currentSceneIndex >= 0 && currentSceneIndex + 1 < albumView.scenes.length" :to="sceneLink(albumView.scenes[currentSceneIndex + 1].identity)" class="button secondary" data-intent="next" @click.capture="markRead(albumView.scenes[currentSceneIndex + 1].identity,$event)">{{ t.next }} ›</RouterLink>
         </div>
       </div>
       <LoadState v-if="readState === 'loading'" kind="reader" :offline="offline" />
@@ -824,7 +803,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
               <p>{{ t.notEnoughCoin }}</p>
               <p class="balance-hint">{{ t.refreshBalanceHint }}</p>
             </template>
-            <button type="button" :disabled="offline" @click="readCurrentScene()">
+            <button type="button" :disabled="offline" :data-intent="'read:' + readState" @click="readCurrentScene()">
               {{ readState === 'authorized' ? t.read : readState === 'reload' || readState === 'decode' || readState === 'read' ? t.reloadContent :
                 attachmentDue ? (pendingVideo ? t.playWithCoins : t.readAttachment) : readState === 'blocked' ? t.retry : t.readWithCoins }}
             </button>

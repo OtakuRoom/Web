@@ -527,12 +527,12 @@ onUnmounted(() => {
       </div>
       <div class="reader-controls">
         <div v-if="paged || sceneCount > 1" class="reader-navigation">
-          <button v-if="sceneCount > 1" type="button" class="reader-button" :disabled="sceneIndex <= 0" @click="navigateScene(-1)" :title="t.previous" :aria-label="t.previous">{{ paged ? '«' : '‹' }}<span v-if="!paged && !isImageLayout">{{ t.previous }}</span></button>
+          <button v-if="sceneCount > 1" type="button" class="reader-button" :disabled="sceneIndex <= 0" data-intent="previous-scene" @click="navigateScene(-1)" :title="t.previous" :aria-label="t.previous">{{ paged ? '«' : '‹' }}<span v-if="!paged && !isImageLayout">{{ t.previous }}</span></button>
           <button type="button" v-if="paged" class="reader-button" :disabled="!canPreviousPage" @click="stepPage(-1)" :aria-label="t.previousAction">‹</button>
           <input v-if="paged" type="range" min="0" :max="actions.length - 1" :value="focus" :aria-label="t.actions" @input="select(Number(($event.target as HTMLInputElement).value))" />
           <span v-if="paged" class="reader-progress">{{ actions.length ? focus + 1 : 0 }} / {{ actions.length }}</span>
           <button type="button" v-if="paged" class="reader-button" :disabled="!canNextPage" @click="stepPage(1)" :aria-label="t.nextAction">›</button>
-          <button v-if="sceneCount > 1" type="button" class="reader-button" :disabled="sceneIndex + 1 >= sceneCount" @click="navigateScene(1)" :title="t.next" :aria-label="t.next"><span v-if="!paged && !isImageLayout">{{ t.next }}</span>{{ paged ? '»' : '›' }}</button>
+          <button v-if="sceneCount > 1" type="button" class="reader-button" :disabled="sceneIndex + 1 >= sceneCount" data-intent="next-scene" @click="navigateScene(1)" :title="t.next" :aria-label="t.next"><span v-if="!paged && !isImageLayout">{{ t.next }}</span>{{ paged ? '»' : '›' }}</button>
         </div>
         <select v-if="isTiled" v-model="direction" :aria-label="t.readingDirection">
           <option value="auto">{{ t.automaticDirection }}</option><option value="left">{{ t.leftToRight }}</option><option value="right">{{ t.rightToLeft }}</option><option value="single">{{ t.singlePage }}</option><option value="cascade">{{ t.verticalReading }}</option>
@@ -541,7 +541,7 @@ onUnmounted(() => {
           <button type="button" class="reader-button" @click="setZoom(zoom - .25)" :disabled="zoom <= 1" :aria-label="t.zoomOut">−</button>
           <button type="button" class="reader-button" @click="setZoom(1)" :aria-label="t.resetZoom">{{ Math.round(zoom * 100) }}%</button>
           <button type="button" class="reader-button" @click="setZoom(zoom + .25)" :disabled="zoom >= maxZoom" :aria-label="t.zoomIn">+</button>
-          <button v-if="mode !== 'cascade' && (actions.length > 1 || canNext)" ref="playButton" type="button" :disabled="disableSlides" class="reader-button" :aria-pressed="playingSlides" :aria-label="t.slideshow" @click="toggleSlides">{{ playingSlides ? '⏸' : '▷' }}</button>
+          <button v-if="mode !== 'cascade' && (actions.length > 1 || canNext)" ref="playButton" type="button" :disabled="disableSlides" class="reader-button" :aria-pressed="playingSlides" :aria-label="t.slideshow" data-intent="slideshow" @click="toggleSlides">{{ playingSlides ? '⏸' : '▷' }}</button>
         </div>
       </div>
     </footer>

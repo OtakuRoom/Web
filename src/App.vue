@@ -5,11 +5,18 @@ import { locale, localeOptions, t } from './i18n'
 import GiftPanel from './GiftPanel.vue'
 import AccountPanel from './AccountPanel.vue'
 import { restoreLibrary } from './library'
+import { createPressGuard } from './press-guard'
 import { retryRead } from './network/read-retry'
 import { loadSiteConfig } from './site-config'
 import { configureSite, fixedSources } from './source-preferences'
 import { initializeConfiguredAccount, isProductionReading, loadSourceNames } from './browse-content'
 const route = useRoute()
+// Retain a tap across route changes, but only block a new, marked action.
+const guard = createPressGuard()
+function guardIntent(event: MouseEvent) {
+  const action = event.target instanceof Element && event.target.closest<HTMLElement>('[data-intent]')?.dataset.intent
+  guard(event, action ? route.fullPath + ' ' + action : undefined)
+}
 const accountPage = computed(() => ['account','security','invitations','gifts'].includes(String(route.name)))
 const singleSource = computed(() => fixedSources.value?.length === 1)
 const browsingDetail = computed(() => ['explore', 'source', 'album', 'scene'].includes(String(route.name)) || (singleSource.value && route.name === 'search'))
@@ -50,6 +57,8 @@ async function start() {
   void initializeConfiguredAccount()
 }
 onMounted(() => {
+  // The gift dialog is teleported outside the app. Its backdrop can cover a paid scene.
+  document.addEventListener('click', guardIntent, {capture:true, signal:lifetime.signal})
   window.addEventListener('online', () => {
     if (startup.value === 'offline') void start()
   }, {signal: lifetime.signal})

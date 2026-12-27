@@ -35,7 +35,7 @@ async function toggle() {
   <template v-if="visible">
     <button type="button" class="source-subscription compact" :class="{ secondary: subscribed }"
       :aria-pressed="subscribed" :aria-busy="saving" :aria-disabled="saving" :aria-describedby="failure ? statusId : undefined"
-      :title="failure ? t[failure] : subscribed ? copy.remove : copy.add" :data-size="copy.saved" @click="toggle">
+      :title="failure ? t[failure] : subscribed ? copy.remove : copy.add" :data-size="copy.saved" :data-intent="'subscription:' + name" @click="toggle">
       <span>{{ saving ? copy.saving : failure ? t.retry : subscribed ? copy.saved : copy.add }}</span>
     </button>
     <span :id="statusId" class="sr-only" role="status">{{ failure ? t[failure] : '' }}</span>

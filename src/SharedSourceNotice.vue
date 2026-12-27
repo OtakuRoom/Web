@@ -54,7 +54,7 @@ async function addAndOpen() {
     </template>
     <p :id="statusId" role="status">{{ offline ? t.offline : allowed && failure ? t[failure] : '' }}</p>
     <div class="actions">
-      <button v-if="allowed" type="button" class="add-shared-source" :aria-busy="saving"
+      <button v-if="allowed" type="button" class="add-shared-source" data-intent="add-source" :aria-busy="saving"
         :aria-disabled="saving || offline" :aria-describedby="statusId" @click="addAndOpen">
         {{ saving ? t.loading : copy.add }}
       </button>
