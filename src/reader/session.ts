@@ -10,6 +10,7 @@ import { supportedSceneKind } from '../catalog/metadata'
 import { CorruptMediaError, mediaIssue, UnavailableAttachmentError } from '../media/native-assets'
 import { abortScope, waitFor } from '../network/abort-scope'
 import { albumEntry } from '../records/edition'
+import type { SceneHistory } from '../records/sceneHistory'
 import { rememberLastRead } from '../records/storage'
 import { frameInView, readingPaused, visualMedia, type ReaderAction } from './state'
 
@@ -17,7 +18,7 @@ export type Purchase = 'scene' | 'attachment'
 export type ReaderPhase = Purchase | 'loading' | 'ready' | 'pending' | 'interrupted' | 'login' | 'retry' | 'reload'
   | 'busy' | 'limit' | 'readerMissing' | 'assets' | 'unavailable' | 'corrupt' | 'unsupported'
 export type ReaderNotice = 'insufficient' | 'denied' | 'dailyLimit' | 'read' | 'decode'
-interface Publication { view: AlbumView; scene: PublicScene }
+interface Publication { view: AlbumView; scene: PublicScene; visits?: SceneHistory }
 
 export function videoAction(item: ReaderAction) {
   return !!item.video || (!!item.media && visualMedia(item.media.type) === 'video')
@@ -232,7 +233,9 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
     const attachment = scene.layout === 'attachment' || videoAction(item)
     if (session.reported && (!attachment || session.attachmentShown)) return
     const kind = attachment ? undefined : 'scene'
-    if (!session.reported) {
+    // Browsing history leaves the normal reading position intact. Delivery
+    // still needs confirmation for this edition, including paid attachments.
+    if (!session.reported && !props.visits) {
       const { album } = session.view
       rememberLastRead(user.value, albumEntry(album, session.scene), album)
     }

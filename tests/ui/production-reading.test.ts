@@ -418,6 +418,172 @@ describe('verified multi-manifest sources', () => {
     expect(readFile).toHaveBeenCalledTimes(4)
   })
 
+  it('opens a late directory before optional ratings and verifies its signed page again on repeat', async () => {
+    productionEnv()
+    const {generateKeyPair, publicKeyToProtobuf} = await import('@libp2p/crypto/keys')
+    const {album: schema, p2p} = await import('../../src/content/schema/publication.static.js')
+    const key = await generateKeyPair('Ed25519')
+    const text = new TextEncoder()
+    const files = new Map<string, Uint8Array>()
+    async function store(bytes: Uint8Array) {
+      const id = CID.createV1(0x55, await sha256.digest(bytes)).toString()
+      files.set(id, bytes)
+      return id
+    }
+    const manifests = []
+    for (const identity of ['a', 'b', 'c', 'd']) {
+      const ipfsHash = identity === 'd' ? album : await store(text.encode(identity))
+      const metaIpfsHash = await store(schema.AlbumMetaList.encode({albums: [{
+        identity, ipfsHash, version: 1, publicKey: publicKeyToProtobuf(key.publicKey),
+        signature: await key.sign(text.encode(identity)), ipfsHashSignature: await key.sign(text.encode(ipfsHash + '@1')),
+      }]}).finish())
+      const extendIpfsHash = await store(schema.AlbumExtendList.encode({albums: [{identity, rating: 4, ratingNum: 2}]}).finish())
+      manifests.push({sourceAddress: first, metaIpfsHash, extendIpfsHash})
+    }
+    const head = '/ipfs/' + await store(p2p.Source.encode({manifests}).finish())
+    const directory = '/ipfs/' + album + '/scene_meta_list'
+    files.set(directory, schema.SceneMetaList.encode({scenes: [{identity: 's', version: 1, ipfsHash: album}]}).finish())
+    const reads: string[] = []
+    const resolveName = vi.fn(async () => head)
+    let publish!: (body: Uint8Array) => void
+    vi.doMock('../../src/network/client', () => ({NetworkClient: class {
+      clearMediaCache = vi.fn()
+      observeOperation(fn: typeof publish) { publish = fn }
+      async readOperation() { publish(policy({official:[first]})) }
+      resolveName = resolveName
+      async readFile(path: string) {
+        reads.push(path)
+        return files.get(path === head ? head.slice(6) : path)!
+      }
+    }}))
+    const {loadAlbum, loadSource} = await import('../../src/app/runtime')
+    const open = () => loadAlbum(album, first, signal())
+    const view = await open()
+    expect(view.scenes[0].identity).toBe('s')
+    expect(reads).toEqual([head, ...manifests.map(m => m.metaIpfsHash), directory])
+    await expect(view.loadRating!(signal())).resolves.toMatchObject({rating: 4, ratingNum: 2})
+    expect(reads.at(-1)).toBe(manifests[3].extendIpfsHash)
+    expect((await loadSource(first, signal())).albums.map(item => item.rating)).toEqual([4, 4, 4, 4])
+    reads.length = 0
+    resolveName.mockClear()
+    await open()
+    expect(resolveName).toHaveBeenCalledTimes(1)
+    expect(reads).toEqual([head, manifests[3].metaIpfsHash, directory])
+    const target = manifests[3].metaIpfsHash
+    const modified = schema.AlbumMetaList.decode(files.get(target)!)
+    modified.albums[0].version = 2
+    files.set(target, schema.AlbumMetaList.encode(modified).finish())
+    await expect(open()).rejects.toThrow('signature')
+    publish(policy({official:[second]}))
+    await expect(view.loadRating!(signal())).rejects.toThrow('catalog')
+    expect(reads.at(-1)).toBe(target)
+  })
+
+  it('scopes each position hint to a signed path, authorized source and catalog generation', async () => {
+    const {content, readSource, readAlbums, calls, publish, manifests, entry} = await fixture()
+    readAlbums.mockResolvedValueOnce([]).mockResolvedValueOnce([entry])
+    await content.loadAlbum(album, first, signal())
+    readSource.mockResolvedValueOnce({sourceName:first, signedPath:'v2', manifests})
+    await content.loadAlbum(album, first, signal())
+    await content.loadAlbum(album, second, signal())
+    publish(policy({official:[first]}))
+    await content.loadAlbum(album, first, signal())
+    expect(calls()).toEqual(['a', 'b', 'a', 'a', 'a'])
+  })
+
+  it('does not fall through to a later identity when the known manifest stalls', async () => {
+    const {content, readAlbums, readScenes, entry, calls} = await fixture()
+    readAlbums.mockResolvedValueOnce([]).mockResolvedValueOnce([entry])
+    await content.loadAlbum(album, first, signal())
+    const laterEdition = {...entry, identity: 'different'}
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout).mockResolvedValueOnce([laterEdition])
+    await expect(content.loadAlbum(album, first, signal())).rejects.toBe(timeout)
+    expect(calls()).toEqual(['a', 'b', 'b', 'b'])
+    expect(readScenes).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([1, 3])('a known page owns a source-less link on timeout (%i manifests)', async count => {
+    const {content, readAlbums, readSource, readScenes, entry, manifests} = await fixture()
+    readSource.mockImplementation(async sourceName => ({sourceName, signedPath: 'v1', manifests: manifests.slice(0, count)}))
+    if (count > 1) readAlbums.mockResolvedValueOnce([])
+    readAlbums.mockResolvedValueOnce([entry])
+    const view = await content.loadAlbum(album, undefined, signal())
+    expect(view.source.sourceName).toBe(first)
+    const unrelated = {...entry, identity: 'unrelated'}
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout).mockResolvedValueOnce([unrelated])
+    await expect(content.loadAlbum(album, undefined, signal())).rejects.toBe(timeout)
+    expect(readSource.mock.calls.map(([name]) => name)).toEqual([first, first])
+    expect(readScenes).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([first, undefined])('a partial match still stops at its verified page on retry, source %s', async source => {
+    const {content, readSource, readAlbums, readScenes, entry, calls} = await fixture()
+    const later = {...entry, identity: 'different'}
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout).mockResolvedValueOnce([entry])
+    await content.loadAlbum(album, source, signal())
+    readAlbums.mockResolvedValueOnce([]).mockRejectedValueOnce(timeout)
+      .mockRejectedValueOnce(timeout).mockResolvedValueOnce([later])
+    await expect(content.loadAlbum(album, source, signal())).rejects.toBe(timeout)
+    expect(calls()).toEqual(['a', 'a', 'b', 'a', 'b', 'b'])
+    expect(readSource.mock.calls.map(([name]) => name)).toEqual([first, first])
+    expect(readScenes).toHaveBeenCalledTimes(1)
+  })
+
+  it('a slow partial lookup cannot replace a first page verified meanwhile', async () => {
+    const {content, readAlbums, readScenes, entry} = await fixture()
+    let release!: () => void
+    const ready = new Promise<void>(done => { release = done })
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout).mockImplementationOnce(async () => {
+      await ready
+      return [{...entry, identity: 'different'}]
+    })
+    const slow = content.loadAlbum(album, undefined, signal())
+    await vi.waitFor(() => expect(readAlbums).toHaveBeenCalledTimes(3))
+    expect((await content.loadAlbum(album, first, signal())).album).toBe(entry)
+    release()
+    await expect(slow).rejects.toThrow('earlier album page')
+    expect(readScenes).toHaveBeenCalledTimes(1)
+  })
+
+  it('checks an unverified prefix until the first matching page is established', async () => {
+    const {content, readAlbums, entry, calls} = await fixture()
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout).mockResolvedValueOnce([entry])
+      .mockResolvedValueOnce([]).mockResolvedValueOnce([entry]).mockResolvedValueOnce([entry])
+    for (let i = 0; i < 3; i++) await content.loadAlbum(album, first, signal())
+    expect(calls()).toEqual(['a', 'a', 'b', 'a', 'b', 'b'])
+  })
+
+  it('never changes publishers if the known source metadata times out on a source-less link', async () => {
+    const {content, readSource, readScenes, calls} = await fixture()
+    await content.loadAlbum(album, undefined, signal())
+    readSource.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+    await expect(content.loadAlbum(album, undefined, signal())).rejects.toBe(timeout)
+    expect(readSource.mock.calls.map(([name]) => name)).toEqual([first, first, first])
+    expect(calls()).toEqual(['a'])
+    expect(readScenes).toHaveBeenCalledTimes(1)
+  })
+
+  it('a partial scan keeps its publisher but never skips an unchecked earlier page', async () => {
+    const {content, readSource, readAlbums, readScenes, entry, calls} = await fixture()
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout).mockResolvedValueOnce([entry])
+    await content.loadAlbum(album, undefined, signal())
+    readSource.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+    await expect(content.loadAlbum(album, undefined, signal())).rejects.toBe(timeout)
+    expect(readSource.mock.calls.map(([name]) => name)).toEqual([first, first, first])
+    await content.loadAlbum(album, undefined, signal())
+    expect(calls()).toEqual(['a', 'a', 'b', 'a'])
+    expect(readScenes).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not switch publishers when the previously verified page has no matching album', async () => {
+    const {content, readAlbums, readSource, readScenes} = await fixture()
+    await content.loadAlbum(album, undefined, signal())
+    readAlbums.mockResolvedValueOnce([])
+    await expect(content.loadAlbum(album, undefined, signal())).rejects.toThrow('no longer lists')
+    expect(readSource.mock.calls.map(([name]) => name)).toEqual([first, first])
+    expect(readScenes).toHaveBeenCalledTimes(1)
+  })
+
   it('stops at a verified match and retries only its scene list', async () => {
     const {content, calls, readScenes, entry} = await fixture()
     readScenes.mockRejectedValueOnce(timeout)
@@ -534,13 +700,17 @@ describe('verified multi-manifest sources', () => {
   })
 
   it('does not treat a missing page as evidence the target is absent', async () => {
-    const {content, readAlbums, calls, readSource, manifests} = await fixture()
+    const {content, readAlbums, calls, readSource, manifests, entry} = await fixture()
     readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
     await expect(content.loadAlbum(album, first, signal())).rejects.toThrow('Could not check all')
     expect(calls()).toEqual(['a', 'a', 'b', 'c'])
-    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout).mockResolvedValueOnce([{ipfsHash:album}])
-    await expect(content.loadAlbum(album, first, signal())).resolves.toMatchObject({album:{ipfsHash:album}})
+    const later = {...entry, identity:'later'}
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout).mockResolvedValueOnce([later])
+    expect((await content.loadAlbum(album, first, signal())).album).toBe(later)
     expect(calls().slice(4)).toEqual(['a', 'a', 'b'])
+    // The first page has recovered and owns the same CID under a different identity.
+    expect((await content.loadAlbum(album, first, signal())).album).toBe(entry)
+    expect(calls().slice(7)).toEqual(['a'])
     readSource.mockResolvedValueOnce({sourceName:first, signedPath:'v2', manifests:manifests.slice(0,1)})
     readAlbums.mockRejectedValue(timeout)
     await expect(content.loadAlbum(album, first, signal())).rejects.toThrow('Could not check all')

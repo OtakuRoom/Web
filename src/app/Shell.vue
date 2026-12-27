@@ -26,7 +26,12 @@ const route = useRoute()
 const stage = ref<'config' | 'ready' | 'offline' | 'error'>()
 const reading = computed(() => route.name === 'scene')
 const inWorkshop = computed(() => ['home', 'explore', 'categories', 'search', 'favorites', 'history'].includes(String(route.name)))
-const viewKey = computed(() => route.name === 'album' || reading.value ? 'publication/' + route.params.cid : route.path)
+const viewKey = computed(() => {
+  // Keep the history reader's fullscreen host mounted across album changes.
+  // The directory and media still change with the verified route.
+  if (reading.value && window.history.state?.sceneHistory) return 'scene-history'
+  return route.name === 'album' || reading.value ? 'publication/' + route.params.cid : route.path
+})
 const settings = computed(() => route.name === 'settings')
 const account = computed(() => accountState.value.status === 'signed-in' ? accountState.value : undefined)
 const balance = computed(() => account.value?.coin === undefined ? '' : String(account.value.coin) + ' ' + t.value.coins)
@@ -214,7 +219,7 @@ h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .account-enter:hover { background: var(--pressed) }
 .avatar { background: var(--tonal); color: var(--on-tonal); width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center }
 .coin { color: #a56509 }
-:global(html[data-theme=dark]) .coin { color: #ffcc6b }
+html[data-theme=dark] .coin { color: #ffcc6b }
 .balance { font-variant-numeric: tabular-nums; max-width: min(24vw, 160px) }
 .account-enter .avatar, .account-enter .coin { flex: none }
 .language { overflow: hidden; display: grid; place-items: center; position: relative; height: 44px; width: 44px; border-radius: 50% }
@@ -224,7 +229,7 @@ h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .gift-enter { color: var(--primary) }
 @media (min-width: 1080px) {
   .rail-toggle { display: inline-flex; margin: 0 0 16px }
-  :global(html[data-rail=expanded]) .site-nav a { font-size: 14px; gap: 6px; min-height: 72px }
+  html[data-rail=expanded] .site-nav a { font-size: 14px; gap: 6px; min-height: 72px }
 }
 @media (max-width: 1079px) {
   .site-nav span { font-size: 11px; max-width: 68px }

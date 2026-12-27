@@ -10,6 +10,7 @@ export const labels = useLabels({
   previousFile: ['上个文件', '上一個檔案', 'Previous file', '前のファイル'],
   nextFile: ['下个文件', '下一個檔案', 'Next file', '次のファイル'],
   page: ['第 {n} 页', '第 {n} 頁', 'Page {n}', '{n} ページ'],
+  viewAlbum: ['查看相册', '檢視相簿', 'View album', 'アルバムを表示'],
   backToAlbum: ['返回相册', '返回相簿', 'Back to album', 'アルバムに戻る'],
   sceneList: ['切换场景', '切換場景', 'Switch scene', 'シーン切替'],
   pageList: ['页面列表', '頁面清單', 'Pages', 'ページ一覧'],

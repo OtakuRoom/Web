@@ -762,3 +762,51 @@ for (const [width,height,route] of [[844,390,'account'],[320,568,'gifts']] as co
     expect(await videoLedger(page)).toEqual([1,1,2])
   })
 }
+
+test('reviewing a scene preserves normal paused video time, speed and authorization', async ({ page }) => {
+  await videoPage(page, streamed)
+  const originalDocument = await page.evaluateHandle(() => document)
+  await page.getByRole('button', { name: 'Play using coins' }).press('Enter')
+  const video = page.locator('.reader-video video')
+  const snapshot = () => video.evaluate((v: HTMLVideoElement) => {
+    const ctx = document.createElement('canvas').getContext('2d')!
+    if (!v.seeking && v.readyState >= 2) ctx.drawImage(v, 0, 0)
+    const [red, , blue] = ctx.getImageData(10, 10, 1, 1).data
+    return { time: v.currentTime, rate: v.playbackRate, paused: v.paused, seeking: v.seeking,
+      frame: red - blue > 160 ? 'red' : blue - red > 160 ? 'blue' : 'missing' }
+  })
+  async function pauseAt(time: number, rate: number) {
+    await expect(video).toHaveJSProperty('videoWidth', 32)
+    await page.locator('.video-extra select').selectOption(String(rate))
+    await video.evaluate((v: HTMLVideoElement, time) => { v.pause(); v.currentTime = time }, time)
+    await expect.poll(snapshot).toMatchObject({ rate, paused: true, seeking: false, frame: time < 1 ? 'red' : 'blue' })
+  }
+
+  await expect(video).toHaveJSProperty('videoWidth', 32)
+  await playUntilProgress(video)
+  // Seek between frame boundaries on the 2 fps fixture.
+  await pauseAt(.25, 1.25)
+  const normal = await snapshot()
+  expect(normal.time).toBeGreaterThan(0)
+  await page.waitForFunction(() => Object.keys(localStorage).some(key => key.startsWith('otakuroom-last-read-v1:')))
+  expect(await videoLedger(page)).toEqual([1, 1, 1])
+
+  await page.locator('.reader-options').click()
+  await page.getByRole('dialog').getByRole('link', { name: 'History', exact: true }).click()
+  await page.getByRole('button', { name: 'Scene History' }).click()
+  await page.locator('.saved-list a').first().click()
+  await expect(page).toHaveURL(scenePath('one'))
+  await expect(page.locator('.scene-position')).toContainText('History')
+  await pauseAt(1.25, .75)
+  expect((await snapshot()).time).toBeGreaterThan(normal.time)
+  expect(await videoLedger(page)).toEqual([1, 1, 2])
+
+  await page.getByRole('button', { name: 'History', exact: true }).click()
+  await page.getByRole('button', { name: 'Album History' }).click()
+  await page.locator('.resume-link a').first().click()
+  await expect(page).toHaveURL(scenePath('one'))
+  await expect(page.locator('.scene-position')).not.toContainText('History')
+  await expect.poll(snapshot).toEqual({ ...normal, time: expect.closeTo(normal.time, 2) })
+  expect(await originalDocument.evaluate(doc => doc === document)).toBe(true)
+  expect(await videoLedger(page)).toEqual([1, 1, 3])
+})

@@ -106,6 +106,22 @@ const records = computed(() => {
 })
 const groups = computed(() => records.value.filter(group => matchesTitle(group.entry) || group.visits.some(matchesTitle)))
 
+const visitList = computed(() => category.value === 'scenes' ? groups.value.map(row => row.entry) : undefined)
+
+// A visit queued behind another tab's write may arrive after Back restored
+// this list. Moving a keyed row can blur its still-connected link.
+watch(history, async () => {
+  const link = document.activeElement
+  if (!(link instanceof HTMLAnchorElement) || !link.closest('.saved-list')) return
+  const top = link.getBoundingClientRect().top
+  await nextTick()
+  if (!link.isConnected) return
+  if (document.activeElement === document.body) link.focus({ preventScroll: true })
+  if (document.activeElement === link && top >= 0 && top < innerHeight) {
+    window.scrollBy(0, link.getBoundingClientRect().top - top)
+  }
+})
+
 // The native toggle event can arrive after a fast navigation to a visit.
 // Save expansion on activation so Back can focus even the first such link.
 function toggle(key: string) {
@@ -198,7 +214,7 @@ const notice = computed(() => {
     </div>
     <ul v-if="groups.length" class="saved-list" :class="{ rows: list }">
       <li v-for="group in groups" :key="group.key" :class="{ card: list, open: expanded.includes(group.key) }">
-        <RecordLink :entry="group.entry" :list="list" :detail="group.edition?.hint">
+        <RecordLink :entry="group.entry" :list="list" :detail="group.edition?.hint" :visits="visitList">
           <button class="icon-button" :data-intent="'forget:' + group.key" :disabled="busy || retry || waiting || connecting" aria-haspopup="dialog"
                   :aria-label="[group.album ? labels.removeBook : labels.removeOne, group.entry.title, group.edition?.hint].filter(Boolean).join(' · ')"
                   :title="group.album ? labels.removeBook : labels.removeOne" @click="ask(group)"><Icon name="trash" :size="19" /></button>

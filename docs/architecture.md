@@ -15,6 +15,7 @@ There is no content proxy, local repository, upload or editing endpoint.
 | Open an album | [albumDetails](../src/workshop/albumDetails.ts), [SceneGrid](../src/workshop/SceneGrid.vue) | A repeated title cannot identify an edition. Locate scenes by their published identity. Never request a purchase on navigation. |
 | Read a scene | [session](../src/reader/session.ts), [access](../src/reader/access.ts), [ledger](../src/account/ledger.ts) | Establish account, policy and reader ownership before sending. Keep scene and attachment consent separate. |
 | Resume or return | [navigation](../src/app/navigation.ts), [records](../src/records/storage.ts), [position](../src/reader/position.ts) | Restore the same card and keyboard focus once the directory settles, or as soon as a card originally selected during loading reappears. An explicit gesture cancels restoration. Only a displayed frame advances reading progress. |
+| Review past scenes | [Scene History](../src/records/sceneHistory.ts), [reader](../src/reader/ReaderPage.vue) | Only an opaque selection key goes into browser history. Recheck access for each visit and preserve normal reading progress. An expired selection returns to the list. |
 | Manage an account or open Gift | [account session](../src/account/session.ts), [GiftPanel](../src/account/GiftPanel.vue) | Revalidate the current identity. Show only permitted text inventory. Never send a reward request from the gift screen. |
 
 The route names in [routes.ts](../src/app/routes.ts) are shared by direct
@@ -58,15 +59,27 @@ four languages.
    active catalog before display, removal or restoration. The server protocol
    has no purchase lookup, advance quote or idempotency key. Browser storage
    cannot reconcile a transaction on another device.
+7. A filtered scene review keeps its own bounded set of 24 viewports.
+   Do not overwrite or evict normal page, zoom or paused playback positions.
+   Replacing the selection, changing accounts or losing catalog access drops
+   the review. A shared URL carries only the canonical scene location.
 
 ## Bounded work
 
 - Directory readers publish verified partial results, retry missing manifests
   and cancel obsolete requests. A previously displayed result must not survive
-  a revoked source or account change.
+  a revoked source or account change. A direct link skips optional statistics.
+  When the directory is visible, it can request the album rating separately.
+  The [catalog](../src/app/runtime.ts) remembers at most 64 verified page
+  locations by catalog generation, source and album CID. Resolve the name
+  again on every open. Skip earlier pages only for the same signed path and
+  a verified prefix. Recheck the matching page. A timeout while checking a
+  known publisher or page must not select another edition with that CID.
 - [Artwork](../src/ui/Artwork.vue) limits transfer and decode concurrency,
   retires distant images and releases object URLs. The [public preview cache](../src/catalog/artwork.ts)
   accounts for both the Blob and retained bytes under a shared 8 MiB limit.
+  Source records retain only an icon availability flag. Read an evicted icon
+  from its original signed path after checking current permissions.
 - The [video bridge](../src/media/video-bridge.ts) gives the page's media
   element an opaque same-origin handle. Its [worker](../public/media-worker.js)
   binds reads to the requesting tab. The reader checks permission before

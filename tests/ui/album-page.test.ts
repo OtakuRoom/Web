@@ -102,6 +102,28 @@ describe('album and scene links', () => {
     expect(read).toHaveBeenCalledTimes(1)
   })
 
+  it('requests ratings only on the album page and discards late scores after entering the reader', async () => {
+    let finish!: (score: { rating: number; ratingNum: number }) => void
+    const loadRating = vi.fn(async (_signal: AbortSignal) => ({ rating: 4, ratingNum: 2 }))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    read.mockResolvedValue({ ...view, loadRating })
+    const page = start(albumPath(cid, source, 'ice'))
+    await vi.waitFor(() => expect(page.phase.value).toBe('ready'))
+    expect(loadRating).not.toHaveBeenCalled()
+    const directory = page.current.value
+    page.url.value = path
+    await nextTick()
+    expect(loadRating).toHaveBeenCalledTimes(1)
+    page.url.value = albumPath(cid, source, 'snow')
+    await nextTick()
+    expect(loadRating.mock.calls[0][0].aborted).toBe(true)
+    finish({ rating: 1, ratingNum: 1 })
+    page.url.value = path
+    await vi.waitFor(() => expect(page.score.value).toMatchObject({ rating: 4, ratingNum: 2 }))
+    expect(page.current.value).toBe(directory)
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
   it('drops the old directory immediately and ignores a late read from the previous source', async () => {
     let finish!: (value: AlbumView) => void
     read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))

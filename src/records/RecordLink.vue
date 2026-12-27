@@ -1,14 +1,23 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
 import { resumeReading } from '../app/navigation'
 import { parseShare } from '../app/links'
 import { t } from '../locales'
 import Artwork from '../ui/Artwork.vue'
 import Icon from '../ui/Icon.vue'
 import { recordPreview } from './artwork'
+import { openVisit } from './sceneHistory'
 import type { LibraryEntry } from './storage'
 
-const props = defineProps<{ entry: LibraryEntry; list?: boolean; resume?: boolean; detail?: string }>()
+const props = defineProps<{
+  entry: LibraryEntry
+  list?: boolean
+  resume?: boolean
+  detail?: string
+  visits?: readonly LibraryEntry[]
+}>()
+const router = useRouter()
 const path = computed(() => parseShare(props.entry.path)!)
 const preview = computed(() => recordPreview(path.value))
 const kind = computed(() => path.value.startsWith('/source/') ? 'source' : path.value.includes('/scene/') ? 'scene' : 'album')
@@ -36,6 +45,8 @@ const initial = computed(() => String.fromCodePoint(title.value.codePointAt(0)!)
       <small v-else-if="list" class="muted">{{ t[kind] }}</small>
       <a v-if="resume" :href="path" :data-place="'resume:' + path" :title="title" :aria-description="t.resume"
          @click="resumeReading($event, path)"><span dir="auto">{{ title }}</span></a>
+      <a v-else-if="visits" :href="path" :data-place="path" :title="title"
+         @click="openVisit($event, router, path, visits)"><span dir="auto">{{ title }}</span></a>
       <RouterLink v-else :to="path" :data-place="path" :title="title"
                   :aria-description="detail"><span dir="auto">{{ title }}</span></RouterLink>
     </div>

@@ -522,12 +522,19 @@ test('hover and keyboard preview signed metadata without changing navigation or 
   expect(catalog.outside).toEqual([])
 })
 
-test('keyboard preview follows Tab into the next row and closes on a subsequent scroll', async ({ page }) => {
+for (const delayed of [false, true]) test('keyboard preview follows Tab into the next row and closes on a subsequent scroll' +
+  (delayed ? ' after multi-frame focus scrolling' : ''), async ({ page }) => {
   const catalog = await prepareCatalog(page)
   await page.setViewportSize({ width: 844, height: 390 })
   await page.goto('/search')
   await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
   const cards = page.locator('.album-grid a')
+  // WebKit can finish scrolling the focused card a frame after focus.
+  if (delayed) await cards.nth(4).evaluate(link => {
+    link.addEventListener('focus', () => requestAnimationFrame(() => {
+      link.scrollIntoView({ block: 'center', behavior: 'instant' })
+    }), { once: true })
+  })
   await cards.nth(3).focus()
   const before = await page.evaluate(() => scrollY)
   await page.keyboard.press('Tab')

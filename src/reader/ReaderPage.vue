@@ -10,6 +10,8 @@ import { pendingPolicy, sourceCatalogRevision, type AlbumView, type PublicScene 
 import { locale, localeOptions, t } from '../locales'
 import { albumEntry } from '../records/edition'
 import FollowButton from '../records/FollowButton.vue'
+import { labels as records } from '../records/labels'
+import type { SceneHistory } from '../records/sceneHistory'
 import Icon from '../ui/Icon.vue'
 import ShareButton from '../ui/ShareButton.vue'
 import Sheet from '../ui/Sheet.vue'
@@ -23,16 +25,21 @@ import { useReaderSession, videoAction } from './session'
 import { moveAction, onReadingPause, presentation, readingPaused, rightToLeft, type ReaderAction, type ReadingDirection } from './state'
 import './reader.css'
 
-const props = defineProps<{ view: AlbumView; scene: PublicScene }>()
-const emit = defineEmits<{ back: []; change: [scene: PublicScene]; displayed: [scene: PublicScene] }>()
+const props = defineProps<{ view: AlbumView; scene: PublicScene; visits?: SceneHistory }>()
+const emit = defineEmits<{ back: []; change: [scene: PublicScene]; visit: [index: number]; displayed: [scene: PublicScene] }>()
 const route = useRoute()
 const root = ref<HTMLElement>()
 const stage = ref<InstanceType<typeof ReaderStage>>()
 const index = ref(0)
 const zoom = ref(1)
 const direction = ref<ReadingDirection>('auto')
-const indexOfScene = computed(() => props.view.scenes.indexOf(props.scene))
-const remaining = computed(() => Math.max(0, props.view.scenes.length - indexOfScene.value - 1))
+const albumIndex = computed(() => props.view.scenes.indexOf(props.scene))
+const indexOfScene = computed(() => props.visits?.index ?? albumIndex.value)
+const sceneCount = computed(() => props.visits?.entries.length ?? props.view.scenes.length)
+const remaining = computed(() => Math.max(0, sceneCount.value - indexOfScene.value - 1))
+const slideScenes = computed(() => props.visits ? 0 : remaining.value)
+const albumLink = computed(() => albumPath(props.view.album.ipfsHash, props.view.album.sourceName) + '&scene=' + props.scene.identity)
+const backLabel = computed(() => props.visits ? t.value.history : labels.value.backToAlbum)
 const position = computed(() => positionKey(props.view, props.scene, accountRevision.value, sourceCatalogRevision.value))
 const account = computed(() => accountState.value.status === 'signed-in' ? accountState.value : undefined)
 const favorite = computed(() => albumEntry(props.view.album, props.scene))
@@ -43,11 +50,11 @@ const share = computed<PublicShareTarget>(() => ({
 const overlay = ref<'options' | 'list' | 'slides' | 'gift'>()
 const online = ref(navigator.onLine)
 const hidden = ref(document.hidden)
-const full = ref(false)
+const full = defineModel<boolean>('full', { default: false })
 const hideTools = ref(false)
 const wide = matchMedia('(min-width: 1024px) and (min-height: 540px)')
 const desktop = ref(wide.matches)
-const details = ref(wide.matches)
+const details = defineModel<boolean>('sidebar', { default: true })
 const duration = ref(4)
 const paid = ref(false)
 const slideReady = ref(false)
@@ -70,16 +77,17 @@ const rtl = computed(() => rightToLeft(content.value?.layout ?? 'stack', directi
 const video = computed(() => item.value && videoAction(item.value))
 const files = computed(() => content.value?.layout === 'attachment')
 const canSlide = computed(() => !receiptFailed.value && !!content.value && ['stack', 'tileLeft', 'tileRight'].includes(content.value.layout) &&
-  !video.value && mode.value !== 'cascade' && (index.value + 1 < pages.value.length || remaining.value > 0))
+  !video.value && mode.value !== 'cascade' && (index.value + 1 < pages.value.length || slideScenes.value > 0))
 const canTurn = computed(() => content.value?.layout === 'tileLeft' || content.value?.layout === 'tileRight')
 const showList = computed(() => desktop.value && details.value && !full.value)
 const blocked = computed(() => hidden.value || !allowed.value || !!overlay.value)
 const appUrl = computed(() => allowed.value
   ? nativeShare(albumPath(props.view.album.ipfsHash, props.view.source.sourceName, props.scene.identity)) : undefined)
-const sceneName = computed(() => props.scene.bookmark || t.value.scene + ' ' + (indexOfScene.value + 1))
-const sceneCounter = computed(() => (indexOfScene.value + 1) + ' / ' + props.view.scenes.length)
+const sceneName = computed(() => props.scene.bookmark || t.value.scene + ' ' + (albumIndex.value + 1))
+const sceneCounter = computed(() => (indexOfScene.value + 1) + ' / ' + sceneCount.value)
+const detailTitle = computed(() => props.visits ? records.value.scenes : labels.value.detail)
 const overlayTitle = computed(() => overlay.value === 'slides' ? labels.value.slides : overlay.value === 'list'
-  ? labels.value.detail : overlay.value === 'gift' ? t.value.gifts : t.value.more)
+  ? detailTitle.value : overlay.value === 'gift' ? t.value.gifts : t.value.more)
 
 function focus() { root.value?.focus({ preventScroll: true }) }
 
@@ -99,7 +107,7 @@ function pause() {
 
 function allowedSlide(scene: PublicScene) {
   const consent = run.value
-  return !!consent?.paid && consent.view === props.view && consent.next === scene && !readingPaused() &&
+  return !props.visits && !!consent?.paid && consent.view === props.view && consent.next === scene && !readingPaused() &&
     consent.width === innerWidth && consent.height === innerHeight && innerHeight >= 180 && innerWidth >= 240
 }
 
@@ -111,7 +119,7 @@ function schedule() {
   timer = setTimeout(() => {
     if (plan !== run.value || blocked.value || readingPaused() || !stage.value?.visible() ||
         innerWidth !== plan.width || innerHeight !== plan.height) return stopSlides()
-    const next = moveAction(index.value, pages.value.length, 1, indexOfScene.value, props.view.scenes.length)
+    const next = moveAction(index.value, pages.value.length, 1, indexOfScene.value, sceneCount.value)
     if (!next) return stopSlides()
     if ('action' in next) {
       index.value = next.action
@@ -119,7 +127,7 @@ function schedule() {
     } else {
       // Leaving the scene discards its only receipt retry. End this run even
       // if a delayed save later succeeds, so no further debit is automatic.
-      if (savingReceipt.value || receiptFailed.value) return stopSlides()
+      if (props.visits || savingReceipt.value || receiptFailed.value) return stopSlides()
       plan.next = props.view.scenes[indexOfScene.value + 1]
       emit('change', plan.next)
     }
@@ -152,11 +160,12 @@ function presented(page: ReaderAction, element: Element) {
 }
 
 function changeScene(n: number) {
-  const scene = props.view.scenes[n]
-  if (!scene || !allowed.value) return
+  if (n < 0 || n >= sceneCount.value || !allowed.value) return
   pause()
   overlay.value = undefined
-  if (scene !== props.scene) emit('change', scene)
+  if (n === indexOfScene.value) return
+  if (props.visits) emit('visit', n)
+  else emit('change', props.view.scenes[n])
 }
 function choose(n: number) {
   if (!pages.value[n]) return
@@ -165,7 +174,7 @@ function choose(n: number) {
   index.value = n
 }
 function gesture(step: 1 | -1) {
-  const next = moveAction(index.value, pages.value.length, step, indexOfScene.value, props.view.scenes.length)
+  const next = moveAction(index.value, pages.value.length, step, indexOfScene.value, sceneCount.value)
   if (!next) return
   if ('action' in next) choose(next.action)
   else changeScene(indexOfScene.value + next.scene)
@@ -209,8 +218,9 @@ async function fullscreen(value: boolean) {
   focus()
   wake()
   try {
-    if (value) await root.value?.requestFullscreen?.({ navigationUI: 'hide' })
-    else if (document.fullscreenElement === root.value) await document.exitFullscreen()
+    const host = root.value?.closest<HTMLElement>('.history-reader') ?? root.value
+    if (value) await host?.requestFullscreen?.({ navigationUI: 'hide' })
+    else if (document.fullscreenElement === host) await document.exitFullscreen()
   } catch { /* Keep the in-page full view where the platform lacks fullscreen. */ }
 }
 
@@ -273,7 +283,7 @@ watch(phase, status => {
 })
 watch(content, async (data, previous) => {
   if (!data || previous) return
-  const last = recall(position.value)
+  const last = recall(position.value, props.visits?.positions)
   index.value = Math.max(0, data.actions.findIndex(page => page.id === last?.action))
   zoom.value = last?.zoom ?? 1
   if (last) direction.value = last.direction
@@ -308,10 +318,14 @@ onBeforeUnmount(() => {
            tabindex="-1" @pointerup.capture="revealTools" @touchend.capture.passive="revealTools"
            :aria-label="sceneName" @keydown="keydown" @pointermove="$event.pointerType === 'mouse' && wake()">
     <header class="reader-toolbar" :inert="hideTools">
-      <button class="icon-button" :aria-label="labels.backToAlbum" :title="labels.backToAlbum" @click="emit('back')"><Icon name="back" /></button>
+      <button class="icon-button" :aria-label="backLabel" :title="backLabel" @click="emit('back')"><Icon name="back" /></button>
       <div class="reader-title">
         <h1 class="ellipsis">{{ sceneName }}</h1>
-        <p class="muted"><span class="ellipsis" :title="view.album.name">{{ view.album.name }}</span><span class="scene-position"> · {{ sceneCounter }}</span></p>
+        <p v-if="visits" class="muted">
+          <span class="scene-position">{{ t.history }} {{ sceneCounter }} · </span>
+          <RouterLink class="ellipsis" :to="albumLink" :title="labels.viewAlbum">{{ view.album.name }}</RouterLink>
+        </p>
+        <p v-else class="muted"><span class="ellipsis" :title="view.album.name">{{ view.album.name }}</span><span class="scene-position"> · {{ sceneCounter }}</span></p>
       </div>
       <RouterLink class="reader-balance" :to="accountLink(route, '/account')" :title="t.account"
                   :aria-label="account?.coin === undefined ? t.account : t.account + ' ' + account.coin + ' ' + t.coins" @click="pause">
@@ -335,7 +349,7 @@ onBeforeUnmount(() => {
             <span v-if="savingReceipt" class="spinner" />{{ labels.retryReceipt }}
           </button>
         </div>
-        <ReaderStage v-if="content" :key="position" ref="stage" :content="content" :record-key="position"
+        <ReaderStage v-if="content" :key="position" ref="stage" :content="content" :record-key="position" :positions="visits?.positions"
                      :index="index" :direction="direction" :mode="mode" :rtl="rtl" :zoom="zoom"
                      :app-url="appUrl" :blocked="blocked" :hide-tools="hideTools" :repairing="repairing"
                      @select="choose" @zoom="zoom = $event; stopSlides()" @move="gesture" @visible="presented"
@@ -346,17 +360,17 @@ onBeforeUnmount(() => {
       <p v-if="pendingPolicy" class="reader-policy" role="status"><span class="spinner" /> {{ t.loading }}</p>
       <aside v-if="showList && allowed" class="reader-aside">
         <div class="spread">
-          <h2>{{ labels.detail }}</h2>
+          <h2>{{ detailTitle }}</h2>
           <button class="icon-button" :aria-label="t.close" @click="toggleList"><Icon name="close" :size="20" /></button>
         </div>
-        <ReaderList :scenes="view.scenes" :scene-index="indexOfScene" :content="content" :index="index"
+        <ReaderList :scenes="view.scenes" :visits="visits?.entries" :scene-index="indexOfScene" :content="content" :index="index"
                     @scene="changeScene" @select="choose" />
       </aside>
     </div>
 
     <footer class="reader-controls" :inert="hideTools">
       <div class="reader-adjust">
-        <button class="icon-button" :aria-label="labels.detail" :title="labels.detail" :aria-expanded="showList" @click="toggleList">
+        <button class="icon-button" :aria-label="detailTitle" :title="detailTitle" :aria-expanded="showList" @click="toggleList">
           <Icon name="list" />
         </button>
         <ZoomControls v-if="content && !video" :zoom="zoom" @scale="scale" />
@@ -367,7 +381,7 @@ onBeforeUnmount(() => {
         <button v-if="pages.length > 1" class="icon-button" :disabled="index === 0"
                 :aria-label="files ? labels.previousFile : labels.previousImage" :title="files ? labels.previousFile : labels.previousImage"
                 data-intent="previous-page" @click="choose(index - 1)"><Icon name="left" /></button>
-        <button class="reader-counter" :aria-label="labels.sceneList" :title="labels.detail" @click="toggleList">
+        <button class="reader-counter" :aria-label="labels.sceneList" :title="detailTitle" @click="toggleList">
           <span v-if="pages.length > 1" class="reader-progress" aria-live="polite">{{ index + 1 }} / {{ pages.length }}</span>
           <span v-else>{{ sceneCounter }}</span>
           <Icon name="up" :size="15" />
@@ -388,7 +402,7 @@ onBeforeUnmount(() => {
 
     <Sheet v-if="overlay" :title="overlayTitle" @close="overlay = undefined">
       <GiftPanel v-if="overlay === 'gift'" :source="view.source.sourceName" @close="overlay = undefined" />
-      <ReaderList v-else-if="overlay === 'list'" :scenes="view.scenes" :scene-index="indexOfScene" :content="content"
+      <ReaderList v-else-if="overlay === 'list'" :scenes="view.scenes" :visits="visits?.entries" :scene-index="indexOfScene" :content="content"
                   :index="index" @scene="changeScene" @select="choose" />
       <div v-else-if="overlay === 'slides'" class="stack">
         <label>{{ labels.duration }}
@@ -396,9 +410,9 @@ onBeforeUnmount(() => {
             <option v-for="n of [2, 4, 6, 10, 15, 30]" :key="n" :value="n">{{ labels.seconds.replace('{n}', String(n)) }}</option>
           </select>
         </label>
-        <label v-if="remaining" class="row slide-approval">
+        <label v-if="slideScenes" class="row slide-approval">
           <input v-model="paid" type="checkbox">
-          {{ labels.allowSlides.replace('{n}', String(remaining)) }}
+          {{ labels.allowSlides.replace('{n}', String(slideScenes)) }}
         </label>
         <p v-if="paid">{{ view.source.name || view.source.sourceName }} · {{ view.album.name }} · {{ labels.balance }} {{ account?.coin ?? '—' }} {{ t.coins }}</p>
         <p class="muted">{{ paid ? labels.slideCost : labels.slideScope }}</p>
@@ -429,7 +443,8 @@ onBeforeUnmount(() => {
           <small v-if="account?.lastCost !== undefined" class="muted">{{ labels.cost }} {{ account.lastCost }} {{ t.coins }}</small>
         </RouterLink>
         <RouterLink v-if="account" class="list-row" :to="accountLink(route, '/gifts')"><Icon name="gift" :size="21" />{{ t.gifts }}</RouterLink>
-        <RouterLink class="list-row" to="/history"><Icon name="history" :size="21" />{{ t.history }}</RouterLink>
+        <RouterLink v-if="visits" class="list-row" :to="albumLink"><Icon name="book" :size="21" />{{ labels.viewAlbum }}</RouterLink>
+        <RouterLink v-else class="list-row" to="/history"><Icon name="history" :size="21" />{{ t.history }}</RouterLink>
         <a v-if="appUrl" class="list-row" :href="appUrl" target="_blank" rel="noreferrer noopener"><Icon name="external" :size="21" />{{ labels.app }}</a>
       </div>
     </Sheet>

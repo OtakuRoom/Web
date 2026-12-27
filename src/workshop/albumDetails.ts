@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { parseSceneHint, parseShare, sourceHintOf } from '../app/links'
 import {
   currentPolicy, isProductionReading, loadAlbum, pendingPolicy, previewSourceNames,
-  sourceCatalogRevision, type AlbumView, type PublicScene,
+  sourceCatalogRevision, type AlbumRating, type AlbumView, type PublicScene,
 } from '../app/runtime'
 import { contentKey } from '../catalog/identity'
 import { fixedSources } from '../catalog/subscriptions'
@@ -51,6 +51,7 @@ export function useAlbum(path: () => string) {
   const location = computed(() => albumLocation(path()))
   const directory = shallowRef<Directory>()
   const offline = ref(!navigator.onLine)
+  const suspended = ref(false)
   const slow = ref(false)
   const phase = ref<'loading' | 'blocked' | 'failed' | 'ready'>('loading')
   const life = new AbortController()
@@ -126,9 +127,13 @@ export function useAlbum(path: () => string) {
   const { signal } = life
   window.addEventListener('offline', disconnect, { signal })
   window.addEventListener('online', reconnect, { signal })
-  window.addEventListener('pagehide', () => run?.abort(), { signal })
+  window.addEventListener('pagehide', () => {
+    suspended.value = true
+    run?.abort()
+  }, { signal })
   window.addEventListener('pageshow', event => {
     if (event.persisted) {
+      suspended.value = false
       offline.value = !navigator.onLine
       void open()
     }
@@ -145,5 +150,20 @@ export function useAlbum(path: () => string) {
     if (!pendingPolicy.value && !previewSourceNames().includes(snapshot.view.source.sourceName)) return
     return snapshot
   })
-  return { location, current, phase, offline, slow, open }
+
+  // Ratings belong to the album header. Keep the issued directory intact so
+  // a late response cannot restart reading or move the current selection.
+  const score = shallowRef<AlbumRating>()
+  const paused = () => suspended.value || pendingPolicy.value || offline.value || !!location.value?.reading
+  watch([current, paused], async ([snapshot, hidden], [previous], onCleanup) => {
+    if (snapshot !== previous) score.value = snapshot?.view.album
+    if (hidden || !snapshot?.view.loadRating || score.value?.rating !== undefined) return
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    try {
+      const stats = await snapshot.view.loadRating(request.signal)
+      if (!request.signal.aborted && !paused() && current.value === snapshot) score.value = stats
+    } catch { /* A missing score leaves the directory available. */ }
+  })
+  return { location, current, score, phase, offline, slow, open }
 }

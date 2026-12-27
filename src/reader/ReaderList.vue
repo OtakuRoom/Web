@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, ref, watch, type ObjectDirective } from 'vue'
 import type { PublicScene, SceneContent } from '../app/runtime'
 import { t } from '../locales'
+import { recordPreview } from '../records/artwork'
+import type { LibraryEntry } from '../records/storage'
 import Artwork from '../ui/Artwork.vue'
 import Icon from '../ui/Icon.vue'
 import { labels } from './labels'
@@ -9,6 +11,7 @@ import { attachmentParentKeys, attachmentRows, visualMedia, type ReaderAction } 
 
 const props = defineProps<{
   scenes: readonly PublicScene[]
+  visits?: readonly LibraryEntry[]
   sceneIndex: number
   index: number
   content?: SceneContent
@@ -24,7 +27,12 @@ const folders = computed(() => attachmentRows(pages.value, expanded.value))
 const count = 48
 const section = ref(Math.floor(props.sceneIndex / count))
 const first = computed(() => count * section.value)
-const scenes = computed(() => props.scenes.slice(first.value, first.value + count))
+const all = computed(() => props.visits ?? props.scenes)
+const scenes = computed(() => all.value.slice(first.value, first.value + count).map(item =>
+  'path' in item
+    ? { key: item.path, title: item.title || t.value.scene, preview: recordPreview(item.path) }
+    : { key: item.identity, title: item.bookmark || item.identity, preview: { scene: item } },
+))
 
 function toggle(key: string) {
   if (expanded.value.has(key)) expanded.value.delete(key)
@@ -85,15 +93,18 @@ onMounted(reveal)
     </div>
     <div ref="pane" class="entries">
       <template v-if="browse || !multiple">
-        <div v-if="props.scenes.length > count" class="spread list-page">
+        <div v-if="all.length > count" class="spread list-page">
           <button class="icon-button" :aria-label="t.back" :disabled="!section" @click="section--"><Icon name="left" /></button>
-          <span>{{ first + 1 }}–{{ first + scenes.length }} / {{ props.scenes.length }}</span>
-          <button class="icon-button" :aria-label="labels.next" :disabled="first + count >= props.scenes.length" @click="section++"><Icon name="right" /></button>
+          <span>{{ first + 1 }}–{{ first + scenes.length }} / {{ all.length }}</span>
+          <button class="icon-button" :aria-label="labels.next" :disabled="first + count >= all.length" @click="section++"><Icon name="right" /></button>
         </div>
-        <div v-for="(scene, i) of scenes" :key="scene.identity" class="scene-row">
-          <div class="thumb"><Artwork :scene="scene" /></div>
-          <button :aria-current="first + i === sceneIndex" :data-intent="'go-scene-' + scene.identity" @click="emit('scene', first + i)">
-            <span>{{ first + i + 1 }}</span>{{ scene.bookmark || scene.identity }}
+        <div v-for="(scene, i) of scenes" :key="scene.key" class="scene-row">
+          <div class="thumb">
+            <Artwork v-if="scene.preview" v-bind="scene.preview" />
+            <Icon v-else name="history" />
+          </div>
+          <button :aria-current="first + i === sceneIndex" :data-intent="'go-scene-' + scene.key" @click="emit('scene', first + i)">
+            <span>{{ first + i + 1 }}</span>{{ scene.title }}
           </button>
         </div>
       </template>
@@ -134,6 +145,6 @@ onMounted(reveal)
 .scene-row button { min-height: 56px; }
 .scene-row button::after { content: ''; position: absolute; inset: 0; }
 .scene-row button span { font-size: 12px; min-width: 2em; text-align: center; }
-.thumb { width: 60px; height: 56px; flex: none; border-radius: 6px; }
+.thumb { display: grid; place-items: center; width: 60px; height: 56px; flex: none; border-radius: 6px; }
 .list-page { position: sticky; top: 0; padding: 2px; background: var(--surface); z-index: 4; font-variant-numeric: tabular-nums; }
 </style>

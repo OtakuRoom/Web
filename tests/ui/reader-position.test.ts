@@ -35,6 +35,19 @@ it('preserves the exact paused position only within the signed publication and c
   ]) expect(recall(other)).toBeUndefined()
 })
 
+it('reviewing many scenes cannot replace or evict an ordinary paused video', () => {
+  const key = positionKey(view, scene, 7, 8)
+  const review = new Map<string, ReadingPosition>()
+  keep(key, marker)
+  expect(recall(key, review)).toBeUndefined()
+  keep(key, { ...marker, video: { time: 1, rate: 2 } }, review)
+  expect(recall(key, review)?.video?.time).toBe(1)
+  for (let i = 0; i < 24; i++) keep(String(i), marker, review)
+  expect(recall(key, review)).toBeUndefined()
+  expect(review.size).toBe(24)
+  expect(recall(key)).toEqual(marker)
+})
+
 it('evicts the least recently saved viewport without retaining any media', () => {
   for (let i = 0; i < 24; i++) keep(String(i), marker)
   keep('0', { ...marker, left: 73 })

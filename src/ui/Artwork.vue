@@ -95,7 +95,7 @@ function schedule() {
 function request(signal: AbortSignal) {
   if (props.album) return loadAlbumCover(props.album, signal)
   if (props.scene) return loadSceneThumbnail(props.scene, signal)
-  if (props.source) return loadSourceIcon(props.source)
+  if (props.source) return loadSourceIcon(props.source, signal)
   return Promise.resolve(undefined)
 }
 

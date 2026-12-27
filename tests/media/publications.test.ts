@@ -186,13 +186,91 @@ describe('public publication metadata',()=>{
     await expect(reader.readSceneThumbnail(scene)).resolves.toBeUndefined();
   });
 
+  it('shares the eight MiB preview budget and refills only the original signed source path',async()=>{
+    const {network,sourceName,manifestCid,icon}=await fixture();
+    const reader=new PublicationReader(network);
+    const first=await reader.readSource(sourceName);
+    const [album]=await reader.readAlbums(first,manifestCid);
+    // A 2 MiB preview plus its offline copy weighs 4 MiB. Two fill the whole cache.
+    const large=new Uint8Array(2*1024*1024);
+    large.set(icon);
+    const packet=proto.lookupType('p2p.Source').encode({iconBytes:large}).finish();
+    const nextPath='/ipfs/'+await cid('next-source');
+    network.resolveName.mockResolvedValueOnce(nextPath).mockResolvedValueOnce(nextPath);
+    network.readFile.mockResolvedValueOnce(packet).mockResolvedValueOnce(packet).mockResolvedValueOnce(large);
+    const next=await reader.readSource(sourceName);
+    const duplicate=await reader.readSource(sourceName);
+    expect((await reader.readAlbumCover(album))?.size).toBe(large.length);
+    network.readFile.mockClear();
+    network.resolveName.mockClear();
+    const current=await reader.readSourceIcon(next);
+    expect(current?.size).toBe(large.length);
+    expect(await reader.readSourceIcon(duplicate)).toBe(current);
+    expect(network.readFile).not.toHaveBeenCalled();
+    const [a,b]=await Promise.all([reader.readSourceIcon(first),reader.readSourceIcon(first)]);
+    expect(a?.size).toBe(icon.length);
+    expect(b).toBe(a);
+    expect(network.readFile).toHaveBeenCalledExactlyOnceWith(first.signedPath,{maxBytes:8*1024*1024,signal:expect.any(AbortSignal)});
+    expect(network.resolveName).not.toHaveBeenCalled();
+  });
+
+  it('never refetches empty or invalid source icons',async()=>{
+    const {network,sourceName}=await fixture();
+    const reader=new PublicationReader(network);
+    for (const iconBytes of [undefined,new Uint8Array([1,2,3])]) {
+      network.readFile.mockResolvedValueOnce(proto.lookupType('p2p.Source').encode({iconBytes}).finish());
+      const source=await reader.readSource(sourceName);
+      reader.clearArtwork();
+      expect(await reader.readSourceIcon(source)).toBeUndefined();
+      expect(await reader.readSourceIcon(source)).toBeUndefined();
+    }
+    expect(network.readFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('isolates departing icon consumers and prevents late priming or refills after clearing',async()=>{
+    const {network,sourceName}=await fixture();
+    const reader=new PublicationReader(network);
+    const loading=reader.readSource(sourceName);
+    reader.clearArtwork();
+    const source=await loading;
+    const controller=new AbortController();
+    const one=reader.readSourceIcon(source,controller.signal);
+    const two=reader.readSourceIcon(source);
+    controller.abort();
+    await expect(one).rejects.toMatchObject({name:'AbortError'});
+    await expect(two).resolves.toBeInstanceOf(Blob);
+    expect(network.readFile).toHaveBeenCalledTimes(2);
+    reader.clearArtwork();
+    const late=reader.readSourceIcon(source);
+    reader.clearArtwork();
+    await expect(late).rejects.toMatchObject({name:'AbortError'});
+    await expect(reader.readSourceIcon(source)).resolves.toBeInstanceOf(Blob);
+    expect(network.readFile).toHaveBeenCalledTimes(4);
+  });
+
+  it('drops a revoked source refill before caching even if transport still completes',async()=>{
+    const {network,sourceName}=await fixture();
+    let allowed=true;
+    const reader=new PublicationReader(network,{sourceAllowed:()=>allowed,decodeScenePackets});
+    const source=await reader.readSource(sourceName);
+    reader.clearArtwork();
+    const pending=reader.readSourceIcon(source);
+    allowed=false;
+    await expect(pending).rejects.toThrow('current signed catalog');
+    allowed=true;
+    await expect(reader.readSourceIcon(source)).resolves.toBeInstanceOf(Blob);
+    expect(network.readFile).toHaveBeenCalledTimes(3);
+  });
+
   it('loads verified public source/album images and only the public scene thumbnail lazily',async()=>{
     const {network,sourceName,manifestCid,albumCid,icon,crop,cover,sceneCid}=await fixture();
     const reader=new PublicationReader(network);
     const source=await reader.readSource(sourceName);
-    expect(reader.readSourceIcon({...source})).toBeUndefined();
-    expect(reader.readSourceIcon(source)?.type).toBe('image/jpeg');
-    expect(new Uint8Array(await reader.readSourceIcon(source)!.arrayBuffer())).toEqual(new Uint8Array(icon));
+    expect(await reader.readSourceIcon({...source})).toBeUndefined();
+    const image=await reader.readSourceIcon(source);
+    expect(image?.type).toBe('image/jpeg');
+    expect(await reader.readSourceIcon(source)).toBe(image);
+    expect(new Uint8Array(await image!.arrayBuffer())).toEqual(new Uint8Array(icon));
     const [album]=await reader.readAlbums(source,manifestCid);
     const [scene]=await reader.readScenes(album);
     expect(network.readFile).toHaveBeenCalledTimes(3);
@@ -269,7 +347,7 @@ describe('explicit native fixture authorization',()=>{
     const authorize=vi.fn(async()=> '0123456789abcdef');
     await expect(loadNativeScene({network,authorize,access})).rejects.toThrow('provenance');
     expect(authorize).not.toHaveBeenCalled();
-    expect(()=>reader.readSourceIcon(source)).toThrow('current signed catalog');
+    await expect(reader.readSourceIcon(source)).rejects.toThrow('current signed catalog');
     await expect(reader.readSource(sourceName)).rejects.toThrow('current signed catalog');
     await expect(reader.readAlbums(source,manifestCid)).rejects.toThrow('current signed catalog');
     await expect(reader.readAlbumCover(album)).rejects.toThrow('current signed catalog');

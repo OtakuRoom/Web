@@ -7,9 +7,11 @@ import { goBack } from '../app/navigation'
 import { canReadScenes, pendingPolicy, previewSourceNames, type PublicScene } from '../app/runtime'
 import UnavailablePage from '../app/UnavailablePage.vue'
 import { languageTag, locale, t, useLabels } from '../locales'
+import { labels as readerLabels } from '../reader/labels'
 import ReaderPage from '../reader/ReaderPage.vue'
 import { albumEntry } from '../records/edition'
 import FollowButton from '../records/FollowButton.vue'
+import { useSceneHistory } from '../records/sceneHistory'
 import { owner, resumeFor } from '../records/scope'
 import { remember } from '../records/storage'
 import Artwork from '../ui/Artwork.vue'
@@ -39,7 +41,15 @@ const labels = useLabels({
 })
 const route = useRoute()
 const router = useRouter()
-const { location, current, phase, offline, slow, open } = useAlbum(() => route.fullPath)
+const visits = useSceneHistory(() => route.fullPath)
+const full = ref(false)
+const sidebar = ref<boolean>()
+function updateScreen() {
+  if (!document.fullscreenElement) full.value = false
+}
+const expired = computed(() => visits.value?.index === -1)
+watch(expired, removed => { if (removed) goBack('/history') }, { immediate: true })
+const { location, current, score, phase, offline, slow, open } = useAlbum(() => expired.value ? '' : route.fullPath)
 const hinted = computed(() => location.value?.scene ? current.value?.index.get(location.value.scene) : undefined)
 const checkingResume = ref(false)
 const resumeFallback = ref<string>()
@@ -69,7 +79,7 @@ watch([location, current, owner, () => accountState.value.status], () => {
 }, { immediate: true })
 watch(pendingPolicy, checkResume)
 
-const view = computed(() => checkingResume.value ? undefined : current.value?.view)
+const view = computed(() => checkingResume.value || expired.value ? undefined : current.value?.view)
 const album = computed(() => view.value?.album)
 const entry = computed(() => album.value && albumEntry(album.value))
 const missing = computed(() => !!location.value?.scene && hinted.value === undefined)
@@ -92,13 +102,17 @@ const tags = computed(() => view.value ? Array.from(albumTagOptions([view.value]
 const details = ref(false)
 const date = computed(() => publicationDate(album.value?.publishedTimestamp))
 const size = computed(() => fileSize(album.value?.sizeBytes))
+const ratingCount = computed(() => {
+  const count = score.value?.ratingNum
+  return count && count >= 100_000 ? count.toLocaleString(languageTag.value, { notation: 'compact' }) : count
+})
 
 // Navigation history describes a verified destination only. The reader records
 // last-read separately after a genuine, visible frame for the current account.
 let recorded: string | undefined
 watch([view, location, pendingPolicy], () => {
   details.value = false
-  if (!view.value || !location.value || missing.value || pendingPolicy.value) return
+  if (visits.value || !view.value || !location.value || missing.value || pendingPolicy.value) return
   const item = albumEntry(view.value.album, scene.value)
   if (item.path !== recorded) remember(item)
   recorded = item.path
@@ -109,10 +123,16 @@ function retry() {
   if (phase.value === 'blocked' || phase.value === 'failed') void open()
 }
 
-function replacePublication(to: string) {
+function replacePublication(to: string, sceneHistory: string | null = null) {
   // Vue Router merges state on replace, including when turning to another scene.
   const { path, query } = router.resolve(to)
-  void router.replace({ path, query, state: { resumePath: null } })
+  void router.replace({ path, query, state: { resumePath: null, sceneHistory } })
+}
+
+function visit(index: number) {
+  const next = visits.value?.entries[index]
+  if (!next || expired.value || pendingPolicy.value || next.path === route.fullPath) return
+  replacePublication(next.path, window.history.state.sceneHistory)
 }
 
 function read(item: PublicScene, replace = false) {
@@ -127,6 +147,7 @@ function read(item: PublicScene, replace = false) {
 }
 
 function backToAlbum() {
+  if (visits.value) return goBack('/history')
   const previous = window.history.state?.back
   const back = typeof previous === 'string' && albumLocation(previous)
   if (view.value && back && !back.reading && sameAlbum(back, view.value)) router.back()
@@ -136,7 +157,31 @@ function backToAlbum() {
 </script>
 
 <template>
-  <ReaderPage v-if="view && scene" :view="view" :scene="scene" @change="read($event, true)" @displayed="displayed = $event" @back="backToAlbum" />
+  <p v-if="expired" role="status" class="empty-state">{{ t.history }}</p>
+  <section v-else-if="visits" class="history-reader" @fullscreenchange="updateScreen">
+    <ReaderPage v-if="view && scene" v-model:full="full" v-model:sidebar="sidebar" :view="view" :scene="scene"
+                :visits="visits" @visit="visit" @back="backToAlbum" />
+    <div v-else class="visit-status narrow empty-state">
+      <p v-if="phase === 'loading' || pendingPolicy" class="row" role="status" data-loading="true">
+        <span class="spinner" />{{ pendingPolicy ? status.current : slow ? status.slow : t.loading }}
+      </p>
+      <template v-else>
+        <Icon name="alert" :size="36" />
+        <p role="alert">{{ view ? labels.missing : offline ? t.offline : status.invalid }}</p>
+        <button v-if="phase === 'failed'" class="button tonal" :disabled="offline" @click="retry">{{ t.retry }}</button>
+      </template>
+      <div class="row">
+        <button class="icon-button" :aria-label="readerLabels.previous" data-intent="previous-scene"
+                :disabled="!visits.index || pendingPolicy" @click="visit(visits.index - 1)"><Icon name="previous" /></button>
+        <span>{{ visits.index + 1 }} / {{ visits.entries.length }}</span>
+        <button class="icon-button" :aria-label="readerLabels.next" data-intent="next-scene"
+                :disabled="visits.index + 1 >= visits.entries.length || pendingPolicy" @click="visit(visits.index + 1)"><Icon name="next" /></button>
+      </div>
+      <button class="button" @click="backToAlbum"><Icon name="back" />{{ t.history }}</button>
+    </div>
+  </section>
+  <ReaderPage v-else-if="view && scene" :view="view" :scene="scene" @change="read($event, true)"
+              @displayed="displayed = $event" @back="backToAlbum" />
   <section v-else-if="view && reading" class="narrow empty-state">
     <Icon name="alert" :size="36" />
     <p role="alert">{{ labels.missing }}</p>
@@ -156,10 +201,11 @@ function backToAlbum() {
         </div>
         <div class="facts">
           <span><Icon name="image" :size="15" />{{ t.scene }} {{ view.scenes.length }}</span>
-          <span v-if="album.rating !== undefined && album.rating > 0" :title="labels.rating">
-            <Icon name="starFill" :size="15" />{{ album.rating.toLocaleString(languageTag, { maximumFractionDigits: 1 }) }}
-            <template v-if="album.ratingNum">({{ album.ratingNum }})</template>
+          <span v-if="score?.rating !== undefined && score.rating > 0" class="rating" :title="labels.rating">
+            <Icon name="starFill" :size="15" />{{ score.rating.toLocaleString(languageTag, { maximumFractionDigits: 1 }) }}
+            <template v-if="score.ratingNum">({{ ratingCount }})</template>
           </span>
+          <span v-else-if="view.loadRating" class="rating" aria-hidden="true" />
           <span v-if="size">{{ size }}</span>
         </div>
       </div>
@@ -244,6 +290,8 @@ function backToAlbum() {
 </template>
 
 <style scoped>
+.history-reader:fullscreen { background: var(--bg); overflow: auto }
+.visit-status { min-height: 100dvh; font-variant-numeric: tabular-nums }
 .album-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: start }
 .album-info {
   display: grid; grid-template-columns: clamp(76px, 26vw, 130px) minmax(0, 1fr);
@@ -259,7 +307,8 @@ function backToAlbum() {
 .breadcrumbs a { max-width: 100%; color: var(--primary); min-height: 44px; font-size: 14px; font-weight: 550 }
 .breadcrumbs a:hover, .album-links a:hover { text-decoration: underline }
 .facts, .album-actions, .album-links, .album-tags { display: flex; align-items: center; flex-wrap: wrap; min-width: 0 }
-.facts { font-size: 12px; color: var(--muted); gap: 4px 10px }
+.facts { font-size: 12px; color: var(--muted); gap: 4px 6px }
+.facts .rating { flex: 0 0 12ch; min-height: 1lh; justify-content: center }
 .facts svg { color: var(--primary) }
 .album-actions { gap: 2px; color: var(--primary) }
 .album-actions .primary { flex: 1; padding-inline: 8px; gap: 4px }

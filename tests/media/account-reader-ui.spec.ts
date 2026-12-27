@@ -691,6 +691,10 @@ test('global search presents fast sources while preserving catalog order and ign
   await expect(cards.first()).toHaveText('Beta old')
   await expect(query).toBeFocused()
   await page.getByRole('link',{name:'Workshop',exact:true}).first().click()
+  // The workshop module loads lazily. Clicking Search while it is pending
+  // cancels the navigation and leaves the original search mounted.
+  await expect(page).toHaveURL('/')
+  await expect(query).toHaveCount(0)
   await page.evaluate(()=>localStorage.setItem('fixture-generation','new'))
   await page.getByRole('link',{name:'Global Search',exact:true}).click()
   await query.fill('')
@@ -752,7 +756,13 @@ test('focused short reader retains accessible controls and shares only the visib
     if (width === 1024) {
       const details=reader.getByRole('button',{name:'Detail',exact:true})
       await expect(details).toBeVisible()
-      if (await details.getAttribute('aria-expanded')==='false') await details.click()
+      await expect(details).toHaveAttribute('aria-expanded','true')
+      await expect(reader.locator('.reader-aside')).toHaveCSS('width','280px')
+      await details.click()
+      await expect(details).toHaveAttribute('aria-expanded','false')
+      await expect(reader.locator('.reader-aside')).toHaveCount(0)
+      await details.click()
+      await expect(details).toHaveAttribute('aria-expanded','true')
       await expect(reader.locator('.reader-aside')).toHaveCSS('width','280px')
     }
     await expect(page.locator('.reader-stage img')).toHaveAttribute('src',priorFrame!)

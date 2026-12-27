@@ -19,10 +19,12 @@ export interface SourceView {
   partial: boolean
   conflictingIdentities?: ReadonlySet<string>
 }
+export type AlbumRating = Pick<PublicAlbum, 'rating' | 'ratingNum'>
 export interface AlbumView {
   source: PublicationSource
   album: PublicAlbum
   scenes: PublicScene[]
+  loadRating?(signal: AbortSignal): Promise<AlbumRating | undefined>
 }
 
 export async function loadSourceSummary(input: string, signal: AbortSignal, previous?: PublicationSource) {
@@ -36,8 +38,8 @@ export async function loadSourceSummary(input: string, signal: AbortSignal, prev
   return client.readSource(name, signal, previous)
 }
 
-export async function loadSourceIcon(source: PublicationSource) {
-  return (await publicationReader()).readSourceIcon(source)
+export async function loadSourceIcon(source: PublicationSource, signal: AbortSignal) {
+  return (await publicationReader()).readSourceIcon(source, signal)
 }
 
 export async function loadAlbumCover(album: PublicAlbum, signal: AbortSignal) {
@@ -56,10 +58,15 @@ interface Pages {
 type Request =
   | { kind: 'gallery'; name: string; previous?: SourceView; progress?: (snapshot: SourceView) => void }
   | { kind: 'preview'; source: PublicationSource; limit: number }
-  | { kind: 'album'; name: string; cid: string }
+  | { kind: 'album'; name: string; cid: string; key: string; known?: AlbumPosition }
 
 // Only an incomplete view from this reader at this signed path can reuse a verified page.
 const incomplete = new WeakMap<SourceView, Pages>()
+
+// Remember a matching publisher before the next name lookup. Only a fully
+// verified prefix of the same immutable source can supply a page shortcut.
+interface AlbumPosition { path: string; page: number; hash: string; complete: boolean }
+const positions = new Map<string, AlbumPosition>()
 
 function validate(name: string, signal: AbortSignal, revision: number) {
   signal.throwIfAborted()
@@ -101,17 +108,24 @@ async function collect(request: Request, signal: AbortSignal): Promise<SourceVie
   if (request.kind === 'gallery' && request.progress && !previous && source.manifests.length) {
     request.progress(snapshot(true))
   }
-  for (const { metaIpfsHash: hash } of source.manifests) {
+  const hint = request.kind === 'album' && request.known?.path === source.signedPath
+    ? request.known : undefined
+  // Recheck any unknown prefix, but never walk past a verified match.
+  // A later page can publish the same CID under a different identity.
+  if (hint && source.manifests[hint.page]?.metaIpfsHash !== hint.hash) throw Error('The known album page changed.')
+  const last = hint?.page ?? source.manifests.length - 1
+  for (let i = hint?.complete ? hint.page : 0; i <= last; i++) {
+    const hash = source.manifests[i].metaIpfsHash
     if (byHash.has(hash)) continue
     let page = saved === source ? prior?.byHash.get(hash) : undefined
     try {
       page ??= await retryRead(() => {
         check()
-        return reader.readAlbums(source, hash, signal)
+        return reader.readAlbums(source, hash, signal, request.kind === 'album' ? 'directory' : 'gallery')
       }, signal)
     } catch (error) {
       check()
-      if (request.kind === 'preview' || !isTransientRead(error)) throw error
+      if (i === hint?.page || request.kind === 'preview' || !isTransientRead(error)) throw error
       failure = error
       continue
     }
@@ -127,7 +141,16 @@ async function collect(request: Request, signal: AbortSignal): Promise<SourceVie
       }
       if (request.kind === 'preview' && matches.size === request.limit) break
     }
-    if ((request.kind === 'album' && matches.size) || (request.kind === 'preview' && matches.size === request.limit)) break
+    if (request.kind === 'album' && matches.size) {
+      if (!hint?.complete && source.signedPath) {
+        const latest = positions.get(request.key)
+        if (latest?.path === source.signedPath && latest.page < i) throw Error('An earlier album page was verified.')
+        positions.set(request.key, { path: source.signedPath, page: i, hash, complete: !failure })
+        if (positions.size > 64) positions.delete(positions.keys().next().value!)
+      }
+      break
+    }
+    if (request.kind === 'preview' && matches.size === request.limit) break
     // During a refresh replace the previous edition as a unit. Showing only
     // its successor's first page would remove visible cards and lose focus.
     if (request.kind === 'gallery' && request.progress && !previous?.albums.length &&
@@ -140,6 +163,7 @@ async function collect(request: Request, signal: AbortSignal): Promise<SourceVie
     }
   }
   check()
+  if (hint && !matches.size) throw Error('The known album page no longer lists the edition.')
   if (failure && request.kind === 'gallery' && !byHash.size) throw failure
   return snapshot(!!failure)
 }
@@ -162,16 +186,21 @@ export async function loadAlbum(input: string, sourceHint: string | undefined, s
   let missing = false
   for (const name of candidates) {
     validate(name, signal, revision)
+    const key = JSON.stringify([revision, name, cid])
+    const known = positions.get(key)
     let view: SourceView
-    try { view = await collect({ kind: 'album', name, cid }, signal) }
+    try { view = await collect({ kind: 'album', name, cid, key, known }, signal) }
     catch (error) {
       validate(name, signal, revision)
-      if (sourceHint !== undefined) throw error
+      // Only the first search may skip an unavailable publisher. Losing
+      // its name record or manifest cannot move an established link elsewhere.
+      if (sourceHint !== undefined || known || positions.has(key)) throw error
       missing = true
       continue
     }
     const [album] = view.albums
     if (!album) {
+      if (view.partial && (known || positions.has(key))) throw Error('Could not check all authorized sources.')
       missing ||= view.partial
       continue
     }
@@ -183,7 +212,15 @@ export async function loadAlbum(input: string, sourceHint: string | undefined, s
       return reader.readScenes(album, signal)
     }, signal)
     validate(name, signal, revision)
-    return { source: view.source, album, scenes }
+    return {
+      source: view.source, album, scenes,
+      async loadRating(active) {
+        validate(name, active, revision)
+        const stats = await reader.readAlbumRating(album, active)
+        validate(name, active, revision)
+        return stats
+      },
+    }
   }
   throw Error(missing ? 'Could not check all authorized sources.' : 'Album is not listed in the current catalog.')
 }

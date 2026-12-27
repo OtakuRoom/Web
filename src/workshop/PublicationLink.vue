@@ -40,7 +40,8 @@ function close() {
 
 function start(event: MouseEvent | FocusEvent) {
   const link = event.currentTarget as HTMLElement
-  if (event.type === 'focus' && !link.matches(':focus-visible')) return
+  const keyboard = event.type === 'focus'
+  if (keyboard && !link.matches(':focus-visible')) return
   // Touch-capable Firefox may emit mouseenter without pointerenter. Ignore
   // the compatibility mouse event between a long press and its click.
   if (event.type === 'mouseenter' && finger) return
@@ -55,14 +56,20 @@ function start(event: MouseEvent | FocusEvent) {
       close()
     }
   }, { signal })
-  for (const type of ['resize', 'pointerdown', 'blur']) {
-    window.addEventListener(type, close, { capture: true, signal })
+  for (const type of ['resize', 'pointerdown', 'blur', 'wheel']) {
+    window.addEventListener(type, close, { capture: true, passive: true, signal })
   }
-  // Tab can scroll the newly focused card into view during this frame.
+  // WebKit can scroll a newly focused card across several frames. Let it
+  // settle while the keyboard hint is pending. Explicit input still cancels.
   const dismissOnScroll = () => window.addEventListener('scroll', close, { capture: true, signal })
-  if (event.type === 'focus') requestAnimationFrame(dismissOnScroll)
-  else dismissOnScroll()
+  if (!keyboard) dismissOnScroll()
   timer = setTimeout(async () => {
+    if (keyboard) {
+      const { top, right, bottom, left } = link.getBoundingClientRect()
+      if (document.activeElement !== link || bottom <= 0 || top >= innerHeight ||
+          right <= 0 || left >= innerWidth) return close()
+      dismissOnScroll()
+    }
     host.value = link.closest('dialog') ?? document.body
     await nextTick()
     const el = hint.value

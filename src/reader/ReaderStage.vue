@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
 import type { SceneContent } from '../app/runtime'
 import ActionPage from './ActionPage.vue'
-import { anchoredOffset, keep, recall } from './position'
+import { anchoredOffset, keep, recall, type Viewports } from './position'
 import { videoAction } from './session'
 import { frameInView, visualMedia, type ReaderAction, type ReaderPresentation, type ReadingDirection, type ReadingPosition } from './state'
 
@@ -14,6 +14,7 @@ const props = defineProps<{
   direction: ReadingDirection
   rtl: boolean
   recordKey: string
+  positions?: Viewports
   appUrl?: string
   blocked: boolean
   hideTools: boolean
@@ -29,7 +30,7 @@ const emit = defineEmits<{
   error: []
 }>()
 
-const key = props.recordKey
+const { recordKey: key, positions } = props
 const el = ref<HTMLElement>()
 const pages = computed(() => props.content.actions)
 const current = computed(() => pages.value[props.index])
@@ -53,7 +54,7 @@ const width = computed(() => {
   const panels = props.mode === 'multiply' ? Math.max(pages.value.length / 3, 1) : 1
   return text.value ? '100%' : (panels * presentedZoom.value * 100) + '%'
 })
-let restore = recall(key)
+let restore = recall(key, positions)
 const priorRatios = restore?.spread?.ratios
 if (restore?.video) playback.set(restore.action, restore.video)
 let observer: IntersectionObserver | undefined
@@ -159,7 +160,10 @@ function snapshot() {
     width: stage.clientWidth,
     ratios: pages.value.map((_, n) => children.get(n)?.shape || 1),
   }
-  keep(key, { action, video, spread, direction: props.direction, zoom: props.zoom, top: stage.scrollTop, left: stage.scrollLeft })
+  keep(key, {
+    action, video, spread, direction: props.direction, zoom: props.zoom,
+    top: stage.scrollTop, left: stage.scrollLeft,
+  }, positions)
 }
 
 function scrollToPage() {

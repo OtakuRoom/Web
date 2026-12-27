@@ -110,7 +110,8 @@ for (const direct of [true, false]) test('opening a mobile album share locates t
   expect(catalog.outside).toEqual([])
 })
 
-for (const section of ['favorites', 'history']) test('filter, focus and scroll survive an account visit in ' + section, async ({ page }) => {
+for (const [section, moveFocus] of [['favorites', false], ['history', false], ['history', true]] as const)
+test('filter, focus and scroll survive an account visit in ' + section + (moveFocus ? ' then refocusing search' : ''), async ({ page }) => {
   await installReader(page)
   await page.setViewportSize({ width: 390, height: 640 })
   const entries = Array.from({ length: 32 }, (_, i) => ({
@@ -148,16 +149,41 @@ for (const section of ['favorites', 'history']) test('filter, focus and scroll s
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
   await visit()
   await expect.poll(async () => Math.abs(await position() - before)).toBeLessThan(2)
+  // Force the visit write to finish after Back has restored the album.
+  // Moving a focused row to the front can otherwise drop focus to the body.
+  if (section === 'history') await page.evaluate(() => new Promise<void>(held => {
+    void navigator.locks.request('otakuroom-history', () => new Promise<void>(release => {
+      window.addEventListener('finish-visit', () => release(), { once: true })
+      held()
+    }))
+  }))
   const point = (await anchor.boundingBox())!
   await page.mouse.click(point.x + 10, point.y + 5)
   await expect(page).toHaveURL(entries[22].path)
+  if (section === 'history') await expect.poll(() => page.evaluate(async () =>
+    (await navigator.locks.query()).pending?.some(lock => lock.name === 'otakuroom-history'),
+  )).toBe(true)
   await page.goBack()
+  if (section === 'history') {
+    await expect(anchor).toBeFocused()
+    await expect(anchor).toBeInViewport()
+    if (moveFocus) {
+      await filter.click()
+      await expect(filter).toBeFocused()
+    }
+    const priorScroll = await page.evaluate(() => scrollY)
+    await page.evaluate(() => window.dispatchEvent(new Event('finish-visit')))
+    await expect(links.first()).toHaveAttribute('href', entries[22].path)
+    if (moveFocus) {
+      await expect(filter).toBeFocused()
+      expect(await page.evaluate(() => scrollY)).toBe(priorScroll)
+      return
+    }
+  }
   await expect(anchor).toBeFocused()
   await expect(anchor).toBeInViewport()
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
-  // Visiting a history entry moves it to the front. A watchlist stays in the same order.
-  if (section === 'history') await expect(links.first()).toHaveAttribute('href', entries[22].path)
-  else await expect.poll(async () => Math.abs(await position() - before)).toBeLessThan(2)
+  await expect.poll(async () => Math.abs(await position() - before)).toBeLessThan(2)
 })
 
 test('an unknown scene cannot enter history, open the App, or spend', async ({ page }) => {

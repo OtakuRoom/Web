@@ -88,6 +88,8 @@ that includes a source address. **Manage subscriptions** lets you reorder and
 remove saved sources. The order is shared across tabs on this site. Reordering
 does not restart an active reader. When a link omits its source, lookup tries
 the signed official and featured lists, then custom sources in canonical order.
+If a previously located publisher times out, retry the link. A timeout alone
+cannot redirect a known album to a different publisher.
 
 For a permitted source outside your catalog, verify the address before choosing
 **Add source and open**. The browser checks the signed policy again, saves the
@@ -97,6 +99,8 @@ before you agree.
 If one manifest times out, you can browse the other verified albums. Retry
 checks the signed source again and requests only missing manifests when the
 publication is unchanged. A direct album link stops at the first verified match.
+The scene list opens without waiting for ratings. If ratings arrive later,
+the search box and scene cards stay in place.
 
 ```json
 {}
@@ -188,8 +192,16 @@ titles and links stay hidden. The browser keeps up to
 or clear history for the site's permitted sources, including entries hidden
 by the search filter. This also clears the corresponding reading positions
 for the current account. Other accounts' positions, out-of-scope records and
-the watchlist are kept. On long pages, Page Up and
-Page Down scroll inside the reader. Explicit layout choices
+the watchlist are kept.
+
+Open a scene from **Scene History** to step through the filtered visits, even
+across albums. Next goes to an older visit. Previous goes to a newer one.
+Each scene still needs its own access check. This leaves your **Continue
+reading** position and visit order unchanged. Back returns to the list.
+Choose **View album** to browse that album in its own order. A shared link
+or a new tab opens the individual scene without your other visits.
+
+On long pages, Page Up and Page Down scroll inside the reader. Explicit layout choices
 carry to compatible scenes in the same album for this tab and account.
 
 A purchase receipt and a visible page are separate events. On a read

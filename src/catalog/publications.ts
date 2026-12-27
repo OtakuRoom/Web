@@ -44,10 +44,16 @@ function absent(error: unknown) {
     (error instanceof Error && ['NotFoundError', 'NotAFileError', 'NoContentError'].includes(error.name))
 }
 
+function iconKey(source: PublicationSource) {
+  return source.sourceName + '/icon/' + source.signedPath
+}
+
 /** Verified object identity binds every request to this reader and its original publication. */
 export class PublicationReader {
-  private readonly sources = new WeakMap<PublicationSource, Uint8Array | undefined>()
-  private readonly albums = new WeakSet<PublicAlbum>()
+  // Keep provenance and icon availability here. Only the bounded preview cache owns the bytes.
+  private readonly sources = new WeakMap<PublicationSource, boolean>()
+  private artworkRevision = 0
+  private readonly albums = new WeakMap<PublicAlbum, string | undefined>()
   private readonly scenes = new WeakMap<PublicScene, { source: string; access?: NativeSceneAccess }>()
   private readonly artwork = createArtworkCache()
   private readonly testNames: ReadonlySet<string>
@@ -73,6 +79,7 @@ export class PublicationReader {
   }
 
   async readSource(input: string, signal?: AbortSignal, previous?: PublicationSource): Promise<PublicationSource> {
+    const revision = this.artworkRevision
     const name = canonicalSource(input)
     this.check(name, signal)
     const path = await this.network.resolveName(name, { signal })
@@ -80,17 +87,43 @@ export class PublicationReader {
     if (previous?.sourceName === name && previous.signedPath === path && this.sources.has(previous)) return previous
     const data = p2p.Source.decode(await this.metadata(name, path, signal))
     const source = sourceMetadata(name, path, data)
-    const icon = data.iconBytes
-    this.sources.set(source, icon && icon.length <= imageLimit ? new Uint8Array(icon) : undefined)
+    const icon = previewImage(data.iconBytes)
+    this.sources.set(source, !!icon)
+    if (icon && revision === this.artworkRevision) this.artwork.prime(iconKey(source), icon)
     return source
   }
 
-  readSourceIcon(source: PublicationSource) {
-    this.check(source.sourceName)
-    return previewImage(this.sources.get(source))
+  async readSourceIcon(source: PublicationSource, signal?: AbortSignal) {
+    const name = source.sourceName
+    this.check(name, signal)
+    if (!this.sources.get(source)) return
+    const revision = this.artworkRevision
+    const image = await this.artwork.read(iconKey(source), signal, async active => {
+      const bytes = await this.metadata(name, source.signedPath, active)
+      return previewImage(p2p.Source.decode(bytes).iconBytes)
+    })
+    this.check(name, signal)
+    if (revision !== this.artworkRevision) throw new DOMException('Cancelled.', 'AbortError')
+    return image
   }
 
-  async readAlbums(source: PublicationSource, hash: string, signal?: AbortSignal): Promise<PublicAlbum[]> {
+  private async readRatings(name: string, hash: string, signal?: AbortSignal) {
+    try { return ratings(await this.metadata(name, hash, signal)) }
+    catch { this.check(name, signal) } // Optional statistics cannot invalidate a signed edition.
+  }
+
+  async readAlbumRating(item: PublicAlbum, signal?: AbortSignal) {
+    if (!this.albums.has(item)) throw Error('Album has not been verified.')
+    this.check(item.sourceName, signal)
+    const hash = this.albums.get(item)
+    if (!hash) return
+    const stats = await this.readRatings(item.sourceName, hash, signal)
+    this.check(item.sourceName, signal)
+    return stats?.get(item.identity)
+  }
+
+  async readAlbums(source: PublicationSource, hash: string, signal?: AbortSignal,
+    mode: 'gallery' | 'directory' = 'gallery'): Promise<PublicAlbum[]> {
     const name = source.sourceName
     this.check(name, signal)
     const part = source.manifests.find(item => item.metaIpfsHash === hash)
@@ -104,15 +137,12 @@ export class PublicationReader {
       if (accepted.has(record.identity)) throw Error('Duplicate album identity.')
       accepted.set(record.identity, record)
     }
-    let stats: ReturnType<typeof ratings> | undefined
-    if (accepted.size && part.extendIpfsHash) {
-      try { stats = ratings(await this.metadata(name, part.extendIpfsHash, signal)) }
-      catch { this.check(name, signal) } // An unavailable rating does not invalidate a signed edition.
-    }
+    const stats = mode === 'gallery' && accepted.size && part.extendIpfsHash
+      ? await this.readRatings(name, part.extendIpfsHash, signal) : undefined
     this.check(name, signal)
     return [...accepted.values()].map(record => {
       const item = Object.freeze({ ...record, ...stats?.get(record.identity) })
-      this.albums.add(item)
+      this.albums.set(item, part.extendIpfsHash)
       return item
     })
   }
@@ -149,7 +179,10 @@ export class PublicationReader {
     return record.access
   }
 
-  clearArtwork() { this.artwork.clear() }
+  clearArtwork() {
+    this.artworkRevision++
+    this.artwork.clear()
+  }
 
   async readAlbumCover(item: PublicAlbum, signal?: AbortSignal) {
     if (!this.albums.has(item)) throw Error('No verified album for this cover.')

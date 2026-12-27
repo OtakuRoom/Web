@@ -65,6 +65,10 @@ export function createArtworkCache() {
     }
   }
 
+  function prime(key: string, image: Blob) {
+    if (!images.has(key) && !requests.has(key)) remember(key, image)
+  }
+
   function settle(key: string, request: Request, image?: Blob, failure?: unknown) {
     if (requests.get(key) !== request) return
     requests.delete(key)
@@ -118,5 +122,5 @@ export function createArtworkCache() {
     for (const key of images.keys()) evict(key)
   }
 
-  return { read, clear }
+  return { read, prime, clear }
 }
