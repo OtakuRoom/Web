@@ -78,6 +78,18 @@ export function attachmentRows(actions: readonly ReaderAction[], expanded: Reado
   return rows
 }
 
+// Check the current geometry again at the decision point. A queued observer
+// notification may predate a resize or the closing of a covering dialog.
+export function frameInView(frame?: Element) {
+  if (!frame?.isConnected) return false
+  const stage = frame.closest('.reader-stage')?.getBoundingClientRect()
+  // A strip shorter than a single reader control cannot show a usable page.
+  if (!stage || stage.height < 44 || stage.width < 44) return false
+  const rect = frame.getBoundingClientRect()
+  return Math.max(rect.left, stage.left, 0) < Math.min(rect.right, stage.right, innerWidth)
+    && Math.max(rect.top, stage.top, 0) < Math.min(rect.bottom, stage.bottom, innerHeight)
+}
+
 /** Leaving a reader cancels consent to future charges, including during a route change. */
 export function readingPaused() {
   return document.hidden || !navigator.onLine || !!document.querySelector('dialog[open], .account-popover')

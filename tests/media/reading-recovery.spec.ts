@@ -8,7 +8,7 @@ const interrupted = (page: Page) => page.getByText(/Access was granted in a diff
 
 // This ledger outlives tabs and reloads. Sending a request, charging the wallet
 // and presenting a readable image are three separate observations.
-async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'|'no-charge'|'normal'|'unsent') {
+async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'|'no-charge'|'normal'|'unsent'|'next', language='en') {
   const counts = { requests:0, debits:0, balance:100, frames:0 }
   let release = () => {}
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -24,22 +24,27 @@ async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'
     return counts.balance
   })
   await context.exposeFunction('visibleFrame', () => { counts.frames++ })
-  await context.addInitScript(() => {
-    localStorage.setItem('otakuroom-language','en')
+  await context.addInitScript(lang => {
+    localStorage.setItem('otakuroom-language',lang)
     document.addEventListener('load', async event => {
       const image = event.target
       if (!(image instanceof HTMLImageElement) || !image.matches('.reader-stage img')) return
       await image.decode()
-      requestAnimationFrame(() => {
+      requestAnimationFrame(function inspect() {
+        if (!image.isConnected) return
         const rect = image.getBoundingClientRect()
-        if (!document.hidden && rect.width && rect.height &&
+        if (!document.hidden && rect.width && rect.height && !document.querySelector('.account-popover, dialog[open]') &&
             document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2) === image) {
           Reflect.get(window,'visibleFrame')()
-        }
+        } else requestAnimationFrame(inspect)
       })
     }, true)
-  })
+  }, language)
   const body = fixtureModule
+    .replace("if(new TextDecoder().decode(body.sceneEncryptionData??body.attachmentEncryptionData)==='two')throw Error('fake response lost');", '')
+    .replace('loadAlbum=async()=>({source,album,scenes})', mode === 'next'
+      ? "loadAlbum=async()=>{if(location.pathname.endsWith('/two'))await new Promise(resolve=>window.releaseAlbum=resolve);return {source,album,scenes}}"
+      : 'loadAlbum=async()=>({source,album,scenes})')
     .replace('coinInfo:{coin:9}', "coinInfo:{coin:id==='x'.repeat(32)?await window.wallet():200}")
     .replace('coinInfo:{coin:7}', 'coinInfo:{coin:await window.wallet()}')
     .replace('coinInfo:{coin:8},costCoin:1', 'coinInfo:{coin:await window.debit()},costCoin:10')
@@ -202,4 +207,87 @@ test('decoding outside the reading area is not a displayed frame', async ({page,
   await expect(interrupted(page)).toBeVisible()
   await expect(buy(page)).toHaveCount(0)
   expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
+})
+
+test('expanding a collapsed reader acknowledges the first visible page only after resize', async ({page,context}) => {
+  const {counts} = await setup(context,'hold')
+  await page.goto(path)
+  await buy(page).click()
+  await page.waitForFunction(()=>!!Reflect.get(window,'deliver'))
+  await page.setViewportSize({width:320,height:140})
+  await page.evaluate(()=>Reflect.get(window,'deliver')())
+  const image = page.locator('.reader-stage img')
+  await image.evaluate((img:HTMLImageElement)=>img.decode())
+  await expect(page.locator('.reader-stage')).toHaveCSS('height','0px')
+  const progress = () => page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))
+  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  expect(await progress()).toBe(false)
+  await page.setViewportSize({width:320,height:740})
+  await expect(image).toBeInViewport()
+  await expect.poll(progress).toBe(true)
+  await expect.poll(()=>counts.frames).toBe(1)
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:1})
+})
+
+test('closing a popover over a collapsed page cannot mark it as read', async ({page,context}) => {
+  const {counts} = await setup(context,'hold')
+  await page.setViewportSize({width:390,height:844})
+  await page.goto(path)
+  await buy(page).click()
+  await page.waitForFunction(()=>!!Reflect.get(window,'deliver'))
+  await balance(page).click()
+  await expect(page.locator('.account-popover')).toBeVisible()
+  await page.evaluate(()=>Reflect.get(window,'deliver')())
+  await page.locator('.reader-stage img').evaluate((img:HTMLImageElement)=>img.decode())
+  await page.setViewportSize({width:320,height:140})
+  await expect(page.locator('.reader-stage')).toHaveCSS('height','0px')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.account-popover')).toHaveCount(0)
+  await page.reload()
+  await page.setViewportSize({width:320,height:740})
+  await expect(interrupted(page)).toBeVisible()
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
+})
+
+for (const mode of ['normal','next'] as const) test('collapsing the reader stops a paid slideshow during '+mode, async ({page,context}) => {
+  const {counts} = await setup(context,mode)
+  await page.setViewportSize({width:390,height:844})
+  await page.goto(path)
+  await buy(page).click()
+  await expect.poll(()=>counts.frames).toBe(1)
+  await page.clock.install()
+  const play = page.getByRole('button',{name:'Slideshow'})
+  await play.click()
+  if (mode === 'next') {
+    await page.clock.runFor(4500)
+    await page.waitForFunction(()=>!!Reflect.get(window,'releaseAlbum'))
+  }
+  await page.setViewportSize({width:667,height:119})
+  await page.clock.runFor(4500)
+  if (mode === 'next') {
+    await page.evaluate(()=>Reflect.get(window,'releaseAlbum')())
+    await expect(buy(page)).toBeVisible()
+  } else {
+    await expect(page.locator('.reader-stage')).toHaveCSS('height','0px')
+    await expect(page).toHaveURL(/\/scene\/one$/)
+    await expect(play).toHaveAttribute('aria-pressed','false')
+  }
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:1})
+})
+
+for (const language of ['cn','tw','ja','en']) test('slow loading message fits a narrow phone in '+language, async ({page,context})=>{
+  await setup(context,'hold',language)
+  await page.setViewportSize({width:320,height:740})
+  await page.clock.install()
+  await page.goto(path)
+  await page.locator('.reader-access button').click()
+  await page.waitForFunction(()=>!!Reflect.get(window,'deliver'))
+  await page.clock.fastForward(6200)
+  const message = page.locator('.loading-reader .load-message')
+  await expect(message).toContainText(/请勿刷新|請勿重新整理|タブを更新|Keep this tab open/)
+  expect(await message.evaluate(el=>{
+    const box = el.getBoundingClientRect()
+    return box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth &&
+      document.documentElement.scrollWidth <= innerWidth
+  })).toBe(true)
 })

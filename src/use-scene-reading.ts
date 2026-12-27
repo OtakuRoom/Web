@@ -4,7 +4,7 @@ import { accountRevision, accountSession, accountState } from './account/browser
 import { MissingAuthorization, PurchaseDenied, type ReadAccess, type ReadIntent, type ReadingTarget } from './account/session'
 import { initializeConfiguredAccount, loadSceneContent, previewSourceNames, type AlbumView, type SceneContent } from './browse-content'
 import { catalogAllowsStoredPath } from './content/source-policy'
-import { onReadingPause, readingPaused } from './reader-state'
+import { frameInView, onReadingPause, readingPaused } from './reader-state'
 import { rememberLastRead } from './library'
 import { NativeAssetUnavailableError, UnsupportedMediaError } from './media/native-assets'
 
@@ -27,10 +27,14 @@ function reserveScene(item: ReadingTarget, signal: AbortSignal) {
 // Claim the target before fetching its directory. Once the reader loses the
 // foreground, pending consent stays cancelled even if it becomes visible again.
 // A debit already sent must still be allowed to return its actual receipt.
-function reserve(item: ReadingTarget, controller: AbortController) {
+function reserve(item: ReadingTarget, controller: AbortController, automatic: boolean) {
   const {signal} = controller
   let cancelled = readingPaused()
-  onReadingPause(() => { cancelled = true }, signal)
+  const pause = () => { cancelled = true }
+  onReadingPause(pause, signal)
+  // Between scenes there is no stage to observe. If the window changes size
+  // during this gap, pause autoplay before sending a new purchase.
+  if (automatic) window.addEventListener('resize', pause, {signal, once:true})
   const available = reserveScene(item, signal).catch(() => undefined)
   const canSend = () => !cancelled && !signal.aborted && !readingPaused()
   return {controller, available, canSend}
@@ -48,7 +52,7 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
   let active: AbortController | undefined
   let held: ReturnType<typeof reserve> | undefined
   let acknowledged = false
-  const frameReady = ref(false)
+  const frameReady = shallowRef<Element>()
   const resumeSlides = ref(false)
   const foreground = ref(false)
   // A decoder can finish behind a dialog. Keep the grant protected until
@@ -81,24 +85,24 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
     held = undefined
     content.value = undefined
     acknowledged = false
-    frameReady.value = false
+    frameReady.value = undefined
     resumeSlides.value = false
     state.value = unavailable ? 'assets' : 'new'
   }
-  function reserveReading(item: ReadingTarget) {
+  function reserveReading(item: ReadingTarget, automatic = false) {
     stop()
     active = new AbortController()
-    return held = reserve(item, active)
+    return held = reserve(item, active, automatic)
   }
   function assetsUnavailable() {
     unavailable = true
     stop()
   }
-  function ready(visible: boolean) { if (!acknowledged) frameReady.value = visible }
+  function ready(frame?: Element) { if (!acknowledged) frameReady.value = frame }
   // An identical signed catalog can temporarily disappear during revalidation.
   // Retain this frame until policy and visibility allow acknowledging it.
   watchEffect(() => {
-    if (!frameReady.value || !foreground.value) return
+    if (!foreground.value || !frameInView(frameReady.value)) return
     const item = target()
     const view = album.value
     if (!user.value || !content.value || !view || !item || active?.signal.aborted) return
@@ -108,7 +112,7 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
     }).fullPath
     if (!previewSourceNames().includes(item.sourceAddress)) return
     acknowledged = true
-    frameReady.value = false
+    frameReady.value = undefined
     // Failure to clear the marker must not trigger another purchase.
     void accountSession.confirmDisplayed(item).catch(() => {})
     if (catalogAllowsStoredPath(path, previewSourceNames())) {

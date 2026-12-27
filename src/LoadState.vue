@@ -34,7 +34,7 @@ const message = computed(() => {
   content: ''; display: block; margin: .7rem 0 1rem; width: 65%; height: .8rem; border-radius: .4rem; background: var(--surface-raised);
 }
 .load-message {
-  display: flex; align-items: center; gap: .65rem; width: max-content; max-width: 90%;
+  display: flex; align-items: center; gap: .65rem; width: max-content; max-width: 90%; min-width: 0; overflow-wrap: anywhere;
   position: absolute; top: min(15dvh, 8rem); left: 50%; transform: translateX(-50%);
   padding: .75rem 1rem; border-radius: 1rem; box-shadow: 0 6px 24px #100d1c44;
   font-size: .9rem; color: #f3eef5; background: #201f2af5; border: 1px solid var(--line);
@@ -45,7 +45,7 @@ const message = computed(() => {
 }
 .loading-progress .load-message { position: static; transform: none; margin: auto; }
 .loading-panel.loading-reader {
-  display: grid; place-items: center; background: #100f17; min-height: clamp(11rem, 52dvh, 46rem); border-radius: 12px;
+  display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; background: #100f17; min-height: clamp(11rem, 52dvh, 46rem); border-radius: 12px;
 }
 .loading-reader .load-message { position: static; transform: none; }
 @media (max-width: 620px) {

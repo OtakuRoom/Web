@@ -125,7 +125,8 @@ A purchase receipt and a visible page are separate events. On a read
 failure, choose **Reload content** in the original tab. The key is held in
 memory for this account, source and scene version. Repairing one page keeps
 the others, the selected page and zoom. A failed slide stays paused after a
-successful retry.
+successful retry. The slideshow also pauses if its page is no longer visible
+or the window is resized while waiting to open the next paid scene.
 
 Before the first visible frame, the browser keeps a non-secret record that
 blocks a second purchase in the same browser profile on the same origin.
@@ -140,7 +141,8 @@ The gift panel currently shows a clearly labeled sample. It makes no ad
 request and grants no coins. Invitation redemption remains separate.
 
 收到购买回执和看到正文是两件事。加载失败时，请在原标签页点“重新加载内容”。
-单页可单独重试，保留其他页面、页码和缩放。幻灯片遇到失败时暂停，恢复后由读者继续播放。
+单页可单独重试，保留其他页面、页码和缩放。正文不可见、加载失败，或在等待下一付费场景时
+改变窗口大小，幻灯片会暂停。恢复后由读者继续播放。
 
 在首次显示正文前，同一浏览器配置下的同一站点会保留防重购标记。刷新、关闭标签页或
 切换账户都会丢失内存中的阅读密钥。现有服务端没有购买查单或幂等重试接口，核对余额

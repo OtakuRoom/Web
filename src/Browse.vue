@@ -273,7 +273,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
   stopReading()
   const reservation = gesture && reserveReading({
     sourceAddress: gesture.source, sceneIdentity: String(route.params.sceneIdentity), sceneIpfsHash: gesture.cid,
-  })
+  }, gesture.automatic)
   initialAction.value = gesture?.action ?? 'first'
   loading.value = false
   const controller = new AbortController()

@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type Component } from "vue"
 import { t } from "./i18n"
 import ReaderVideo from "./ReaderVideo.vue"
-import { attachmentParentKeys, attachmentRows, moveAction, onReadingPause, readingPaused, presentation, rightToLeft, visualMedia, type ReaderAction, type ReadingDirection, type SceneLayout } from "./reader-state"
+import { attachmentParentKeys, attachmentRows, frameInView, moveAction, onReadingPause, readingPaused, presentation, rightToLeft, visualMedia, type ReaderAction, type ReadingDirection, type SceneLayout } from "./reader-state"
 
 const props = defineProps<{
   actions: readonly ReaderAction[]
@@ -16,7 +16,7 @@ const props = defineProps<{
 }>()
 // Authorized native builds can mount the shared renderer. Public directory builds
 // never import its WebGL runtime.
-const emit = defineEmits<{ navigateScene: [offset: -1 | 1, initialAction?: "first" | "last", automatic?: boolean]; reload: [id: string]; back: []; assetsUnavailable: []; ready: [visible: boolean] }>()
+const emit = defineEmits<{ navigateScene: [offset: -1 | 1, initialAction?: "first" | "last", automatic?: boolean]; reload: [id: string]; back: []; assetsUnavailable: []; ready: [frame?: Element] }>()
 const SharedCanvasReadOnly = import.meta.env.VITE_NATIVE_CODEC_TEST === 'true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true'
   ? defineAsyncComponent<Component>(() => import('./SharedCanvasReadOnly.vue').then(module=>module.default).catch(() => {
     emit('assetsUnavailable')
@@ -57,18 +57,18 @@ const maxZoom = computed(() => mode.value === "single" ? 3 : 4)
 let hideTimer: ReturnType<typeof setTimeout> | undefined
 let slideshowTimer: ReturnType<typeof setTimeout> | undefined
 const readyMedia = new Set<string>()
-let observed: Element | null = null
-let visible = false
-// Decoding may finish outside the viewport. Do not confirm a page or start
-// the timer for the next paid slide until the selected media is on screen.
-const visibility = new IntersectionObserver(entries => {
-  const entry = entries[entries.length - 1]
-  if (entry.target !== observed || !entry.target.isConnected) return
-  visible = entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0
-  emit('ready', visible)
+let observed: Element | undefined
+// With threshold 0 alone, touching a clipped edge counts as intersecting.
+// Recheck also when resizing the stage without moving the page off screen.
+const visibility = new IntersectionObserver(updateVisibility, { threshold: [0, 1e-7] })
+const stageSize = new ResizeObserver(updateVisibility)
+function updateVisibility() {
+  if (!observed) return
+  const visible = frameInView(observed)
+  emit('ready', visible ? observed : undefined)
   if (visible) scheduleSlide()
   else stopSlides()
-})
+}
 let lastPan: { id: string; left: number; top: number; zoom: number } | undefined
 const paged = computed(() => props.actions.length > 1 && props.layout !== "attachment")
 type DisplayAction = ReaderAction & { url?: string; thumb?: string; kind: ReturnType<typeof visualMedia> | "canvas"; text?: string; html?: string }
@@ -188,15 +188,11 @@ function checkVisibleMedia() {
   if (slideBlocked.value) stopSlides()
   const current = displayed.value[focus.value]
   const page = current && readyMedia.has(current.id)
-    ? stage.value?.querySelector(`[data-reader-action="${focus.value}"]`)?.firstElementChild : null
-  if (observed === page) {
-    if (visible) scheduleSlide()
-    return
-  }
+    ? stage.value?.querySelector(`[data-reader-action="${focus.value}"]`)?.firstElementChild : undefined
+  if (observed === page) return updateVisibility()
   visibility.disconnect()
-  visible = false
-  emit('ready', false)
-  observed = page ?? null
+  emit('ready')
+  observed = page ?? undefined
   if (observed) visibility.observe(observed)
 }
 function scheduleSlide() {
@@ -204,7 +200,7 @@ function scheduleSlide() {
   if (!canNext.value || readingPaused() || errors.value.size) return stopSlides()
   slideshowTimer = setTimeout(() => {
     slideshowTimer = undefined
-    if (readingPaused() || options.value?.open) return stopSlides()
+    if (readingPaused() || options.value?.open || !frameInView(observed)) return stopSlides()
     step(1, true)
   }, 4000)
 }
@@ -359,6 +355,7 @@ if (typeof document !== "undefined") document.addEventListener("fullscreenchange
 // The reader mounts only after an explicit read succeeds. Do not steal focus
 // if the user has already moved to another control while content loads.
 onMounted(() => {
+  if (stage.value) stageSize.observe(stage.value)
   onReadingPause(stopSlides, life.signal)
   // Hiding a pointer-focused toolbar moves focus to the body. Keep Escape
   // available there, including in browsers using CSS fullscreen.
@@ -369,7 +366,8 @@ onMounted(() => {
 })
 onUnmounted(() => {
   visibility.disconnect()
-  observed = null
+  stageSize.disconnect()
+  observed = undefined
   life.abort()
   displayed.value.forEach(release)
   displayed.value = []
