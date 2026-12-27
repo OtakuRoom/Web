@@ -121,6 +121,30 @@ for(const interaction of ['scroll','focus','touch','search','sort','early-focus'
   }finally{await context.close()}
 })
 
+test('a late matching source fills an empty active search without requiring acceptance',async({page})=>{
+  const fixture=fixtureModule
+    .replace('previewSourceNames=()=>[name],loadSourceNames=async()=>[name]','previewSourceNames=()=>["fast","slow"],loadSourceNames=async()=>["fast","slow"]')
+    .replace('loadSource=async()=>({source,albums:[album]})',`loadSource=async(address)=>{
+      if(address==='slow')await new Promise(resolve=>window.releaseMatching=resolve)
+      const title=address==='slow'?'Quartz zzzzzzzzzzzzzzz':'Alpha'
+      return {source:{...source,sourceName:address},albums:[{...album,identity:address,ipfsHash:address,name:title,sourceName:address}]}
+    }`)
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/search')
+  const cards=page.locator('.album-grid .gallery-card'), query=page.getByRole('searchbox',{name:'Search albums'})
+  await expect(cards.locator('strong')).toHaveText('Alpha')
+  await query.fill('Quartz zzzzzzzzzzzzzzz')
+  await expect(cards).toHaveCount(0)
+  await page.waitForFunction(()=>!!Reflect.get(window,'releaseMatching'))
+  await page.evaluate(()=>Reflect.get(window,'releaseMatching')())
+  await expect(cards.locator('strong')).toHaveText('Quartz zzzzzzzzzzzzzzz')
+  await expect(page.getByRole('button',{name:'Show new results'})).toHaveCount(0)
+  await expect(query).toHaveValue('Quartz zzzzzzzzzzzzzzz')
+  await expect(query).toBeFocused()
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
+})
+
 test('going offline during backoff retains the directory, then reconnects without purchasing', async ({page}) => {
   const fixture = fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})', `loadAlbum=async()=>{
     if(!window.calls){

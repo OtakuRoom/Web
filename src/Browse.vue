@@ -224,8 +224,12 @@ const albumEntries = computed(() => searching.value
 const filteredAlbums = computed(() => filterAlbums(albumEntries.value, albumQuery.value))
 // A search field or held pointer can already be active before the first
 // usable batch arrives. Freeze that batch only while the interaction exists.
-watch(filteredAlbums, entries => {
-  if (searching.value && entries.length && !document.hidden &&
+watch([filteredAlbums, pendingSources], ([entries,pending]) => {
+  if (!searching.value) return
+  // An empty result has no cards to displace. Let the active filter receive
+  // newly available matches without making the user acknowledge them first.
+  if (!entries.length && pending) { acceptResults(); return }
+  if (entries.length && !document.hidden &&
       (catalogPointers.size || searchView.value?.contains(document.activeElement))) protectResults()
 }, {flush:'sync'})
 const sceneKinds = computed(() => [...new Set(albumView.value?.scenes.map(scene => scene.kind) ?? [])].sort())
