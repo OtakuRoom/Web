@@ -44,6 +44,10 @@ export async function loadSiteConfig(signal?: AbortSignal): Promise<SiteConfig> 
   if (response.status !== 200 || response.redirected || type !== 'application/json' || !response.body ||
       Number(response.headers.get('content-length')) > maxBytes) {
     await response.body?.cancel()
+    // Do not retry a bad deployment, a redirect, or a server's explicit backoff.
+    if (!response.redirected && [408, 502, 503, 504].includes(response.status) && !response.headers.has('retry-after')) {
+      throw new DOMException('Site configuration is temporarily unavailable.', 'NetworkError')
+    }
     throw Error('Expected /config.json as a small JSON response.')
   }
 

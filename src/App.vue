@@ -4,39 +4,48 @@ import { useRoute } from 'vue-router'
 import { locale, localeOptions, t } from './i18n'
 import GiftPanel from './GiftPanel.vue'
 import AccountPanel from './AccountPanel.vue'
+import { restoreLibrary } from './library'
+import { retryRead } from './network/read-retry'
 import { loadSiteConfig } from './site-config'
 import { configureSite, fixedSources } from './source-preferences'
 import { initializeConfiguredAccount } from './browse-content'
 const route = useRoute()
 const singleSource = computed(() => fixedSources.value?.length === 1)
 const browsingDetail = computed(() => ['source', 'album', 'scene'].includes(String(route.name)) || (singleSource.value && route.name === 'search'))
-const startup = ref<'loading' | 'ready' | 'error'>('loading')
+const startup = ref<'loading' | 'ready' | 'error' | 'offline'>()
 const lifetime = new AbortController()
 
 async function start() {
+  if (startup.value === 'loading' || startup.value === 'ready') return
   startup.value = 'loading'
   try {
     // Site scope is required even for stored favorites and direct scene links.
-    const config = await loadSiteConfig(lifetime.signal)
+    const config = await retryRead(() => loadSiteConfig(lifetime.signal), lifetime.signal)
     if (lifetime.signal.aborted) return
     configureSite(config)
   } catch {
-    startup.value = 'error'
+    startup.value = navigator.onLine ? 'error' : 'offline'
     return
   }
+  restoreLibrary(lifetime.signal)
   startup.value = 'ready'
   void initializeConfiguredAccount()
 }
-onMounted(start)
+onMounted(() => {
+  window.addEventListener('online', () => {
+    if (startup.value === 'offline') void start()
+  }, {signal: lifetime.signal})
+  void start()
+})
 onBeforeUnmount(() => lifetime.abort())
 </script>
 
 <template>
   <main v-if="startup !== 'ready'" class="site-start">
-    <strong>御宅室</strong>
-    <section v-if="startup === 'error'" class="site-config-error" role="alert">
-      <h1>{{ t.configProblem }}</h1>
-      <p>{{ t.configHint }}</p>
+    <strong>御宅室<small>OTAKUROOM</small></strong>
+    <section v-if="startup === 'error' || startup === 'offline'" class="site-config-error" role="alert">
+      <h1>{{ startup === 'offline' ? t.offline : t.configProblem }}</h1>
+      <p v-if="startup === 'error'">{{ t.configHint }}</p>
       <button type="button" @click="start">{{ t.retry }}</button>
     </section>
     <p v-else role="status">{{ t.settingUp }}</p>

@@ -51,7 +51,8 @@ if (changes) {
   }
   document.addEventListener('visibilitychange', refreshIfVisible)
   changes.onmessage = event => {
-    if (event.data === 'changed') void accountSession.storageChanged()
+    // An idle tab may still be waiting for site settings. Startup reads the latest record.
+    if (event.data === 'changed' && accountState.value.status !== 'idle') void accountSession.storageChanged()
     if (event.data === 'wallet' && accountState.value.status === 'signed-in') {
       accountSession.invalidateWallet()
       stale = true
