@@ -67,7 +67,9 @@ const stageSize = new ResizeObserver(() => requestAnimationFrame(updateVisibilit
 function updateVisibility() {
   if (!observed) return
   const visible = frameInView(observed)
-  emit('ready', visible ? observed : undefined)
+  // Keep a decoded but covered frame available for the owner to recheck when
+  // the covering UI closes; visibility is not itself a decode event.
+  emit('ready', observed)
   if (visible) scheduleSlide()
   else stopSlides()
 }
@@ -196,9 +198,10 @@ function checkVisibleMedia() {
     : props.layout === 'video' ? undefined : entry?.firstElementChild
   if (observed === page) return updateVisibility()
   visibility.disconnect()
+  if (observed) stageSize.unobserve(observed)
   emit('ready')
   observed = page ?? undefined
-  if (observed) visibility.observe(observed)
+  if (observed) { visibility.observe(observed); stageSize.observe(observed) }
 }
 function scheduleSlide() {
   if (!playingSlides.value || slideshowTimer !== undefined) return

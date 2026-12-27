@@ -82,12 +82,39 @@ export function attachmentRows(actions: readonly ReaderAction[], expanded: Reado
 // notification may predate a resize or the closing of a covering dialog.
 export function frameInView(frame?: Element) {
   if (!frame?.isConnected) return false
-  const stage = frame.closest('.reader-stage')?.getBoundingClientRect()
+  const reader = frame.closest('.reader-stage')
+  const stage = reader?.getBoundingClientRect()
   // A strip shorter than a single reader control cannot show a usable page.
   if (!stage || stage.height < 44 || stage.width < 44) return false
+  if (frame.matches('.reader-rich, .reader-text') && !frame.textContent?.replace(/[\s\u200b-\u200d\ufeff]/g, '')) return false
+  for (let element:Element|null = frame; element; element = element.parentElement) {
+    const style = getComputedStyle(element)
+    if (style.visibility !== 'visible' || Number(style.opacity) === 0) return false
+  }
   const rect = frame.getBoundingClientRect()
-  return Math.max(rect.left, stage.left, 0) < Math.min(rect.right, stage.right, innerWidth)
-    && Math.max(rect.top, stage.top, 0) < Math.min(rect.bottom, stage.bottom, innerHeight)
+  const intrinsic = frame instanceof HTMLImageElement ? [frame.naturalWidth, frame.naturalHeight]
+    : frame instanceof HTMLVideoElement ? [frame.videoWidth, frame.videoHeight] : undefined
+  let {left,top,width,height} = rect
+  if (intrinsic) {
+    if (!intrinsic[0] || !intrinsic[1]) return false
+    // The reader uses centered object-fit:contain. Letterboxing is not content.
+    if (getComputedStyle(frame).objectFit === 'contain') {
+      const scale = Math.min(width / intrinsic[0], height / intrinsic[1])
+      const contentWidth = intrinsic[0] * scale, contentHeight = intrinsic[1] * scale
+      left += (width - contentWidth) / 2; top += (height - contentHeight) / 2
+      width = contentWidth; height = contentHeight
+    }
+  }
+  const x = Math.max(left, stage.left, 0), y = Math.max(top, stage.top, 0)
+  const visibleWidth = Math.min(left + width, stage.right, innerWidth) - x
+  const visibleHeight = Math.min(top + height, stage.bottom, innerHeight) - y
+  if (visibleWidth < 16 || visibleHeight < 16) return false
+  // A decoded frame behind other UI, or a tiny exposed sliver, is not a usable page.
+  let visible = 0
+  for (const dy of [.2,.5,.8]) for (const dx of [.2,.5,.8]) {
+    if (frame.contains(document.elementFromPoint(x + visibleWidth * dx, y + visibleHeight * dy)) && ++visible >= 2) return true
+  }
+  return false
 }
 
 /** Leaving a reader cancels consent to future charges, including during a route change. */

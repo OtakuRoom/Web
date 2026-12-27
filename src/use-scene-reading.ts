@@ -60,21 +60,21 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
   const frameReady = shallowRef<Element>()
   const resumeSlides = ref(false)
   const foreground = ref(false)
+  function updateForeground() {
+    foreground.value = !document.hidden && !document.querySelector('dialog[open], .account-popover, .reader-options[open]') && frameInView(frameReady.value)
+  }
   // A decoder can finish behind a dialog. Keep the grant protected until
   // this tab can actually present the frame, including after a popover closes.
   watch(frameReady, (pending, _, cleanup) => {
     if (!pending) { foreground.value = false; return }
-    const update = () => {
-      foreground.value = !document.hidden && !document.querySelector('dialog[open], .account-popover, .reader-options[open]')
-    }
-    const overlays = new MutationObserver(update)
-    overlays.observe(document.body, {subtree:true, childList:true, attributeFilter:['open','hidden','aria-expanded']})
-    document.addEventListener('visibilitychange', update)
+    const overlays = new MutationObserver(updateForeground)
+    overlays.observe(document.body, {subtree:true, childList:true, attributeFilter:['open','hidden','aria-expanded','class','style']})
+    document.addEventListener('visibilitychange', updateForeground)
     cleanup(() => {
       overlays.disconnect()
-      document.removeEventListener('visibilitychange', update)
+      document.removeEventListener('visibilitychange', updateForeground)
     })
-    update()
+    updateForeground()
   }, {flush:'sync'})
   let unavailable = false
 
@@ -103,7 +103,9 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
     unavailable = true
     stop()
   }
-  function ready(frame?: Element) { if (!acknowledged) frameReady.value = frame }
+  function ready(frame?: Element) {
+    if (!acknowledged) { frameReady.value = frame; updateForeground() }
+  }
   // An identical signed catalog can temporarily disappear during revalidation.
   // Retain this frame until policy and visibility allow acknowledging it.
   watchEffect(() => {

@@ -8,7 +8,7 @@ const interrupted = (page: Page) => page.getByText(/Access was granted in a diff
 
 // This ledger outlives tabs and reloads. Sending a request, charging the wallet
 // and presenting a readable image are three separate observations.
-async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'|'no-charge'|'normal'|'unsent'|'next'|'wire-delay', language='en') {
+async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'|'no-charge'|'normal'|'unsent'|'next'|'wire-delay'|'blank-text', language='en') {
   const counts = { requests:0, debits:0, balance:100, frames:0 }
   let release = () => {}
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -34,7 +34,7 @@ async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'
       requestAnimationFrame(function inspect() {
         if (!image.isConnected) return
         const rect = image.getBoundingClientRect()
-        if (!document.hidden && rect.width && rect.height && !document.querySelector('.account-popover, dialog[open]') &&
+        if (!document.hidden && rect.width>=16 && rect.height>=16 && !document.querySelector('.account-popover, dialog[open]') &&
             document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2) === image) {
           Reflect.get(window,'visibleFrame')()
         } else requestAnimationFrame(inspect)
@@ -77,6 +77,8 @@ async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'
         }}]}};
         installAccountAdapter(new UserAccountClient(network));`)
   }
+  if (mode === 'blank-text') body=body.replace("layout:'stack',actions:[{id:'one',media:await image()}]",
+    "layout:'text',actions:[{id:'one',media:new Blob(['<p>&nbsp;</p><br>'],{type:'text/html'})}]")
   await context.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body}))
   return {counts,release}
 }
@@ -242,6 +244,45 @@ test('decoding outside the reading area is not a displayed frame', async ({page,
   await expect(interrupted(page)).toBeVisible()
   await expect(buy(page)).toHaveCount(0)
   expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
+})
+
+for (const obstruction of ['one-pixel','covered','blank-text'] as const) test('an unusable first frame preserves its purchase marker: '+obstruction, async ({page,context}) => {
+  const {counts}=await setup(context,obstruction==='blank-text'?'blank-text':'normal')
+  await page.goto(path)
+  if(obstruction==='one-pixel') await page.addStyleTag({content:'.reader-stage img { width:1px !important; height:1px !important }'})
+  if(obstruction==='covered') await page.addStyleTag({content:'.reader-stage::after {content:"";position:absolute;inset:0;z-index:100;background:black}'})
+  await buy(page).click()
+  if(obstruction==='blank-text') await expect(page.locator('.reader-rich')).toBeVisible()
+  else await page.locator('.reader-stage img').evaluate((img:HTMLImageElement)=>img.decode())
+  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  expect(await page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))).toBe(false)
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
+  await page.reload()
+  await expect(interrupted(page)).toBeVisible()
+  await expect(buy(page)).toHaveCount(0)
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
+})
+
+test('revealing an already decoded frame records progress without another debit', async ({page,context}) => {
+  const {counts}=await setup(context,'hold')
+  await page.goto(path)
+  await buy(page).click()
+  await page.waitForFunction(()=>!!Reflect.get(window,'deliver'))
+  await page.evaluate(()=>{
+    const cover=document.createElement('div');cover.id='fixture-cover'
+    cover.style.cssText='position:fixed;inset:0;background:black;z-index:9999'
+    document.body.append(cover)
+    Reflect.get(window,'deliver')()
+  })
+  await page.locator('.reader-stage img').evaluate((img:HTMLImageElement)=>img.decode())
+  const progress=()=>page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))
+  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  expect(await progress()).toBe(false)
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
+  await page.locator('#fixture-cover').evaluate(el=>el.remove())
+  await expect.poll(progress).toBe(true)
+  await expect.poll(()=>counts.frames).toBe(1)
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:1})
 })
 
 test('expanding a collapsed reader acknowledges the first visible page only after resize', async ({page,context}) => {
