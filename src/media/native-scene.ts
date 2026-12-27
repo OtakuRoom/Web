@@ -172,12 +172,21 @@ export async function loadNativeScene(options: {
       (!dataBoxes.length && directory.some(entry=>entry.name==='data_box.hivec'))) {
     throw new CorruptMediaError('Invalid native scene box directory.')
   }
-  const [sharing,data] = await Promise.all([
-    network.readFile(`${root}/sharing_box.hive`,{maxBytes:maxSharingBytes,signal}),
-    dataBoxes.length
-      ? network.readFile(`${root}/data_box.hive`,{maxBytes:maxDataBytes,signal})
-      : Promise.resolve(new Uint8Array()),
-  ])
+  const boxes = new AbortController()
+  const boxScope = abortScope(undefined, signal, boxes.signal)
+  let sharing: Uint8Array, data: Uint8Array
+  try {
+    [sharing,data] = await Promise.all([
+      network.readFile(`${root}/sharing_box.hive`,{maxBytes:maxSharingBytes,signal:boxScope.signal}),
+      dataBoxes.length
+        ? network.readFile(`${root}/data_box.hive`,{maxBytes:maxDataBytes,signal:boxScope.signal})
+        : Promise.resolve(new Uint8Array()),
+    ])
+  } catch (error) {
+    // Stop the other read or its retry before releasing its parent listeners.
+    boxes.abort()
+    throw error
+  } finally { boxScope.dispose() }
   signal?.throwIfAborted()
   const codec = readyCodec ?? await loadCodec(signal)
   signal?.throwIfAborted()
