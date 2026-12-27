@@ -8,24 +8,38 @@ import { fixtureModule } from './reader-fixture'
 async function sourceName() { return (await generateKeyPair('Ed25519')).publicKey.toCID().toString(base36) }
 const [official, own, blocked] = await Promise.all([sourceName(), sourceName(), sourceName()])
 const savedKey = 'otakuroom-custom-sources-v1'
-const cid = CID.createV1(0x55, await sha256.digest(new TextEncoder().encode('shared album'))).toString()
+async function contentId(text:string) {
+  return CID.createV1(0x55, await sha256.digest(new TextEncoder().encode(text))).toString()
+}
+const cid = await contentId('shared album')
+const sceneId = await contentId('shared scene')
+const previewIds = await Promise.all(Array.from({length:8},(_,n)=>contentId('preview '+n)))
 const albumLink = '/album/view/'+cid+'?source='+own
 const sceneLink = '/album/view/'+cid+'/scene/one?source='+own
 
 // Use synthetic policy, directory and account responses with real site settings,
 // saved preferences, grouping, links and browser tabs.
 async function prepare(context: BrowserContext, settings: object, featured:string[] = [], signedIn=false, lang='en') {
+  const signers = Object.fromEntries([official,own,...featured].map(name=>[name,CID.parse(name,base36).toString()]))
   const fixture = `
     import {shallowRef,watch} from '/node_modules/.vite/deps/vue.js'
-    import {buildCatalog} from '/src/source-preferences.ts'
+    import {buildCatalog} from '/src/catalog/subscriptions.ts'
     const policy = {official:['${official}'],great:${JSON.stringify(featured)},blockedAdd:['${blocked}'],blockedViewAndAdd:[],regionAccessPolicies:[]}
+    const signers=${JSON.stringify(signers)}, previewIds=${JSON.stringify(previewIds)}
+    const album=(sourceName, ipfsHash, name)=>({identity:ipfsHash, signer:signers[sourceName], sourceName,
+      version:1, ipfsHash,name,sceneNum:1,systemTagIds:[],customTagKeys:[]})
+    export const pendingPolicy=shallowRef(false)
     export const currentPolicy=shallowRef(policy),sourceCatalogRevision=shallowRef(0)
     watch(()=>buildCatalog(policy,'Unknown').all.join(','),()=>sourceCatalogRevision.value++,{flush:'sync'})
-    window.addEventListener('checking-sources',()=>{currentPolicy.value=undefined})
-    window.addEventListener('checked-sources',()=>{currentPolicy.value=policy})
+    window.addEventListener('checking-sources',()=>{pendingPolicy.value=true;currentPolicy.value=undefined})
+    window.addEventListener('checked-sources',()=>{currentPolicy.value=policy;pendingPolicy.value=false})
     export const isProductionReading=()=>true,isPublicMetadataOnly=()=>false,canReadScenes=()=>${signedIn}
     export const previewSourceNames=(group='all')=>currentPolicy.value?buildCatalog(policy,'Unknown')[group]:[]
-    export const loadSourceNames=async()=>{sessionStorage.setItem('catalog','yes');return previewSourceNames()}
+    export const loadSourceNames=async(signal,refresh)=>{
+      if(refresh && window.beforeRefresh) await window.beforeRefresh(signal)
+      sessionStorage.setItem('catalog','yes')
+      return previewSourceNames()
+    }
     ${signedIn ? "export { initializeConfiguredAccount } from '/fixture-account.js'" : 'export const initializeConfiguredAccount=async()=>{}'}
     export const loadSourceIcon=async()=>undefined,loadAlbumCover=loadSourceIcon,loadSceneThumbnail=loadSourceIcon
     export const loadSourceSummary=async sourceName=>{
@@ -33,29 +47,43 @@ async function prepare(context: BrowserContext, settings: object, featured:strin
       calls[sourceName]=(calls[sourceName]||0)+1
       if(sourceName===policy.great[1] && calls[sourceName]===1)await new Promise((_,reject)=>window.failRow=()=>reject(Error('Failed')))
       if(!previewSourceNames().includes(sourceName)) { sessionStorage.setItem('outside','yes');throw Error('Outside site') }
-      return {sourceName,name:sourceName==='${own}'?'Our library':'Main library',tags:{},filters:[],tagIds:[],signedPath:sourceName}
+      return {sourceName,name:sourceName==='${own}'?'Our library':'Main library',tags:{},filters:[],tagIds:[],manifests:[],
+        signedPath:'/ipfs/${cid}',publisherName:'Publisher',description:'Synthetic library'}
     }
     export async function loadSourcePreview(source,limit){
       sessionStorage.setItem('preview',String(limit))
-      return Array.from({length:limit},(_,i)=>({ipfsHash:'fixture'+i,name:'Test '+i,sceneNum:1}))
+      return previewIds.slice(0,limit).map((cid,i)=>album(source.sourceName,cid,'Test '+i))
     }
     export async function loadSource(name) {
       const source=await loadSourceSummary(name)
-      return {source,albums:[{ipfsHash:'fixture',name:source.name+' album',sceneNum:1,systemTagIds:[],customTagKeys:[]}]}
+      return {source,albums:[album(name,'${cid}',source.name+' album')],partial:false}
     }
     export async function loadAlbum(cid,hint) {
       const {source,albums}=await loadSource(hint || previewSourceNames()[0])
-      return {source,album:albums[0],scenes:[{identity:'one',ipfsHash:'scene',kind:0,bookmark:'First page'}]}
+      if(cid!==albums[0].ipfsHash) throw Error('Unknown album')
+      return {source,album:albums[0],scenes:[{identity:'one',ipfsHash:'${sceneId}',version:1,kind:0,actionNum:1,bookmark:'First page'}]}
     }
     export async function loadSceneContent() {window.readAttempt=true;throw Error('No content access in this test')}
   `
   await context.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1' ? route.continue() : route.abort())
   if (signedIn) await context.route('**/fixture-account.js',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
   await context.route('**/config.json',route=>route.fulfill({json:settings}))
-  await context.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await context.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await context.addInitScript(language=>localStorage.setItem('otakuroom-language',language),lang)
 }
-const cards = (page:Page) => page.locator('.source-grid .gallery-card')
+const cards = (page:Page) => page.locator('.source-grid .source-name')
+const addSource = (page:Page) => page.getByRole('button',{name:'Add source',exact:true})
+const address = (page:Page) => page.getByRole('textbox',{name:'Source link or IPNS name'})
+const submit = (page:Page) => page.getByRole('dialog').getByRole('button',{name:'Add',exact:true})
+const manage = (page:Page) => page.getByRole('button',{name:'Manage subscriptions',exact:true})
+const unsubscribe = (page:Page) => page.getByRole('dialog',{name:'Unsubscribe?'}).getByRole('button',{name:'Unsubscribe',exact:true})
+const noManagement = async (page:Page) => {
+  await expect(page.getByRole('link',{name:'Explore',exact:true})).toHaveCount(0)
+  await expect(addSource(page)).toHaveCount(0)
+  await expect(manage(page)).toHaveCount(0)
+  await expect(page.locator('.subscription, [data-intent="add-source"]')).toHaveCount(0)
+}
+
 
 test('default site permits explicit add and removal without letting a link subscribe the browser',async({page,context})=>{
   await prepare(context,{})
@@ -64,12 +92,10 @@ test('default site permits explicit add and removal without letting a link subsc
   const second=await context.newPage()
   await second.goto('/')
   await expect(cards(second)).toHaveCount(1)
-  const trigger=page.getByRole('button',{name:'Manage sources'})
-  const button=page.getByRole('button',{name:'Add source'})
-  const input=page.getByRole('textbox',{name:'Source link or IPNS name'})
+  const trigger=addSource(page), button=submit(page), input=address(page)
   await trigger.click()
   await expect(input).toBeFocused()
-  for (const [value,message] of [['https://unrelated.invalid','valid source'],[blocked,'not currently allowed'],[official,'already in your library']]) {
+  for (const [value,message] of [['https://unrelated.invalid','valid source'],[blocked,'not currently allowed'],[official,'already subscribe to this source']]) {
     await input.fill(value)
     await button.click()
     await expect(page.getByRole('alert')).toContainText(message)
@@ -78,16 +104,24 @@ test('default site permits explicit add and removal without letting a link subsc
   await button.click()
   await expect(page.getByText('Source added.')).toBeVisible()
   await expect(cards(second)).toHaveCount(2)
-  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(trigger).toBeFocused()
   await page.reload()
   await expect(cards(page)).toHaveCount(2)
-  await trigger.click()
-  await page.getByRole('button',{name:/Remove · Our library/}).click()
+  await manage(page).click()
+  const remove=page.getByRole('button',{name:'Unsubscribe · Our library'})
+  await remove.click()
+  const cancel=page.getByRole('dialog',{name:'Unsubscribe?'}).getByRole('button',{name:'Cancel'})
+  await expect(cancel).toBeFocused()
+  await cancel.press('Enter')
+  await expect(remove).toBeFocused()
+  await expect(cards(second)).toHaveCount(2)
+  await remove.click()
+  await unsubscribe(page).click()
   await expect(cards(second)).toHaveCount(1)
   await page.goto('/source/view/'+own)
-  await expect(page.getByRole('button',{name:'Add and open'})).toBeVisible()
-  await page.getByRole('link',{name:'Back to browse'}).click()
+  await expect(page.getByRole('button',{name:'Add source and open'})).toBeVisible()
+  await page.getByRole('main').getByRole('link',{name:'Workshop'}).click()
   await expect(cards(page)).toHaveCount(1)
   expect(await page.evaluate(({key,name})=>[localStorage.getItem(key), Reflect.get(window,'sourceCalls')?.[name]??0],
     {key:savedKey,name:own})).toEqual([null,0])
@@ -98,40 +132,131 @@ test('default site permits explicit add and removal without letting a link subsc
   await expect(cards(second)).toHaveCount(2)
 })
 
-test('concurrent removal and addition in two tabs cannot restore the removed source',async({context,page})=>{
-  await prepare(context,{})
-  await page.goto('/')
-  const other=await context.newPage()
-  await other.goto('/')
-  const tabs=[page,other]
-  for (const tab of tabs) await tab.getByRole('button',{name:'Manage sources'}).click()
-  const address=(tab:Page)=>tab.getByRole('textbox',{name:'Source link or IPNS name'})
-  const add=(tab:Page)=>tab.getByRole('button',{name:'Add source'})
-  await address(page).fill(own)
-  await add(page).click()
-  await expect(other.locator('dialog code')).toHaveText(own)
-  const replacement=await sourceName()
-  await address(other).fill(replacement)
-
-  // Hold the shared lock until both tabs have submitted the edit against the same list.
+async function holdEdits(page: Page) {
   await page.evaluate(key=>new Promise<void>(ready=>{
     void navigator.locks.request(key,()=>new Promise<void>(release=>{
       window.addEventListener('release-edits',()=>release(),{once:true})
       ready()
     }))
   }),savedKey)
+}
+
+async function openRemoval(page: Page, from: 'manage' | 'source') {
+  await prepare(page.context(), {}, [own])
+  await page.setViewportSize(from === 'manage' ? { width: 390, height: 844 } : { width: 1440, height: 900 })
+  await page.addInitScript(({ key, name }) => localStorage.setItem(key, JSON.stringify([name])), { key: savedKey, name: own })
+  await page.goto(from === 'manage' ? '/' : '/source/view/' + own)
+  if (from === 'manage') await manage(page).click()
+  const trigger = page.getByRole('button', { name: from === 'manage' ? 'Unsubscribe · Our library' : 'Unsubscribe', exact: true })
+  await trigger.press('Enter')
+  await expect(unsubscribe(page)).toBeEnabled()
+  return trigger
+}
+
+for (const from of ['manage', 'source'] as const) {
+  test(from + ' lets Escape cancel a queued unsubscribe before the lock becomes available', async ({ page }) => {
+    const trigger = await openRemoval(page, from)
+    await holdEdits(page)
+    try {
+      await unsubscribe(page).click()
+      await expect.poll(() => page.evaluate(async key =>
+        (await navigator.locks.query()).pending?.filter(lock => lock.name === key).length, savedKey)).toBe(1)
+      await expect(unsubscribe(page)).toHaveAttribute('aria-busy', 'true')
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('dialog', { name: 'Unsubscribe?' })).toHaveCount(0)
+    } finally {
+      await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
+    }
+    // Queue behind the released edit so a late write cannot escape the assertion.
+    expect(await page.evaluate(key => navigator.locks.request(key, () => localStorage.getItem(key)), savedKey))
+      .toBe(JSON.stringify([own]))
+    await expect(trigger).toBeFocused()
+    await expect(trigger).toBeEnabled()
+  })
+
+  test(from + ' cancels unsubscribe while checking policy and ignores the late reply', async ({ page }) => {
+    const trigger = await openRemoval(page, from)
+    await page.evaluate(() => {
+      Reflect.set(window, 'beforeRefresh', (signal: AbortSignal) => new Promise<void>(resolve => {
+        Reflect.set(window, 'policySignal', signal)
+        window.addEventListener('release-policy', () => resolve(), { once: true })
+      }))
+    })
+    await unsubscribe(page).click()
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, 'policySignal')?.aborted)).toBe(false)
+    const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+    await confirmation.getByRole('button', { name: from === 'manage' ? 'Cancel' : 'Close' }).click()
+    const aborted = await page.evaluate(() => {
+      window.dispatchEvent(new Event('release-policy'))
+      return Reflect.get(window, 'policySignal').aborted
+    })
+    expect(await page.evaluate(key => navigator.locks.request(key, () => localStorage.getItem(key)), savedKey))
+      .toBe(JSON.stringify([own]))
+    expect(aborted).toBe(true)
+    await expect(trigger).toBeFocused()
+    await expect(trigger).toBeEnabled()
+  })
+
+  test(from + ' keeps policy and storage failures in the confirmation until an explicit retry succeeds', async ({ page }) => {
+    await openRemoval(page, from)
+    await page.evaluate(key => {
+      Reflect.set(window, 'beforeRefresh', () => {
+        Reflect.deleteProperty(window, 'beforeRefresh')
+        throw Error('Policy unavailable')
+      })
+      const remove = Storage.prototype.removeItem
+      Storage.prototype.removeItem = function (name) {
+        if (name !== key) return remove.call(this, name)
+        Storage.prototype.removeItem = remove
+        throw new DOMException('Storage unavailable', 'SecurityError')
+      }
+    }, savedKey)
+    await unsubscribe(page).press('Enter')
+    const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+    const retry = confirmation.getByRole('button', { name: 'Retry' })
+    for (const reason of ['load source', 'save changes']) {
+      await expect(confirmation.getByRole('alert')).toContainText(from === 'manage' ? reason : 'Could not update subscription')
+      expect(await page.evaluate(key => localStorage.getItem(key), savedKey)).toBe(JSON.stringify([own]))
+      await expect(retry).toBeFocused()
+      await retry.press('Enter')
+    }
+    await expect(confirmation).toHaveCount(0)
+    expect(await page.evaluate(key => localStorage.getItem(key), savedKey)).toBeNull()
+  })
+}
+
+test('concurrent removal and addition in two tabs cannot restore the removed source',async({context,page})=>{
+  await prepare(context,{})
+  await page.goto('/')
+  const other=await context.newPage()
+  await other.goto('/')
+  const tabs=[page,other]
+  await addSource(page).click()
+  await address(page).fill(own)
+  await submit(page).click()
+  await expect(cards(other).last()).toHaveAttribute('href','/source/view/'+own)
+  await manage(page).click()
+  await page.getByRole('button',{name:'Unsubscribe · Our library'}).click()
+  await expect(unsubscribe(page)).toBeEnabled()
+  const replacement=await sourceName()
+  await addSource(other).click()
+  await address(other).fill(replacement)
+
+  // Hold the shared lock until both tabs have submitted the edit against the same list.
+  await holdEdits(page)
   try {
-    await Promise.all([page.getByRole('button',{name:/Remove · Our library/}).click(),add(other).click()])
+    await Promise.all([unsubscribe(page).click(),submit(other).click()])
     await expect.poll(()=>page.evaluate(async key=>
       (await navigator.locks.query()).pending?.filter(lock=>lock.name===key).length,savedKey)).toBe(2)
     expect(await page.evaluate(key=>localStorage.getItem(key),savedKey)).toBe(JSON.stringify([own]))
   } finally {
     await page.evaluate(()=>window.dispatchEvent(new Event('release-edits')))
   }
-  await expect(page.getByText('Source removed.')).toBeVisible()
+  await expect(page.getByText('Subscription removed.')).toBeVisible()
   await expect(other.getByText('Source added.')).toBeVisible()
   for (const tab of tabs) {
-    await expect(tab.locator('dialog code')).toHaveText([replacement])
+    await expect(cards(tab)).toHaveCount(2)
+    await expect(cards(tab).last()).toHaveAttribute('href','/source/view/'+replacement)
     expect(await tab.evaluate(key=>localStorage.getItem(key),savedKey)).toBe(JSON.stringify([replacement]))
   }
   await page.reload()
@@ -147,26 +272,31 @@ test('one fixed source lands on albums and ignores stale custom sources, history
     for (const key of ['otakuroom-history','otakuroom-favorites']) localStorage.setItem(key,JSON.stringify(stale))
   },{savedKey,official})
   await page.goto('/')
-  await expect(page.locator('.album-grid .gallery-card')).toHaveText(/Our library album/)
-  await expect(page.locator('.album-grid .card-detail')).toHaveText('1 Scene')
+  await expect(page.locator('.album-grid .album-tile')).toHaveText(/Our library album/)
+  await expect(page.locator('.album-grid .count')).toHaveAttribute('title','Scene 1')
+  await expect(page.locator('.album-grid .gallery-link')).toHaveAttribute('href',albumLink)
+  await noManagement(page)
   await expect(page.getByRole('button', {name:'Random album'})).toHaveCount(0)
   await page.locator('.album-grid .gallery-link').click()
   await expect(page.locator('.scene-grid .gallery-link')).toHaveCount(1)
   await expect(page.locator('.scene-tools .list-filter')).toHaveCount(0)
-  await expect(page.locator('.source-tools,.source-groups,.source-grid,.source-choice')).toHaveCount(0)
+  await noManagement(page)
+  await expect(page.locator('.source-grid')).toHaveCount(0)
   for (const path of ['/favorites','/history']) {
     await page.goto(path)
-    await expect(page.locator('.directory-view')).toBeVisible()
+    await expect(page.locator('.library-view')).toBeVisible()
     await expect(page.getByText('Old private title')).toHaveCount(0)
     await expect(page.getByRole('button',{name:'Clear history'})).toHaveCount(0)
   }
-  for (const path of ['/source/view/'+official,'/album/view/fixture?source='+official,'/album/view/fixture/scene/one?source='+official]) {
+  for (const path of ['/source/view/'+official,albumLink.replace(own,official),sceneLink.replace(own,official)]) {
     await page.goto(path)
     await expect(page.getByText(/outside the sources/)).toBeVisible()
-    await expect(page.locator('.actions,.shared-source')).toHaveCount(0)
+    await noManagement(page)
+    await expect(page.locator('.reader-access, .source-heading, .album-info')).toHaveCount(0)
+    expect(await page.evaluate(()=>sessionStorage.getItem('outside'))).toBeNull()
   }
-  await page.goto('/album/view/fixture/scene/one?source='+own)
-  await expect(page.getByRole('heading',{name:'First page'})).toBeVisible()
+  await page.goto(sceneLink)
+  await expect(page.getByRole('heading',{level:1,name:'First page'})).toBeVisible()
   expect(await page.evaluate(key=>[sessionStorage.getItem('outside'),localStorage.getItem(key)],savedKey)).toEqual([null,JSON.stringify([official])])
 })
 
@@ -174,71 +304,90 @@ test('fixed list respects deployment order and the signed add policy on both hom
   await prepare(context,{sources:[own,blocked,official]})
   await page.goto('/')
   await expect(cards(page).locator('strong')).toHaveText(['Our library','Main library'])
-  await page.getByRole('link',{name:'Search albums'}).click()
+  await page.getByRole('link',{name:'Global Search'}).click()
   await expect(page.locator('.album-grid strong')).toHaveText(['Our library album','Main library album'])
-  await expect(page.locator('.source-tools,.source-groups')).toHaveCount(0)
+  await noManagement(page)
+  await expect(page.locator('.source-grid, .source-list')).toHaveCount(0)
   expect(await page.evaluate(()=>sessionStorage.getItem('outside'))).toBeNull()
 })
 
-test('explore preserves an expanded preview and isolates a late failure across subscriptions and tabs',async({page,context})=>{
+test('exploration keeps the selected preview through late failures, subscription changes and Back',async({page,context})=>{
   const slow=await sourceName()
   await prepare(context,{},[own,slow,blocked,own,official])
-  await page.setViewportSize({width:390,height:704})
+  await page.setViewportSize({width:390,height:844})
   const home=await context.newPage()
   await home.goto('/')
   await expect(cards(home)).toHaveCount(1)
   await page.goto('/explore')
-  const rows=page.locator('.explore-list > li[data-source]')
-  const subscribe=rows.first().locator('.source-subscription')
+  const rows=page.locator('.source-list > li')
+  const subscribe=page.locator('.source-preview .subscription')
+  const details=rows.first().getByRole('button',{name:/Our library/})
   await expect(rows).toHaveCount(2)
-  await expect(subscribe).toHaveAttribute('aria-pressed','false')
+  await expect(rows.locator('.subscription, .album-tile, .subscribed')).toHaveCount(0)
   expect(await page.evaluate(()=>sessionStorage.getItem('preview'))).toBeNull()
-  await rows.first().locator('.source-preview-toggle').click()
-  const preview=page.locator('.album-grid .gallery-card')
-  await expect(preview).toHaveCount(4)
-  expect(await page.evaluate(()=>sessionStorage.getItem('preview'))).toBe('4')
+  await details.click()
+  const sheet=page.getByRole('dialog',{name:'Source details'})
+  const preview=sheet.locator('.album-tile')
+  await expect(subscribe).toHaveAccessibleName('Subscribe')
+  await expect(subscribe).toHaveAttribute('aria-pressed','false')
+  await expect(preview).toHaveCount(8)
+  expect(await page.evaluate(()=>sessionStorage.getItem('preview'))).toBe('8')
   const top=await subscribe.evaluate(button=>button.getBoundingClientRect().top)
   await page.evaluate(()=>Reflect.get(window,'failRow')())
-  const retry=page.locator('.source-retry')
+  const retry=rows.last().locator('button')
   await expect(retry).toBeEnabled()
   expect(await subscribe.evaluate(button=>button.getBoundingClientRect().top)).toEqual(top)
+  await expect(sheet.locator('code')).toHaveText(own)
+  await expect(preview).toHaveCount(8)
+  await page.keyboard.press('Escape')
+  await expect(details).toBeFocused()
   await retry.click()
-  await expect(rows.last().locator('.source-subscription')).toBeVisible()
+  await expect(rows.last().locator('.details')).toBeVisible()
   expect(await page.evaluate(name=>Reflect.get(window,'sourceCalls')[name],own)).toBe(1)
-  await subscribe.focus()
+  await details.click()
   await subscribe.press('Enter')
   await expect(subscribe).toBeFocused()
   await expect(subscribe).toHaveAttribute('aria-pressed','true')
+  await expect(subscribe).toHaveAccessibleName('Unsubscribe')
+  await page.keyboard.press('Escape')
+  await expect(rows.first().locator('.subscribed')).toHaveAttribute('aria-label','Subscribed')
   await expect(cards(home)).toHaveCount(2)
   await home.reload()
-  await home.getByRole('button',{name:'Subscriptions',exact:true}).click()
-  await expect(cards(home)).toHaveCount(1)
-  await expect(cards(home)).toHaveText(/Our library/)
-  const search=page.locator('.explore-view input[type=search]')
-  await search.fill('Our')
-  await expect(rows).toHaveCount(1)
-  await preview.last().evaluate(el=>el.scrollIntoView({block:'center'}))
-  const y=await preview.last().evaluate(el=>el.getBoundingClientRect().top)
-  await page.locator('.account-panel > button').click()
-  await page.locator('.account-page .back').click()
-  await expect(search).toHaveValue('Our')
-  await expect(preview).toHaveCount(4)
-  await expect(page.locator('.album-grid .gallery-link:focus')).toHaveCount(1)
-  await expect.poll(async()=>Math.abs((await preview.last().evaluate(el=>el.getBoundingClientRect().top))-y)).toBeLessThan(2)
-  await rows.first().locator('h2 a').click()
-  await expect(page.locator('.source-view .source-subscription')).toHaveAttribute('aria-pressed','true')
-  await page.locator('.source-view .source-subscription').click()
-  await expect(cards(home)).toHaveCount(0)
+  await expect(cards(home)).toHaveText(['Main library','Our library'])
+  await details.click()
+  await expect(sheet.locator('.subscription')).toHaveAttribute('aria-pressed','true')
+  await preview.last().scrollIntoViewIfNeeded()
+  const browse=sheet.getByRole('link',{name:'Browse albums'})
+  await browse.click()
+  await expect(page).toHaveURL('/source/view/'+own)
+  const subscribed=page.locator('.source-heading .subscription')
+  await expect(subscribed).toHaveAttribute('aria-pressed','true')
+  await page.goBack()
+  await expect(sheet.locator('code')).toHaveText(own)
+  await expect(preview).toHaveCount(8)
+  await browse.click()
+  await subscribed.click()
+  const confirmation=page.getByRole('dialog',{name:'Unsubscribe?'})
+  await expect(confirmation.getByRole('button',{name:'Cancel'})).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(subscribed).toBeFocused()
+  await expect(cards(home)).toHaveCount(2)
+  await subscribed.press('Enter')
+  await confirmation.getByRole('button',{name:'Unsubscribe',exact:true}).click()
+  await expect(subscribed).toHaveAttribute('aria-pressed','false')
+  await expect(cards(home)).toHaveText(['Main library'])
   expect(await page.evaluate(key=>localStorage.getItem(key),savedKey)).toBeNull()
 })
 
-test('a fixed deployment rejects direct exploration without resolving a directory or changing saved sources',async({context,page})=>{
+test('a fixed deployment redirects exploration without resolving foreign directories or changing saved sources',async({context,page})=>{
   await prepare(context,{sources:[official]},[own])
   await page.addInitScript(({key,name})=>localStorage.setItem(key,JSON.stringify([name])),{key:savedKey,name:own})
   await page.goto('/explore')
-  await expect(page.locator('main .empty-state')).toBeVisible()
-  await expect(page.locator('.explore-view,.source-subscription,.source-tools')).toHaveCount(0)
-  expect(await page.evaluate(()=>[sessionStorage.getItem('catalog'),Reflect.get(window,'sourceCalls')??null])).toEqual([null,null])
+  await expect(page).toHaveURL('/')
+  await expect(page.locator('.album-grid strong')).toHaveText('Main library album')
+  await noManagement(page)
+  await expect(page.locator('.source-list,.source-preview')).toHaveCount(0)
+  expect(await page.evaluate(()=>[sessionStorage.getItem('outside'),Reflect.get(window,'sourceCalls')])).toEqual([null,{[official]:1}])
   expect(await page.evaluate(key=>localStorage.getItem(key),savedKey)).toBe(JSON.stringify([own]))
 })
 
@@ -250,15 +399,17 @@ for (const [kind,link,selector] of [
   await prepare(context,{},[],true)
   await page.setViewportSize({width:320,height:568})
   await page.goto(link)
-  const consent=page.locator('.shared-source')
-  const button=consent.getByRole('button')
-  await expect(consent.locator('h1')).toBeFocused()
+  const consent=page.locator('main .empty-state')
+  const button=consent.getByRole('button',{name:'Add source and open'})
+  await expect(button).toBeFocused()
+  await expect(consent.getByRole('alert')).toContainText('a source you haven’t added')
   await expect(consent.locator('code')).toHaveText(own)
   if (kind==='scene') {
-    for (const [language,caption] of [['cn','添加并打开'],['tw','新增並開啟'],['ja','追加して開く'],['en','Add and open']]) {
+    for (const [language,caption] of [['cn','添加来源并打开'],['tw','新增來源並開啟'],['ja','ソースを追加して開く'],['en','Add source and open']]) {
       await page.locator('.language select').selectOption(language)
-      await expect(button).toHaveAccessibleName(caption)
-      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      const localized=consent.getByRole('button',{name:caption,exact:true})
+      await expect(localized).toBeVisible()
+      expect((await localized.boundingBox())!.height).toBeGreaterThanOrEqual(44)
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
     }
     await page.evaluate(()=>{
@@ -272,7 +423,7 @@ for (const [kind,link,selector] of [
       }
     })
     await button.press('Enter')
-    await expect(consent.getByRole('status')).toContainText('Could not save')
+    await expect(consent.getByText('Could not add source')).toBeVisible()
     await expect(button).toBeFocused()
   }
   const state=()=>page.evaluate(({key,name})=>[localStorage.getItem(key),Reflect.get(window,'sourceCalls')?.[name]??0,
@@ -289,14 +440,14 @@ test('a signed restriction never offers to add an unlisted source',async({page,c
   await prepare(context,{})
   await page.goto('/source/view/'+blocked)
   await expect(page.getByText('This source is not currently allowed.')).toBeVisible()
-  await expect(page.locator('.add-shared-source')).toHaveCount(0)
+  await expect(page.locator('[data-intent="add-source"]')).toHaveCount(0)
   expect(await page.evaluate(key=>[Reflect.get(window,'sourceCalls')??null,localStorage.getItem(key)],savedKey)).toEqual([null,null])
 })
 
 test('a second Enter after adding a source cannot activate the selected paid scene',async({page,context})=>{
   await prepare(context,{},[],true)
   await page.goto(albumLink+'&scene=one')
-  await page.locator('.add-shared-source').press('Enter')
+  await page.locator('[data-intent="add-source"]').press('Enter')
   const target=page.locator('.scene-grid .gallery-link[aria-current]')
   await expect(target).toBeInViewport()
   await expect(page.locator('.scene-grid :focus')).toHaveCount(1)
@@ -306,6 +457,13 @@ test('a second Enter after adding a source cannot activate the selected paid sce
   await page.keyboard.press('Tab')
   await expect(target).toBeFocused()
   await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(sceneLink)
+  const confirm=page.getByRole('button',{name:'Read using coins'})
+  await expect(confirm).toBeEnabled()
+  await expect(confirm).not.toBeFocused()
+  await page.keyboard.press('Enter')
+  expect(await page.evaluate(()=>[!!Reflect.get(window,'readAttempt'),localStorage.getItem('test-purchases')])).toEqual([false,null])
+  await confirm.press('Enter')
   await expect.poll(()=>page.evaluate(()=>!!Reflect.get(window,'readAttempt'))).toBe(true)
 })
 
@@ -313,23 +471,68 @@ test.describe('overlapping touch controls',()=>{
   test.use({hasTouch:true,viewport:{width:960,height:480}})
   test('a second tap on Open link cannot consent to adding the shared source',async({page,context})=>{
     await prepare(context,{},[],true)
-    await page.goto('/')
-    await page.locator('.share-link').tap()
-    await page.locator('.source-dialog input').fill(sceneLink)
-    const open=page.locator('.source-dialog button[type=submit]')
+    await page.goto('/account')
+    await page.getByRole('button',{name:'OtakuRoom share link'}).tap()
+    await page.getByRole('dialog').getByRole('textbox').fill(sceneLink)
+    const open=page.getByRole('dialog').getByRole('button',{name:'Open link'})
     const box=(await open.boundingBox())!
     const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height*.75)
     // Place the new control under the original tap even if the CI fonts differ.
-    await page.addStyleTag({content:'.add-shared-source { position:fixed; left:'+(x-20)+'px; top:'+(y-20)+'px; }'})
+    await page.addStyleTag({content:'[data-intent="add-source"] { position:fixed; left:'+(x-20)+'px; top:'+(y-20)+'px; }'})
     await page.touchscreen.tap(x,y)
-    const add=page.locator('.add-shared-source')
+    const add=page.locator('[data-intent="add-source"]')
     await expect(add).toBeVisible()
+    expect(await add.evaluate((node,{x,y})=>node.contains(document.elementFromPoint(x,y)),{x,y})).toBe(true)
     await page.touchscreen.tap(x,y)
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
     await expect(add).toBeVisible()
     expect(await page.evaluate(({key,name})=>[localStorage.getItem(key),Reflect.get(window,'sourceCalls')?.[name]??0],
       {key:savedKey,name:own})).toEqual([null,0])
   })
+})
+
+test('album history waits for the right account before showing progress or enabling removal',async({context,page})=>{
+  await prepare(context,{sources:[own,official]},[own],true,'cn')
+  await page.setViewportSize({width:390,height:844})
+  await page.route('**/fixture-account.js',route=>route.fulfill({
+    contentType:'text/javascript',
+    body:fixtureModule.replace('await accountSession.start()',`
+      await new Promise(done=>window.finishLogin=done)
+      await accountSession.start()
+    `),
+  }))
+  const other=sceneLink.replace(own,official)
+  await page.addInitScript(({sceneLink,other})=>{
+    localStorage.setItem('otakuroom-history',JSON.stringify([{title:'风铃 · 场景',path:sceneLink}]))
+    localStorage.setItem('otakuroom-last-read-v1:"test-user"',JSON.stringify({title:'首个账号',path:sceneLink}))
+    localStorage.setItem('otakuroom-last-read-v1:"test-second-user"',JSON.stringify({title:'另一个账号',path:other}))
+  },{sceneLink,other})
+  await page.goto('/history')
+  const card=page.locator('.saved-list .record a')
+  const resume=page.locator('.resume-link a')
+  const remove=page.getByRole('button',{name:/移除本相册记录/})
+  await expect(card).toHaveAttribute('href',albumLink)
+  await expect(remove).toBeDisabled()
+  await expect(page.getByRole('button',{name:'清除历史'})).toBeDisabled()
+  await expect(resume).toHaveCount(0)
+  await page.evaluate(()=>Reflect.get(window,'finishLogin')())
+  await expect(resume).toHaveAttribute('href',sceneLink)
+  await expect(remove).toBeEnabled()
+  await remove.click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.evaluate(async()=>{
+    const {accountSession}=await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+    await accountSession.signIn('z'.repeat(32))
+  })
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(resume).toHaveAttribute('href',other)
+  await expect(page.locator('main')).not.toContainText('首个账号')
+  await expect(card).toHaveAttribute('href',albumLink)
+  await card.press('Enter')
+  await expect(page).toHaveURL(albumLink)
+  await expect(page.locator('.scene-grid .gallery-link')).toHaveCount(1)
+  await expect(page.locator('.reader-access')).toHaveCount(0)
+  expect(await page.evaluate(()=>[!!Reflect.get(window,'readAttempt'),localStorage.getItem('test-purchases')])).toEqual([false,null])
 })
 
 for (const mode of ['ordinary','fixed','changed']) for (const failure of ['history','progress'] as const) {
@@ -347,8 +550,10 @@ for (const mode of ['ordinary','fixed','changed']) for (const failure of ['histo
       localStorage.setItem(keys.other,JSON.stringify({title:'其他账户',path:sceneLink}))
     },{keys,hidden,albumLink,sceneLink,fixed})
     await page.reload()
-    const rows=page.locator('.saved-list a')
+    const rows=page.locator('.saved-list a, .resume-link a')
     await expect(rows).toHaveCount(2)
+    await expect(page.locator('.saved-list .record a')).toHaveAttribute('href',albumLink)
+    await expect(page.locator('.resume-link a')).toHaveAttribute('href',sceneLink)
     await page.evaluate(key=>{
       const {removeItem,setItem}=Storage.prototype
       function reject(name:string) {
@@ -366,15 +571,17 @@ for (const mode of ['ordinary','fixed','changed']) for (const failure of ['histo
     await expect(dialog.getByRole('button',{name:'取消'})).toBeFocused()
     await expect(dialog).toContainText(fixed?'当前允许的源':'全部浏览历史')
     await dialog.getByRole('button',{name:'全部清除'}).click()
-    expect(await page.evaluate(()=>sessionStorage.getItem('failed-key'))).toBe(keys[failure])
+    await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('failed-key'))).toBe(keys[failure])
     await expect(rows).toHaveCount(1)
     await expect(rows).toContainText(failure==='history'?'本机相册':'阅读位置')
+    await expect(rows).toHaveAttribute('href',failure==='history'?albumLink:sceneLink)
     const notice=page.locator('.library-view [role=status]')
     await expect(notice).toContainText(failure==='history'?'未能清除浏览历史。':'未能清除阅读进度。')
     if(fixed){
       await page.evaluate(()=>dispatchEvent(new Event('checking-sources')))
       await expect(page.getByRole('button',{name:'重试'})).toBeDisabled()
       await expect(notice).toContainText('正在核对源权限')
+      await expect(rows).toHaveCount(0)
       await page.evaluate(()=>dispatchEvent(new Event('checked-sources')))
       await expect(rows).toHaveCount(1)
     }
@@ -387,7 +594,7 @@ for (const mode of ['ordinary','fixed','changed']) for (const failure of ['histo
     await page.getByRole('button',{name:'重试'}).click()
     if(mode==='changed'){
       await expect(notice).toContainText('记录已变化，请核对后再清除。')
-      await expect(page.locator('.library-view h1')).toBeFocused()
+      await expect(page.getByRole('searchbox')).toBeFocused()
       await page.keyboard.press('Enter')
       await expect(clear).toBeVisible()
       await expect(rows).toContainText('新记录')
@@ -420,6 +627,9 @@ for (const mode of ['remove','retry','changed']) {
     const row=page.locator('.saved-list li').filter({has:page.locator('a[href="'+latest.path+'"]')})
     const remove=row.getByRole('button',{name:/移除本相册记录/})
     await expect(remove).toBeVisible()
+    await expect(row.locator('.record a')).toHaveAttribute('href',albumLink)
+    await expect(row.locator('.record a')).toHaveText(album.title)
+    await expect(page.locator('.resume-link a')).toHaveAttribute('href',latest.path)
     const dialog=page.getByRole('dialog')
     if(mode==='remove'){
       const detail=page.locator('.saved-list a[href="'+first.path+'"]')
@@ -455,15 +665,24 @@ for (const mode of ['remove','retry','changed']) {
       await page.getByRole('button',{name:'重试'}).click()
     }
     if(mode==='changed')await expect(page.getByRole('status')).toContainText('记录已变化')
-    else await expect(remove).toHaveCount(0)
+    else {
+      // The visit can disappear before the separate progress write finishes.
+      await expect(page.getByRole('status')).toContainText('已移除记录')
+      await expect(remove).toHaveCount(0)
+      expect(await records()).toEqual([[sameTitle],sameTitle,latest,[album]])
+    }
     expect(await page.evaluate(()=>[!!Reflect.get(window,'readAttempt'),localStorage.getItem('test-purchases')])).toEqual([false,null])
     await page.reload()
-    await expect(page.locator('.saved-list a[href="'+sameTitle.path+'"]')).toBeVisible()
+    const other=page.locator('.saved-list li').filter({has:page.locator('a[href="'+sameTitle.path+'"]')})
+    await expect(other.locator('.record a')).toHaveAttribute('href',albumLink.replace(own,official))
+    await other.locator('summary').click()
+    await expect(other.locator('a[href="'+sameTitle.path+'"]')).toBeVisible()
+    await expect(page.locator('.resume-link a')).toHaveAttribute('href',mode==='changed'?latest.path:sameTitle.path)
     expect(await records()).toEqual(mode==='changed'?[history,newer,latest,[album]]:[[sameTitle],sameTitle,latest,[album]])
   })
 }
 
-test('Back reveals the selected visit even when it moved within a long album',async({page,context})=>{
+test('Back in history reveals the selected visit even when it moved within a long album',async({page,context})=>{
   await prepare(context,{},[own],true,'cn')
   await page.setViewportSize({width:390,height:844})
   await page.goto('/history')
@@ -498,28 +717,28 @@ test('ordering subscriptions keeps the official shelf, hidden entries and curren
   const second=await context.newPage()
   await second.setViewportSize({width:1440,height:900})
   await second.goto('/')
-  const shelf=(tab:Page)=>cards(tab).locator('.source-address')
+  const shelf=(tab:Page)=>cards(tab).evaluateAll(links=>links.map(link=>link.getAttribute('href')?.split('/').pop()))
   const calls=(tab:Page)=>tab.evaluate(()=>Reflect.get(window,'sourceCalls'))
-  for (const tab of [page,second]) await expect(shelf(tab)).toHaveText([official,other,own])
+  for (const tab of [page,second]) await expect.poll(()=>shelf(tab)).toEqual([official,other,own])
   const before=await Promise.all([calls(page),calls(second)])
-  const trigger=page.getByRole('button',{name:'管理源'})
+  const trigger=page.getByRole('button',{name:'管理订阅'})
   await trigger.click()
   const up=page.getByRole('button',{name:'上移 · Our library'})
-  await expect(page.locator('dialog .move')).toHaveCount(4)
+  await expect(page.getByRole('dialog').getByRole('button',{name:/^(上移|下移) ·/})).toHaveCount(4)
   await up.press('Enter')
-  await expect(page.getByText('已调整浏览顺序')).toBeVisible()
+  await expect(page.getByText('已保存排序')).toBeVisible()
   await expect(up).toBeFocused()
-  await expect(up).toHaveAttribute('aria-disabled','true')
+  await expect(up).toBeDisabled()
   await page.keyboard.press('Escape')
   await expect(trigger).toBeFocused()
-  for (const tab of [page,second]) await expect(shelf(tab)).toHaveText([official,own,other])
+  for (const tab of [page,second]) await expect.poll(()=>shelf(tab)).toEqual([official,own,other])
   expect(await Promise.all([calls(page),calls(second)])).toEqual(before)
   expect(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)!),savedKey)).toEqual([own,blocked,other])
   await page.reload()
-  await expect(shelf(page)).toHaveText([official,own,other])
+  await expect.poll(()=>shelf(page)).toEqual([official,own,other])
 })
 
-test('clearing a filtered shelf requires consent and never clears changes from another tab', async({page,context})=>{
+test('clearing a filtered history shelf requires consent and never clears changes from another tab', async({page,context})=>{
   await prepare(context,{},[own],true,'cn')
   await page.setViewportSize({width:390,height:844})
   const key = 'otakuroom-history'

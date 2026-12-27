@@ -1,15 +1,34 @@
-# Native scene publication fixture (isolated tests)
+# Isolated signed publications
 
-This runner uses the same two ephemeral Kubo peers as `tests/network`. It publishes a signed Source, two signed Album metadata fields, and a native `scene_meta_list`. The core fixture carries two native image actions and an unregistered control. A multi-scene fixture can instead provide the original native scene metadata, text, video and separate attachments, including negative permission controls. Both scenes contain only test-owned resources. No real authority keys are copied, emitted, or uploaded.
+The browser tests start disposable Kubo peers and bind the site to loopback.
+They verify source identity, public thumbnails and the provenance of an opaque
+scene packet. The public reader must reject requests for that packet. The
+gift case uses signed synthetic inventory and never opens an ad destination.
 
-Use a directory you control that was produced by an authorized native test serializer. This repository supplies the independent publication/verification runner; the App- and Server-specific fixture generators are not distributed here. The full reader E2E will require a real authenticated test account and the existing coin-authorized service contract; the former anonymous test route is retired. Required files are `sharing_box.hive`, `data_box.hive`, `thumbnail`, `crop_thumbnail`, and `web-scene-test-packets.json` (one base64 packet). For the multi-scene fixture, supply the directory containing `fixture-publication.json`, original `meta/*.pb` and `scenes/*` pairs, the original declared attachment directories, and the ordinary thumbnail (custom crop optional). The runner recomputes each attachment CID in the isolated project Kubo before publishing and refuses any mismatch. Keep the test authority key separately in the server test harness; do not put it in the Web repository. Use the project's compatible Kubo binary and a locally installed Chromium. The browser test starts its own dynamic local Vite origin and blocks external HTTP requests:
+Use Node and pnpm from the project root, Chromium from Playwright, Kubo
+v0.38.2 and the Dart SDK from [the codec build](../../native-scene-codec/README.md).
+After installing the codec dependencies, create the two-action Hive fixture
+with the checked-in test image. Choose a new directory for each run.
 
 ```sh
 export OTAKU_IPFS_TEST_BINARY=/path/to/test/ipfs
-export OTAKU_NATIVE_FIXTURE_DIR=/path/to/self-created/native/fixture
-export CHROME_PATH=/path/to/local/chromium
+export OTAKU_NATIVE_FIXTURE_DIR="$PWD/test-results/publication-$(date +%s)"
+(cd native-scene-codec && dart run test/publication_fixture.dart "$OTAKU_NATIVE_FIXTURE_DIR")
 corepack pnpm exec playwright test --config tests/native/playwright.config.ts
 ```
+
+Set `CHROME_PATH` only to select a different local Chromium executable.
+The fixture contains no real account or authorization keys. Its packet is
+inert. To exercise the compiled reader with a local test issuer, run the
+[production artifact test](../../native-scene-codec/README.md).
+
+An independent, self-authored test serializer can also supply
+`sharing_box.hive`, `data_box.hive`, `thumbnail`, optional `crop_thumbnail` and
+`web-scene-test-packets.json` with one base64 packet. Multi-scene tests accept
+`fixture-publication.json`, the original `meta/*.pb` and `scenes/*` pairs,
+the declared attachment directories and an ordinary thumbnail. The runner
+recomputes attachment CIDs and rejects mismatches. Keep authority keys out of
+the Web repository and use only isolated test peers.
 
 For preparing an independent publication for future authenticated reader E2E:
 

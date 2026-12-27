@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createArtworkCache, discardArtwork } from '../../src/artwork-cache'
+import { createArtworkCache, discardArtwork, offlineImageUrl, previewImage } from '../../src/catalog/artwork'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -65,4 +65,27 @@ it('drops the last cancelled read before a card can request the same key again',
   expect(load.mock.calls[0][0].aborted).toBe(true)
   expect(await next).toBe(image)
   expect(await cache.read('A', undefined, load)).toBe(image)
+})
+
+it('budgets offline copies, detaches shared buffers and drops old URLs on revision or rejection', async () => {
+  const cache = createArtworkCache()
+  const bytes = new Uint8Array(2 * 1024 * 1024 + 2)
+  const png = bytes.subarray(1, bytes.length - 1)
+  const head = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMBAQsM21cAAAAASUVORK5CYII='), c => c.charCodeAt(0))
+  png.set(head)
+  const read = (name: string) => cache.read(name, undefined, async () => previewImage(png))
+  const a = await read('a')
+  const b = await read('b')
+  await read('c')
+  expect(offlineImageUrl(a!)).toBeUndefined()
+  png[0] = 0
+  expect(offlineImageUrl(b!)).toMatch(/^data:image\/png;base64,iVBOR/)
+  expect(offlineImageUrl(new Blob([head], { type: 'image/png' }))).toBeUndefined()
+  expect(previewImage(png)).toBeUndefined()
+  png[0] = head[0]
+  const c = await read('c')
+  discardArtwork(b!)
+  expect(offlineImageUrl(b!)).toBeUndefined()
+  cache.clear()
+  expect(offlineImageUrl(c!)).toBeUndefined()
 })

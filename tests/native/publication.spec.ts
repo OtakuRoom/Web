@@ -28,7 +28,7 @@ test('native signed test publication and opaque packet travel over isolated real
     const result = await page.evaluate(async({bootstrapAddress,sourceName})=>{
       const {NetworkClient,createPublicationReader,decodeScenePackets} = (window as unknown as {nativeTest:{
         NetworkClient:typeof import('../../src/network/client').NetworkClient;
-        createPublicationReader:typeof import('../../src/content/publications').createPublicationReader;
+        createPublicationReader:typeof import('../../src/catalog/publications').createPublicationReader;
         decodeScenePackets:typeof import('../../src/media/native-scene').decodeScenePackets;
       }}).nativeTest
       const network = new NetworkClient({isolated:true,bootstrapAddresses:[bootstrapAddress]})

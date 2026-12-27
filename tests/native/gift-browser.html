@@ -4,10 +4,10 @@
 <script type="module">
   import { createApp, h } from 'vue'
   import { createRouter, createMemoryHistory } from 'vue-router'
-  import GiftPanel from '../../src/GiftPanel.vue'
+  import GiftPage from '../../src/account/GiftPage.vue'
   import { accountState } from '../../src/account/browser.ts'
   import { initialize, refreshPolicy, evidence, close } from './gift-fixture-network.ts'
-  import '../../src/style.css'
+  import '../../src/ui/base.css'
 
   window.giftFixture = {
     async open(bootstrapAddress, operationName) {
@@ -18,7 +18,7 @@
       await router.push('/')
       // Synthetic signed-in UI state only. No account adapter or server RPC.
       accountState.value = {status:'signed-in',userId:'synthetic-gift-reader'}
-      createApp({render:()=>h(GiftPanel)}).use(router).mount('#app')
+      createApp({render:()=>h(GiftPage)}).use(router).mount('#app')
     },
     refreshPolicy, evidence, close,
   }

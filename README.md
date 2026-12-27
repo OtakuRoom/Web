@@ -15,42 +15,48 @@ services, or user content.
 网页版源码采用 MIT 许可证，欢迎使用、修改和贡献。第三方组件保留原许可证；
 本许可不改变御宅室其他产品、服务或用户内容的原有条款。
 
-The Web client is in development and testing, not a formally launched commercial
-service. A viewer account is required for reading scenes. By default, the first
-successful server sign-in automatically establishes a real temporary account.
-A valid private App sign-in ID can restore the existing account and wallet
-instead; keep this ID confidential. The current coin balance and scene or
-attachment charges follow the existing server rules and authenticated receipts.
-The Web client does not provide coin rewards for sharing or introduce a new
-pricing, top-up, or voucher mechanism. An unavailable service
-or uncertain account creation never creates a different account. An interrupted
-initial sign-in can be recovered only when the current authenticated PeerId
-matches the strictly persisted creation marker; older or changed identities
-are never retried as a new wallet. Accounts use the dedicated UserServer Web
-protocol over authenticated WSS or WebTransport from the fixed official signed
-Operation. The browser dials only the independent peer specified by
-`user_server.web_peer_id` and `user_server.web_peer_addrs`. Without a valid
-Web endpoint, sign-in never proceeds and no account is created. Opening a scene by a
-user click requests normal coin access; direct links or refresh require an
-explicit reading action. Starting a slideshow displays a notice that entering
-subsequent locked scenes may spend coins. Unknown purchases are not retried automatically.
+## Reading on the web / 网页阅读
 
-The standard build can display configured public directory previews but does
-not include the native codec. A separate production reading build enables the
-authorized reader and uses the current signed Operation for its source catalog;
-the isolated, self-owned fixture build remains a separate test mode. No
-anonymous access route remains.
+The Web client is in development and testing. Open Workshop to browse online publications. Settings contains language,
+appearance and account controls. The browser has no local library, uploads or
+editing tools. See the [maintainer guide](docs/architecture.md) for the module
+layout, trust boundaries and isolated test paths.
 
-网页版目前处于开发测试阶段，尚未正式商用上线。首次成功连接并登录后，
-系统默认自动创建真实临时账户；也可以使用有效的 App 私密登录 ID 恢复原账户
-及钱包，请妥善保管该 ID。金币余额和场景、附件消费沿用现有服务端规则，以
-服务端认证回执为准；网页版不提供分享赚金币，也不引入新的定价、充值或兑换券机制。
-服务不可用或消费结果不确定时，不会擅自创建另一账户或自动重试未知结果的购买。
-网页版只连接签名 Operation 中 `user_server.web_peer_id` 和 `user_server.web_peer_addrs` 指定的独立节点。
-新连接优先选择 WSS，连接失败时可在发送请求前尝试 WebTransport。缺少有效 Web 端点时，账户服务暂不可用，不会连接原生应用的账户节点。
-直接打开阅读链接或刷新页面需要明确的阅读操作。启动幻灯播放时提示后续未解锁场景可能扣除金币。默认构建仅能展示配置允许的公开目录，
-不含原生媒体解码器；正式阅读构建从固定签名 Operation 读取来源并正常授权阅读，
-与自有素材的隔离测试构建严格分离，不存在匿名免费阅读入口。
+The standard build previews configured public catalogs. The production reader
+includes the native decoder and uses the fixed signed Operation. It requires
+a viewer account. A successful first sign-in can create a real temporary
+account. An App sign-in ID restores the existing account and wallet. Keep it
+private. An interrupted first sign-in requires the same authenticated peer and
+a matching saved creation record. The client will never silently replace an
+uncertain wallet.
+
+The account service uses only the signed `user_server.web_peer_id` and
+`user_server.web_peer_addrs`. It prefers WSS and can try WebTransport before
+sending the request. Without a valid Web endpoint it cannot sign in or create
+an account. The client offers no top-ups, vouchers or rewards for sharing.
+
+Opening a scene, following a link or refreshing a tab does not buy content.
+**Read using coins** requests access to the scene. A video or file may need
+a separate confirmation. The service determines each charge and returns the
+cost in its receipt. There is no advance price quote. A slideshow starts
+with unlocked content only. To allow further scene purchases, explicitly opt
+in for that run and review the maximum number of scenes shown. This consent
+does not cover attachments. See the reading recovery section below
+before leaving a tab with an unresolved purchase.
+
+网页版处于开发测试阶段。从“创意工坊”浏览在线来源和相册，在“设置”中选择语言、外观或进入账号。
+网页版不提供本地仓库、上传或编辑。默认构建只预览已配置的公开目录。
+正式阅读构建包含原生解码器，使用固定的签名 Operation 和正常的账号授权。
+
+首次成功登录可能创建真实临时账号。也可用 App 的私密登录 ID 恢复原账号和钱包，
+请妥善保管。首次登录中断时，网页会核对创建记录和已认证的节点身份，不会擅自新建钱包。
+账号服务只使用签名 Operation 指定的独立 Web 节点。连接首选 WSS，发送请求前可尝试
+WebTransport。缺少有效端点时无法登录或创建账号。网页不提供充值、兑换券或分享奖励。
+
+打开场景、访问分享链接或刷新页面均不自动购买。选择“使用金币阅读”才会请求场景授权。
+播放视频或读取附件可能需要另行确认。服务端不提供购买前报价，实际费用以认证回执为准。
+幻灯播放默认只展示已解锁内容。允许本次自动消费前，请查看最多购买的场景数。
+这项同意不包含附件。消费结果未明时，请保留原标签页，参阅下文的恢复阅读说明。
 
 ## Self-hosting and fixed sources / 自部署与专属源
 
@@ -69,28 +75,32 @@ The browser reads it on startup. Reload an existing tab to pick up a change.
 The file is public. Never put login IDs, private keys, certificates, API
 credentials or server endpoints in it.
 
-**Default** — [public/config.json](public/config.json) ships with this value.
-**Browse** shows official sources and this browser's subscriptions.
-**Explore sources** uses the signed Operation's recommended list and verified
-IPNS summaries. Expand a source to preview up to two rows of albums, then
-choose **Subscribe** to keep it on the home page. This list does not use the
-native World Store. Search and direct links can still open other allowed
-recommendations without subscribing. Use **Manage sources** for an IPNS name
-or a source, album or scene link that includes the source address. Move a
-subscription up or down to change its place below the official sources in
-**Browse**. This does not change access or restart a reader in another tab.
-For links without a source, lookup follows the signed official and featured
-lists, then custom sources in canonical address order.
+With the default [public/config.json](public/config.json), **Subscribed**
+shows sources included by the signed catalog and those saved in this browser.
+**Explore** lists sources from the signed recommendations. Select one to
+see its publisher, preview up to eight albums and subscribe. The Web client
+does not connect to the native World Store. **Global Search** returns albums.
+Use the source filter to narrow results. You can search and open a permitted
+recommendation without subscribing.
 
-When a link points to a permitted custom source outside your catalog, check
-the address and choose **Add and open**. The browser checks the signed policy
-again before saving the source and opening the linked page. Until you agree,
-the page does not contact that source. Opening a link never buys a scene.
-Preferences are shared across tabs on the same site.
+Choose **Add source** to paste an IPNS name or a source, album or scene link
+that includes a source address. **Manage subscriptions** lets you reorder and
+remove saved sources. The order is shared across tabs on this site. Reordering
+does not restart an active reader. When a link omits its source, lookup tries
+the signed official and featured lists, then custom sources in canonical order.
+If a previously located publisher times out, retry the link. A timeout alone
+cannot redirect a known album to a different publisher.
+
+For a permitted source outside your catalog, verify the address before choosing
+**Add source and open**. The browser checks the signed policy again, saves the
+source and continues to the original destination. It never contacts that source
+before you agree.
 
 If one manifest times out, you can browse the other verified albums. Retry
 checks the signed source again and requests only missing manifests when the
 publication is unchanged. A direct album link stops at the first verified match.
+The scene list opens without waiting for ratings. If ratings arrive later,
+the search box and scene cards stay in place.
 
 ```json
 {}
@@ -127,18 +137,19 @@ you publish. It does not have to be on the official list.
 
 **中文说明**　按[正式阅读构建说明](native-scene-codec/README.md)生成一次
 `dist/`，将整个目录部署到独立 HTTPS 站点根目录。直接替换站点
-`/config.json`，刷新网页即可生效。默认配置 `{}` 下，首页显示官方源和本机订阅。
-“探索源”按签名推荐名单读取已验证的 IPNS 简介，可预览相册并订阅；
-这里没有接入客户端的 World Store。搜索和打开链接不会自动订阅。
-“管理源”支持粘贴 IPNS 名称，以及含源地址的源、相册或场景链接。
-上移或下移订阅可调整它在首页官方源之后的显示顺序，不会打断其他标签页正在播放的视频。
+`/config.json`，刷新网页即可生效。默认配置 `{}` 下，“订阅”列出签名目录内置的来源和
+浏览器保存的订阅。“探索”只列来源，点选后可看发布者、预览至多八本相册并订阅。
+网页未接入原生 World Store。“全局搜索”只列相册，可按来源筛选。搜索和打开链接不会自动订阅。
+
+在“添加来源”中粘贴 IPNS 地址或含来源地址的分享链接。在“管理订阅”中调整顺序或取消订阅。
+同站点的标签页会同步订阅，调整顺序不影响正在进行的阅读。
 未指定来源的链接先按签名名单查找官方源和精选源，再按规范地址顺序查找自定义源。
-收到允许访问但尚未添加的自定义源链接时，确认地址后选择“添加并打开”。
-网页会再次核对签名策略，保存该源后继续打开原链接。确认前不会读取该源，
-打开链接不会自动购买场景。同站点的标签页会同步更新。
+收到允许访问但尚未添加的来源链接时，核对地址后选择“添加来源并打开”。
+网页会再次核对签名策略，保存后回到原链接。确认前不会读取该来源。
+
 专属模式使用上面的 `sources` 数组，关闭探索和源管理，
 将示例地址替换为自己发布的源。单源直接显示相册，多源按配置顺序展示；
-外源直链、旧订阅和历史收藏不能扩大目录。非官方源仍需符合当前签名策略的
+外源直链、旧订阅、历史记录和关注列表不能扩大目录。非官方源仍需符合当前签名策略的
 添加与浏览权限，场景和附件分别通过原账户服务授权。该文件公开可读，
 请勿存放任何凭据。请使用原始构建产物，在自己的域名上配置下文的正式版 CSP，
 解码器需要 `script-src 'self' 'wasm-unsafe-eval'`。官网 Pages 流程生成的
@@ -148,22 +159,40 @@ you publish. It does not have to be on the official list.
 
 ### Account, reading recovery and gifts / 账户、恢复阅读与礼物
 
-Open `/account` to check the balance and most recent charge. `/account/security`
-shows the private recovery ID only on request, and handles switching and
+Open `/account` to check the balance and most recent charge. Select the
+balance for **Coin Rules**. The wallet distinguishes an unknown purchase
+outcome from a confirmed purchase whose display is still unconfirmed.
+The counts cover this browser, account and permitted sources. An account
+page opened from a specific source only counts that source. A balance
+refresh cannot confirm a particular charge or recover a lost key.
+
+`/account/security` shows the private recovery ID only on request. Use it for switching and
 signing out. If switching fails, enter the new ID again or choose to resume the
 previously saved wallet. Refreshing the page follows the saved login. Use
 `/account/invitations` to check an uncertain binding without submitting a code
 again. A balance refresh never authorizes another submission. Gifts have their
 own page at `/gifts`.
+
+Paste a code or an official invitation link into the invitation field.
+The browser extracts the code locally. Review the current terms and confirm
+before submitting. **Copy invite link** includes only your public invitation
+code. Keep the private sign-in ID out of this field.
+
 On a small screen these pages are also reachable from the reader’s **More**
 menu. Back returns to the same tab’s reader, paused, when the account, source
 and scene still match. It can reuse an existing grant but cannot buy one.
 
-Favorites stay in the browser for this site. Adding another favorite never
-truncates the list. A failed save leaves the last saved value in place. You can
-remove a broken link in **Favorites** and undo the removal. Choose **Check for
+Use **More** on a gallery card to generate a share link or change your
+watchlist without entering the album. On a desktop, point to the card
+or Tab from the link to **More**. Sharing includes the album and its
+source, without private search, account or invitation data. **Settings**
+can blur album covers independently of scene thumbnails and reader pages.
+
+Your **Watchlist** stays in this browser on this site. Adding an item keeps
+all earlier entries. A failed save leaves the last saved value in place. You can
+remove a broken link in **Watchlist** and undo the removal. Choose **Check for
 updates** to check saved albums by source. You can stop the check or retry
-incomplete sources. Confirming **Update favorite** rechecks the signed source,
+incomplete sources. Confirming **Update watchlist** rechecks the signed source,
 publishing key, album identity and exact edition before replacing a single link.
 The catalog must be complete and unambiguous. Older links without identity data
 remain separate.
@@ -175,17 +204,31 @@ can select a different card explicitly. Neither selection starts a purchase.
 On touch screens and with a mouse, a second tap on an album cannot immediately
 activate a paid scene that just appeared under it.
 
-**History** groups earlier visits by album and source. The browser keeps up to
+**History** separates albums and scenes. Source visits saved by older versions
+appear in their own section. Until source permissions are verified, saved
+titles and links stay hidden. The browser keeps up to
 100 links, favoring the latest visit to each album. Confirm removal of one album
-or clear the site's history, including entries hidden by the search filter.
-This also clears the selected reading positions for the current account.
-Other accounts' positions and favorites are kept. On long pages, Page Up and
-Page Down scroll inside the reader. Explicit layout choices
+or clear history for the site's permitted sources, including entries hidden
+by the search filter. This also clears the corresponding reading positions
+for the current account. Other accounts' positions, out-of-scope records and
+the watchlist are kept.
+
+Open a scene from **Scene History** to step through the filtered visits, even
+across albums. Next goes to an older visit. Previous goes to a newer one.
+Each scene still needs its own access check. This leaves your **Continue
+reading** position and visit order unchanged. Back returns to the list.
+Choose **View album** to browse that album in its own order. A shared link
+or a new tab opens the individual scene without your other visits.
+
+On long pages, Page Up and Page Down scroll inside the reader. Explicit layout choices
 carry to compatible scenes in the same album for this tab and account.
 
 A purchase receipt and a visible page are separate events. On a read
 failure, choose **Reload content** in the original tab. The key is held in
-memory for this account, source and scene version. Repairing one page keeps
+memory for this account, source, signed album edition and scene version.
+If the reader cannot save the display confirmation, keep the tab open and
+choose **Retry saving**. This only retries the browser's local record.
+Repairing one page keeps
 the others, the selected page and zoom. A failed slide stays paused after a
 successful retry. The slideshow also pauses if its page is no longer visible
 or the window is resized while waiting to open the next paid scene.
@@ -206,10 +249,12 @@ requests. It checks the requesting tab and uses an opaque, temporary URL.
 It stores no media, keys or account data and never uses an HTTP content gateway.
 An existing worker from another script at the same scope prevents activation.
 
-For MP4 and WebM video scenes, the browser checks the media bridge before
-requesting scene access. Once the scene is unlocked it checks the file path
-and container before asking you to pay separately for playback. A container
-check cannot guarantee support for the actual codec. The player requests
+For a video scene, the browser checks the playback channel before requesting
+scene access. It then checks the file path and container before asking for
+separate playback authorization. MP4, M4V, MOV, WebM and MKV depend on the
+browser, operating system and codecs. A known unsupported container blocks
+the attachment purchase. Some codec failures are detectable only **after**
+authorization and may still incur a charge. The player requests
 ranges, including the tail index when needed, in chunks of at most 256 KiB.
 Playback can start well before the entire file has arrived. A full viewing
 can still transfer the entire file. Ordinary attachment galleries retain
@@ -222,18 +267,25 @@ the cache on account or catalog invalidation and when leaving the site.
 The cache grants no access. Cached frames can remain usable offline, but
 missing blocks need a connection. There is no persistent offline library.
 
+Swipe horizontally near the center of a video to preview a seek. Release to
+jump. With the reader or a seek button focused, use comma and period to go
+back or forward five seconds. Hold Ctrl for thirty seconds. Native player
+controls retain their own shortcuts.
+
 A stalled seek shows its target time. Reloading after a timeout resumes at
 that position, paused, using the same in-memory authorization. Repeated
 requests for an unavailable range share a bounded retry budget.
 
 The publication reader also keeps up to **8 MiB and 96 public covers and
-thumbnails** in memory. Cards release their image URLs when far off screen.
+thumbnails** in memory. This budget includes public image bytes retained for
+offline decoding. Cards release their image URLs when far off screen.
 Returning from an album while offline can show the last verified list in
 the same tab. The list is checked again on reconnect. Switching accounts or
 losing the source policy drops this snapshot. It cannot unlock a scene.
-Isolated acceptance uses Chromium. WebKitGTK has been tested with synthetic
-media. Firefox, mobile Safari, native sharing and OS fullscreen need separate
-device checks.
+The isolated tests use synthetic publications and media in Chromium,
+Firefox and WebKitGTK. Availability of system codecs and WebGL varies.
+Check physical devices, mobile Safari, native share sheets and OS fullscreen
+on the platforms you support.
 
 The gift panel can display text-only inventory from an eligible official Source
 selected by the current signed Operation. It reads signed Source metadata and
@@ -244,31 +296,43 @@ an unavailable inventory is reported separately. Invitation redemption remains
 separate. The isolated acceptance fixture uses synthetic signed inventory, not
 live advertisements.
 
-在 `/account` 可查看余额和最近一笔消费。登录与安全页 `/account/security` 可按需显示
-恢复登录 ID、换号或退出，推荐码和礼物各有独立页面。小屏阅读可从“更多”进入账户和礼物。
+在 `/account` 可查看余额和最近一笔消费。“账号与安全”页 `/account/security` 可按需显示
+恢复登录 ID、换号或退出。邀请码与礼物各有独立页面。小屏阅读可从“更多”进入账户和礼物。
 同一标签页返回时，若账户、来源与场景仍匹配，可凭已有授权恢复原位置，视频保持暂停。
+
+点钱包余额可查看“金币规则”。钱包分开显示消费结果待确认、已授权但尚未确认展示的数量。
+仅统计当前浏览器和账号可访问的来源。从指定来源打开账号页时只统计该来源。
+在邀请页粘贴邀请码或官方邀请链接后，网页在本地提取邀请码。核对当前规则，确认后才会提交。
+“复制邀请链接”仅附带公开的邀请码。请勿在邀请页粘贴私密登录 ID。
 
 换号失败可重新输入登录 ID 或明确返回原账户。刷新仍按已保存的账户登录。
 邀请码绑定结果不明时，可在邀请页核对。刷新余额不会再次提交邀请码。
 部分目录超时仍可浏览已验证的相册。重试时重新核实来源，签名路径未变就只补缺页。
 
-收藏保存在当前浏览器，新增收藏不会挤掉早期条目。保存失败会保留原记录。
-失效链接可在收藏列表移除或撤销移除。“检查新版”按源核对相册，可随时停止或只重试未完成项。
-选择“更新收藏”时会再次核对完整来源目录、发布者签名、相册身份和指定版本，仅替换已确认的条目。
+相册卡片的“更多”可生成分享链接或更改关注，无需先打开相册。桌面上可悬停或从相册链接
+按 Tab 到达。分享链接只带相册和来源信息。可在设置中打开“封面毛玻璃”，场景缩略图和正文保持清晰。
+
+关注列表保存在当前浏览器，新增关注不会挤掉早期条目。保存失败会保留原记录。
+失效链接可在关注列表移除或撤销移除。“检查新版”按源核对相册，可随时停止或只重试未完成项。
+选择“更新关注”时会再次核对完整来源目录、发布者签名、相册身份和指定版本，仅替换已确认的条目。
 旧记录缺少身份信息时保持独立，阅读授权和进度不会转移。
 
 看到正文后，本浏览器会按账户和来源保留最近 24 本相册的阅读位置。
 分享链接指定的场景优先，定位卡片不会自动购买。快速连点相册时，会拦截原位置刚出现的付费场景。
 
-历史按来源和相册归组，最多保存 100 条链接，优先保留各相册最近一次访问。
-可移除单本相册的记录，或在确认后清除本站全部历史，包括筛选外的记录。
-这也会清除当前账户在相应范围内的阅读进度。其他账户的进度和收藏会保留。
+“历史记录”分开显示相册和场景。旧版保留的来源访问记录单独列出。
+未能核对来源权限时会隐藏相应标题和链接。浏览器最多保存 100 条访问记录，优先保留各相册最近一次访问。
+可移除单本相册，或在确认后清除本站允许访问的来源下的历史，包括筛选外的记录。
+这也会清除当前账号在相应范围内的阅读进度。其他账号的进度、范围外的记录和关注列表会保留。
 长文使用 Page Up 和 Page Down 在正文内滚动。当前标签页内，同一账户打开同一相册
 的后续兼容场景时会沿用手动选择的阅读布局。
 
 收到购买回执和看到正文是两件事。加载失败时，请在原标签页点“重新加载内容”。
 单页可单独重试，保留其他页面、页码和缩放。正文不可见、加载失败，或在等待下一付费场景时
 改变窗口大小，幻灯片会暂停。恢复后由读者继续播放。
+
+授权只适用于原账号、来源、经验证的相册版本和场景版本。如果已读确认保存失败，
+保留当前标签页并选择“重试保存”。此操作仅重试本地保存，不发起购买。
 
 在首次显示正文前，同一浏览器配置下的同一站点会保留防重购标记。刷新、关闭标签页或
 切换账户都会丢失内存中的阅读密钥。现有服务端没有购买查单或幂等重试接口，核对余额
@@ -278,10 +342,15 @@ live advertisements.
 **播放与缓存**　请从独立 HTTPS 站点根目录以 JavaScript 提供 `/media-worker.js`，
 CSP 允许同源 Worker 和媒体。站点根已有其他 Worker 时不会替换它。播放器仅通过
 `/_media/` 临时地址向发起播放的标签页按需取数，无公共网关，不持久化视频和密钥。
-MP4 和 WebM 视频场景读取前先检查播放通道。取得场景后，再检查文件路径和容器类型，
-由用户主动购买视频附件。实际编码仍需浏览器支持。播放器按需请求首尾、跳转所需范围，
+视频场景授权前先检查播放通道。取得场景后检查文件路径和容器，再由用户另行确认视频附件授权。
+MP4、M4V、MOV、WebM 和 MKV 能否播放取决于浏览器、系统和编码组合。
+已知不支持的容器会阻止附件购买。部分编码问题只能在授权后发现，此时仍可能产生费用。
+播放器按需请求首尾、跳转所需范围，
 单次最多读取 256 KiB，起播无需完整下载。完整观看可能传输整个文件。
 普通附件目录仍有 32 MiB 总量限制，所有目录最多包含 128 个文件。
+
+在视频中部左右滑动可预览跳转位置，松手后才跳转。阅读器或快进快退按钮获得焦点时，
+按英文逗号或句号可后退或前进 5 秒，按住 Ctrl 同时操作可跳转 30 秒。原生播放控件保留自身快捷键。
 
 图片和视频共用标签页内存中的 UnixFS 块缓存，最多 **48 MiB、512 块**，优先淘汰最久未用的块。
 解码画面和浏览器播放缓冲另占内存。换号、目录失效或离开站点时清空缓存。
@@ -289,11 +358,11 @@ MP4 和 WebM 视频场景读取前先检查播放通道。取得场景后，再�
 视频跳转卡住时显示目标时间。超时后可在原授权下从该位置重新加载，保留倍速并暂停。
 播放器会限制同一段视频的自动重试次数。
 
-标签页还会在内存中保留最多 **8 MiB、96 张**公开封面和缩略图，远离屏幕的卡片释放图片链接。
+标签页内存中最多保留 **8 MiB、96 张**公开封面和缩略图，已计入离线解码所需的公开图片字节。远离屏幕的卡片释放图片链接。
 断网时从相册返回，可查看本标签页上次已验证的列表，联网后重新核验。换号或来源策略失效时
 清除该列表。离线列表不能用于解锁场景。
-隔离验收使用 Chromium，另用 WebKitGTK 验证合成视频。Firefox、手机 Safari、
-系统分享和操作系统级全屏仍需独立设备验收。
+隔离测试使用 Chromium、Firefox 和 WebKitGTK 及合成目录与媒体。系统解码器和 WebGL 支持有差异。
+手机 Safari、系统分享面板和操作系统级全屏仍需在目标设备上单独验收。
 
 礼物面板可读取当前签名 Operation 允许的官方来源的签名元数据，仅以文字显示合格广告的发布者和目标域名。
 不会打开目标网站、请求广告媒体、发送广告或领奖回调，也不会发放金币。无合格库存时保留明确标注的示例；
@@ -327,7 +396,7 @@ server-side authorization. The normal server's scene and attachment receipts
 still independently authorize protected content.
 
 正式阅读目录来自固定签名 Operation 中的官方源和精选源，区分新增与浏览禁用，
-最新地址和历史收藏均须通过当前来源规则。账户连接或重新认证所读取的签名
+最新地址、历史记录和关注列表均须通过当前来源规则。账户连接或重新认证所读取的签名
 Operation 同步更新目录，发现更高序号后暂停旧目录的授权资格；新内容验证失败
 不继续使用旧规则。余额预检之后和购买请求发送前再次检查当前资格。同一运行期间
 已验证的较新 Operation 不会被较低序号或
@@ -343,6 +412,9 @@ the Web client. Scenes requiring those textures fail closed instead of showing
 substitute art.
 
 ## Development
+
+Start with the [maintainer guide](docs/architecture.md) for the data flow,
+the isolated browser suites and what each build can verify.
 
 Node.js 24, with the pinned pnpm version. The shared
 `@otakuroom/canvas-renderer` dependency comes from the

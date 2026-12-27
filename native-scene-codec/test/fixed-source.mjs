@@ -48,11 +48,10 @@ export class NetworkClient {
   async stop() {}
 }`
 
-export async function verifyFixedSource({browser,base,client,fixture,sourceName,signedPath,metadata,albumCid,sceneCid,videoCid,videoRoot,clip}) {
-  // Only this isolated fixture exercises the actual same-origin media worker.
-  const context=await browser.newContext({locale:'en-US',serviceWorkers:'allow'})
+export async function verifyFixedSource({context,base,client,fixture,sourceName,signedPath,metadata,albumCid,sceneCid,videoCid,videoRoot,clip}) {
   const page=await context.newPage()
   const errors=[]
+  page.on('pageerror',error=>errors.push(error))
   await context.route('**/*',route=>{
     const url=route.request().url()
     if (!url.startsWith(base+'/') || url.startsWith(base+'/fixture/')) {
@@ -94,13 +93,13 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
       assert.equal(balance,4,'video range requested without attachment receipt')
       assert.equal(path,clipCid)
       assert.ok(Number.isSafeInteger(offset) && offset>=0)
-      assert.ok(Number.isSafeInteger(length) && length>0 && length<=1024**2 && offset+length<=clip.length)
+      assert.ok(Number.isSafeInteger(length) && length>0 && length<=256*1024 && offset+length<=clip.length)
       if (offset>clip.length*.95) tailRead=true
       transferred+=length
       return clip.subarray(offset,offset+length).toString('base64')
     }
     const isVideo=path===video || path.startsWith(video+'/')
-    assert.equal(balance,isVideo?5:6,'scene body requested without the correct receipt')
+    assert.equal(balance,isVideo?5:6,'scene body requested without the correct receipt: '+path)
     if (kind==='list') {
       assert.equal(path,isVideo?video:root)
       return [{name:'sharing_box.hive'},{name:'data_box.hive'}]
@@ -153,24 +152,27 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
     ]))
   },{scene,sourceName,outside})
   await page.goto(base+'/history')
-  const accountButton=page.locator('.account-panel > button')
+  const accountButton=page.getByRole('button',{name:'Account',exact:true})
   await accountButton.click()
-  const accountPage=page.locator('.account-page')
+  const accountPage=page.getByRole('main')
   await page.waitForURL(base+'/account')
   await accountPage.getByRole('button',{name:'Retry',exact:true}).click({timeout:6000})
-  await page.waitForFunction(()=>document.querySelector('.account-label')?.textContent.includes('7 Coins'),undefined,{timeout:6000})
+  await accountPage.getByText('7 coins',{exact:true}).waitFor({timeout:6000})
+  assert.equal(await accountButton.getAttribute('aria-description'),'7 Coins')
   assert.equal(purchases,0)
-  await accountPage.getByRole('button',{name:'Back',exact:true}).click()
+  await page.getByRole('button',{name:'Back',exact:true}).click()
   await page.waitForURL(base+'/history')
   await page.reload()
   await page.getByRole('link',{name:'Allowed history'}).waitFor()
   assert.equal(await page.getByText('Foreign history').count(),0)
   const clear=page.getByRole('button',{name:'Clear history'})
-  await page.locator('.list-filter').fill('no matching title')
+  await page.getByRole('searchbox').fill('no matching title')
+  await page.getByText('No matching records',{exact:true}).waitFor()
   await clear.click()
   const confirmation=page.getByRole('dialog')
-  assert.match(await confirmation.innerText(), /currently allowed sources/)
+  assert.match(await confirmation.innerText(), /permitted sources on this site, including records hidden by filters/)
   await confirmation.getByRole('button',{name:'Clear all'}).click()
+  await page.getByRole('button',{name:'Undo',exact:true}).waitFor()
   assert.equal(await clear.count(),0)
   assert.deepEqual(await page.evaluate(()=>[
     ...JSON.parse(localStorage.getItem('otakuroom-history')).map(item=>item.title),
@@ -184,8 +186,16 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   const read=page.getByRole('button',{name:'Read using coins',exact:true})
   await read.waitFor()
   assert.equal(purchases,0)
-  assert.equal(await page.locator('.account-label').textContent(),'Account · 7 Coins')
-  assert.equal(await page.locator('.reader-page-title').innerText(),'Test album')
+  const reader=page.locator('.scene-reader')
+  const checkBalance=async coins=>{
+    const link=reader.getByRole('link',{name:'Account '+coins+' Coins',exact:true})
+    await link.waitFor()
+    assert.equal(await link.textContent(),String(coins))
+  }
+  await checkBalance(7)
+  await reader.getByText('Test album',{exact:true}).waitFor()
+  await reader.getByText(/This unlocks only the scene.*may cost extra/).waitFor()
+  await reader.getByText(/No advance quote is available/).waitFor()
   await read.click()
   const image=page.locator('.reader-stage img')
   await image.waitFor()
@@ -202,15 +212,19 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
     return [...c.getImageData(0,0,1,1).data]
   })
   assert.deepEqual(pixel,[255,0,0,255])
-  assert.equal(await page.locator('.account-label').textContent(),'Account · 6 Coins')
-  // Wait for the first displayed frame and its queued IndexedDB commit.
-  await page.waitForFunction(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1:')))
+  await checkBalance(6)
+  // A different source already has progress. Require this exact scene and account.
+  const waitForProgress=path=>page.waitForFunction(expected=>
+    JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"local-user"'))?.path===expected,path)
+  await waitForProgress(scene+sourceName)
+  // Wait for the first displayed frame's queued IndexedDB commit.
   await page.evaluate(()=>navigator.locks.request('otakuroom-account-v1',()=>{}))
   await page.reload()
   await read.waitFor()
   assert.equal(purchases,1,'a direct link or reload repeated a synthetic purchase')
   await page.setViewportSize({width:390,height:844})
-  await page.goto(base+'/album/view/'+albumCid+'/scene/test-video?source='+sourceName)
+  const videoPath='/album/view/'+albumCid+'/scene/test-video?source='+sourceName
+  await page.goto(base+videoPath)
   await read.click()
   const play=page.getByRole('button',{name:'Play using coins',exact:true})
   await play.or(page.locator('.reader-stage video')).first().waitFor({timeout:8000})
@@ -218,17 +232,28 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   assert.equal(balance,5)
   assert.equal(reads.filter(path=>path==='/ipfs/'+videoRoot+'/synthetic.mp4').length,0)
   // Leaving and reentering a scene with the same grant is not consent to play.
-  await page.getByRole('link',{name:'Back to album'}).click()
-  await page.locator('a[href*="/scene/test-video"]').click()
+  await page.getByRole('button',{name:'Back to album',exact:true}).click()
+  const cover=page.locator('.album-info .cover img')
+  await cover.waitFor()
+  assert.deepEqual(await cover.evaluate(async image=>{
+    await image.decode()
+    return [image.naturalWidth,image.naturalHeight]
+  }),[384,384])
+  await page.locator('.scene-grid a[href="'+videoPath+'"]').click()
   await play.waitFor({timeout:8000})
   assert.equal(purchases,2)
   assert.equal(await page.locator('.reader-stage video').count(),0)
+  await checkBalance(5)
+  await reader.getByText(/Video playback is charged separately/).waitFor()
+  await reader.getByText(/File integrity and codecs can only be verified after purchase/).waitFor()
+  await waitForProgress(scene+sourceName)
   await play.click()
   const player=page.locator('.reader-stage video')
   await player.waitFor({timeout:8000})
   await page.waitForFunction(()=>document.querySelector('video')?.videoWidth===640)
-  assert.equal(await page.locator('.reader-thumb').count(),0,'a video poster must not appear as a second page')
-  assert.equal(await page.locator('.account-label').textContent(),'Account · 4 Coins')
+  assert.equal(await reader.locator('[data-intent="next-page"],.reader-thumb').count(),0,
+    'a video poster must not appear as a second page')
+  await checkBalance(4)
   assert.match(await player.getAttribute('src'),/^\/_media\/[0-9a-f-]{36}$/)
   assert.equal(await player.evaluate(async el=>{
     const rect=el.getBoundingClientRect()
@@ -251,13 +276,12 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   assert.ok(seek>start && seek<clip.length/2,'a far seek must request only part of the file')
   await page.setViewportSize({width:844,height:390})
   await player.evaluate(el=>el.pause())
-  await page.waitForFunction(()=>Object.entries(localStorage).some(([key,value])=>
-    key.startsWith('otakuroom-last-read-v1:') && value.includes('/scene/test-video')))
+  await waitForProgress(videoPath)
   assert.equal(purchases,3,'playback, seek and rotation must not request another purchase')
   assert.equal(reads.filter(path=>path==='/ipfs/'+videoRoot+'/synthetic.mp4').length,1)
   await context.close()
   assert.deepEqual(errors,[])
   console.log('Fixed video: separate receipts, visible frame, playback, seek, rotation and no repeated charge.',
     {size:clip.length,start,seek,purchases,balance})
-  console.log('Fixed source: excluded foreign history and link, verified signed album, one synthetic purchase, red image displayed, no replay.')
+  console.log('Fixed source: foreign history and link excluded, signed album cover and purchased red image displayed, no replay.')
 }

@@ -64,6 +64,44 @@ describe('account identity and authoritative wallet',()=>{
     await second.session.signOut()
     await expect(second.session.revealSignInId('user-b')).rejects.toThrow('not signed in')
   })
+  it.each(['late success', 'late denial', 'timeout'])('rechecks an invitation copy after %s even without a broadcast', async outcome => {
+    const { make, adapter } = fixture()
+    const api = adapter()
+    const code = 'io2r' + 'a'.repeat(26)
+    const receipt = { userId: 'user-a', signInId: id, coin: 4, invitation: { code, invitedCount: 0, bound: false } }
+    api.createTemporary.mockResolvedValue(receipt)
+    const first = make(api).session
+    const other = make(adapter()).session
+    await first.start()
+    await other.start()
+    const timeout = new AbortController()
+    const create = AbortSignal.timeout.bind(AbortSignal)
+    const timer = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => ms === 10_000 ? timeout.signal : create(ms))
+    let start!: () => void, finish!: () => void
+    const started = new Promise<void>(resolve => { start = resolve })
+    const prompt = new Promise<void>((resolve, reject) => {
+      finish = outcome === 'late denial' ? () => reject(Error('Denied')) : resolve
+    })
+    const write = vi.fn(() => { start(); return prompt })
+    try {
+      const copied = first.copyInvitationCode('user-a', code, write)
+      await started
+      expect(write).toHaveBeenCalledExactlyOnceWith(code)
+      if (outcome === 'timeout') {
+        timeout.abort()
+        await expect(copied).resolves.toBe(false)
+      } else {
+        expect(await other.signIn(otherId)).toBe(true)
+        finish()
+        await expect(copied).rejects.toThrow('Account changed')
+      }
+    } finally {
+      finish()
+      timer.mockRestore()
+    }
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
   it('serializes clipboard writes against account replacement and rejects a stale tab',async()=>{
     const {make,adapter,raw}=fixture()
     const first=make(adapter()), secondAdapter=adapter(), second=make(secondAdapter)
@@ -234,7 +272,7 @@ describe('account identity and authoritative wallet',()=>{
     expect(exchangeInvitation).toHaveBeenCalledTimes(1)
     await session.checkInvitation('user-a')
     a.purchase.mockRejectedValueOnce(Error('Lost purchase receipt'))
-    const item={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',packet:'packet'}
+    const item={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     await expect(session.purchase(item)).rejects.toThrow('unknown')
     expect(state()).toMatchObject({issue:'unknown-outcome',invitationUncertain:true})
     expect(state()).not.toHaveProperty('invitationRetryAllowed')
@@ -388,7 +426,7 @@ describe('account identity and authoritative wallet',()=>{
     const a=adapter(), first=make(a)
     await first.session.start()
     storage.setItem=async()=>{throw Error('IDB commit rejected')}
-    await expect(first.session.purchase({kind:'scene',sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',packet:'packet'})).rejects.toThrow('storage unavailable')
+    await expect(first.session.purchase({kind:'scene',sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'})).rejects.toThrow('storage unavailable')
     expect(a.purchase).not.toHaveBeenCalled()
     expect(first.state()).toEqual({status:'error'})
   })
@@ -416,7 +454,7 @@ describe('account identity and authoritative wallet',()=>{
     const a=adapter(),first=make(a)
     await first.session.start()
     const authorize=first.session.authorizer()
-    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',packet:'packet'}
+    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     await authorize(scene)
     a.userDetail.mockRejectedValueOnce(Object.assign(Error('Expired'),{code:13000}))
     await first.session.refreshBalance()
@@ -434,7 +472,7 @@ describe('account identity and authoritative wallet',()=>{
     await first.session.start()
     a.userDetail.mockRejectedValueOnce(Object.assign(Error('Expired'),{code:13000}))
     a.reauthenticate.mockRejectedValueOnce(Object.assign(Error('Unavailable'),{code:'unavailable'}))
-    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',packet:'packet'}
+    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     await expect(first.session.purchase(scene)).rejects.toThrow()
     expect(a.purchase).not.toHaveBeenCalled()
     expect(raw.has('otakuroom-pending-purchases-v1')).toBe(false)
@@ -444,7 +482,7 @@ describe('account identity and authoritative wallet',()=>{
     const {make,adapter}=fixture()
     const a=adapter(),first=make(a)
     await first.session.start()
-    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',packet:'packet'}
+    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     a.purchase.mockRejectedValueOnce(Object.assign(Error('Session expired'),{code}))
     await expect(first.session.purchase(scene)).rejects.toThrow('Purchase denied')
     expect(a.purchase).toHaveBeenCalledTimes(1)
@@ -455,7 +493,7 @@ describe('account identity and authoritative wallet',()=>{
     const {make,adapter,raw}=fixture()
     const a=adapter(), first=make(a)
     await first.session.start()
-    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',packet:'real-packet'}
+    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',edition:'album-1',packet:'real-packet'}
     expect(await first.session.purchase(request)).toBe('0123456789abcdef')
     expect(first.state()).toEqual({status:'signed-in',userId:'user-a',coin:20,lastCost:1.5})
     expect(await first.session.purchase(request)).toBe('0123456789abcdef')
@@ -474,7 +512,7 @@ describe('account identity and authoritative wallet',()=>{
     const {make,adapter,raw}=fixture()
     const a=adapter(), first=make(a)
     await first.session.start()
-    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',packet:'packet'}
+    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     a.purchase.mockRejectedValueOnce(Object.assign(new Error('lost'),{code:'unknown-outcome'}))
     await expect(first.session.purchase(request)).rejects.toThrow('unknown')
     expect(first.state()).toEqual({status:'signed-in',userId:'user-a',issue:'unknown-outcome'})
@@ -495,7 +533,7 @@ describe('account identity and authoritative wallet',()=>{
     const a=adapter(), first=make(a)
     await first.session.start()
     const authorize=first.session.authorizer()
-    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',packet:'packet'}
+    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     await authorize(request)
     await first.session.signIn(otherId)
     await expect(authorize({...request,kind:'attachment'})).rejects.toThrow('Account changed')
@@ -505,7 +543,7 @@ describe('account identity and authoritative wallet',()=>{
     const {make,adapter}=fixture()
     const a=adapter(), first=make(a)
     await first.session.start()
-    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',packet:'packet'}
+    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     const abort=new AbortController()
     a.purchase.mockImplementationOnce(async()=>{abort.abort(); return {key:'0123456789abcdef',coin:19,costCoin:2.5}})
     await expect(first.session.purchase(request,abort.signal)).rejects.toThrow()
@@ -542,7 +580,7 @@ it('only clears this unwired purchase marker when the source is revoked during d
       storage.setItem=async(k,v)=>{await set(k,v);if(k===key && JSON.parse(v).length>1)allowed=false}
     }
     const authorize=session.authorizer(()=>{if(!allowed)throw Error('Source revoked')})
-    const target={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',packet:'AQID'}
+    const target={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',edition:'album-1',packet:'AQID'}
     await expect(authorize(target)).rejects.toThrow('policy refused')
     expect(sent).not.toHaveBeenCalled()
     expect(a.purchase).toHaveBeenCalledTimes(phase==='storage'?0:1)
@@ -555,7 +593,7 @@ it('limits recovery to this account, source, version and kind while keeping keys
   const a = adapter()
   const {session} = make(a)
   await session.start()
-  const item = {sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid'}
+  const item = {sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1'}
   const scene = {...item,kind:'scene' as const,packet:'scene-packet'}
   const file = {...item,kind:'attachment' as const,packet:'file-packet'}
   await session.purchase(scene)
@@ -584,7 +622,7 @@ it('opening a video scene only reuses attachment authorization until explicit pl
   const {make,adapter}=fixture()
   const a=adapter(),{session}=make(a)
   await session.start()
-  const target={sourceAddress:'source',sceneIdentity:'video',sceneIpfsHash:'cid'}
+  const target={sourceAddress:'source',sceneIdentity:'video',sceneIpfsHash:'cid',edition:'album-1'}
   const scene={...target,kind:'scene' as const,packet:'scene-packet'}
   const attachment={...target,kind:'attachment' as const,packet:'file-packet'}
   const open=session.authorizer(undefined,'scene')
@@ -596,12 +634,37 @@ it('opening a video scene only reuses attachment authorization until explicit pl
   expect(a.purchase).toHaveBeenCalledTimes(2)
 })
 
+it('reports only the display status of each grant in this tab and edition', async () => {
+  const { make, adapter } = fixture()
+  const api = adapter()
+  const { session } = make(api)
+  const item = { sourceAddress: 'source', sceneIdentity: 'one', sceneIpfsHash: 'cid', edition: 'album-1' }
+  const empty = { scene: undefined, attachment: undefined }
+  expect(session.readingGrants(item)).toBeUndefined()
+  await session.start()
+  await session.purchase({ ...item, kind: 'scene', packet: 'scene' })
+  expect(session.readingGrants(item)).toStrictEqual({ scene: 'unseen', attachment: undefined })
+  await session.purchase({ ...item, kind: 'attachment', packet: 'file' })
+  expect(session.readingGrants(item)).toStrictEqual({ scene: 'unseen', attachment: 'unseen' })
+  expect(session.readingGrants({ ...item, edition: 'album-2' })).toStrictEqual(empty)
+  const other = make(adapter()).session
+  await other.start()
+  expect(other.readingGrants(item)).toStrictEqual(empty)
+  await session.confirmDisplayed(item, 'scene')
+  expect(session.readingGrants(item)).toStrictEqual({ scene: 'displayed', attachment: 'unseen' })
+  await session.confirmDisplayed(item)
+  expect(session.readingGrants(item)).toStrictEqual({ scene: 'displayed', attachment: 'displayed' })
+  session.revokeReadingGrants('source')
+  expect(session.readingGrants(item)).toStrictEqual(empty)
+  expect(api.purchase).toHaveBeenCalledTimes(2)
+})
+
 it('keeps a missing attachment receipt separate from a successful scene charge', async () => {
   const {make,adapter} = fixture()
   const a = adapter()
   const {session} = make(a)
   await session.start()
-  const item = {sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid'}
+  const item = {sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1'}
   const attachment = {...item,kind:'attachment' as const,packet:'file'}
   await session.purchase({...item,kind:'scene',packet:'scene'})
   a.purchase.mockRejectedValueOnce(Object.assign(new Error('lost reply'),{code:'unknown-outcome'}))
@@ -613,4 +676,172 @@ it('keeps a missing attachment receipt separate from a successful scene charge',
   expect(await afterReload.readingAccess(item)).toBe('pending')
   await expect(afterReload.purchase(attachment)).rejects.toThrow('unknown')
   expect(a.purchase).toHaveBeenCalledTimes(2)
+})
+
+describe('read-only wallet review', () => {
+  const pending = 'otakuroom-pending-purchases-v1'
+  const unseen = 'otakuroom-undisplayed-grants-v1:user-a'
+  const source = 'k51qzi5uqu5djmw2yvf8kk5cdjc1ddc00o4d5sjwi6f79xzcay9j3gkddw5uu4'
+  const other = 'k51qzi5uqu5djejcj9das04p3wen7mowcz0z5iq3tw0yxaa8ko01odjley7fdg'
+  const scene = { kind: 'scene' as const, sourceAddress: source, sceneIdentity: 'one', sceneIpfsHash: 'cid', edition: 'v1', packet: 'AQID' }
+  const marker = JSON.stringify(['user-a', source, 'one', 'cid', 'scene'])
+  const review = (session: AccountSession, sources: readonly string[] = [source], signal = new AbortController().signal) =>
+    session.readingReview('user-a', sources, signal)
+
+  async function setup() {
+    const kit = fixture()
+    const api = kit.adapter()
+    const { session, states } = kit.make(api)
+    await session.start()
+    for (const method of Object.values(api)) method.mockClear()
+    const write = vi.spyOn(kit.storage, 'setItem')
+    const before = [...states]
+    function unchanged() {
+      expect(states).toEqual(before)
+      expect(write).not.toHaveBeenCalled()
+      for (const method of Object.values(api)) expect(method).not.toHaveBeenCalled()
+    }
+    return { ...kit, session, api, unchanged }
+  }
+
+  it('counts each scoped v1 tuple once, keeping scene and attachment outcomes separate', async () => {
+    const { raw, session, unchanged } = await setup()
+    expect(await review(session)).toStrictEqual({ unknown: 0, unseen: 0 })
+    const file = JSON.stringify(['user-a', source, 'one', 'cid', 'attachment'])
+    raw.set(pending, JSON.stringify([marker, file, file,
+      JSON.stringify(['user-a', source, 'one', 'next-cid', 'scene']),
+      JSON.stringify(['user-a', other, 'one', 'cid', 'scene']),
+      JSON.stringify(['user-b', source, 'one', 'cid', 'scene']),
+    ]))
+    raw.set(unseen, JSON.stringify([marker, marker, JSON.stringify(['user-a', other, 'two', 'cid', 'attachment'])]))
+    const allowed = [source]
+    const queued = review(session, allowed)
+    allowed.push(other)
+    expect(await queued).toStrictEqual({ unknown: 2, unseen: 1 })
+    expect(await review(session, [])).toStrictEqual({ unknown: 0, unseen: 0 })
+    expect(await review(session, [source, other, source])).toStrictEqual({ unknown: 3, unseen: 2 })
+    unchanged()
+  })
+
+  it('distinguishes a live receipt from another tab’s uncertainty and an already displayed older edition', async () => {
+    const { make, storage, adapter, session, api } = await setup()
+    const second = make(adapter()).session
+    await second.start()
+    const commit = storage.setItem
+    storage.setItem = async (name, value) => {
+      if (name === unseen) throw Error('Receipt storage unavailable')
+      await commit(name, value)
+    }
+    await session.purchase(scene)
+    storage.setItem = commit
+    expect(await review(session)).toStrictEqual({ unknown: 0, unseen: 1 })
+    expect(await review(second)).toStrictEqual({ unknown: 1, unseen: 0 })
+    await session.confirmDisplayed(scene)
+    expect(await review(session)).toStrictEqual({ unknown: 0, unseen: 0 })
+    api.purchase.mockRejectedValueOnce(Error('Lost reply'))
+    await expect(session.purchase({ ...scene, edition: 'v2' })).rejects.toThrow('unknown')
+    expect(await review(session)).toStrictEqual({ unknown: 1, unseen: 0 })
+    expect(api.purchase).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits for another tab to commit the receipt before reading its reservation', async () => {
+    const { make, adapter, storage, session, api } = await setup()
+    const second = make(adapter()).session
+    await second.start()
+    let queued: ReturnType<typeof review> | undefined
+    let readsDuringPurchase = 0
+    api.purchase.mockImplementationOnce(async () => {
+      const read = vi.spyOn(storage, 'getItem')
+      queued = review(second)
+      await Promise.resolve()
+      readsDuringPurchase = read.mock.calls.length
+      return { key: '0123456789abcdef', coin: 7, costCoin: 1 }
+    })
+    await session.purchase(scene)
+    expect(readsDuringPurchase).toBe(0)
+    expect(await queued).toStrictEqual({ unknown: 0, unseen: 1 })
+    expect(api.purchase).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects a stale tab and the wrong principal before reading any markers', async () => {
+    const { make, adapter, storage, session, api } = await setup()
+    const second = make(adapter()).session
+    await second.start()
+    await second.signIn(otherId)
+    const read = vi.spyOn(storage, 'getItem')
+    await expect(review(session)).rejects.toThrow()
+    await expect(review(second)).rejects.toThrow()
+    expect(read).toHaveBeenCalledWith(accountStorageKey)
+    expect(read.mock.calls.every(([name]) => name === accountStorageKey)).toBe(true)
+    expect(api.disconnect).not.toHaveBeenCalled()
+  })
+
+  it.each(['abort', 'revoke', 'switch'])('rejects stale counts after %s during a ledger read', async action => {
+    const { session, storage, raw } = await setup()
+    raw.set(pending, JSON.stringify([marker]))
+    const controller = new AbortController()
+    let replacement: Promise<boolean> | undefined
+    const get = storage.getItem
+    storage.getItem = async name => {
+      const value = await get(name)
+      if (name === pending) {
+        if (action === 'abort') controller.abort()
+        if (action === 'revoke') session.revokeReadingGrants(source)
+        if (action === 'switch') replacement = session.signIn(otherId)
+      }
+      return value
+    }
+    await expect(review(session, [source], controller.signal)).rejects.toThrow()
+    if (action === 'switch') expect(await replacement).toBe(true)
+    expect(raw.get(pending)).toBe(JSON.stringify([marker]))
+  })
+
+  it.each([accountStorageKey, pending, unseen])('releases the account lock on an unresponsive %s read', async key => {
+    const { session, storage, unchanged } = await setup()
+    const get = storage.getItem
+    const timeout = new AbortController()
+    const deadline = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timeout.signal)
+    let started!: () => void, settle!: () => void
+    const reading = new Promise<void>(resolve => { started = resolve })
+    const stalled = new Promise<void>(resolve => { settle = resolve })
+    storage.getItem = async name => {
+      if (name === key) {
+        started()
+        await stalled
+        throw Error('Late read failure')
+      }
+      return get(name)
+    }
+    try {
+      const counts = review(session)
+      await reading
+      timeout.abort()
+      await expect(counts).rejects.toMatchObject({ name: 'AbortError' })
+      expect(deadline).toHaveBeenCalledWith(3_000)
+      storage.getItem = get
+      expect(await review(session)).toEqual({ unknown: 0, unseen: 0 })
+    } finally {
+      settle()
+      deadline.mockRestore()
+    }
+    await Promise.resolve()
+    unchanged()
+  })
+
+  it('distinguishes unreadable or malformed records from an empty ledger without repair or network calls', async () => {
+    const { session, storage, raw, unchanged } = await setup()
+    vi.spyOn(storage, 'getItem').mockRejectedValueOnce(Error('Storage denied'))
+    await expect(review(session)).rejects.toThrow()
+    const invalidKind = JSON.stringify(['user-a', source, 'one', 'cid', 'file'])
+    for (const invalid of ['{', JSON.stringify([' ' + marker]), JSON.stringify([invalidKind])]) {
+      raw.set(pending, invalid)
+      await expect(review(session)).rejects.toThrow()
+    }
+    raw.set(pending, JSON.stringify([marker]))
+    raw.set(unseen, 'null')
+    await expect(review(session)).rejects.toThrow()
+    raw.set(unseen, '[]')
+    expect(await review(session)).toStrictEqual({ unknown: 1, unseen: 0 })
+    unchanged()
+  })
 })

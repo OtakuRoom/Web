@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { nativeShare, parseSceneHint, parseShare, publicShareUrl, sharedSource, socialShareLinks } from '../../src/share'
+import { nativeShare, parseSceneHint, parseShare, publicShareUrl, sharedSource, socialShareLinks } from '../../src/app/links'
 import { peerIdFromString } from '@libp2p/peer-id'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'

@@ -1,8 +1,8 @@
 import { createApp, h, nextTick, ref, shallowRef } from 'vue'
 import { Texture } from 'pixi.js'
 import type { CanvasConfig } from '@otakuroom/canvas-renderer'
-import SharedCanvasReadOnly from '../../src/SharedCanvasReadOnly.vue'
-import type { ReaderCanvas } from '../../src/reader-state'
+import SharedCanvasReadOnly from '../../src/reader/CanvasLayer.vue'
+import type { ReaderCanvas } from '../../src/reader/state'
 
 const originalBitmap = window.createImageBitmap.bind(window)
 const live = new Set<ImageBitmap>()

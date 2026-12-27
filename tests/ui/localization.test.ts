@@ -1,8 +1,8 @@
 import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { afterEach, expect, it, vi } from 'vitest'
-import { emptyAlbumQuery, type AlbumEntry } from '../../src/album-query'
-import type { PublicationSource } from '../../src/content/publications'
+import { emptyAlbumQuery, type AlbumEntry } from '../../src/workshop/query'
+import type { PublicationSource } from '../../src/catalog/publications'
 
 const source: PublicationSource = {
   sourceName: 'fixture', signedPath: '', name: 'Fixture source', publisherName: '',
@@ -25,8 +25,9 @@ it('keeps system language tag identities while translating labels in all four lo
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
   vi.stubGlobal('navigator', { languages: ['en'], language: 'en' })
   vi.stubGlobal('document', { documentElement: { lang: '' } })
-  const { locale, t } = await import('../../src/i18n')
-  const { default: AlbumFilters, albumTagOptions } = await import('../../src/AlbumFilters.vue')
+  const { locale } = await import('../../src/locales')
+  const { default: AlbumFilters } = await import('../../src/workshop/AlbumFilters.vue')
+  const { albumTagOptions } = await import('../../src/workshop/tags')
   for (const [language, english, chinese] of [
     ['en', 'English', 'Chinese'],
     ['cn', '英文', '中文'],
@@ -34,7 +35,7 @@ it('keeps system language tag identities while translating labels in all four lo
     ['ja', '英語', '中国語'],
   ] as const) {
     locale.value = language
-    expect([...albumTagOptions([entry], language, t.value)]).toEqual([
+    expect([...albumTagOptions([entry], language)]).toEqual([
       ['system:200', english], ['system:201', chinese],
     ])
     const html = await renderToString(createSSRApp({

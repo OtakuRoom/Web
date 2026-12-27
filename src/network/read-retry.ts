@@ -1,36 +1,45 @@
-// Apply only to a read-only operation, never to account calls or a complete
-// scene load. Permanent failures (including signatures and formats) propagate.
-const transient = new Set([
-  'TimeoutError', 'NetworkError', 'ConnectionClosedError', 'ConnectionFailedError',
-  'StreamResetError', 'DialError', 'NotConnectedError', 'UnexpectedEOFError',
+const recoverable = new Set([
+  'ConnectionClosedError', 'ConnectionFailedError', 'DialError', 'NetworkError',
+  'NotConnectedError', 'StreamResetError', 'TimeoutError', 'UnexpectedEOFError',
 ])
 
 export function isTransientRead(error: unknown): error is Error {
-  return error instanceof Error && transient.has(error.name)
+  if (!(error instanceof Error)) return false
+  // Helia aggregates broker errors. Never retry mixed failures that might
+  // include a rejected CID or a format error.
+  if (error instanceof AggregateError && error.name === 'LoadBlockFailedError') {
+    return error.errors.length > 0 && error.errors.every(cause => cause instanceof Error && recoverable.has(cause.name))
+  }
+  return recoverable.has(error.name)
 }
 
-const offline = () => globalThis.navigator?.onLine === false
-
-export async function retryRead<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> {
-  signal.throwIfAborted()
-  let failure: Error
-  try {
-    return await read()
-  } catch (error) {
-    signal.throwIfAborted()
-    if (!isTransientRead(error) || offline()) throw error
-    failure = error
-  }
-  await new Promise<void>(resolve => {
-    const timer = setTimeout(done, 350 + Math.random() * 450)
-    function done() {
+function backoff(signal: AbortSignal) {
+  return new Promise<void>(resolve => {
+    const timer = setTimeout(finish, 350 + 450 * Math.random())
+    function finish() {
+      signal.removeEventListener('abort', finish)
       clearTimeout(timer)
-      signal.removeEventListener('abort', done)
       resolve()
     }
-    signal.addEventListener('abort', done, {once:true})
+    signal.addEventListener('abort', finish, {once: true})
   })
+}
+
+/** Retry just the failed read once. Authorizations and account writes must never enter here. */
+export async function retryRead<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted()
-  if (offline()) throw failure
-  return read()
+  const offline = () => globalThis.navigator?.onLine === false
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const value = await read()
+      signal.throwIfAborted()
+      return value
+    } catch (error) {
+      signal.throwIfAborted()
+      if (attempt > 0 || offline() || !isTransientRead(error)) throw error
+      await backoff(signal)
+      signal.throwIfAborted()
+      if (offline()) throw error
+    }
+  }
 }

@@ -1,0 +1,174 @@
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { accountRevision } from '../account/browser'
+import { currentPolicy, loadSourceNames, pendingPolicy, sourceCatalogRevision } from '../app/runtime'
+import { abortScope, waitFor } from '../network/abort-scope'
+import { isTransientRead, retryRead } from '../network/read-retry'
+
+interface Row<T> {
+  name: string
+  data?: T
+  failed?: boolean
+  loading?: boolean
+}
+
+interface Options<T> {
+  select(names: readonly string[]): readonly string[]
+  load(name: string, signal: AbortSignal, previous: T | undefined, progress: (value: T) => void): Promise<T>
+  partial?(value: T): boolean
+  offlineRows?: ReadonlyMap<string, T>
+}
+
+/** Catalog pages keep verified rows while other sources or missing manifests recover. */
+export function useDirectory<T>(options: Options<T>) {
+  const rows = shallowRef<ReadonlyMap<string, Row<T>>>(new Map())
+  const available = shallowRef<readonly string[]>([])
+  const loading = ref(true)
+  const offline = ref(!navigator.onLine)
+  const waiting = ref(false)
+  const slow = ref(false)
+  const failed = ref(false)
+  const names = computed(() => options.select(available.value))
+  const list = computed(() => names.value.map(name => rows.value.get(name) ?? { name, loading: true } as Row<T>))
+  const partial = computed(() => list.value.some(row => row.failed || row.data && options.partial?.(row.data)))
+  const lifetime = new AbortController()
+  let attempt: AbortController | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let delay: ReturnType<typeof setTimeout> | undefined
+
+  function set(row: Row<T>) {
+    rows.value = new Map(rows.value).set(row.name, row)
+  }
+
+  async function refresh(mode: 'retry' | 'all' | 'membership' = 'retry', only?: string) {
+    attempt?.abort()
+    clearTimeout(delay)
+    clearTimeout(timer)
+    waiting.value = false
+    if (!navigator.onLine) {
+      loading.value = false
+      offline.value = true
+      failed.value = true
+      return
+    }
+    const run = new AbortController()
+    attempt = run
+    const signal = run.signal
+    loading.value = true
+    slow.value = false
+    failed.value = false
+    delay = setTimeout(() => { waiting.value = true }, 200)
+    timer = setTimeout(() => { slow.value = true }, 4_000)
+    try {
+      const scope = abortScope(40_000, signal)
+      try {
+        available.value = await retryRead(() => waitFor(loadSourceNames(scope.signal, mode === 'all'), scope.signal), scope.signal)
+      } finally { scope.dispose() }
+      signal.throwIfAborted()
+      const pending: Row<T>[] = []
+      const next = new Map<string, Row<T>>()
+      for (const name of names.value) {
+        const previous = rows.value.get(name)
+        const data = previous?.data
+        if (data && !previous?.loading && (mode === 'membership' || only && name !== only ||
+            mode === 'retry' && !previous?.failed && !options.partial?.(data))) {
+          next.set(name, previous)
+          continue
+        }
+        const row = { name, data, loading: true }
+        pending.push(row)
+        next.set(name, row)
+      }
+      rows.value = next
+      let cursor = 0
+      async function worker() {
+        while (!signal.aborted && cursor < pending.length) {
+          const { name, data } = pending[cursor++]
+          const read = abortScope(90_000, signal)
+          let latest = data
+          function progress(value: T) {
+            if (read.signal.aborted) return
+            latest = value
+            set({ name, data: value, loading: true })
+          }
+          try {
+            const result = await waitFor(options.load(name, read.signal, data, progress), read.signal)
+            signal.throwIfAborted()
+            set({ name, data: result })
+          } catch (error) {
+            // A rejected signature or ownership check invalidates provisional
+            // results. A timeout can retain independently verified pages.
+            if (!signal.aborted) set({ name, data: isTransientRead(error) ? latest : undefined, failed: true })
+          } finally { read.dispose() }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(4, pending.length) }, worker))
+    } catch {
+      if (!signal.aborted) failed.value = true
+    } finally {
+      if (attempt === run) {
+        loading.value = false
+        waiting.value = false
+        clearTimeout(delay)
+        clearTimeout(timer)
+        slow.value = false
+      }
+    }
+  }
+
+  function disconnect() {
+    offline.value = true
+    attempt?.abort()
+    for (const row of rows.value.values()) if (row.loading) set({ name: row.name, data: row.data, failed: true })
+    if (!rows.value.size) failed.value = true
+  }
+  function reconnect() {
+    offline.value = false
+    if (failed.value || partial.value) void refresh()
+  }
+
+  function invalidate() {
+    attempt?.abort()
+    rows.value = new Map()
+    available.value = []
+    if (pendingPolicy.value) {
+      loading.value = true
+      failed.value = false
+    } else void refresh('membership')
+  }
+  watch([sourceCatalogRevision, accountRevision], invalidate, { flush: 'sync' })
+  watch(currentPolicy, (next, previous) => {
+    if (previous && !next) invalidate()
+  }, { flush: 'sync' })
+  watch(pendingPolicy, pending => {
+    if (pending || rows.value.size || attempt && !attempt.signal.aborted) return
+    if (currentPolicy.value) void refresh('membership')
+    else {
+      failed.value = true
+      loading.value = false
+    }
+  })
+  // Another tab can subscribe to a featured publisher while existing rows
+  // load. Its membership changes even though the allowed set stays the same.
+  watch([names, loading], ([now, busy]) => {
+    if (!busy && !offline.value && !failed.value && !pendingPolicy.value &&
+        now.some(name => !rows.value.has(name))) void refresh('membership')
+  })
+
+  onMounted(() => {
+    window.addEventListener('offline', disconnect, { signal: lifetime.signal })
+    window.addEventListener('online', reconnect, { signal: lifetime.signal })
+    if (offline.value && options.offlineRows?.size) {
+      const saved = options.offlineRows
+      available.value = [...saved.keys()]
+      rows.value = new Map(names.value.map(name => [name, { name, data: saved.get(name), failed: true }]))
+    }
+    void refresh()
+  })
+  onBeforeUnmount(() => {
+    clearTimeout(timer)
+    clearTimeout(delay)
+    lifetime.abort()
+    attempt?.abort()
+  })
+  return { list, names, available, loading, waiting, failed, partial, slow, offline, refresh }
+}

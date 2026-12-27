@@ -2,13 +2,15 @@
 // production account or deployment mode. The official production gate is unchanged.
 import { shallowRef } from 'vue'
 import { NetworkClient } from '../../src/network/client'
-import { createPublicationReader, type PublicationReader } from '../../src/content/publications'
-import { catalogSources, decodeSourcePolicy, type CatalogSources, type SourcePolicy } from '../../src/content/source-policy'
+import { createPublicationReader, type PublicationReader } from '../../src/catalog/publications'
+import { catalogSources, decodeSourcePolicy, type CatalogSources, type SourcePolicy } from '../../src/catalog/policy'
 
 let network: NetworkClient | undefined
 let reader: PublicationReader | undefined
 let sourcePath: string | undefined
 export const currentPolicy = shallowRef<SourcePolicy>()
+// The standalone gift page never starts the account adapter or opens credentials.
+export const initializeConfiguredAccount = async () => {}
 export const sourceCatalogRevision = shallowRef(0)
 export const isProductionReading = () => true // Enable the actual GiftPanel branch in this isolated UI fixture.
 export function previewSourceNames(group: keyof CatalogSources = 'all'): readonly string[] {

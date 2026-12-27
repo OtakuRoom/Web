@@ -18,10 +18,11 @@ function closeColor(actual:number[],expected:number[]) {
   return actual.every((value,index)=>Math.abs(value-expected[index])<8)
 }
 
-test('read-only shared renderer handles real layered pixels, resize and lifetime under strict CSP', async ({ page }) => {
+test('read-only shared renderer handles real layered pixels, resize and lifetime under strict CSP', async ({ page, baseURL }) => {
+  const origin = new URL(baseURL!).origin
   const requests:string[]=[]
   const consoleErrors:string[]=[]
-  page.on('request', request=>{ if(!request.url().startsWith('http://127.0.0.1:4179/') && !request.url().startsWith('data:') && !request.url().startsWith('blob:'))requests.push(request.url()) })
+  page.on('request', request=>{ if(new URL(request.url()).origin !== origin && !request.url().startsWith('data:') && !request.url().startsWith('blob:'))requests.push(request.url()) })
   page.on('pageerror',error=>consoleErrors.push(error.message))
   await page.goto('/tests/media/shared-canvas-browser.html')
   await page.waitForFunction(()=>!!window.canvasHarness)

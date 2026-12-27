@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
-import { readThumbnailFrame } from '../../src/content/scene-thumbnail';
+import { readThumbnailFrame } from '../../src/catalog/thumbnail';
 import { crc32 } from 'node:zlib';
 
 const box = await readFile(new URL('./fixtures/public-thumbnail.hive', import.meta.url));

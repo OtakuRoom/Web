@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
-import { loadSource, loadSourceNames, sourceCatalogRevision, type SourceView } from '../../src/browse-content'
-import { favoriteEntry, favoriteSource, inspectEdition, verifyEdition } from '../../src/favorite-edition'
+import { loadSource, loadSourceNames, sourceCatalogRevision, type SourceView } from '../../src/app/runtime'
+import { favoriteEntry, favoriteSource, inspectEdition, verifyEdition } from '../../src/records/edition'
 
-vi.mock('../../src/browse-content', () => ({
+vi.mock('../../src/app/runtime', () => ({
   loadSource:vi.fn(), loadSourceNames:vi.fn(), sourceCatalogRevision:{value:0},
 }))
 
@@ -49,7 +49,7 @@ it('uses the same untitled fallback when updating from a CIDv0 detail link',asyn
   vi.mocked(loadSourceNames).mockResolvedValue([sourceName])
   vi.mocked(loadSource).mockResolvedValue({...view,albums:[untitled]})
   expect(fromDetail.title).toBe(latest)
-  expect(await verifyEdition(before,fromDetail,new AbortController().signal)).toBe(true)
+  expect(await verifyEdition(before,{after:fromDetail,signedPath:view.source.signedPath},new AbortController().signal)).toBe(true)
 })
 
 it('does not report missing, incomplete or ambiguous books as current or updatable',()=>{
@@ -63,13 +63,15 @@ it('does not report missing, incomplete or ambiguous books as current or updatab
 
 it('rechecks the exact candidate on confirmation, including revocation, title changes and cancellation',async()=>{
   const controller = new AbortController()
-  const check = () => verifyEdition(before,after,controller.signal)
+  const check = () => verifyEdition(before,{after,signedPath:view.source.signedPath},controller.signal)
   vi.mocked(loadSourceNames).mockResolvedValueOnce([other]).mockResolvedValue([sourceName])
   expect(await check()).toBe(false)
   expect(loadSource).not.toHaveBeenCalled()
   vi.mocked(loadSource).mockResolvedValue(view)
   expect(await check()).toBe(true)
   expect(loadSourceNames).toHaveBeenCalledWith(controller.signal,true)
+  vi.mocked(loadSource).mockResolvedValueOnce({...view,source:{...view.source,signedPath:'/ipfs/'+old}})
+  expect(await check()).toBe(false)
   for (const change of [{name:'又改名'},{version:4},{signer:'other'}]) {
     vi.mocked(loadSource).mockResolvedValueOnce({...view,albums:[{...album,...change}]})
     expect(await check()).toBe(false)

@@ -91,7 +91,7 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     })
     // Configure the isolated fixture only. The supplied Source response comes from
     // real signature-checked IPNS and content-addressed reads, not route.fulfill data.
-    await page.route('**/src/browse-content.ts*',route=>route.fulfill({
+    await page.route('**/src/app/runtime.ts*',route=>route.fulfill({
       contentType:'text/javascript',body:"export * from '/tests/native/gift-fixture-network.ts'",
     }))
     await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
@@ -100,9 +100,9 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     await page.evaluate(async({bootstrap,operationName})=>{
       await (window as unknown as {giftFixture:Fixture}).giftFixture.open(bootstrap,operationName)
     },{bootstrap:network.bootstrapAddress,operationName})
-    const trigger=page.getByRole('button',{name:'Gifts'})
+    const trigger=page.getByRole('button',{name:'View ad'})
     await trigger.click()
-    const dialog=page.getByRole('dialog',{name:'Gifts'})
+    const dialog=page.getByRole('dialog',{name:'Gift'})
     await expect(dialog.locator('.gift-ad')).toContainText('Local synthetic publisher')
     await expect(dialog.locator('.gift-ad')).toContainText('example.com')
     await expect(dialog).toContainText('Rewards are not available on the web. This ad is for display only.')
@@ -131,11 +131,11 @@ test('signed isolated publications control gifts, subscriptions and partial albu
       regionAccessPolicies:[{countryCode:'Unknown',blockedAdd:[blocked]}],
     }
     await publishPolicy(recommended)
-    await page.unroute('**/src/browse-content.ts*')
-    await page.route(base+'src/browse-content.ts*',route=>new URL(route.request().url()).searchParams.has('app')
+    await page.unroute('**/src/app/runtime.ts*')
+    await page.route(base+'src/app/runtime.ts*',route=>new URL(route.request().url()).searchParams.has('app')
       ? route.continue()
       : route.fulfill({contentType:'text/javascript',body:`
-        export * from '/src/browse-content.ts?app'
+        export * from '/src/app/runtime.ts?app'
         export const initializeConfiguredAccount=async()=>{}
       `}))
     const loopback={isolated:true,bootstrapAddresses:[network.bootstrapAddress],isolatedOperationName:operationName}
@@ -165,16 +165,20 @@ test('signed isolated publications control gifts, subscriptions and partial albu
             if (!navigator.onLine) { window.offlineReads++; throw Error('Publication offline') }
             if(path.endsWith('/crop_thumbnail'))window.coverReads++
             const page=${JSON.stringify(manifests.map(m=>m.metaIpfsHash))}.indexOf(path)
+            // The App shows a bounded preview when choosing a publisher.
+            // Delay only the second manifest in the full catalog journey.
+            if(location.pathname==='/explore')return super.readFile(path,options)
             if(page>=0)counts[page]++
+            if(page===1 && counts[page]===1)await new Promise(resolve=>window.releaseManifest=resolve)
             if(page===1 && counts[page]<=2)throw new DOMException('Delayed manifest','TimeoutError')
             return super.readFile(path,options)
           }
         }
       `}))
     await page.goto(base)
-    const empty=page.locator('.home-view .empty-state')
-    const explore=page.locator('.home-view a[href="/explore"]')
-    const card=page.locator('.source-grid .gallery-link')
+    const empty=page.locator('.subscriptions .empty-state')
+    const explore=page.locator('.subscriptions a[href="/explore"]')
+    const card=page.locator('.source-grid .source-name')
     await expect(empty).toBeVisible({timeout:30_000})
     await expect(card).toHaveCount(0)
     // Moving a source between lists changes home membership without changing
@@ -186,14 +190,18 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     await page.evaluate(()=>window.dispatchEvent(new Event('online')))
     await expect(card).toHaveCount(0,{timeout:10_000})
     await explore.click()
-    const row=page.locator('.explore-list > li[data-source]')
+    const row=page.locator('.source-list > li')
     await expect(row).toHaveCount(1,{timeout:30_000})
-    await expect(row).toHaveAttribute('data-source',network.sourceName)
+    await expect(row.locator('.details')).toHaveAttribute('data-place',network.sourceName)
     await expect(row).toContainText('Synthetic source',{timeout:30_000})
-    const subscribe=row.locator('.source-subscription')
+    await expect(row.locator('.subscribed')).toHaveCount(0)
+    await row.locator('.details').click()
+    const subscribe=page.locator('.source-preview .subscription')
+    await expect(page.locator('.source-preview .album-tile')).toHaveCount(2)
     await expect(subscribe).toHaveAttribute('aria-pressed','false')
     await subscribe.click()
     await expect(subscribe).toHaveAttribute('aria-pressed','true')
+    await expect(row.locator('.subscribed')).toBeVisible()
     await page.locator('.site-nav a[href="/"]').click()
     await expect(card).toHaveText(/Synthetic source/,{timeout:30_000})
     await expect(card).toHaveAttribute('href','/source/view/'+network.sourceName)
@@ -201,6 +209,11 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     const titles=page.locator('.album-grid .card-meta strong')
     const reads=()=>page.evaluate(()=>Reflect.get(window,'manifestReads'))
     await expect(titles).toHaveText(['River'],{timeout:15_000})
+    // The first verified page must be usable before the next page recovers.
+    await expect(page.locator('.search-view')).toHaveAttribute('aria-busy','true')
+    await page.waitForFunction(() => typeof Reflect.get(window, 'releaseManifest') === 'function')
+    await page.evaluate(() => Reflect.get(window, 'releaseManifest')())
+    await expect(page.locator('.catalog-warning button')).toBeVisible()
     expect(await reads()).toEqual([1,2])
     await page.locator('.catalog-warning button').click()
     await page.locator('.catalog-new-results button').click()
@@ -215,7 +228,7 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     // The publisher replaces an album with a different signed CID. Updating a
     // favorite is an explicit local action, independent of paid scene access.
     const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('otakuroom-favorites')??'[]'))
-    await page.getByRole('button',{name:'Save to favorites'}).click()
+    await page.getByRole('button',{name:'Add to watchlist'}).click()
     await expect(page.locator('.bookmark')).toHaveAttribute('aria-pressed','true')
     const [first]=await saved()
     expect(first.album).toEqual({identity:'River',version:1,signer:key.publicKey.toCID().toString()})
@@ -237,7 +250,8 @@ test('signed isolated publications control gifts, subscriptions and partial albu
 
     // Discover the signed successor from the saved list without having to
     // find its new address first. Cancelling leaves the original link alone.
-    await page.locator('.site-nav a[href="/favorites"]').click()
+    await page.locator('.site-nav a[href="/"]').click()
+    await page.locator('.workshop-tabs a[href="/favorites"]').click()
     await page.locator('.language select').selectOption('cn')
     await page.getByRole('button',{name:'检查新版'}).click()
     await page.locator('.saved-list').getByRole('button',{name:/有新版/}).click({timeout:15_000})
@@ -247,12 +261,16 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     expect(await saved()).toEqual([first])
     await page.locator('.language select').selectOption('en')
     await page.goBack()
+    await expect(card).toHaveCount(1)
+    await page.goBack()
     await expect(titles).toHaveText(['River revised','Garden'],{timeout:15_000})
     await titles.first().click()
-    const update=page.getByRole('button',{name:'Update favorite'})
+    const update=page.getByRole('button',{name:'Update watchlist'})
     await expect(update).toBeVisible()
     expect(await saved()).toEqual([first])
     await update.click()
+    await expect(replacement).toContainText('River revised')
+    await replacement.getByRole('button',{name:'Update watchlist'}).click()
     await expect(page.locator('.bookmark')).toHaveAttribute('aria-pressed','true')
     const item={...first,title:'River revised',album:{...first.album,version:2}}
     const currentPath = new URL(page.url()).pathname+'?source='+network.sourceName
@@ -265,7 +283,7 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     await expect(empty).toBeVisible({timeout:30_000})
     await expect(card).toHaveCount(0)
     await explore.click()
-    await expect(page.locator('.explore-view .empty-state')).toBeVisible({timeout:30_000})
+    await expect(page.locator('.explore .empty-state')).toBeVisible({timeout:30_000})
     await expect(row).toHaveCount(0)
 
     // A shared custom source is not a subscription. Recheck the signed policy
@@ -273,7 +291,7 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     await page.evaluate(()=>localStorage.removeItem('otakuroom-custom-sources-v1'))
     const destination = new URL(currentPath,base)
     destination.pathname += '/scene/River'
-    const add = page.getByRole('button',{name:'Add and open'})
+    const add = page.getByRole('button',{name:'Add source and open'})
     const subscription = () => page.evaluate(()=>localStorage.getItem('otakuroom-custom-sources-v1'))
     const resolutions = () => page.evaluate(()=>Reflect.get(window,'sourceReads'))
     await publishPolicy({blockedAdd:[blocked]})
@@ -291,11 +309,13 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     await publishPolicy({blockedAdd:[blocked]})
     await page.evaluate(()=>window.dispatchEvent(new Event('online')))
     await add.click({timeout:15_000})
-    await expect(page.locator('.reader-page-title')).toHaveText('River',{timeout:15_000})
+    await expect(page.locator('.reader-title h1')).toHaveText('River',{timeout:15_000})
     await expect(page).toHaveURL(destination.href)
     expect(JSON.parse((await subscription())!)).toEqual([network.sourceName])
     expect(await resolutions()).toBe(1)
-    await expect(page.locator('.scene-reader')).toHaveCount(0)
+    await expect(page.locator('.reader-access')).toBeVisible()
+    await expect(page.getByTestId('confirm-scene')).toHaveCount(0)
+    await expect(page.locator('.reader-action')).toHaveCount(0)
     expect(external).toEqual([])
   } finally {
     await page.evaluate(()=>(window as unknown as {giftFixture?:Fixture}).giftFixture?.close()).catch(()=>{})

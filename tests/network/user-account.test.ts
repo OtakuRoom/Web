@@ -3,7 +3,7 @@ import { peerIdFromString } from '@libp2p/peer-id'
 import { base64url } from 'multiformats/bases/base64'
 import { create } from 'multiformats/hashes/digest'
 import { UserAccountClient } from '../../src/network/user-account'
-import { AccountSession } from '../../src/account/session'
+import { AccountSession, type AccountState } from '../../src/account/session'
 import { frameRequest, maxUserMessage, officialOperation, operationEndpoint, readReply } from '../../src/network/user-wire'
 
 import manifest from '../../package.json' with { type: 'json' }
@@ -20,9 +20,9 @@ function account(responses: object[]) {
   })
   return { client:new UserAccountClient({openUserChannel:async()=>({request}),peerIdentity:async()=>"fixture-peer"}), request }
 }
-const login = () => [
+const login = (coin = 10.5) => [
   {connectResponse:{clientId:'local-session'}},
-  {signInResponse:{userId:'local-user',signInId,coinInfo:{coin:10.5}}},
+  {signInResponse:{userId:'local-user',signInId,coinInfo:{coin}}},
 ]
 
 describe('normal UserServer account and purchase wire contract',()=>{
@@ -147,7 +147,7 @@ describe('normal UserServer account and purchase wire contract',()=>{
     const session=new AccountSession({storage:{getItem:async key=>raw.get(key)??null,setItem:async(key,value)=>{raw.set(key,value)}},
       exclusive:action=>action(),newInstallationId:()=> 'device',adapter:()=>client,onState:()=>{}})
     await session.start()
-    const target={kind:'scene' as const,sourceAddress:'signed-source',sceneIpfsHash:'cid',packet:'YQ=='}
+    const target={kind:'scene' as const,sourceAddress:'signed-source',sceneIpfsHash:'cid',edition:'first',packet:'YQ=='}
     const pending=()=>JSON.parse(raw.get('otakuroom-pending-purchases-v1')??'[]')
       .map((entry:string)=>JSON.parse(entry)[2])
     for (const sceneIdentity of ['historical','conflicting']) {
@@ -172,6 +172,78 @@ describe('normal UserServer account and purchase wire contract',()=>{
     expect(invalid.request.mock.calls.map(c=>c[0])).toEqual(['connect','sign_in','disconnect'])
   })
 })
+describe('wallet amount boundaries', () => {
+  const scene = { kind: 'scene' as const, sourceAddress: 'signed-source', sceneIdentity: 'one',
+    sceneIpfsHash: 'cid', edition: 'first', packet: 'YQ==' }
+  const key = '0123456789abcdef'
+  const detail = (coin: number) => [{ pingResponse: {} }, { userDetailResponse: { coinInfo: { coin } } }]
+
+  function wallet(replies: object[]) {
+    const { client, request } = account(replies)
+    const records = new Map<string, string>()
+    const states: AccountState[] = []
+    const session = new AccountSession({
+      storage: {
+        getItem: async name => records.get(name) ?? null,
+        setItem: async (name, value) => { records.set(name, value) },
+      },
+      exclusive: run => run(), newInstallationId: () => 'device', adapter: () => client,
+      onState: state => { states.push(state) },
+    })
+    return { client, session, records, state: () => states.at(-1), calls: () => request.mock.calls.map(([name]) => name) }
+  }
+
+  it('does not accept an infinite sign-in balance or open a replacement wallet', async () => {
+    const { session, state, calls } = wallet([...login(Infinity), { disconnectResponse: {} }])
+    await session.start()
+    expect(state()).toMatchObject({ status: 'creation-uncertain' })
+    expect(calls()).toEqual(['connect', 'sign_in', 'disconnect'])
+  })
+
+  it('accepts a zero wallet and free scene, then blocks a negative preflight without losing the grant', async () => {
+    const { session, state, calls } = wallet([...login(0), ...detail(0),
+      { buyResourceResponse: { coinInfo: { coin: 0 }, costCoin: 0, encryptionKey: key } }, ...detail(-0.25)])
+    await session.start()
+    expect(state()).toMatchObject({ status: 'signed-in', coin: 0 })
+    await expect(session.purchase(scene)).resolves.toBe(key)
+    expect(state()).toMatchObject({ coin: 0, lastCost: 0 })
+    await expect(session.purchase({ ...scene, kind: 'attachment', packet: 'Yg==' })).rejects.toThrow('unavailable')
+    expect(state()).toEqual({ status: 'signed-in', userId: 'local-user', issue: 'invalid-receipt' })
+    await expect(session.authorizer(undefined, 'reload')(scene)).resolves.toBe(key)
+    expect(calls()).toEqual(['connect', 'sign_in', 'ping', 'user_detail', 'buy_scene', 'ping', 'user_detail'])
+  })
+
+  it.each([{ coin: NaN, costCoin: 1 }, { coin: 8, costCoin: -1 }])(
+    'retains the hold after an invalid receipt ($coin remaining, $costCoin spent) even after refresh', async ({ coin, costCoin }) => {
+      const { session, state, calls } = wallet([...login(), ...detail(10),
+        { buyResourceResponse: { encryptionKey: key, coinInfo: { coin }, costCoin } }, ...detail(9)])
+      await session.start()
+      await expect(session.purchase(scene)).rejects.toThrow('unknown')
+      expect(state()).not.toHaveProperty('coin')
+      expect(state()).not.toHaveProperty('lastCost')
+      await session.refreshBalance()
+      expect(state()).toMatchObject({ coin: 9 })
+      expect(await session.readingAccess(scene)).toBe('pending')
+      await expect(session.purchase(scene)).rejects.toThrow('unknown')
+      expect(calls()).toEqual(['connect', 'sign_in', 'ping', 'user_detail', 'buy_scene', 'ping', 'user_detail'])
+    },
+  )
+
+  it('checks adapter amounts independently before dispatch and after a possible debit', async () => {
+    const { client, session, records } = wallet([...login(), ...detail(5)])
+    await session.start()
+    vi.spyOn(client, 'userDetail').mockResolvedValueOnce({ coin: Infinity })
+    const buy = vi.spyOn(client, 'purchase').mockResolvedValueOnce({ key, coin: -1, costCoin: 1 })
+    await expect(session.purchase(scene)).rejects.toThrow('unavailable')
+    expect(buy).not.toHaveBeenCalled()
+    expect(records.has('otakuroom-pending-purchases-v1')).toBe(false)
+    await expect(session.purchase(scene)).rejects.toThrow('unknown')
+    expect(await session.readingAccess(scene)).toBe('pending')
+    await expect(session.purchase(scene)).rejects.toThrow('unknown')
+    expect(buy).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('stream framing and signed Operation endpoint selection',()=>{
   it('encodes big-endian lengths and decodes split replies without trusting declared size',async()=>{
     expect([...frameRequest('x',new Uint8Array([9]))]).toEqual([0,0,0,1,120,0,0,0,1,9])

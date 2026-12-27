@@ -2,11 +2,17 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#15141c" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#fffbfe" />
     <meta name="description" content="Browse public OtakuRoom publications over the IPFS network." />
-    <title>OtakuRoom Web</title>
+    <title>OtakuRoom</title>
+    <style>
+      #app > .site-start { display: grid; min-height: 90vh; place-content: center; justify-items: center; gap: 20px; font-family: system-ui, sans-serif }
+      .site-start strong { font-size: 22px; text-align: center }
+      .site-start small { display: block; font-size: 12px; letter-spacing: .1em }
+      .startup-reload { padding: 12px 22px; color: inherit; border-radius: 24px; border: 1px solid currentColor }
+    </style>
   </head>
   <body>
     <div id="app">

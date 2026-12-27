@@ -27,12 +27,12 @@ export function snapshotChecksums(snapshots) {
 // Keep exactly the fields consumed by the public reader. Wire numbers and types
 // are never specified here; the protocol schema remains their only owner.
 const projection = {
-  'p2p.Source': ['name', 'description', 'publisherName', 'manifests', 'iconBytes', 'tagIds', 'tags', 'filters', 'giftAdvertisement'],
+  'p2p.Source': ['name', 'description', 'publisherName', 'manifests', 'iconBytes', 'tagIds', 'tags', 'filters', 'giftAdvertisement', 'publishedTimestamp'],
   'p2p.SourceAdvertisementConfig': ['enabled', 'advertisements'],
   'p2p.Advertisement': ['url', 'weight', 'r18'],
   'p2p.Tag': ['l10nName'],
   'album.Filter': ['name', 'identity', 'code'],
-  'album.Manifest': ['sourceAddress', 'metaIpfsHash', 'extendIpfsHash', 'albumNum', 'sceneNum'],
+  'album.Manifest': ['sourceAddress', 'metaIpfsHash', 'extendIpfsHash', 'albumNum', 'sceneNum', 'size'],
   'album.AlbumMetaList': ['albums'],
   'album.AlbumMeta': ['publicKey', 'identity', 'signature', 'ipfsHash', 'ipfsHashSignature', 'version', 'name', 'sceneNum', 'systemTagIds', 'customTagKeys', 'size', 'baseRating', 'firstPublishedTimestamp', 'publishedTimestamp'],
   'album.AlbumExtendList': ['albums'],

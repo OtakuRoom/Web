@@ -50,6 +50,9 @@ export namespace p2p {
         /** Source giftAdvertisement. */
         giftAdvertisement?: (p2p.SourceAdvertisementConfig.$Properties|null);
 
+        /** Source publishedTimestamp. */
+        publishedTimestamp: number;
+
         /**
          * Creates a new Source instance using the specified properties.
          * @param [properties] Properties to set
@@ -160,6 +163,9 @@ export namespace p2p {
 
             /** Source giftAdvertisement */
             giftAdvertisement?: (p2p.SourceAdvertisementConfig.$Properties|null);
+
+            /** Source publishedTimestamp */
+            publishedTimestamp?: (number|null);
 
             /** Unknown fields preserved while decoding when enabled */
             $unknowns?: Uint8Array[];
@@ -705,6 +711,9 @@ export namespace album {
         /** Manifest sceneNum. */
         sceneNum: number;
 
+        /** Manifest size. */
+        size: (number|Long);
+
         /**
          * Creates a new Manifest instance using the specified properties.
          * @param [properties] Properties to set
@@ -803,6 +812,9 @@ export namespace album {
 
             /** Manifest sceneNum */
             sceneNum?: (number|null);
+
+            /** Manifest size */
+            size?: (number|Long|null);
 
             /** Unknown fields preserved while decoding when enabled */
             $unknowns?: Uint8Array[];

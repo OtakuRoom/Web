@@ -1,0 +1,169 @@
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { parseSceneHint, parseShare, sourceHintOf } from '../app/links'
+import {
+  currentPolicy, isProductionReading, loadAlbum, pendingPolicy, previewSourceNames,
+  sourceCatalogRevision, type AlbumRating, type AlbumView, type PublicScene,
+} from '../app/runtime'
+import { contentKey } from '../catalog/identity'
+import { fixedSources } from '../catalog/subscriptions'
+import { abortScope, waitFor } from '../network/abort-scope'
+
+interface AlbumLocation {
+  cid: string
+  source?: string
+  scene?: string
+  reading: boolean
+}
+
+/** The App's scene query selects a card. Only a scene path enters the reader. */
+export function albumLocation(path: string): AlbumLocation | undefined {
+  const clean = parseShare(path)
+  if (!clean?.startsWith('/album/view/')) return
+  const [pathname, query] = clean.split('?')
+  const [, , , cid, , scene] = pathname.split('/')
+  const params = new URLSearchParams(query)
+  const source = sourceHintOf(clean)
+  if (params.has('source') && !source) return
+  return { cid, source, scene: scene ?? params.get('scene') ?? undefined, reading: !!scene }
+}
+
+export function sameAlbum(location: AlbumLocation, view: AlbumView) {
+  const { album, source } = view
+  if (album.sourceName !== source.sourceName || location.source && location.source !== album.sourceName) return false
+  if (location.cid === album.ipfsHash) return true
+  // The reader canonicalizes CIDv0 links to CIDv1 before returning a publication.
+  try { return contentKey(location.cid) === album.ipfsHash }
+  catch { return false } // An unparseable spelling cannot identify this edition.
+}
+
+export function sceneIndex(scenes: readonly PublicScene[]) {
+  const index = new Map<string, number>()
+  for (const [n, scene] of scenes.entries()) {
+    if (!parseSceneHint(scene.identity) || index.has(scene.identity)) return
+    index.set(scene.identity, n)
+  }
+  return index
+}
+
+interface Directory { view: AlbumView; index: Map<string, number>; revision: number }
+
+export function useAlbum(path: () => string) {
+  const location = computed(() => albumLocation(path()))
+  const directory = shallowRef<Directory>()
+  const offline = ref(!navigator.onLine)
+  const suspended = ref(false)
+  const slow = ref(false)
+  const phase = ref<'loading' | 'blocked' | 'failed' | 'ready'>('loading')
+  const life = new AbortController()
+  let run: AbortController | undefined
+
+  async function open() {
+    run?.abort()
+    const target = location.value
+    const revision = sourceCatalogRevision.value
+    const fixed = fixedSources.value
+    const approved = (name: string) => (!fixed || fixed.includes(name)) && previewSourceNames().includes(name)
+    const previous = directory.value
+    if (target && previous?.revision === revision && sameAlbum(target, previous.view) &&
+        (pendingPolicy.value || approved(previous.view.source.sourceName))) return
+
+    directory.value = undefined
+    slow.value = false
+    if (!target || target.source && (
+      (fixed && !fixed.includes(target.source)) ||
+      ((currentPolicy.value || !isProductionReading()) && !approved(target.source))
+    )) {
+      phase.value = 'blocked'
+      return
+    }
+
+    phase.value = 'loading'
+    const attempt = run = new AbortController()
+    const { signal, dispose } = abortScope(90_000, attempt.signal)
+    const timer = setTimeout(() => { if (!signal.aborted) slow.value = true }, 4_000)
+    try {
+      // loadAlbum validates the CID, permission, signed manifests and directory,
+      // with bounded retries on individual reads. Keep the exact issued objects.
+      const view = await waitFor(loadAlbum(target.cid, target.source, signal), signal)
+      signal.throwIfAborted()
+      if (sourceCatalogRevision.value !== revision || !approved(view.source.sourceName) || !sameAlbum(target, view)) {
+        phase.value = 'blocked'
+        return
+      }
+      const index = sceneIndex(view.scenes)
+      if (!index) {
+        phase.value = 'blocked'
+        return
+      }
+      directory.value = { view, index, revision }
+      phase.value = 'ready'
+    } catch {
+      // Network, signature and decode errors all leave the directory untrusted.
+      // Retry only this public read and never surface raw provider errors.
+      if (!attempt.signal.aborted) phase.value = 'failed'
+    } finally {
+      clearTimeout(timer)
+      dispose()
+      if (run === attempt) slow.value = false
+    }
+  }
+
+  function disconnect() {
+    offline.value = true
+    if (phase.value === 'loading') {
+      run?.abort()
+      phase.value = 'failed'
+    }
+  }
+  function reconnect() {
+    offline.value = false
+    if (phase.value === 'failed') void open()
+  }
+  watch([() => location.value?.cid, () => location.value?.source, sourceCatalogRevision, fixedSources], open,
+    { immediate: true })
+  watch(pendingPolicy, pending => {
+    if (!pending && phase.value === 'failed' && currentPolicy.value && !offline.value) void open()
+  })
+  const { signal } = life
+  window.addEventListener('offline', disconnect, { signal })
+  window.addEventListener('online', reconnect, { signal })
+  window.addEventListener('pagehide', () => {
+    suspended.value = true
+    run?.abort()
+  }, { signal })
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+      suspended.value = false
+      offline.value = !navigator.onLine
+      void open()
+    }
+  }, { signal })
+  onScopeDispose(() => {
+    run?.abort()
+    life.abort()
+  })
+
+  const current = computed(() => {
+    const snapshot = directory.value
+    if (snapshot?.revision !== sourceCatalogRevision.value || !location.value ||
+        !sameAlbum(location.value, snapshot.view)) return
+    if (!pendingPolicy.value && !previewSourceNames().includes(snapshot.view.source.sourceName)) return
+    return snapshot
+  })
+
+  // Ratings belong to the album header. Keep the issued directory intact so
+  // a late response cannot restart reading or move the current selection.
+  const score = shallowRef<AlbumRating>()
+  const paused = () => suspended.value || pendingPolicy.value || offline.value || !!location.value?.reading
+  watch([current, paused], async ([snapshot, hidden], [previous], onCleanup) => {
+    if (snapshot !== previous) score.value = snapshot?.view.album
+    if (hidden || !snapshot?.view.loadRating || score.value?.rating !== undefined) return
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    try {
+      const stats = await snapshot.view.loadRating(request.signal)
+      if (!request.signal.aborted && !paused() && current.value === snapshot) score.value = stats
+    } catch { /* A missing score leaves the directory available. */ }
+  })
+  return { location, current, score, phase, offline, slow, open }
+}

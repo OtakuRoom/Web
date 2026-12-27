@@ -1,493 +1,640 @@
-import { expect, test } from '@playwright/test'
-import { fixtureModule } from './reader-fixture'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { catalogModule, serveCatalog, sourcePath } from './catalog-fixture'
+import { albumPath, confirmScene, fixtureCid, fixtureModule, purchases, scenePath, sourceName } from './reader-actions'
 
-// The production reader retries each catalog operation independently.
-// These fixture sources represent one manifest each.
-const catalog = "import {retryRead} from '/src/network/read-retry.ts'\n" + fixtureModule
-  .replace('loadSourceNames=async()=>[name]', 'loadSourceNames=async()=>["first","second","third","fourth","fifth"]')
-  .replace('loadSource=async()=>({source,albums:[album]})', `loadSource=(address,signal)=>retryRead(async()=>{
-    const log=window.log??={calls:{},running:0,peak:0}
-    log.calls[address]=(log.calls[address]??0)+1
-    log.peak=Math.max(++log.running,log.peak)
-    try {
-      if(address==='first') await new Promise(resolve=>window.finishFirst=resolve)
-      if(address==='second' && log.calls.second===1) throw new DOMException('read timed out','TimeoutError')
-      if(address==='third' && log.calls.third===1) throw Error('Unavailable directory')
-      return {source:{...source,sourceName:address},albums:[{...album,name:address,sourceName:address,identity:address,ipfsHash:address}]}
-    } finally { --log.running }
-  },signal)`)
+const phone = { width: 390, height: 844 }
+const cards = (page: Page) => page.locator('.album-grid .gallery-link')
+const albumQuery = (page: Page) => page.getByRole('searchbox', { name: 'Search albums' })
 
-test('a delayed first directory cannot block the fifth, and recovery only reads the failed one', async ({page}) => {
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:catalog}))
-  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.setViewportSize({width:390,height:844})
+async function release(page: Page, name: string) {
+  await page.waitForFunction(key => typeof Reflect.get(window, key) === 'function', name)
+  await page.evaluate(key => Reflect.get(window, key)(), name)
+}
+
+async function reachable(control: Locator) {
+  await expect(control).toBeVisible()
+  expect(await control.evaluate(el => {
+    const r = el.getBoundingClientRect()
+    return r.width >= 44 && r.height >= 44 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 &&
+      r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+  })).toBe(true)
+}
+
+test('a delayed first directory cannot block the fifth, and recovery only reads the failed one', async ({ page }) => {
+  const directories = ['first', 'second', 'third', 'fourth', 'fifth'].map(name => ({ name, albums: [name] }))
+  // Each source has one manifest. Exercise the same per-read retries as the production reader.
+  const body = await catalogModule(directories, `
+    return retryRead(async () => {
+      const log = window.log ??= { calls: {}, running: 0, peak: 0 }
+      log.calls[label] = (log.calls[label] ?? 0) + 1
+      log.peak = Math.max(++log.running, log.peak)
+      try {
+        if (label === 'first') await new Promise(resolve => window.finishFirst = resolve)
+        if (label === 'second' && log.calls.second === 1) throw new DOMException('read timed out', 'TimeoutError')
+        if (label === 'third' && log.calls.third === 1) throw Error('Unavailable directory')
+        return view
+      } finally { --log.running }
+    }, signal)
+  `)
+  await serveCatalog(page, body)
+  await page.setViewportSize(phone)
   await page.goto('/search')
-  const cards = page.locator('.album-grid .card-meta strong')
-  const search = page.getByRole('searchbox',{name:'Search albums'})
-  await expect(cards).toHaveText(['second','fourth','fifth'])
+  const titles = cards(page).locator('strong')
+  const search = albumQuery(page)
+  await expect(titles).toHaveText(['second', 'fourth', 'fifth'])
   await expect(page.locator('.loading-panel')).toBeVisible()
-  await page.evaluate(()=>Reflect.get(window,'finishFirst')())
-  await expect(cards).toHaveText(['first','second','fourth','fifth'])
-  const retry = page.getByRole('button',{name:'Retry',exact:true})
+  await release(page, 'finishFirst')
+  await expect(titles).toHaveText(['first', 'second', 'fourth', 'fifth'])
+  const retry = page.getByRole('button', { name: 'Retry', exact: true })
   await expect(retry).toBeVisible()
-  const first = await cards.first().elementHandle()
+  const first = await titles.first().elementHandle()
   await search.fill('i')
   await retry.click()
-  await expect(page.getByRole('button',{name:'Update list'})).toBeVisible()
-  await expect(cards).toHaveText(['first','fifth'])
-  await page.getByRole('button',{name:'Update list'}).click()
-  await expect(cards).toHaveText(['first','third','fifth'])
+  const update = page.getByRole('button', { name: 'Update list' })
+  await expect(update).toBeVisible()
+  await expect(titles).toHaveText(['first', 'fifth'])
+  await update.click()
+  await expect(titles).toHaveText(['first', 'third', 'fifth'])
   await expect(search).toHaveValue('i')
-  expect(await first?.evaluate(node=>node.isConnected)).toBe(true)
-  const log = await page.evaluate(()=>Reflect.get(window,'log'))
+  expect(await first?.evaluate(node => node.isConnected)).toBe(true)
+  const log = await page.evaluate(() => Reflect.get(window, 'log'))
   expect(log.peak).toBeLessThanOrEqual(4)
-  expect(log.calls).toEqual({first:1,second:2,third:2,fourth:1,fifth:1})
+  expect(log.calls).toEqual({ first: 1, second: 2, third: 2, fourth: 1, fifth: 1 })
+  expect(await purchases(page)).toBe(0)
 })
 
-for(const interaction of ['scroll','focus','touch','search','sort','early-focus','early-touch'] as const) test('late sources wait for acceptance without moving browsed cards: '+interaction,async({browser})=>{
-  const context=await browser.newContext({hasTouch:interaction==='touch'||interaction==='early-touch',viewport:{width:390,height:844}})
-  try {
-    const page=await context.newPage()
-    const fixture=fixtureModule
-      .replace('previewSourceNames=()=>[name],loadSourceNames=async()=>[name]','previewSourceNames=()=>["slow","fast"],loadSourceNames=async()=>["slow","fast"]')
-      .replace('loadAlbumCover=image','loadAlbumCover=async()=>{const c=new OffscreenCanvas(80,100);c.getContext("2d").fillRect(0,0,80,100);return c.convertToBlob()}')
-      .replace('loadSource=async()=>({source,albums:[album]})', `loadSource=async(address)=>{
-        if(address==='slow'){await new Promise(resolve=>window.releaseLate=resolve);window.lateReady=true}
-        if(address==='fast' && ${interaction.startsWith('early')})await new Promise(resolve=>window.releaseFast=resolve)
-        const names=address==='fast'?Array.from({length:18},(_,i)=>'Fast '+i):['First','First','Second']
-        return {source:{...source,sourceName:address,name:address},albums:names.map((label,i)=>({...album,identity:address+label,ipfsHash:address+label,sourceName:address,name:label,publishedTimestamp:(address==='slow'?200:100)+i}))}
-      }`)
-    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
-    await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-    await page.goto('/search')
-    const cards=page.locator('.album-grid .gallery-link')
-    const search=page.getByRole('searchbox',{name:'Search albums'}),sort=page.getByRole('combobox',{name:'Sort by'})
-    let cdp:Awaited<ReturnType<typeof context.newCDPSession>>|undefined
-    async function touch(target:typeof cards) {
-      const box=(await target.boundingBox())!
-      cdp=await context.newCDPSession(page)
-      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2,y:box.y+box.height/2}]})
-    }
-    if(interaction.startsWith('early')){
-      await page.waitForFunction(()=>!!Reflect.get(window,'releaseFast'))
-      await expect(cards).toHaveCount(0)
-      if(interaction==='early-focus')await search.focus()
-      else await touch(search)
-      await page.evaluate(()=>Reflect.get(window,'releaseFast')())
-    }
-    await expect(cards).toHaveCount(18)
-    await page.waitForFunction(()=>!!Reflect.get(window,'releaseLate'))
-    if(interaction==='scroll'){
-      await page.evaluate(()=>new Promise<void>(resolve=>{addEventListener('scroll',()=>resolve(),{once:true});scrollTo(0,680)}))
-    }else if(interaction==='focus') await cards.nth(5).focus()
-    else if(interaction==='search')await search.focus()
-    else if(interaction==='sort')await sort.focus()
-    else if(interaction==='touch')await touch(cards.first())
-    const layout=()=>page.evaluate(async()=>{
-      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
-      return {scroll:scrollY,focus:document.activeElement?.getAttribute('href'),cards:Array.from(document.querySelectorAll<HTMLAnchorElement>('.album-grid .gallery-link'),a=>{
-        const r=a.closest('li')!.getBoundingClientRect();return [a.getAttribute('href'),r.x,r.y,r.width,r.height]
-      })}
-    })
-    const before=await layout()
-    await page.evaluate(()=>Reflect.get(window,'releaseLate')())
-    await page.waitForFunction(()=>Reflect.get(window,'lateReady'))
-    expect(await layout()).toEqual(before)
-    const notice=page.getByRole('button',{name:'Update list'})
-    await expect(notice).toBeVisible()
-    if(cdp)await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]})
-    expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
-    if(interaction==='focus'){
-      for(const [language,label] of [['cn','更新列表'],['tw','更新清單'],['ja','一覧を更新'],['en','Update list']]){
-        await page.locator('.language select').selectOption(language)
-        await expect(page.getByRole('button',{name:label})).toBeVisible()
-        expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-        expect(await page.getByRole('button',{name:label}).evaluate(el=>{
-          const r=el.getBoundingClientRect()
-          return r.width>=44 && r.height>=44 && r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight &&
-            el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
-        })).toBe(true)
+for (const interaction of ['scroll', 'focus', 'touch', 'search', 'sort', 'early-focus', 'early-touch']) {
+  test.describe('late source after ' + interaction, () => {
+    test.use({ viewport: phone, hasTouch: interaction.endsWith('touch') })
+    test('waits for acceptance without moving browsed cards', async ({ page, context, browserName }) => {
+      const slow = ['First', 'First', 'Second'].map((name, i) => ({
+        name, identity: name.toLowerCase(), publishedTimestamp: 200 + i,
+      }))
+      const fast = Array.from({ length: 18 }, (_, i) => ({ name: 'Fast ' + i, publishedTimestamp: 100 + i }))
+      const body = await catalogModule([{ name: 'slow', albums: slow }, { name: 'fast', albums: fast }], `
+        if (label === 'slow') await new Promise(resolve => window.releaseLate = resolve)
+        if (label === 'fast' && ${interaction.startsWith('early')}) await new Promise(resolve => window.releaseFast = resolve)
+        return view
+      `)
+      await serveCatalog(page, body)
+      await page.goto('/search')
+      const links = cards(page)
+      const search = albumQuery(page)
+      const sort = page.getByRole('combobox', { name: 'Sort by' })
+      let cdp: Awaited<ReturnType<typeof context.newCDPSession>> | undefined
+      async function touch(target: Locator) {
+        if (browserName !== 'chromium') return target.dispatchEvent('touchstart')
+        const box = (await target.boundingBox())!
+        cdp = await context.newCDPSession(page)
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+        })
       }
-    }
-    if(interaction==='search' || interaction==='early-focus'){
-      await expect(search).toBeFocused()
-      await search.fill('First')
-      await expect(cards.locator('strong').first()).toHaveText('First')
+      if (interaction.startsWith('early')) {
+        await page.waitForFunction(() => !!Reflect.get(window, 'releaseFast'))
+        await expect(links).toHaveCount(0)
+        if (interaction === 'early-focus') await search.focus()
+        else await touch(search)
+        await release(page, 'releaseFast')
+      }
+      await expect(links).toHaveCount(18)
+      if (interaction === 'scroll') {
+        await page.evaluate(() => new Promise<void>(resolve => {
+          addEventListener('scroll', () => resolve(), { once: true })
+          scrollTo(0, 680)
+        }))
+      } else if (interaction === 'focus') await links.nth(5).focus()
+      else if (interaction === 'search') await search.focus()
+      else if (interaction === 'sort') await sort.focus()
+      else if (interaction === 'touch') await touch(links.first())
+      const layout = () => links.evaluateAll(async elements => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        return { scroll: scrollY, focus: document.activeElement?.getAttribute('href'), cards: elements.map(a => {
+          const { x, y, width, height } = a.getBoundingClientRect()
+          return [a.getAttribute('href'), x, y, width, height]
+        }) }
+      })
+      const before = await layout()
+      await release(page, 'releaseLate')
+      const notice = page.getByRole('button', { name: 'Update list' })
+      await expect(notice).toBeVisible()
+      expect(await layout()).toEqual(before)
+      if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+      expect(await purchases(page)).toBe(0)
+      if (interaction === 'focus') {
+        for (const [language, label] of [['cn', '更新列表'], ['tw', '更新清單'], ['ja', '一覧を更新'], ['en', 'Update list']]) {
+          await page.locator('.language select').selectOption(language)
+          await reachable(page.getByRole('button', { name: label }))
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+        }
+      }
+      if (interaction === 'search' || interaction === 'early-focus') {
+        await expect(search).toBeFocused()
+        await search.fill('First')
+        await expect(links.first()).toHaveText('First')
+        await expect(notice).toHaveCount(0)
+        await search.clear()
+      } else if (interaction === 'sort') {
+        await expect(sort).toBeFocused()
+        await sort.selectOption('published')
+      } else await notice.click()
+      await expect(links).toHaveCount(20)
+      const order = interaction === 'sort' ? ['Second', 'First', 'Fast 17'] : ['First', 'Second', 'Fast 0']
+      for (const [i, title] of order.entries()) await expect(links.nth(i)).toHaveText(title)
       await expect(notice).toHaveCount(0)
-      await search.fill('')
-    }else if(interaction==='sort'){
-      await expect(sort).toBeFocused()
-      await sort.selectOption('published')
-    }else await notice.click()
-    await expect(cards).toHaveCount(20)
-    await expect(cards.locator('strong').first()).toHaveText(interaction==='sort'?'Second':'First')
-    await expect(cards.locator('strong').nth(1)).toHaveText(interaction==='sort'?'First':'Second')
-    await expect(cards.locator('strong').nth(2)).toHaveText(interaction==='sort'?'Fast 17':'Fast 0')
-    await expect(notice).toHaveCount(0)
-    expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
-  }finally{await context.close()}
-})
-
-test('a late matching source fills an empty active search without requiring acceptance',async({page})=>{
-  const fixture=fixtureModule
-    .replace('previewSourceNames=()=>[name],loadSourceNames=async()=>[name]','previewSourceNames=()=>["fast","slow"],loadSourceNames=async()=>["fast","slow"]')
-    .replace('loadSource=async()=>({source,albums:[album]})',`loadSource=async(address)=>{
-      if(address==='slow')await new Promise(resolve=>window.releaseMatching=resolve)
-      const title=address==='slow'?'Quartz zzzzzzzzzzzzzzz':'Alpha'
-      return {source:{...source,sourceName:address},albums:[{...album,identity:address,ipfsHash:address,name:title,sourceName:address}]}
-    }`)
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
-  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/search')
-  const cards=page.locator('.album-grid .gallery-card'), query=page.getByRole('searchbox',{name:'Search albums'})
-  await expect(cards.locator('strong')).toHaveText('Alpha')
-  await query.fill('Quartz zzzzzzzzzzzzzzz')
-  await expect(cards).toHaveCount(0)
-  await page.waitForFunction(()=>!!Reflect.get(window,'releaseMatching'))
-  await page.evaluate(()=>Reflect.get(window,'releaseMatching')())
-  await expect(cards.locator('strong')).toHaveText('Quartz zzzzzzzzzzzzzzz')
-  await expect(page.getByRole('button',{name:'Update list'})).toHaveCount(0)
-  await expect(query).toHaveValue('Quartz zzzzzzzzzzzzzzz')
-  await expect(query).toBeFocused()
-  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
-})
-
-test('late nonmatching sources describe loading and failure without promising search matches', async ({page}) => {
-  const fixture=fixtureModule
-    .replace('previewSourceNames=()=>[name],loadSourceNames=async()=>[name]','previewSourceNames=()=>["fast","late","tail"],loadSourceNames=async()=>["fast","late","tail"]')
-    .replace('loadSourceSummary=async()=>source',`loadSourceSummary=async(address)=>{if(address==='tail')throw Error('Synthetic unavailable directory');return {...source,sourceName:address,name:address}}`)
-    .replace('loadSource=async()=>({source,albums:[album]})',`loadSource=async(address)=>{
-      if(address==='late')await new Promise(resolve=>window.releaseLate=resolve)
-      if(address==='tail'){await new Promise(resolve=>window.releaseTail=resolve);throw Error('Synthetic unavailable directory')}
-      return {source:{...source,sourceName:address},albums:[{...album,identity:address,ipfsHash:address,sourceName:address,name:address==='fast'?'Keep':'ZZZZ'}]}
-    }`)
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
-  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.setViewportSize({width:320,height:740})
-  await page.goto('/search')
-  const cards=page.locator('.album-grid .gallery-card'), query=page.getByRole('searchbox',{name:'Search albums'})
-  await expect(cards.locator('strong')).toHaveText('Keep')
-  await page.waitForFunction(()=>!!Reflect.get(window,'releaseLate') && !!Reflect.get(window,'releaseTail'))
-  await query.fill('Keep')
-  await expect(cards.locator('strong')).toHaveText('Keep')
-  const layout=()=>cards.first().evaluate(el=>{
-    const {x,y,width,height}=el.getBoundingClientRect()
-    return {x,y,width,height,scroll:scrollY}
+      expect(await purchases(page)).toBe(0)
+    })
   })
-  const before=await layout()
-  await page.evaluate(()=>Reflect.get(window,'releaseLate')())
-  const notice=page.locator('.catalog-new-results'), update=notice.getByRole('button',{name:'Update list'})
+}
+
+test('a late matching source fills an empty active search without requiring acceptance', async ({ page }) => {
+  const title = 'Quartz zzzzzzzzzzzzzzz'
+  const body = await catalogModule([{ name: 'fast', albums: ['Alpha'] }, { name: 'slow', albums: [title] }], `
+    if (label === 'slow') await new Promise(resolve => window.releaseMatching = resolve)
+    return view
+  `)
+  await serveCatalog(page, body)
+  await page.goto('/search')
+  const query = albumQuery(page)
+  await expect(cards(page)).toHaveText('Alpha')
+  await query.fill(title)
+  await expect(cards(page)).toHaveCount(0)
+  await release(page, 'releaseMatching')
+  await expect(cards(page)).toHaveText(title)
+  await expect(page.getByRole('button', { name: 'Update list' })).toHaveCount(0)
+  await expect(query).toHaveValue(title)
+  await expect(query).toBeFocused()
+  expect(await purchases(page)).toBe(0)
+})
+
+test('late nonmatching sources describe loading and failure without promising search matches', async ({ page }) => {
+  const module = await catalogModule([
+    { name: 'fast', albums: ['Keep'] }, { name: 'late', albums: ['ZZZZ'] }, { name: 'tail', albums: [] },
+  ], `
+    if (label === 'late') await new Promise(resolve => window.releaseLate = resolve)
+    if (label === 'tail') {
+      await new Promise(resolve => window.releaseTail = resolve)
+      throw Error('Synthetic unavailable directory')
+    }
+    return view
+  `)
+  const body = module.replace('loadSourceSummary=async address=>directory(address).source', `loadSourceSummary=async address=>{
+    const {source}=directory(address)
+    if (source.name === 'tail' && !window.retried) {
+      window.retried=true
+      throw Error('Synthetic unavailable directory')
+    }
+    return source
+  }`)
+  await serveCatalog(page, body)
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.goto('/search')
+  const links = cards(page)
+  const query = albumQuery(page)
+  await expect(links).toHaveText('Keep')
+  await query.fill('Keep')
+  const before = await links.boundingBox()
+  await release(page, 'releaseLate')
+  const notice = page.locator('.catalog-new-results')
+  const update = notice.getByRole('button', { name: 'Update list' })
   await expect(notice).toContainText('More sources have loaded.')
   await expect(notice).toContainText('Other sources are still loading.')
-  await expect(cards.locator('strong')).toHaveText('Keep')
+  await expect(links).toHaveText('Keep')
   await expect(query).toBeFocused()
-  expect(await layout()).toEqual(before)
-  await page.evaluate(()=>Reflect.get(window,'releaseTail')())
+  expect(await links.boundingBox()).toEqual(before)
+  await release(page, 'releaseTail')
   await expect(notice).toContainText('Some sources could not be loaded.')
   await expect(notice).not.toContainText('Other sources are still loading.')
-  expect(await update.evaluate(el=>{const r=el.getBoundingClientRect();return r.width>=44 && r.height>=44})).toBe(true)
-  expect(await layout()).toEqual(before)
-  await update.focus()
+  await reachable(update)
+  expect(await links.boundingBox()).toEqual(before)
   await update.press('Enter')
   await expect(notice).toHaveCount(0)
   await expect(page.locator('.search-view')).toBeFocused()
   await expect(query).toHaveValue('Keep')
-  await expect(cards.locator('strong')).toHaveText('Keep')
-  const retry=page.getByRole('button',{name:'Retry',exact:true})
-  await expect(retry).toBeVisible()
-  expect(await retry.evaluate(el=>{const r=el.getBoundingClientRect();return r.width>=44 && r.height>=44})).toBe(true)
-  await page.goto('/')
-  const sourceSearch=page.locator('.home-view .section-heading .list-filter')
-  const homeRetry=page.locator('.home-view .section-heading').getByRole('button',{name:'Retry',exact:true})
+  await expect(links).toHaveText('Keep')
+  await reachable(page.getByRole('button', { name: 'Retry', exact: true }))
+  await page.getByRole('link', { name: 'Subscribed' }).click()
+  const homeRetry = page.locator('.source-grid').getByRole('button', { name: 'Retry', exact: true })
+  const search = page.getByRole('link', { name: 'Global Search' })
   await expect(homeRetry).toBeVisible()
-  for(const [width,height] of [[320,740],[390,844],[844,390]]){
-    await page.setViewportSize({width,height})
-    for(const control of [sourceSearch,homeRetry]){
-      expect(await control.evaluate(el=>{const r=el.getBoundingClientRect();return r.width>=44 && r.height>=44 &&
-        r.left>=0 && r.right<=innerWidth && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})).toBe(true)
-    }
-    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  await expect(page.locator('.source-grid a')).toHaveText(['fast', 'late'])
+  await expect(page.locator('.album-tile')).toHaveCount(0)
+  for (const [width, height] of [[320, 740], [390, 844], [844, 390]]) {
+    await page.setViewportSize({ width, height })
+    await homeRetry.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    await reachable(search)
+    await reachable(homeRetry)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
   }
-  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
+  await homeRetry.click()
+  await expect(page.locator('.source-grid a')).toHaveText(['fast', 'late', 'tail'])
+  expect(await purchases(page)).toBe(0)
 })
 
-test('going offline during backoff retains the directory, then reconnects without purchasing', async ({page}) => {
-  const fixture = "import {retryRead} from '/src/network/read-retry.ts'\n" +
-    fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})', `loadAlbum=(cid,hint,signal)=>retryRead(async()=>{
-    if(!window.calls){
-      window.calls=1
-      setTimeout(()=>{
+for (const failure of ['timeout', 'verification']) {
+  test('progressive delivery handles a later manifest ' + failure + ' failure', async ({ page }) => {
+    const body = await catalogModule([{ name: 'Tides', albums: ['First chapter', 'Last chapter'] }], `
+      if (previous) {
+        if (previous !== window.snapshot) throw Error('Dropped the original partial directory')
+        return view
+      }
+      window.snapshot = { ...view, albums: [view.albums[0]], partial: true }
+      progress(window.snapshot)
+      await new Promise(resolve => window.finishRead = resolve)
+      if ('${failure}' === 'timeout') throw new DOMException('Slow manifest', 'TimeoutError')
+      throw Error('Synthetic publisher verification failure')
+    `)
+    await serveCatalog(page, body)
+    await page.setViewportSize(phone)
+    await page.goto('/search')
+    const links = cards(page)
+    await expect(links).toHaveText('First chapter')
+    await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'true')
+    await links.focus()
+    await release(page, 'finishRead')
+    const retry = page.getByRole('button', { name: 'Retry', exact: true })
+    await expect(retry).toBeVisible()
+    if (failure === 'timeout') {
+      await expect(links).toHaveText('First chapter')
+      await expect(links).toBeFocused()
+      await retry.click()
+      await page.getByRole('button', { name: 'Update list' }).click()
+      await expect(links).toHaveText(['First chapter', 'Last chapter'])
+    } else {
+      await expect(links).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Update list' })).toHaveCount(0)
+      await expect(page.getByText('No albums yet')).toHaveCount(0)
+    }
+    expect(await purchases(page)).toBe(0)
+  })
+}
+
+test('going offline during backoff retains the directory, then reconnects without purchasing', async ({ page }) => {
+  const body = fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})', `loadAlbum=(cid,hint,signal)=>retryRead(async()=>{
+    if (cid !== album.ipfsHash || hint !== name) throw Error('Unexpected album request')
+    if (!window.calls) {
+      window.calls = 1
+      setTimeout(() => {
         Object.defineProperty(navigator,'onLine',{value:false,configurable:true})
         dispatchEvent(new Event('offline'))
-      },20)
+      }, 20)
       throw new DOMException('offline','TimeoutError')
     }
     ++window.calls
     return {source,album,scenes}
-  },signal)`)
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
-  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture/scene/one')
+  },signal)`) + `
+import {retryRead} from '/src/network/read-retry.ts'`
+  await serveCatalog(page, body)
+  await page.goto(scenePath())
   await expect(page.getByText(/You’re offline/)).toBeVisible()
-  await expect(page.getByRole('button',{name:'Retry',exact:true})).toBeDisabled()
-  expect(await page.evaluate(()=>Reflect.get(window,'calls'))).toBe(1)
-  await page.evaluate(()=>{
-    Reflect.deleteProperty(navigator,'onLine')
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeDisabled()
+  expect(await page.evaluate(() => Reflect.get(window, 'calls'))).toBe(1)
+  await page.evaluate(() => {
+    Reflect.deleteProperty(navigator, 'onLine')
     dispatchEvent(new Event('online'))
   })
-  await expect(page.getByRole('button',{name:'Read using coins'})).toBeVisible()
-  expect(await page.evaluate(()=>[Reflect.get(window,'calls'),localStorage.getItem('test-purchases')])).toEqual([2,null])
+  await expect(page.getByRole('button', { name: 'Read using coins' })).toBeEnabled()
+  await expect(page).toHaveURL(scenePath())
+  expect(await page.evaluate(() => Reflect.get(window, 'calls'))).toBe(2)
+  expect(await purchases(page)).toBe(0)
 })
 
-test('a long directory load offers readable feedback and keeps its shape', async ({page}) => {
-  const fixture = fixtureModule.replace('loadSourceNames=async()=>[name]', 'loadSourceNames=async()=>{await new Promise(resolve=>window.resume=resolve);return [name]}')
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
-  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.setViewportSize({width:390,height:844})
+test('a long directory load offers readable feedback and keeps its shape', async ({ page }) => {
+  const body = fixtureModule.replace('loadSourceNames=async()=>[name]', `loadSourceNames=async()=>{
+    await new Promise(resolve=>window.resume=resolve)
+    return [name]
+  }`)
+  await serveCatalog(page, body)
+  await page.setViewportSize(phone)
   await page.clock.install()
   await page.goto('/search')
-  const placeholder = page.locator('.loading-panel .placeholder')
-  await expect(placeholder).toHaveCount(8)
+  const placeholder = page.locator('.placeholders .skeleton')
+  await expect(placeholder).toHaveCount(12)
   const position = await placeholder.first().boundingBox()
   await page.clock.fastForward(6500)
-  await expect(page.getByText('Still loading.',{exact:false})).toBeVisible()
+  await expect(page.getByText('Still loading.', { exact: false })).toBeVisible()
   expect(await placeholder.first().boundingBox()).toEqual(position)
-  await page.evaluate(()=>Reflect.get(window,'resume')())
-  await expect(page.locator('.album-grid .card-meta strong')).toHaveText('Test album')
+  await release(page, 'resume')
+  await expect(cards(page)).toHaveText('Test album')
   await expect(placeholder).toHaveCount(0)
+  expect(await cards(page).boundingBox()).toEqual(position)
+  expect(await purchases(page)).toBe(0)
 })
 
-test('returning to a long album restores the same card, focus and scroll position', async ({page}) => {
-  const fixture = fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})',
-    `loadAlbum=async()=>({source,album,scenes:Array.from({length:80},(_,i)=>({
-      ...scenes[0],identity:'s'+i,ipfsHash:'frame'+i,bookmark:'View '+i,
-      thumbnailSize:{width:240,height:170+i%4*60}
-    }))})`)
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
-  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.setViewportSize({width:390,height:844})
-  await page.goto('/album/view/fixture')
-  const card = page.locator('ul.scene-grid li').nth(50)
+function albumDirectory(count: number) {
+  const scenes = Array.from({ length: count }, (_, i) => ({
+    identity: 's' + i, ipfsHash: fixtureCid('frame-' + i), bookmark: 'View ' + i, version: 1, kind: 0, actionNum: 1,
+    thumbnailSize: { width: 240, height: 170 + i % 4 * 60 },
+  }))
+  return fixtureModule + `
+    scenes.splice(0, scenes.length, ...${JSON.stringify(scenes)})
+    album.sceneNum=scenes.length
+  `
+}
+
+test('returning to a long album restores the same page, card, focus and scroll without charging twice', async ({ page }) => {
+  await serveCatalog(page, albumDirectory(630))
+  await page.setViewportSize(phone)
+  await page.goto(albumPath)
+  const list = page.locator('ul.scene-grid li')
+  const pages = page.getByRole('combobox', { name: 'Scene pages' })
+  await expect(list).toHaveCount(96)
+  await expect(pages.locator('option')).toHaveCount(7)
+  await pages.selectOption('5')
+  const card = list.nth(50)
   const link = card.getByRole('link')
-  await card.evaluate(node=>node.scrollIntoView({block:'center'}))
-  const top = async()=>card.evaluate(node=>node.getBoundingClientRect().top)
+  await expect(link).toHaveAttribute('href', scenePath('s530'))
+  await expect(card).toHaveAttribute('aria-posinset', '531')
+  await expect(card).toHaveAttribute('aria-setsize', '630')
+  await card.evaluate(node => node.scrollIntoView({ block: 'center' }))
+  const top = () => card.evaluate(node => node.getBoundingClientRect().top)
   const before = await top()
-  await link.evaluate(node=>(node as HTMLElement).focus({preventScroll:true}))
+  await link.evaluate(el => (el as HTMLElement).focus({ preventScroll: true }))
   await page.keyboard.press('Enter')
-  await expect(page.locator('.reader-stage img')).toBeVisible()
-  await page.getByRole('button',{name:'Back to album'}).click()
+  await expect(page).toHaveURL(scenePath('s530'))
+  await confirmScene(page, 0)
+  const displayed = page.locator('.reader-stage img')
+  await expect(displayed).toBeVisible()
+  await expect.poll(() => purchases(page)).toBe(1)
+  await page.getByRole('button', { name: 'Back to album' }).click()
+  await expect(pages).toHaveValue('5')
   await expect(card).toBeFocused()
-  expect(Math.abs((await top())-before)).toBeLessThan(1)
+  await expect.poll(async () => Math.abs(await top() - before)).toBeLessThan(1)
   await page.keyboard.press('Enter')
   await expect(card).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(link).toBeFocused()
-  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+  await page.keyboard.press('Enter')
+  await expect(displayed).toBeVisible()
+  expect(await purchases(page)).toBe(1)
 })
 
-test('large search results find unmounted albums and resume a deep card before a slow source',async({page})=>{
-  const body=fixtureModule.replace('loadSourceNames=async()=>[name]', 'loadSourceNames=async()=>["slow",name]')
-    .replace('loadAlbumCover=image','loadAlbumCover=async()=>undefined')
-    .replace('loadSource=async()=>({source,albums:[album]})',`loadSource=async address=>{
-      if(address==='slow')await new Promise(resolve=>window.unblock=resolve)
-      return {source:{...source,sourceName:address},albums:Array.from({length:address==='slow'?1:340},(_,i)=>({
-        ...album,ipfsHash:address+i,sourceName:address,name:i===306?'漫步星河':'精选集 '+i
-      }))}
-    }`)
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
-  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','cn'))
-  await page.setViewportSize({width:390,height:844})
+test('a deep scene selects its page without opening a reader or buying', async ({ page }) => {
+  await serveCatalog(page, albumDirectory(630))
+  await page.setViewportSize(phone)
+  await page.goto(albumPath + '&scene=s627')
+  const list = page.locator('.scene-grid li')
+  await expect(list).toHaveCount(54)
+  const link = list.locator('a[aria-current="location"]')
+  await expect(link).toHaveAttribute('href', scenePath('s627'))
+  await expect(link).toBeInViewport()
+  await expect(list.nth(51)).toBeFocused()
+  const query = page.getByRole('searchbox', { name: 'Bookmark or scene number' })
+  await query.fill('View 216')
+  await expect(list).toHaveCount(1)
+  await expect(list.locator('a')).toHaveAttribute('href', scenePath('s216'))
+  await expect(page.locator('.scene-reader')).toHaveCount(0)
+  expect(await purchases(page)).toBe(0)
+})
+
+const slowSource = `
+  if (label === 'slow') await new Promise(resolve => window.unblock = resolve)
+  return view
+`
+
+// Locator.click can scroll even an already visible sticky button before pointerdown.
+// Use its current hit target so the test measures the viewport the user left.
+async function clickInPlace(page: Page, target: Locator) {
+  await reachable(target)
+  const box = (await target.boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+}
+
+async function visitAndReturn(page: Page, link: Locator) {
+  await link.evaluate(async el => {
+    el.scrollIntoView({ block: 'center' })
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  const before = await link.boundingBox()
+  const path = await link.getAttribute('href')
+  await clickInPlace(page, link)
+  await expect(page).toHaveURL(path!)
+  await expect(page.locator('.scene-grid a').first()).toBeVisible()
+  await page.goBack()
+  await expect(link).toBeFocused()
+  await expect.poll(async () => Math.abs((await link.boundingBox())!.y - before!.y)).toBeLessThanOrEqual(2)
+  return link.boundingBox()
+}
+
+test('large search results find unmounted albums and resume a deep card before a slow source', async ({ page }) => {
+  const albums = Array.from({ length: 340 }, (_, i) => i === 306 ? '漫步星河' : '精选集 ' + i)
+  const body = await catalogModule([{ name: 'slow', albums: ['迟到的相册'] }, { name: '合集', albums }], slowSource)
+  await serveCatalog(page, body.replace('loadAlbumCover=image', 'loadAlbumCover=async()=>undefined'), 'cn')
+  await page.setViewportSize(phone)
   await page.goto('/')
-  await page.locator('.site-nav a[href="/search"]').click()
-  const cards=page.locator('.album-grid .gallery-link')
-  const count=page.locator('.search-view h1 .section-count')
-  const search=page.getByRole('searchbox',{name:'搜索相册'})
-  const link=cards.filter({hasText:'漫步星河'})
+  await expect(page.locator('.source-grid a')).toHaveText(['slow', '合集'])
+  await expect(page.locator('.album-tile')).toHaveCount(0)
+  await page.getByRole('link', { name: '全局搜索' }).click()
+  const links = cards(page)
+  const count = page.locator('.grid-heading .muted')
+  const search = page.getByRole('searchbox', { name: '搜索相册' })
+  const link = links.filter({ hasText: '漫步星河' })
   await expect(count).toHaveText('340')
-  expect(await cards.count()).toBeLessThan(100)
+  await expect(links).toHaveCount(60)
   await expect(link).toHaveCount(0)
   await search.fill('漫步星河')
   await expect(count).toHaveText('1')
   await expect(link).toBeVisible()
   await search.fill('无匹配记录')
-  await expect(count).toHaveText('0')
+  await expect(links).toHaveCount(0)
   await search.clear()
   await expect(count).toHaveText('340')
-  const firstBatch=await cards.count()
-  expect(firstBatch).toBeLessThan(100)
-  // An anchor at the end of the initial batch still needs rows below it.
-  await page.evaluate(()=>scrollTo(0,document.documentElement.scrollHeight))
-  await expect(cards.nth(firstBatch)).toBeAttached()
-  const edge=cards.nth(firstBatch-1)
-  const edgeTop=()=>edge.evaluate(el=>el.closest('li')!.getBoundingClientRect().top)
-  await page.evaluate(y=>scrollBy(0,y-110),await edgeTop())
-  const original=await edgeTop()
-  await edge.click()
-  await expect(page.locator('.scene-grid a').first()).toBeVisible()
-  await page.goBack()
-  await expect(edge).toBeFocused()
-  expect(Math.abs(await edgeTop()-original)).toBeLessThanOrEqual(2)
-  while (!await link.count()) {
-    const shown=await cards.count()
-    await page.evaluate(()=>scrollTo(0,document.documentElement.scrollHeight))
-    await expect.poll(()=>cards.count()).toBeGreaterThan(shown)
+  await expect(links).toHaveCount(60)
+  const edge = links.nth(59)
+  await expect(edge).toHaveText('精选集 59')
+  await visitAndReturn(page, edge)
+  const next = page.getByRole('button', { name: '下一页' })
+  for (let current = 2; current <= 6; current++) {
+    await next.click()
+    await expect(page).toHaveURL('/search?page=' + current)
+    await expect(links).toHaveCount(current === 6 ? 40 : 60)
+    await expect(links.first()).toHaveText('精选集 ' + (current - 1) * 60)
   }
-  await link.evaluate(el=>el.scrollIntoView({block:'center'}))
-  const top=()=>link.evaluate(el=>el.closest('li')!.getBoundingClientRect().top)
-  const before=await top()
-  await link.click()
-  await expect(page.locator('.scene-grid a').first()).toBeVisible()
-  await page.goBack()
-  await expect(link).toBeFocused()
-  expect(Math.abs(await top()-before)).toBeLessThanOrEqual(2)
-  await page.evaluate(()=>Reflect.get(window,'unblock')())
+  await expect(next).toBeDisabled()
+  const position = await visitAndReturn(page, link)
+  await expect(page).toHaveURL('/search?page=6')
+  await release(page, 'unblock')
   await expect(page.locator('.catalog-new-results')).toBeVisible()
   await expect(link).toBeFocused()
-  expect(Math.abs(await top()-before)).toBeLessThanOrEqual(2)
-  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
+  expect(await link.boundingBox()).toEqual(position)
+  expect(await purchases(page)).toBe(0)
 })
 
-test('return to the selected search result before the slow source finishes',async({page})=>{
-  const body=fixtureModule.replace('loadSourceNames=async()=>[name]', 'loadSourceNames=async()=>["slow",name]')
-    .replace('loadSource=async()=>({source,albums:[album]})',`loadSource=async address=>{
-      if(address==='slow')await new Promise(resolve=>window.unblock=resolve)
-      return {source:{...source,sourceName:address},albums:Array.from({length:20},(_,i)=>({...album,ipfsHash:address+i,name:address==='slow'?'Late '+i:'Album '+i,sourceName:address}))}
-    }`)
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
-  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.setViewportSize({width:390,height:844})
+test('return to the selected search result before the slow source finishes', async ({ page }) => {
+  const body = await catalogModule([
+    { name: 'slow', albums: Array.from({ length: 20 }, (_, i) => 'Late ' + i) },
+    { name: 'fast', albums: Array.from({ length: 20 }, (_, i) => 'Album ' + i) },
+  ], slowSource)
+  await serveCatalog(page, body)
+  await page.setViewportSize(phone)
   await page.goto('/search')
-  const link=page.getByRole('link',{name:/^Album 12 /})
-  await link.scrollIntoViewIfNeeded()
-  const top=()=>link.evaluate(node=>node.closest('.gallery-card')!.getBoundingClientRect().top)
-  const y=await top()
-  await link.click()
-  await expect(page.locator('.scene-grid')).toBeVisible()
-  await page.goBack()
-  await expect(link).toBeFocused({timeout:2500})
-  // The second visit can use a known cover ratio. Anchor its card, then
-  // verify that neither card nor title moves after the late result arrives.
-  const title=await link.boundingBox()
-  await page.evaluate(()=>Reflect.get(window,'unblock')())
+  const link = page.getByRole('link', { name: /^Album 12 / })
+  const position = await visitAndReturn(page, link)
+  const title = await link.locator('strong').boundingBox()
+  await release(page, 'unblock')
   await expect(page.locator('.catalog-new-results')).toBeVisible()
-  expect(Math.abs((await top())-y)).toBeLessThanOrEqual(2)
-  expect(await link.boundingBox()).toEqual(title)
+  expect(await link.boundingBox()).toEqual(position)
+  expect(await link.locator('strong').boundingBox()).toEqual(title)
+  expect(await purchases(page)).toBe(0)
 })
 
-test('leaving a filtered video for another kind returns to the matching card', async ({page})=>{
-  const body = fixtureModule
-    .replace("identity:'one',bookmark:'Scene one',ipfsHash:'scene-one',version:1,kind:0","identity:'one',bookmark:'Video A',ipfsHash:'scene-one',version:1,kind:2")
-    .replace("==='two')throw Error('fake response lost')","==='never')throw Error('fake response lost')")
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
-  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture')
-  await page.locator('.chip').filter({hasText:'Video'}).click()
-  const card=page.locator('.scene-grid a')
+test('leaving a filtered video for another kind returns to the matching card', async ({ page }) => {
+  const body = fixtureModule + `
+    scenes[0].bookmark = 'Video A'
+    scenes[0].kind = 2
+  `
+  await serveCatalog(page, body)
+  await page.goto(albumPath)
+  const filter = page.getByRole('button', { name: 'Video', exact: true })
+  await filter.click()
+  const card = page.locator('.scene-grid a')
   await expect(card).toHaveCount(1)
+  await expect(card).toHaveText('Video A')
   await card.click()
+  await confirmScene(page, 0)
   await expect(page.locator('.reader-stage img')).toBeVisible()
   await page.locator('.scene-reader').press('PageDown')
-  await expect(page).toHaveURL(/scene\/two/)
-  await page.getByRole('button',{name:'Back to album'}).click()
+  await expect(page).toHaveURL(scenePath('two'))
+  await expect(page.getByRole('button', { name: 'Read using coins' })).toBeEnabled()
+  expect(await purchases(page)).toBe(1)
+  await page.getByRole('button', { name: 'Back to album' }).click()
+  await expect(filter).toHaveAttribute('aria-pressed', 'true')
   await expect(card).toHaveCount(1)
-  await expect(page.locator('.scene-grid li')).toBeFocused({timeout:2500})
+  await expect(card).toHaveText('Video A')
+  await expect(page.locator('.scene-grid li')).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(card).toBeFocused()
+  expect(await purchases(page)).toBe(1)
 })
 
-test('opening an account preserves a partially scrolled album',async({page})=>{
-  const body=fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})',
-    `loadAlbum=async()=>({source,album,scenes:Array.from({length:40},(_,i)=>({
-      ...scenes[0],identity:'s'+i,ipfsHash:'frame'+i,bookmark:'Panel '+i,thumbnailSize:{width:200,height:280}
-    }))})`)
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
-  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.setViewportSize({width:390,height:844})
-  await page.goto('/album/view/fixture')
-  const card=page.locator('.scene-grid li').nth(4)
+test('opening an account preserves a partially scrolled album', async ({ page }) => {
+  await serveCatalog(page, albumDirectory(40))
+  await page.setViewportSize(phone)
+  await page.goto(albumPath)
+  const card = page.locator('.scene-grid li').nth(4)
   await card.scrollIntoViewIfNeeded()
-  await card.evaluate(el=>scrollBy(0,el.getBoundingClientRect().top+90))
-  const y=(await card.boundingBox())!.y
-  await page.locator('.account-panel > button').click()
-  await page.locator('.account-popover a[href^="/account"]').first().click()
-  await page.locator('.account-page .back').click()
-  await expect.poll(async()=>Math.abs((await card.boundingBox())!.y-y)).toBeLessThanOrEqual(2)
+  await card.evaluate(el => scrollBy(0, el.getBoundingClientRect().top + 90))
+  const y = (await card.boundingBox())!.y
+  const account = page.getByRole('button', { name: 'Account', exact: true })
+  await clickInPlace(page, account)
+  await expect(page).toHaveURL('/account?source=' + sourceName)
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(page).toHaveURL(albumPath)
+  await expect(account).toBeFocused()
+  await expect.poll(async () => Math.abs((await card.boundingBox())!.y - y)).toBeLessThanOrEqual(2)
+  expect(await purchases(page)).toBe(0)
 })
 
-for (const url of ['/search','/source/view/fixture']) test('retrying a partial source keeps the selected list stable on '+url, async ({page})=>{
-  const body=fixtureModule.replace('loadSource=async()=>({source,albums:[album]})', `loadSource=async(address,signal,previous)=>{
-    if (!window.initialView) return window.initialView={source,albums:[album],partial:true}
-    if (previous!==window.initialView) throw Error('Dropped the partial view')
-    await new Promise(resolve=>window.finishManifest=resolve)
-    return {source,albums:[{...album,identity:'new',ipfsHash:'new',name:'Earlier album'},album],partial:false}
-  }`)
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body}))
-  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.setViewportSize({width:390,height:844})
-  await page.goto(url)
-  const titles=page.locator('.album-grid .card-meta strong')
-  await expect(titles).toHaveText(['Test album'])
-  await expect(page.getByText('Some albums could not be loaded.')).toBeVisible({timeout:2000})
-  const link=page.locator('.album-grid a').first()
-  const before=await link.boundingBox()
-  await page.getByRole('button',{name:'Retry',exact:true}).click()
-  await page.waitForFunction(()=>Reflect.has(window,'finishManifest'))
-  await expect(titles).toHaveText(['Test album'])
-  await link.focus()
-  const stable=await link.boundingBox()
-  expect(stable?.height).toBe(before?.height)
-  await page.evaluate(()=>Reflect.get(window,'finishManifest')())
-  const update=page.getByRole('button',{name:'Update list'})
-  await expect(update).toBeVisible()
-  await expect(link).toBeFocused()
-  expect(await link.boundingBox()).toEqual(stable)
-  await expect(titles).toHaveText(['Test album'])
-  await update.click()
-  await expect(titles).toHaveText(['Earlier album','Test album'])
-  await expect(page.locator('.catalog-warning')).toHaveCount(0)
-  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
-})
+for (const url of ['/search', sourcePath]) {
+  test('retrying a partial source keeps the selected list stable on ' + url, async ({ page }) => {
+    const body = await catalogModule([{ name: 'Test source', albums: ['Earlier album', 'Test album'] }], `
+      if (!window.initialView) {
+        window.initialView = {source: view.source, albums: [view.albums[1]], partial:true}
+        return window.initialView
+      }
+      if (previous !== window.initialView) throw Error('Dropped the partial view')
+      await new Promise(resolve => window.finishManifest = resolve)
+      return {...view, partial: false}
+    `)
+    await serveCatalog(page, body)
+    await page.setViewportSize(phone)
+    await page.goto(url)
+    const links = cards(page)
+    await expect(links).toHaveText(['Test album'])
+    if (url === sourcePath) await expect(page.locator('.source-heading h2')).toHaveText('Test source')
+    await expect(page.getByText('Some albums could not be loaded.')).toBeVisible()
+    const link = links.first()
+    const before = await link.boundingBox()
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await page.waitForFunction(() => Reflect.has(window, 'finishManifest'))
+    await expect(links).toHaveText(['Test album'])
+    await link.focus()
+    const stable = await link.boundingBox()
+    expect(stable).toEqual(before)
+    await release(page, 'finishManifest')
+    const update = page.getByRole('button', { name: 'Update list' })
+    await expect(update).toBeVisible()
+    await expect(link).toBeFocused()
+    expect(await link.boundingBox()).toEqual(stable)
+    await expect(links).toHaveText(['Test album'])
+    await update.click()
+    await expect(links).toHaveText(['Earlier album', 'Test album'])
+    await expect(page.locator('.catalog-warning')).toHaveCount(0)
+    expect(await purchases(page)).toBe(0)
+  })
+}
 
-for (const change of ['account','policy','catalog']) {
-  test('offline search preserves position and drops the previous list on '+change+' change',async({page,context})=>{
-    const body = "import {shallowRef} from '/node_modules/.vite/deps/vue.js'\n" + fixtureModule
+for (const change of ['account', 'policy', 'catalog']) {
+  test('offline search preserves position and drops the previous list on ' + change + ' change', async ({ page, context }) => {
+    const albums = Array.from({ length: 30 }, (_, i) => 'Volume ' + i)
+    const module = await catalogModule([{ name: 'Test source', albums }], `
+      window.visits = (window.visits || 0) + 1
+      return view
+    `)
+    const body = module
       .replace('currentPolicy={__v_isRef:true,value:undefined}', 'currentPolicy=shallowRef({})')
       .replace('sourceCatalogRevision={value:0,__v_isRef:true}', 'sourceCatalogRevision=shallowRef(0)')
-      .replace('loadSource=async()=>({source,albums:[album]})',`loadSource=async()=>{
-        window.visits=(window.visits||0)+1
-        return {source,albums:Array.from({length:30},(_,i)=>({...album,ipfsHash:'v'+i,name:'Volume '+i}))}
-      }`)
-      .replace('loadAlbumCover=image','loadAlbumCover=async()=>undefined')
-    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
-    await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-    await page.setViewportSize({width:390,height:844})
+      .replace('loadAlbumCover=image', 'loadAlbumCover=async()=>undefined') + `
+      import {shallowRef} from '/node_modules/.vite/deps/vue.js'
+      import {accountRevision} from '/src/account/browser.ts'
+      window.invalidate = change => {
+        if (change === 'account') accountRevision.value++
+        else if (change === 'catalog') sourceCatalogRevision.value++
+        else currentPolicy.value = undefined
+      }
+    `
+    await serveCatalog(page, body)
+    await page.setViewportSize(phone)
     await page.goto('/search')
-    const query=page.getByRole('searchbox',{name:'Search albums'})
+    const query = albumQuery(page)
     await query.fill('Volume')
-    const link=page.getByRole('link',{name:/^Volume 20 /})
-    const y=()=>link.evaluate(el=>el.closest('li')!.getBoundingClientRect().top)
-    await link.evaluate(el=>el.scrollIntoView({block:'center'}))
-    const before=await y()
-    await link.click()
+    const link = page.getByRole('link', { name: /^Volume 20 / })
+    await link.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    const before = await link.boundingBox()
+    await clickInPlace(page, link)
     await expect(page.locator('.scene-grid')).toBeVisible()
     // Chromium may update navigator before dispatching its window event.
     if (change === 'policy') {
-      await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{value:false, configurable:true}))
+      await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false, configurable: true }))
     } else await context.setOffline(true)
-    await page.waitForFunction(()=>!navigator.onLine)
+    await page.waitForFunction(() => !navigator.onLine)
     await page.goBack()
-    await expect(page.locator('.offline-list')).toBeVisible()
+    await expect(page.locator('.offline-list')).toContainText('Offline. Showing the last loaded list.')
     await expect(query).toHaveValue('Volume')
     await expect(link).toBeFocused()
-    expect(Math.abs((await y())-before)).toBeLessThanOrEqual(2)
-    await page.evaluate(async change=>{
-      const path=change==='account'?'/src/account/browser.ts':'/src/browse-content.ts'
-      const state=await import(path)
-      if(change==='account') state.accountRevision.value++
-      else if(change==='catalog') state.sourceCatalogRevision.value++
-      else state.currentPolicy.value=undefined
-    },change)
+    expect(Math.abs((await link.boundingBox())!.y - before!.y)).toBeLessThanOrEqual(2)
+    await page.evaluate(reason => Reflect.get(window, 'invalidate')(reason), change)
     await expect(page.locator('.album-grid')).toHaveCount(0)
-    expect(await page.evaluate(()=>[Reflect.get(window,'visits'),localStorage.getItem('test-purchases')])).toEqual([1,null])
+    expect(await page.evaluate(() => Reflect.get(window, 'visits'))).toBe(1)
+    expect(await purchases(page)).toBe(0)
+  })
+}
+
+for (const read of [true, false]) {
+  test('crossing a 96-scene page boundary returns to the last displayed scene, next read=' + read, async ({ page }) => {
+    await serveCatalog(page, albumDirectory(193))
+    await page.setViewportSize(phone)
+    await page.goto(albumPath)
+    const card = (i: number) => page.locator('[data-place="scene-s' + i + '"]')
+    await card(95).locator('a').click()
+    await confirmScene(page, 0)
+    await expect(page.locator('.reader-stage img')).toBeVisible()
+    await page.locator('.scene-reader').press('PageDown')
+    await expect(page).toHaveURL(scenePath('s96'))
+    await expect(page.getByRole('button', { name: 'Read using coins' })).toBeEnabled()
+    if (read) {
+      await confirmScene(page, 1)
+      await expect(page.locator('.reader-stage img')).toBeVisible()
+      await expect.poll(() => page.evaluate(() =>
+        JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"test-user"') ?? '{}').path)).toBe(scenePath('s96'))
+    }
+    await page.goBack()
+    await expect(page.getByRole('combobox', { name: 'Scene pages' })).toHaveValue(read ? '1' : '0')
+    const target = card(read ? 96 : 95)
+    await expect(target).toBeFocused()
+    await expect(target).toBeInViewport()
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(albumPath)
+    expect(await purchases(page)).toBe(read ? 2 : 1)
   })
 }

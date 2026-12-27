@@ -1,42 +1,50 @@
-// Own compatibility resources at the operation boundary, without changing
-// browser globals or extending a caller's absolute timeout.
+/** Compose the caller's lifetime with an optional deadline. Release on completion. */
 export function abortScope(timeoutMs: number | undefined, ...parents: (AbortSignal | undefined)[]) {
-  const signals = [...new Set(parents.filter((parent): parent is AbortSignal => parent !== undefined))]
-  let timer: ReturnType<typeof setTimeout> | undefined
-  if (timeoutMs !== undefined) {
-    if (typeof AbortSignal.timeout === 'function') signals.push(AbortSignal.timeout(timeoutMs))
-    else {
-      const deadline = new AbortController()
-      timer = setTimeout(() => deadline.abort(new DOMException('Operation timed out.', 'TimeoutError')), timeoutMs)
-      signals.push(deadline.signal)
-    }
+  const sources = new Set(parents.filter((parent): parent is AbortSignal => !!parent))
+  for (const signal of sources) {
+    if (signal.aborted) return {signal, dispose() {}}
   }
 
-  const cleanups: (() => void)[] = []
+  const nativeDeadline = typeof AbortSignal.timeout === 'function'
+  if (timeoutMs !== undefined && nativeDeadline) sources.add(AbortSignal.timeout(timeoutMs))
+  if (timeoutMs === undefined || nativeDeadline) {
+    if (sources.size === 1) return {signal: [...sources][0], dispose() {}}
+    if (typeof AbortSignal.any === 'function') return {signal: AbortSignal.any([...sources]), dispose() {}}
+  }
+
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
   function dispose() {
     clearTimeout(timer)
-    for (const cleanup of cleanups.splice(0)) cleanup()
+    for (const source of sources) source.removeEventListener('abort', forward)
+    sources.clear()
   }
+  function forward(this: AbortSignal) {
+    dispose()
+    controller.abort(this.reason)
+  }
+  for (const source of sources) source.addEventListener('abort', forward)
+  if (timeoutMs !== undefined && !nativeDeadline) {
+    timer = setTimeout(() => {
+      dispose()
+      controller.abort(new DOMException('Operation timed out.', 'TimeoutError'))
+    }, timeoutMs)
+  }
+  return {signal: controller.signal, dispose}
+}
 
-  let signal: AbortSignal
-  if (signals.length === 1) signal = signals[0]
-  else if (typeof AbortSignal.any === 'function') signal = AbortSignal.any(signals)
-  else {
-    const controller = new AbortController()
-    const alreadyAborted = signals.find(parent => parent.aborted)
-    if (alreadyAborted) controller.abort(alreadyAborted.reason)
-    else for (const parent of signals) {
-      const cancel = () => controller.abort(parent.reason)
-      parent.addEventListener('abort', cancel, {once: true})
-      cleanups.push(() => parent.removeEventListener('abort', cancel))
-    }
-    signal = controller.signal
-  }
-
-  if (signal.aborted) dispose()
-  else if (timer !== undefined || cleanups.length) {
-    signal.addEventListener('abort', dispose, {once: true})
-    cleanups.push(() => signal.removeEventListener('abort', dispose))
-  }
-  return {signal, dispose}
+/** Stop waiting without cancelling work shared with other readers. */
+export function waitFor<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const cancel = () => reject(signal.reason)
+    if (signal.aborted) cancel()
+    else signal.addEventListener('abort', cancel, {once: true})
+    work.then(value => {
+      signal.removeEventListener('abort', cancel)
+      resolve(value)
+    }, error => {
+      signal.removeEventListener('abort', cancel)
+      reject(error)
+    })
+  })
 }

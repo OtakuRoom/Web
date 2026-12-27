@@ -6,11 +6,11 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { create } from 'multiformats/hashes/digest'
 import { p2p } from '../../src/content/schema/user.static.js'
-import { catalogAllowsStoredPath, decodeSourcePolicy } from '../../src/content/source-policy'
+import { catalogAllowsStoredPath, decodeSourcePolicy } from '../../src/catalog/policy'
 import {
   addSource, buildCatalog, canSubscribe, configureSite, customSources, fixedSources, moveSource, orderableSources,
   removeSource, setSubscription,
-} from '../../src/source-preferences'
+} from '../../src/catalog/subscriptions'
 
 const key = 'otakuroom-custom-sources-v1'
 const id = (n: number) => CID.createV1(0x72, create(0x12, new Uint8Array(32).fill(n))).toString(base36)
@@ -191,16 +191,16 @@ describe('source preferences and signed catalog', () => {
     vi.stubGlobal('document', { documentElement: { lang: '' } })
     const signed = policy({ official: [a], great: [a, b] })
     const currentPolicy = shallowRef<typeof signed>()
-    vi.doMock('../../src/browse-content', () => ({ currentPolicy, isProductionReading: () => true }))
-    const { default: SourceSubscription } = await import('../../src/SourceSubscription.vue')
-    const { locale } = await import('../../src/i18n')
+    vi.doMock('../../src/app/runtime', () => ({ currentPolicy, isProductionReading: () => true }))
+    const { default: SourceSubscription } = await import('../../src/workshop/SourceSubscription.vue')
+    const { locale } = await import('../../src/locales')
     const render = (name: string) => renderToString(createSSRApp({ render: () => h(SourceSubscription, { name }) }))
     expect(await render(b)).not.toContain('<button')
     currentPolicy.value = signed
     expect(await render(a)).not.toContain('<button')
     expect(await render(c)).not.toContain('<button')
     for (const [lang, add, saved] of [
-      ['en', 'Subscribe', 'Subscribed'], ['cn', '订阅', '已订阅'], ['tw', '訂閱', '已訂閱'], ['ja', '登録', '登録済み'],
+      ['en', 'Subscribe', 'Subscribed'], ['cn', '订阅', '已订阅'], ['tw', '訂閱', '已訂閱'], ['ja', '購読', '購読済み'],
     ] as const) {
       locale.value = lang
       expect(await render(b)).toContain('>' + add + '<')
@@ -212,7 +212,7 @@ describe('source preferences and signed catalog', () => {
     }
     configureSite({ sources: [b] })
     expect(await render(b)).not.toContain('<button')
-    vi.doUnmock('../../src/browse-content')
+    vi.doUnmock('../../src/app/runtime')
   })
 
   it('never reads, modifies or follows browser preferences in fixed mode', async () => {

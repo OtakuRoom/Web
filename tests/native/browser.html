@@ -2,7 +2,7 @@
 <title>Isolated native publication test</title>
 <script type="module">
   import { NetworkClient } from '../../src/network/client.ts'
-  import { createPublicationReader } from '../../src/content/publications.ts'
+  import { createPublicationReader } from '../../src/catalog/publications.ts'
   import { decodeScenePackets } from '../../src/media/native-scene.ts'
   window.nativeTest = { NetworkClient, createPublicationReader, decodeScenePackets }
 </script>

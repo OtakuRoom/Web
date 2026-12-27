@@ -2,6 +2,7 @@
 // routing, scene reader, AccountSession, Web Locks and IndexedDB are unchanged.
 // The counters are real encoded UserServer methods on an injected fake local channel, not actual server purchases.
 export const fixtureModule=`
+import {readingEdition} from '/src/catalog/identity.ts'
 import {accountSession,installAccountAdapter} from '/src/account/browser.ts'
 import {UserAccountClient} from '/src/network/user-account.ts'
 import {user} from '/src/content/schema/user.static.js'
@@ -39,9 +40,10 @@ export function initializeConfiguredAccount(){return started??=(async()=>{
   }})}))
   await accountSession.start()
 })()}
+export const pendingPolicy={__v_isRef:true,value:false}
 export const currentPolicy={__v_isRef:true,value:undefined}
 export const previewSourceNames=()=>[name],loadSourceNames=async()=>[name],sourceCatalogRevision={value:0,__v_isRef:true},isProductionReading=()=>false,isPublicMetadataOnly=()=>false,canReadScenes=()=>true
 export const loadSourceSummary=async()=>source,loadSource=async()=>({source,albums:[album]}),loadAlbum=async()=>({source,album,scenes})
 export const loadSourceIcon=image,loadAlbumCover=image,loadSceneThumbnail=image
-export async function loadSceneContent(scene,signal,intent,beforeSend){await accountSession.authorizer(beforeSend,intent)({kind:'scene',sourceAddress:name,packet:btoa(scene.identity),sceneIdentity:scene.identity,sceneIpfsHash:scene.ipfsHash},signal);return {layout:'stack',actions:[{id:'one',media:await image()}]}}
+export async function loadSceneContent(scene,signal,intent,beforeSend){await accountSession.authorizer(beforeSend,intent)({kind:'scene',sourceAddress:name,packet:btoa(scene.identity),sceneIdentity:scene.identity,sceneIpfsHash:scene.ipfsHash,edition:readingEdition(album,scene)},signal);return {layout:'stack',actions:[{id:'one',media:await image()}]}}
 `

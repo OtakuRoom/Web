@@ -1,0 +1,270 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { albumPath } from '../app/links'
+import { canReadScenes, type AlbumView, type PublicScene } from '../app/runtime'
+import { t, useLabels } from '../locales'
+import Artwork from '../ui/Artwork.vue'
+import Icon from '../ui/Icon.vue'
+import { albumLocation } from './albumDetails'
+import { gallery } from './galleryLabels'
+import { types } from './labels'
+import { filterScenes, sceneTitle } from './query'
+
+const props = defineProps<{ view: AlbumView; selected?: number; last?: number; displayed?: PublicScene }>()
+const labels = useLabels({
+  search: ['搜索书签或场景编号', '搜尋書籤或場景編號', 'Bookmark or scene number', 'しおり・シーン番号を検索'],
+  image: ['图片', '圖片', 'Image', '画像'],
+  text: ['文本', '文字', 'Text', 'テキスト'],
+  other: ['其他', '其他', 'Other', 'その他'],
+  type: ['场景类型', '場景類型', 'Scene type', 'シーンの種類'],
+  page: ['场景分页', '場景分頁', 'Scene pages', 'シーンのページ'],
+  recent: ['最近阅读', '最近閱讀', 'Last read', '前回の閲覧'],
+  noMatch: ['没有匹配的场景', '沒有符合的場景', 'No matching scenes', '該当するシーンはありません'],
+  empty: ['空相册', '空相簿', 'Empty album', '空のアルバム'],
+  cost: ['阅读可能消耗金币，购买前会请你确认。', '閱讀可能消耗金幣，購買前會請你確認。', 'Reading may cost coins. You’ll be asked before purchase.', '閲覧にはコインが必要な場合があります。購入前に確認します。'],
+})
+
+const pageSize = 96
+const album = computed(() => props.view.album)
+const path = (scene?: PublicScene) => albumPath(album.value.ipfsHash, album.value.sourceName, scene?.identity)
+const grid = ref<HTMLUListElement>()
+const tools = ref<HTMLElement>()
+const history = window.history
+const saved = history.state?.sceneList
+const previous = saved?.album === path() && saved.route === history.state?.current ? saved : undefined
+const restoring = typeof history.state?.forward === 'string'
+const fromReader = restoring && albumLocation(history.state.forward)?.reading
+const choices = computed(() => {
+  const kinds = new Set(props.view.scenes.map(scene => scene.kind))
+  return Array.from(kinds).sort((a, b) => a - b)
+})
+const names = computed(() => [labels.value.image, gallery.value.attachment, gallery.value.video, labels.value.text])
+const icons = ['image', 'folder', 'video', 'text'] as const
+const query = ref<string>(typeof previous?.query === 'string' ? previous.query : '')
+const kind = ref<number | null>(choices.value.includes(previous?.kind) ? previous.kind : null)
+const matches = computed(() => filterScenes(props.view.scenes, query.value, kind.value))
+const pages = computed(() => Math.ceil(matches.value.length / pageSize))
+const initialPage = !restoring && props.selected !== undefined ? Math.floor(props.selected / pageSize) : 0
+// Only a visible frame can advance the return location. Preserve the old
+// filter and card if the next scene only reached consent or was filtered out.
+const advanced = fromReader && previous?.anchor && props.displayed && previous.anchor !== props.displayed.identity
+  ? matches.value.findIndex(item => item.scene === props.displayed) : -1
+const destination = advanced >= 0 ? props.displayed : undefined
+const page = ref<number>(advanced >= 0 ? Math.floor(advanced / pageSize)
+  : Number.isSafeInteger(previous?.page) ? Math.max(0, previous.page) : initialPage)
+const start = computed(() => Math.min(page.value, Math.max(0, pages.value - 1)) * pageSize)
+const results = computed(() => matches.value.slice(start.value, start.value + pageSize)
+  .map(({ scene, index }) => ({ scene, index, title: sceneTitle(scene, index) })))
+const several = computed(() => choices.value.length > 1)
+const life = new AbortController()
+let interacted = false
+
+function aspect(scene: PublicScene) {
+  const size = scene.thumbnailSize
+  if (!size || !size.width || !size.height) return 4 / 3
+  // Keep mixed orientations in a compact row and fit each image without cropping.
+  return Math.max(1 / .975, Math.min(1 / .577, size.width / size.height))
+}
+
+function save(anchor?: string) {
+  const sceneList = { album: path(), route: history.state?.current, query: query.value, kind: kind.value, page: page.value, anchor }
+  try { history.replaceState({ ...history.state, sceneList }, '') }
+  catch { /* History can be throttled. Keep this visit's active filters in memory. */ }
+}
+
+function choose(scene: PublicScene, event: MouseEvent) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0) return
+  // Restore focus to the non-activating card, so a repeated Enter cannot reopen it.
+  const link = event.currentTarget as HTMLElement
+  link.closest('li')?.focus({ preventScroll: true })
+  save(scene.identity)
+}
+
+function clear() {
+  query.value = ''
+  kind.value = null
+  tools.value?.querySelector('input')?.focus()
+}
+
+async function changePage(next: number) {
+  if (next < 0 || next >= pages.value) return
+  page.value = next
+  await nextTick()
+  const first = grid.value?.querySelector('li')
+  first?.focus({ preventScroll: true })
+  first?.scrollIntoView({ block: 'start' })
+}
+
+async function locate(index?: number) {
+  if (interacted) return
+  if (!restoring && !query.value && kind.value === null && index !== undefined) page.value = Math.floor(index / pageSize)
+  await nextTick()
+  if (interacted || !grid.value || document.querySelector('dialog[open]')) return
+  const card = restoring
+    ? !destination && fromReader && typeof previous?.anchor === 'string' && grid.value.querySelector<HTMLElement>('[data-place="scene-' + CSS.escape(previous.anchor) + '"]')
+    : grid.value.querySelector<HTMLElement>('li:has([aria-current])')
+  if (!card) return
+  card.focus({ preventScroll: true })
+  if (!restoring) card.scrollIntoView({ block: 'center' })
+}
+
+watch([query, kind], () => { page.value = 0; save() })
+watch(page, () => save())
+watch(() => props.selected, locate)
+onMounted(() => {
+  for (const event of ['pointerdown', 'touchstart', 'wheel', 'keydown']) {
+    window.addEventListener(event, () => { interacted = true }, { once: true, passive: true, signal: life.signal })
+  }
+  void locate(props.selected)
+})
+onBeforeUnmount(() => life.abort())
+</script>
+
+<template>
+  <section class="directory" :aria-label="t.scene">
+    <div v-if="view.scenes.length > 1" ref="tools" class="scene-tools" :class="{ mixed: several }">
+      <label class="find">
+        <Icon name="search" :size="20" />
+        <input v-model="query" class="list-filter" type="search" autocomplete="off" maxlength="160"
+               :aria-label="labels.search" :placeholder="labels.search" data-place="scene-search">
+      </label>
+      <div v-if="several" class="scene-types" role="group" :aria-label="labels.type">
+        <button class="chip" type="button" :aria-pressed="kind === null" @click="kind = null">{{ types.all }}</button>
+        <button v-for="id of choices" :key="id" type="button" class="chip" :aria-pressed="kind === id"
+                :aria-label="names[id] ?? labels.other" :title="names[id] ?? labels.other" @click="kind = id">
+          <Icon :name="icons[id] ?? 'help'" :size="19" /><span>{{ names[id] ?? labels.other }}</span>
+        </button>
+      </div>
+    </div>
+    <p v-if="!view.scenes.length" class="empty-state" role="status">{{ labels.empty }}</p>
+    <div v-else-if="!results.length" class="empty-state">
+      <p role="status">{{ labels.noMatch }}</p>
+      <button type="button" class="button tonal" @click="clear">{{ gallery.clear }}</button>
+    </div>
+    <template v-else>
+      <div class="scene-summary">
+        <span v-if="query || kind !== null" role="status">{{ matches.length }} / {{ view.scenes.length }}</span>
+        <p v-if="canReadScenes()" id="reading-cost">{{ labels.cost }}</p>
+      </div>
+      <nav v-if="pages > 1" class="spread pagination" :aria-label="labels.page">
+        <button type="button" class="icon-button" :disabled="!page" :aria-label="gallery.previous" @click="changePage(page - 1)">
+          <Icon name="left" />
+        </button>
+        <select :value="page" :aria-label="labels.page" @change="changePage(Number(($event.target as HTMLSelectElement).value))">
+          <option v-for="n in pages" :key="n" :value="n - 1">
+            {{ (n - 1) * pageSize + 1 }}–{{ Math.min(n * pageSize, matches.length) }} / {{ matches.length }}
+          </option>
+        </select>
+        <button type="button" class="icon-button" :disabled="page + 1 >= pages" :aria-label="gallery.next" @click="changePage(page + 1)">
+          <Icon name="right" />
+        </button>
+      </nav>
+      <ul ref="grid" class="scene-grid gallery-grid">
+        <li v-for="{ scene, index, title } of results" :key="scene.identity" class="gallery-card"
+            tabindex="-1" :data-return-focus="scene === destination || undefined" :data-place="'scene-' + scene.identity" :aria-posinset="index + 1"
+            :aria-setsize="view.scenes.length" :style="{ aspectRatio: aspect(scene) }">
+          <Artwork fill :scene="scene" fit="contain" />
+          <div class="artwork-badge" aria-hidden="true">
+            <span>{{ index + 1 }}</span>
+            <span v-if="index === last" class="last"><Icon name="history" :size="14" />{{ labels.recent }}</span>
+            <span v-if="scene.actionNum > 1 || scene.kind" class="kind">
+              <Icon :name="icons[scene.kind] ?? 'help'" :size="14" />
+              <template v-if="scene.actionNum > 1">{{ scene.actionNum }}P</template>
+            </span>
+          </div>
+          <RouterLink :to="path(scene)" class="gallery-link"
+                      :title="scene.bookmark || t.scene + ' ' + (index + 1)"
+                      :aria-label="[t.scene + ' ' + (index + 1), title, index === last && labels.recent].filter(Boolean).join(' · ')"
+                      :aria-current="index === selected ? 'location' : undefined"
+                      @click.capture="choose(scene, $event)">
+            <strong v-if="title" dir="auto">{{ title }}</strong>
+          </RouterLink>
+        </li>
+      </ul>
+      <div v-if="pages > 1" class="spread pagination">
+        <button type="button" class="button" :disabled="!page" @click="changePage(page - 1)">
+          <Icon name="left" :size="19" />{{ gallery.previous }}
+        </button>
+        <button type="button" class="button" :disabled="page + 1 >= pages" @click="changePage(page + 1)">
+          {{ gallery.next }}<Icon name="right" :size="19" />
+        </button>
+      </div>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.directory { min-width: 0; container-type: inline-size }
+.scene-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.find {
+  display: flex; align-items: center; gap: 8px; flex: 1 1 185px; min-width: 0;
+  padding-inline: 14px; border-radius: 22px; background: var(--soft); color: var(--muted);
+}
+.find:focus-within { outline: 2px solid var(--primary) }
+.find input { height: 44px; flex: 1; padding: 0; color: var(--ink); outline: none }
+.scene-types { display: flex; gap: 2px; flex-wrap: wrap }
+.chip {
+  padding: 6px 12px; min-width: 44px; min-height: 44px; border-radius: 22px;
+  color: var(--muted); font-size: 14px;
+}
+.chip:hover { background-color: var(--pressed) }
+.chip[aria-pressed=true] { background: var(--tonal); color: var(--on-tonal); font-weight: 650 }
+.chip[aria-pressed=true] svg { stroke-width: 2.5 }
+.scene-summary {
+  color: var(--muted); font-size: 12px; line-height: 1.4;
+  display: flex; gap: 8px; align-items: baseline; margin-block: 6px 10px;
+}
+.scene-summary > span { flex: none; font-weight: 600 }
+.scene-summary:empty { display: none }
+.pagination { margin-block: 6px; color: var(--primary); font-variant-numeric: tabular-nums }
+.pagination select { min-height: 44px; text-align: center; border-radius: 8px; color: var(--ink); background: var(--surface) }
+.scene-grid {
+  list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; align-items: center;
+  grid-template-columns: repeat(auto-fill, minmax(min(170px, (100% - 10px) / 2), 1fr));
+  /* Recalculate the tallest card on resize. WebKit can retain an auto row's previous height. */
+  grid-auto-rows: max-content;
+}
+.gallery-card {
+  width: 100%; min-height: 64px; min-width: 0; border-radius: 8px; position: relative;
+  background: var(--soft); align-self: center; isolation: isolate;
+}
+.artwork-badge {
+  position: absolute; inset: 5px 5px auto; z-index: 2; pointer-events: none;
+  display: flex; gap: 4px; align-items: start; color: #fff;
+}
+.artwork-badge span {
+  font-size: 12px; line-height: 18px; font-weight: 550; background: #14111ec7;
+  padding: 1px 5px; display: flex; align-items: center; gap: 4px; border-radius: 5px;
+}
+.artwork-badge .kind { margin-left: auto }
+.artwork-badge .last { background: #25529c; text-align: center; font-size: 11px }
+.gallery-link {
+  display: flex; align-items: flex-end; position: absolute; inset: 0;
+  border-radius: inherit; color: #fff; text-align: center; overflow: hidden;
+}
+.gallery-link::after { content: ''; position: absolute; inset: 0; border-radius: inherit }
+.gallery-link:hover::after { background: #16111e21 }
+.gallery-card:has([aria-current]) { box-shadow: 0 0 0 3px var(--primary) }
+.gallery-link:focus-visible::after { outline: 3px solid #fff; outline-offset: -4px; box-shadow: inset 0 0 0 6px #2d195e }
+.gallery-link strong {
+  padding: 3px 6px; width: 100%; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; line-height: 1.35;
+  background: #151022c9; font-weight: 550;
+}
+.gallery-card:has(.thumbnail-retry) .card-artwork { pointer-events: none; z-index: 1 }
+.gallery-card:has(.thumbnail-retry) .gallery-link strong { -webkit-line-clamp: 1 }
+@container (height < 146px) {
+  .card-artwork:has(.thumbnail-retry) :deep(> :is(svg, span)) { position: absolute; clip-path: inset(50%) }
+  .gallery-card :deep(.thumbnail-retry) { transform: translateY(-8px) }
+}
+.gallery-card :deep(.thumbnail-retry) { pointer-events: auto }
+.gallery-card:has(.thumbnail-retry) .gallery-link strong { position: relative; z-index: 2; pointer-events: none }
+@container (max-width: 730px) {
+  .chip { padding-inline: 7px }
+  .chip span { display: none }
+}
+@container (max-width: 430px) {
+  .scene-types { width: 100%; justify-content: space-between; gap: 0 }
+  .chip { flex: 1; padding-inline: 3px }
+}
+</style>
