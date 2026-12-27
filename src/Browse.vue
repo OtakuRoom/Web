@@ -470,7 +470,11 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
         :aria-pressed="sourceGroup === group" @click="selectSourceGroup(group)">{{ label }}</button>
     </div>
     <div v-if="pendingSources" class="catalog-warning floating catalog-new-results" role="status">
-      <span>{{ t.newCatalogResults }}<small v-if="failedSources || failed">{{ t.partialCatalog }}</small></span>
+      <span>{{ t.newCatalogResults }}
+        <small v-if="offline">{{ t.offline }}</small>
+        <small v-else-if="loading">{{ t.catalogStillLoading }}</small>
+        <small v-if="failedSources || failed">{{ t.partialCatalog }}</small>
+      </span>
       <button class="secondary compact" type="button" @click="showNewResults">{{ t.showNewResults }}</button>
     </div>
     <LoadState v-else-if="loading" :kind="filteredAlbums.length ? 'progress' : 'album'" :offline="offline" />

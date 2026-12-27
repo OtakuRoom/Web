@@ -31,9 +31,9 @@ test('a delayed first directory cannot block the fifth, and recovery only reads 
   const first = await cards.first().elementHandle()
   await search.fill('i')
   await retry.click()
-  await expect(page.getByRole('button',{name:'Show new results'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Update list'})).toBeVisible()
   await expect(cards).toHaveText(['first','fifth'])
-  await page.getByRole('button',{name:'Show new results'}).click()
+  await page.getByRole('button',{name:'Update list'}).click()
   await expect(cards).toHaveText(['first','third','fifth'])
   await expect(search).toHaveValue('i')
   expect(await first?.evaluate(node=>node.isConnected)).toBe(true)
@@ -91,15 +91,20 @@ for(const interaction of ['scroll','focus','touch','search','sort','early-focus'
     await page.evaluate(()=>Reflect.get(window,'releaseLate')())
     await page.waitForFunction(()=>Reflect.get(window,'lateReady'))
     expect(await layout()).toEqual(before)
-    const notice=page.getByRole('button',{name:'Show new results'})
+    const notice=page.getByRole('button',{name:'Update list'})
     await expect(notice).toBeVisible()
     if(cdp)await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]})
     expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
     if(interaction==='focus'){
-      for(const [language,label] of [['cn','查看新结果'],['tw','查看新結果'],['ja','新しい結果を表示'],['en','Show new results']]){
+      for(const [language,label] of [['cn','更新列表'],['tw','更新清單'],['ja','一覧を更新'],['en','Update list']]){
         await page.locator('.language select').selectOption(language)
         await expect(page.getByRole('button',{name:label})).toBeVisible()
         expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+        expect(await page.getByRole('button',{name:label}).evaluate(el=>{
+          const r=el.getBoundingClientRect()
+          return r.width>=44 && r.height>=44 && r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight &&
+            el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+        })).toBe(true)
       }
     }
     if(interaction==='search' || interaction==='early-focus'){
@@ -139,9 +144,68 @@ test('a late matching source fills an empty active search without requiring acce
   await page.waitForFunction(()=>!!Reflect.get(window,'releaseMatching'))
   await page.evaluate(()=>Reflect.get(window,'releaseMatching')())
   await expect(cards.locator('strong')).toHaveText('Quartz zzzzzzzzzzzzzzz')
-  await expect(page.getByRole('button',{name:'Show new results'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Update list'})).toHaveCount(0)
   await expect(query).toHaveValue('Quartz zzzzzzzzzzzzzzz')
   await expect(query).toBeFocused()
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
+})
+
+test('late nonmatching sources describe loading and failure without promising search matches', async ({page}) => {
+  const fixture=fixtureModule
+    .replace('previewSourceNames=()=>[name],loadSourceNames=async()=>[name]','previewSourceNames=()=>["fast","late","tail"],loadSourceNames=async()=>["fast","late","tail"]')
+    .replace('loadSourceSummary=async()=>source',`loadSourceSummary=async(address)=>{if(address==='tail')throw Error('Synthetic unavailable directory');return {...source,sourceName:address,name:address}}`)
+    .replace('loadSource=async()=>({source,albums:[album]})',`loadSource=async(address)=>{
+      if(address==='late')await new Promise(resolve=>window.releaseLate=resolve)
+      if(address==='tail'){await new Promise(resolve=>window.releaseTail=resolve);throw Error('Synthetic unavailable directory')}
+      return {source:{...source,sourceName:address},albums:[{...album,identity:address,ipfsHash:address,sourceName:address,name:address==='fast'?'Keep':'ZZZZ'}]}
+    }`)
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.setViewportSize({width:320,height:740})
+  await page.goto('/search')
+  const cards=page.locator('.album-grid .gallery-card'), query=page.getByRole('searchbox',{name:'Search albums'})
+  await expect(cards.locator('strong')).toHaveText('Keep')
+  await page.waitForFunction(()=>!!Reflect.get(window,'releaseLate') && !!Reflect.get(window,'releaseTail'))
+  await query.fill('Keep')
+  await expect(cards.locator('strong')).toHaveText('Keep')
+  const layout=()=>cards.first().evaluate(el=>{
+    const {x,y,width,height}=el.getBoundingClientRect()
+    return {x,y,width,height,scroll:scrollY}
+  })
+  const before=await layout()
+  await page.evaluate(()=>Reflect.get(window,'releaseLate')())
+  const notice=page.locator('.catalog-new-results'), update=notice.getByRole('button',{name:'Update list'})
+  await expect(notice).toContainText('More sources have loaded.')
+  await expect(notice).toContainText('Other sources are still loading.')
+  await expect(cards.locator('strong')).toHaveText('Keep')
+  await expect(query).toBeFocused()
+  expect(await layout()).toEqual(before)
+  await page.evaluate(()=>Reflect.get(window,'releaseTail')())
+  await expect(notice).toContainText('Some sources could not be loaded.')
+  await expect(notice).not.toContainText('Other sources are still loading.')
+  expect(await update.evaluate(el=>{const r=el.getBoundingClientRect();return r.width>=44 && r.height>=44})).toBe(true)
+  expect(await layout()).toEqual(before)
+  await update.focus()
+  await update.press('Enter')
+  await expect(notice).toHaveCount(0)
+  await expect(page.locator('.search-view')).toBeFocused()
+  await expect(query).toHaveValue('Keep')
+  await expect(cards.locator('strong')).toHaveText('Keep')
+  const retry=page.getByRole('button',{name:'Retry',exact:true})
+  await expect(retry).toBeVisible()
+  expect(await retry.evaluate(el=>{const r=el.getBoundingClientRect();return r.width>=44 && r.height>=44})).toBe(true)
+  await page.goto('/')
+  const sourceSearch=page.locator('.home-view .section-heading .list-filter')
+  const homeRetry=page.locator('.home-view .section-heading').getByRole('button',{name:'Retry',exact:true})
+  await expect(homeRetry).toBeVisible()
+  for(const [width,height] of [[320,740],[390,844],[844,390]]){
+    await page.setViewportSize({width,height})
+    for(const control of [sourceSearch,homeRetry]){
+      expect(await control.evaluate(el=>{const r=el.getBoundingClientRect();return r.width>=44 && r.height>=44 &&
+        r.left>=0 && r.right<=innerWidth && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})).toBe(true)
+    }
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  }
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
 })
 

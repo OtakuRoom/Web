@@ -303,6 +303,8 @@ button.random-album { display: inline-flex; align-items: center; gap: .4rem; pad
   .search-view .random-album span { display: none; }
 }
 
+.home-view .section-heading > :is(button, input) { min-height: 44px; }
+.home-view .section-heading > button { min-width: 44px; }
 .connection-note { color: var(--accent); }
 .catalog-warning {
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
@@ -314,7 +316,7 @@ button.random-album { display: inline-flex; align-items: center; gap: .4rem; pad
   width: min(32rem, 100% - var(--rail-width) - 2rem); margin: 0; transform: translateX(-50%);
   box-shadow: 0 4px 24px #100d1c66;
 }
-.catalog-warning button { flex: none; }
+.catalog-warning button { flex: none; min-width: 44px; min-height: 44px; }
 .catalog-new-results small { display: block; margin-top: .25rem; color: var(--muted); }
 .catalog-new-results button { min-height: 44px; max-width: 62%; white-space: normal; }
 .catalog-warning.floating + .album-grid { margin-bottom: 7rem; }
