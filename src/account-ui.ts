@@ -13,6 +13,9 @@ const labels = {
 const help = {
   en: {
     back: 'Back', security: 'Sign-in & security', invitations: 'Invitation code', gifts: 'Gifts', ad: 'View ad',
+    signInFailed: 'Sign-in failed. Enter the sign-in ID again.',
+    resume: 'Return to previous account',
+    resumeHint: 'Reloading signs you back into your previous account if it’s still saved.',
     refreshFailed: 'Couldn’t refresh the balance. Please try again.',
     format: 'Use exactly 32 letters (A–Z, a–z) or digits (0–9), with no spaces.',
     save: 'Save your login ID privately before switching accounts or signing out. You’ll need it to sign back in.',
@@ -21,6 +24,9 @@ const help = {
   },
   cn: {
     back: '返回', security: '登录与安全', invitations: '推荐码', gifts: '礼物', ad: '查看广告',
+    signInFailed: '登录失败，请重新输入登录 ID。',
+    resume: '返回原账户',
+    resumeHint: '若原账户仍保存在此浏览器中，刷新页面会重新登录原账户。',
     refreshFailed: '余额刷新失败，请重试。',
     format: '登录 ID 须为 32 位英文字母或数字，不能包含空格。',
     save: '切换账户或退出前，请妥善保存登录 ID。再次登录时需要用到它，请勿分享。',
@@ -29,6 +35,9 @@ const help = {
   },
   tw: {
     back: '返回', security: '登入與安全', invitations: '推薦碼', gifts: '禮物', ad: '查看廣告',
+    signInFailed: '登入失敗，請重新輸入登入 ID。',
+    resume: '返回原帳戶',
+    resumeHint: '若原帳戶仍儲存在此瀏覽器中，重新整理頁面會重新登入原帳戶。',
     refreshFailed: '餘額更新失敗，請重試。',
     format: '登入 ID 須為 32 個英文字母或數字，不能包含空格。',
     save: '切換帳戶或登出前，請妥善保存登入 ID。再次登入時需要用到它，請勿分享。',
@@ -37,6 +46,9 @@ const help = {
   },
   ja: {
     back: '戻る', security: 'ログインとセキュリティ', invitations: '招待コード', gifts: 'ギフト', ad: '広告を見る',
+    signInFailed: 'ログインできません。ID を再入力してください。',
+    resume: '前のアカウントに戻る',
+    resumeHint: '再読み込みすると、保存された前のアカウントでログインします。',
     refreshFailed: '残高を更新できません。もう一度お試しください。',
     format: 'ログイン ID は半角英数字 32 文字です。空白は使えません。',
     save: 'アカウントの切り替えやログアウトの前に、ログイン ID を安全な場所に保存してください。再ログインに必要です。他の人と共有しないでください。',
@@ -53,6 +65,7 @@ export const balance = computed(() => amount.value ? `${amount.value} ${coinUnit
 export const triggerLabel = computed(() => balance.value ? `${t.value.account} · ${balance.value}` : t.value.account)
 
 export const issueText = computed(()=>{
+  if (accountState.value.status==='sign-in-failed') return
   const issue=accountState.value.issue
   if (typeof issue==='number') return `${t.value.serviceError} ${issue}`
   if (issue==='unknown-outcome' && accountState.value.status==='signed-in') return t.value.uncertainPurchase
@@ -63,6 +76,7 @@ export const statusText = computed(() => {
   switch (accountState.value.status) {
     case 'connecting': return t.value.connecting
     case 'error': return t.value.unavailable
+    case 'sign-in-failed': return t.value.signInFailed
     case 'creation-uncertain': return t.value.uncertain
     default: return t.value.signedOut
   }

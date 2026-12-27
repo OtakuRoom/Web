@@ -113,7 +113,7 @@ watch([selected, retryPreview], async ([source], _, cleanup) => {
   measure()
   const limit = 2 * columns.value
   try {
-    const result = await retryRead(() => loadSourcePreview(source, limit, signal), signal)
+    const result = await loadSourcePreview(source, limit, signal)
     if (!signal.aborted) albums.value = result
   } catch { if (!signal.aborted) previewFailed.value = true }
   finally { if (!signal.aborted) previewing.value = false }

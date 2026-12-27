@@ -78,6 +78,10 @@ native World Store. Search and direct links can still open other allowed
 recommendations without subscribing. Use **Manage sources** for a source you
 know by its address. Browser tabs share changes on the same site.
 
+If one manifest times out, you can browse the other verified albums. Retry
+checks the signed source again and requests only missing manifests when the
+publication is unchanged. A direct album link stops at the first verified match.
+
 ```json
 {}
 ```
@@ -131,7 +135,11 @@ you publish. It does not have to be on the official list.
 
 Open `/account` to check the balance and most recent charge. `/account/security`
 shows the private recovery ID only on request, and handles switching and
-signing out. Use `/account/invitations` for invitations and `/gifts` for gifts.
+signing out. If switching fails, enter the new ID again or choose to resume the
+previously saved wallet. Refreshing the page follows the saved login. Use
+`/account/invitations` to check an uncertain binding without submitting a code
+again. A balance refresh never authorizes another submission. Gifts have their
+own page at `/gifts`.
 On a small screen these pages are also reachable from the reader’s **More**
 menu. Back returns to the same tab’s reader, paused, when the account, source
 and scene still match. It can reuse an existing grant but cannot buy one.
@@ -197,6 +205,10 @@ live advertisements.
 在 `/account` 可查看余额和最近一笔消费。登录与安全页 `/account/security` 可按需显示
 恢复登录 ID、换号或退出，推荐码和礼物各有独立页面。小屏阅读可从“更多”进入账户和礼物。
 同一标签页返回时，若账户、来源与场景仍匹配，可凭已有授权恢复原位置，视频保持暂停。
+
+换号失败可重新输入登录 ID 或明确返回原账户。刷新仍按已保存的账户登录。
+邀请码绑定结果不明时，可在邀请页核对。刷新余额不会再次提交邀请码。
+部分目录超时仍可浏览已验证的相册。重试时重新核实来源，签名路径未变就只补缺页。
 
 看到正文后，本浏览器会按账户和来源保留最近 24 本相册的阅读位置。
 分享链接指定的场景优先，定位卡片不会自动购买。清除历史时会清除当前站点范围内的进度。

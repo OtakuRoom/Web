@@ -32,18 +32,18 @@ function focusTitle() { heading.value?.focus({preventScroll:true}) }
 onMounted(focusTitle)
 watch(() => route.fullPath, focusTitle, {flush:'post'})
 
-async function refreshBalance(signal?: AbortSignal) {
+async function refreshBalance() {
   if (pending.value || accountState.value.status !== 'signed-in') return
   const userId = accountState.value.userId
   pending.value = true
   failedRefresh.value = undefined
   try {
-    await accountSession.refreshBalance(signal)
+    await accountSession.refreshBalance()
     // A failed wallet read can resolve with a published issue instead of rejecting.
     if (accountState.value.issue === undefined && accountState.value.coin !== undefined) return
   } catch { /* An interrupted session can reject before publishing a wallet. */ }
   finally { pending.value = false }
-  if (!signal?.aborted && accountState.value.status === 'signed-in' && accountState.value.userId === userId)
+  if (accountState.value.status === 'signed-in' && accountState.value.userId === userId)
     failedRefresh.value = accountState.value
 }
 async function retry() {
@@ -79,7 +79,7 @@ async function retry() {
       <p v-else-if="issueText" role="status">{{ issueText }}</p>
       <AccountSecurity v-if="route.name === 'security'" :key="route.fullPath" />
       <InvitationPanel v-else-if="route.name === 'invitations' && signedIn"
-        :disabled="pending" :refresh-label="t.refresh" :refresh-balance="refreshBalance" />
+        :disabled="pending" />
       <div v-else-if="route.name === 'gifts' && signedIn" class="gifts">
         <svg viewBox="0 0 144 110" aria-hidden="true">
           <circle cx="72" cy="55" r="53" fill="#6f547e" opacity=".35" />

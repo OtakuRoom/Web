@@ -277,3 +277,128 @@ it('does not clear a newer catalog when an older concurrent read fails after its
   expect(content.previewSourceNames()).toEqual([second])
   expect(await content.loadSourceNames(signal())).toEqual([second])
 })
+
+describe('verified multi-manifest sources', () => {
+  const timeout = new DOMException('Read timed out', 'TimeoutError')
+  async function fixture() {
+    productionEnv()
+    let publish!: (body: Uint8Array) => void
+    vi.doMock('../../src/network/client', () => ({NetworkClient: class {
+      clearMediaCache = vi.fn()
+      observeOperation(fn: typeof publish) { publish = fn }
+      async readOperation() { publish(policy({official:[first], great:[second]})) }
+    }}))
+    const manifests = ['a', 'b', 'c'].map(metaIpfsHash => ({metaIpfsHash}))
+    const summary = (sourceName: string) => ({sourceName, signedPath: 'v1', manifests})
+    const readSource = vi.fn(async (name: string, _signal: AbortSignal, previous?: ReturnType<typeof summary>) =>
+      previous?.sourceName === name ? previous : summary(name))
+    const entry = Object.freeze({ipfsHash:album})
+    const readAlbums = vi.fn(async (_source: unknown, hash: string) => hash === 'a' ? [entry] : [{ipfsHash:hash}])
+    const readScenes = vi.fn(async () => [])
+    vi.doMock('../../src/content/publications', () => ({
+      createPublicationReader: () => ({readSource, readAlbums, readScenes}),
+    }))
+    const content = await import('../../src/browse-content')
+    await content.loadSourceNames(signal())
+    const calls = () => readAlbums.mock.calls.map(([,hash]) => hash)
+    return {content, readSource, readAlbums, readScenes, calls, publish, entry, manifests}
+  }
+
+  it('always resolves the signed path and only reuses a source verified by this reader', async () => {
+    const {PublicationReader} = await import('../../src/content/publications')
+    const {p2p} = await import('../../src/content/schema/publication.static.js')
+    const resolveName = vi.fn(async () => '/ipfs/v1')
+    const readFile = vi.fn(async () => p2p.Source.encode({name:'Original'}).finish())
+    let allowed = true
+    const reader = new PublicationReader({resolveName, readFile}, {sourceAllowed:() => allowed, decodeScenePackets:() => new Map()})
+    const source = await reader.readSource(first)
+    readFile.mockRejectedValue(timeout)
+    await expect(reader.readSource(first, signal(), source)).resolves.toBe(source)
+    expect(resolveName).toHaveBeenCalledTimes(2)
+    expect(readFile).toHaveBeenCalledTimes(1)
+    await expect(reader.readSource(first, signal(), {...source})).rejects.toBe(timeout)
+    await expect(reader.readSource(second, signal(), source)).rejects.toBe(timeout)
+    resolveName.mockResolvedValueOnce('/ipfs/v2')
+    await expect(reader.readSource(first, signal(), source)).rejects.toBe(timeout)
+    resolveName.mockRejectedValueOnce(timeout)
+    await expect(reader.readSource(first, signal(), source)).rejects.toBe(timeout)
+    const stop = new AbortController()
+    resolveName.mockImplementationOnce(async () => { stop.abort(); return source.signedPath })
+    await expect(reader.readSource(first, stop.signal, source)).rejects.toMatchObject({name:'AbortError'})
+    resolveName.mockImplementationOnce(async () => { allowed = false; return source.signedPath })
+    await expect(reader.readSource(first, signal(), source)).rejects.toThrow('catalog')
+    expect(readFile).toHaveBeenCalledTimes(4)
+  })
+
+  it('stops at a verified match and retries only its scene list', async () => {
+    const {content, calls, readScenes, entry} = await fixture()
+    readScenes.mockRejectedValueOnce(timeout)
+    const result = await content.loadAlbum(CID.parse(album).toV0().toString(), first, signal())
+    expect(calls()).toEqual(['a'])
+    expect(result.album).toBe(entry)
+    expect(readScenes).toHaveBeenCalledTimes(2)
+    expect(readScenes).toHaveBeenCalledWith(entry, expect.any(AbortSignal))
+  })
+
+  it('keeps both sides of a timeout and retries only missing pages in signed order', async () => {
+    const {content, calls, readSource, readAlbums, publish, entry, manifests} = await fixture()
+    readAlbums.mockResolvedValueOnce([entry]).mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+      .mockResolvedValueOnce([{ipfsHash:album}, {ipfsHash:'c'}])
+    const partial = await content.loadSource(first, signal())
+    expect(partial.partial).toBe(true)
+    expect(partial.albums.map(a => a.ipfsHash)).toEqual([album, 'c'])
+    expect(calls()).toEqual(['a', 'b', 'b', 'c'])
+    const result = await content.loadSource(first, signal(), partial)
+    expect(result.partial).toBe(false)
+    expect(result.source).toBe(partial.source)
+    expect(result.albums[0]).toBe(entry)
+    expect(result.albums[2]).toBe(partial.albums[1])
+    expect(result.albums.map(a => a.ipfsHash)).toEqual([album, 'b', 'c'])
+    expect(calls().slice(4)).toEqual(['b'])
+
+    // A different signed record, source or catalog generation cannot reuse the pages.
+    readAlbums.mockClear()
+    readSource.mockResolvedValueOnce({sourceName:first, signedPath:'v2', manifests})
+    await content.loadSource(first, signal(), partial)
+    await content.loadSource(second, signal(), partial)
+    publish(policy({official:[first]}))
+    await content.loadSource(first, signal(), partial)
+    expect(calls()).toEqual(['a', 'b', 'c', 'a', 'b', 'c', 'a', 'b', 'c'])
+  })
+
+  it('does not treat a missing page as evidence the target is absent', async () => {
+    const {content, readAlbums, calls, readSource, manifests} = await fixture()
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+    await expect(content.loadAlbum(album, first, signal())).rejects.toThrow('Could not check all')
+    expect(calls()).toEqual(['a', 'a', 'b', 'c'])
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout).mockResolvedValueOnce([{ipfsHash:album}])
+    await expect(content.loadAlbum(album, first, signal())).resolves.toMatchObject({album:{ipfsHash:album}})
+    expect(calls().slice(4)).toEqual(['a', 'a', 'b'])
+    readSource.mockResolvedValueOnce({sourceName:first, signedPath:'v2', manifests:manifests.slice(0,1)})
+    readAlbums.mockRejectedValue(timeout)
+    await expect(content.loadAlbum(album, first, signal())).rejects.toThrow('Could not check all')
+  })
+
+  it('rejects the whole view on a permanent error, cancellation or change of permissions', async () => {
+    const {content, readAlbums, calls, publish, entry} = await fixture()
+    const badSignature = new Error('Album publication signature is invalid.')
+    readAlbums.mockResolvedValueOnce([entry]).mockRejectedValueOnce(badSignature)
+    await expect(content.loadSource(first, signal())).rejects.toBe(badSignature)
+    const stop = new AbortController()
+    const cancelled = new DOMException('Left the page', 'AbortError')
+    readAlbums.mockImplementationOnce(async () => { stop.abort(cancelled); throw timeout })
+    await expect(content.loadSource(first, stop.signal)).rejects.toBe(cancelled)
+    readAlbums.mockImplementationOnce(async () => { publish(policy({official:[second]})); return [entry] })
+    await expect(content.loadSource(first, signal())).rejects.toThrow('catalog')
+    expect(calls()).toEqual(['a', 'b', 'a', 'a'])
+  })
+
+  it('bounds featured previews and stops on a missing page', async () => {
+    const {content, readAlbums, calls} = await fixture()
+    const source = await content.loadSourceSummary(second, signal())
+    expect(await content.loadSourcePreview(source, 1, signal())).toHaveLength(1)
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+    await expect(content.loadSourcePreview(source, 3, signal())).rejects.toBe(timeout)
+    expect(calls()).toEqual(['a', 'a', 'a'])
+  })
+})

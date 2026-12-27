@@ -267,10 +267,14 @@ export class PublicationReader {
     }
   }
 
-  async readSource(sourceName: string, signal?: AbortSignal): Promise<PublicationSource> {
+  async readSource(sourceName: string, signal?: AbortSignal, previous?: PublicationSource): Promise<PublicationSource> {
     sourceName = canonicalSource(sourceName);
     this.requireSource(sourceName);
     const signedPath = await this.network.resolveName(sourceName, { signal });
+    signal?.throwIfAborted();
+    this.requireSource(sourceName);
+    if (previous && this.verifiedSources.has(previous) &&
+        previous.sourceName === sourceName && previous.signedPath === signedPath) return previous;
     const bytes = await this.network.readFile(signedPath, { maxBytes: maxMetadataBytes, signal });
     this.requireSource(sourceName);
     const source = sourceType.toObject(sourceType.decode(bytes), { arrays: true });

@@ -2,6 +2,7 @@ import type { PublicationReader, PublicAlbum, PublicationSource, PublicScene } f
 import type { ReaderAction, SceneLayout } from './reader-state'
 import type { NetworkClient } from './network/client'
 import { abortScope } from './network/abort-scope'
+import { isTransientRead, retryRead } from './network/read-retry'
 import { canonicalSource } from './content/source-identity'
 import { accountRevision, accountSession, accountState, installAccountAdapter, observeInvitationRules } from './account/browser'
 import { CID } from 'multiformats/cid'
@@ -161,14 +162,14 @@ function getReader() {
   return reader ??= createReader().catch(error => { reader = undefined; throw error })
 }
 
-export async function loadSourceSummary(name: string, signal: AbortSignal) {
+export async function loadSourceSummary(name: string, signal: AbortSignal, previous?: PublicationSource) {
   signal.throwIfAborted()
   const identity = canonicalSource(name.trim())
   await loadSourceNames(signal)
   if (!enabled || !sourceAllowed(identity)) throw new Error('Source is not in the allowed catalog.')
   const client = await getReader()
   signal.throwIfAborted()
-  return client.readSource(identity, signal)
+  return client.readSource(identity, signal, previous)
 }
 
 export async function loadSourceIcon(source: PublicationSource): Promise<Blob | undefined> {
@@ -183,60 +184,112 @@ export async function loadSceneThumbnail(scene: PublicScene, signal: AbortSignal
   return (await getReader()).readSceneThumbnail(scene, signal)
 }
 
-async function sourceAlbums(source: PublicationSource, signal: AbortSignal, limit?: number) {
-  const client = await getReader()
-  const albums: PublicAlbum[] = []
-  for (const manifest of source.manifests) {
-    signal.throwIfAborted()
-    requireCurrentSource(source.sourceName)
-    albums.push(...await client.readAlbums(source, manifest.metaIpfsHash, signal))
-    if (limit && albums.length >= limit) break
-  }
+export interface SourceView {
+  source: PublicationSource
+  albums: PublicAlbum[]
+  partial: boolean
+}
+
+// Keep only the active partial result's verified objects. PublicationReader
+// rejects copies, and a fresh signed path or catalog cannot reuse these pages.
+const partialPages = new WeakMap<SourceView, {revision: number; pages: Map<string, PublicAlbum[]>}>()
+
+function checkCatalog(name: string, signal: AbortSignal, revision: number) {
   signal.throwIfAborted()
-  requireCurrentSource(source.sourceName)
-  return limit ? albums.slice(0,limit) : albums
+  if (revision !== sourceCatalogRevision.value) throw Error('Source catalog changed.')
+  requireCurrentSource(name)
+}
+
+async function sourceAlbums(input: string | PublicationSource, signal: AbortSignal,
+    {previous, limit, target}: {previous?: SourceView; limit?: number; target?: string} = {}): Promise<SourceView> {
+  const revision = sourceCatalogRevision.value
+  const saved = previous && partialPages.get(previous)
+  const prior = saved?.revision === revision ? previous?.source : undefined
+  const source = typeof input === 'string' ? await retryRead(() => loadSourceSummary(input, signal, prior), signal) : input
+  const check = () => {
+    checkCatalog(source.sourceName, signal, revision)
+    if (limit && (fixedSources.value || !previewSourceNames('great').includes(source.sourceName))) throw Error('Invalid source preview.')
+  }
+  check()
+  const client = await getReader()
+  const pages = target || limit ? undefined : new Map<string, PublicAlbum[]>()
+  const albums: PublicAlbum[] = []
+  const seen = new Set<string>()
+  let failure: Error | undefined
+  manifests: for (const hash of new Set(source.manifests.map(item => item.metaIpfsHash))) {
+    let page = source === prior ? saved?.pages.get(hash) : undefined
+    if (!page) {
+      try {
+        page = await retryRead(() => {
+          check()
+          return client.readAlbums(source, hash, signal)
+        }, signal)
+      } catch (error) {
+        check()
+        // A preview is a bounded prefix. Never scan past a missing preview page.
+        if (!isTransientRead(error) || limit) throw error
+        failure = error
+        continue
+      }
+    }
+    check()
+    pages?.set(hash, page)
+    for (const album of page) {
+      if ((target && album.ipfsHash !== target) || seen.has(album.ipfsHash)) continue
+      seen.add(album.ipfsHash)
+      albums.push(album)
+      if (target || (limit && albums.length >= limit)) break manifests
+    }
+  }
+  check()
+  const view = Object.freeze({source, albums, partial: !!failure})
+  if (failure && pages) {
+    if (!pages.size) throw failure
+    partialPages.set(view, {revision, pages})
+  }
+  return view
 }
 
 export async function loadSourcePreview(source: PublicationSource, limit: number, signal: AbortSignal) {
-  if (fixedSources.value || !previewSourceNames('great').includes(source.sourceName) ||
-      !Number.isInteger(limit) || limit < 1 || limit > 24) throw Error('Invalid source preview.')
-  return sourceAlbums(source, signal, limit)
+  if (!Number.isInteger(limit) || limit < 1 || limit > 24) throw Error('Invalid source preview.')
+  return (await sourceAlbums(source, signal, {limit})).albums
 }
 
-export async function loadSource(name: string, signal: AbortSignal) {
-  const source = await loadSourceSummary(name, signal)
-  return {source, albums: await sourceAlbums(source, signal)}
+export async function loadSource(name: string, signal: AbortSignal, previous?: SourceView) {
+  return sourceAlbums(name, signal, {previous})
 }
 
 export async function loadAlbum(cid: string, sourceHint: string | undefined, signal: AbortSignal) {
   signal.throwIfAborted()
   if (!enabled) throw new Error('Preview network is not configured.')
   const decodeCID = base36.decoder.or(base32.decoder).or(base58btc.decoder)
-  const target = CID.parse(cid, decodeCID).toV1()
-  const hasHint = sourceHint !== undefined
+  const target = CID.parse(cid, decodeCID).toV1().toString()
   const catalog = await loadSourceNames(signal)
-  const candidates = hasHint ? [sourceHint] : catalog
+  const candidates = sourceHint !== undefined ? [sourceHint] : catalog
+  const revision = sourceCatalogRevision.value
   let incomplete = false
   for (const name of candidates) {
     signal.throwIfAborted()
-    let view: Awaited<ReturnType<typeof loadSource>>
-    try { view = await loadSource(name, signal) }
-    catch (error) {
+    let view: SourceView
+    try {
+      view = await sourceAlbums(name, signal, {target})
+    } catch (error) {
       signal.throwIfAborted()
-      if (hasHint) throw error
+      if (sourceHint !== undefined || revision !== sourceCatalogRevision.value) throw error
       incomplete = true
       continue
     }
-    signal.throwIfAborted()
-    const { source, albums } = view
-    const album = albums.find(entry => CID.parse(entry.ipfsHash, decodeCID).toV1().equals(target))
+    const {source, albums: [album]} = view
     if (album) {
       const client = await getReader()
-      signal.throwIfAborted()
-      const scenes = await client.readScenes(album, signal)
-      signal.throwIfAborted()
-      return { source, album, scenes }
+      const scenes = await retryRead(() => {
+        checkCatalog(source.sourceName, signal, revision)
+        return client.readScenes(album, signal)
+      }, signal)
+      checkCatalog(source.sourceName, signal, revision)
+      return {source, album, scenes}
     }
+    if (view.partial) incomplete = true
   }
   if (incomplete) throw new Error('Could not check all authorized sources.')
   throw new Error('Album is not listed in an authorized source.')
@@ -321,7 +374,6 @@ export async function loadSceneContent(scene: PublicScene, signal: AbortSignal, 
   } finally { scope.dispose() }
 }
 
-export type SourceView = Awaited<ReturnType<typeof loadSource>>
 export type AlbumView = Awaited<ReturnType<typeof loadAlbum>>
 export type { PublicAlbum, PublicScene, PublicationSource } from './content/publications'
 

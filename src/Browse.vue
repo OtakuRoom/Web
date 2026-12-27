@@ -20,10 +20,11 @@ import CardArtwork from './CardArtwork.vue'
 import MediaGrid from './MediaGrid.vue'
 import AlbumFilters from './AlbumFilters.vue'
 import AlbumGrid from './AlbumGrid.vue'
+import CatalogStatus from './CatalogStatus.vue'
 import SceneReader from './SceneReader.vue'
 import PublicationActions from './PublicationActions.vue'
 import { emptyAlbumQuery, filterAlbums, filterScenes, sceneEntryTitle, sceneTitle, type AlbumQuery } from './album-query'
-import { loadAlbum, loadSource, loadSourceIcon, loadSceneThumbnail, previewSourceNames, loadSourceNames, sourceCatalogRevision, currentPolicy, isProductionReading, isPublicMetadataOnly, canReadScenes, type AlbumView, type SourceView, type PublicScene } from './browse-content'
+import { loadAlbum, loadSourceIcon, loadSceneThumbnail, previewSourceNames, loadSourceNames, sourceCatalogRevision, currentPolicy, isProductionReading, isPublicMetadataOnly, canReadScenes, type AlbumView, type SourceView, type PublicScene } from './browse-content'
 
 const route = useRoute()
 const router = useRouter()
@@ -35,17 +36,19 @@ const production = isProductionReading()
 const metadataOnly = isPublicMetadataOnly()
 const readerEnabled=canReadScenes()
 const {cards: homeSources, views: globalViews, visibleViews, pending: pendingSources, protectResults, acceptResults,
-  failures: failedSources, load: loadCatalog} = useCatalog()
+  failures: failedSources, load: loadCatalog, clear: clearCatalog} = useCatalog()
 const searchView = ref<HTMLElement>()
+const listingAlbums = computed(() => searching.value || route.name === 'source')
 const catalogPointers = new Set<number>()
 function catalogPointerDown(event: PointerEvent) {
+  if (!listingAlbums.value) return
   catalogPointers.add(event.pointerId)
   protectCatalog()
 }
 function catalogPointerEnd(event: PointerEvent) { catalogPointers.delete(event.pointerId) }
 function clearCatalogPointers() { catalogPointers.clear() }
 function protectCatalog() {
-  if (searching.value && filteredAlbums.value.length) protectResults()
+  if (listingAlbums.value && filteredAlbums.value.length) protectResults()
 }
 async function showNewResults() {
   const restoreFocus = searchView.value?.querySelector('.catalog-new-results button:focus')
@@ -145,10 +148,14 @@ function clearLocalHistory() {
   clearHistory(inScope)
   if (accountState.value.status === 'signed-in') forgetLastRead(accountState.value.userId, inScope)
 }
-const sourceView = shallowRef<SourceView>()
+const sourceView = computed(() => route.name === 'source' ? visibleViews.value[0] : undefined)
 const albumView = shallowRef<AlbumView>()
 const loading = ref(false)
 const failed = ref(false)
+const catalogWarning = computed(() => {
+  if (failed.value || (failedSources.value && !globalViews.value.length)) return t.value.sourceUnavailable
+  if (failedSources.value) return globalViews.value.some(view => view.partial) ? t.value.partialAlbums : t.value.partialCatalog
+})
 const offline = ref(!navigator.onLine)
 function connectionChanged() {
   const reconnect = offline.value && navigator.onLine
@@ -268,7 +275,7 @@ const filteredAlbums = computed(() => filterAlbums(albumEntries.value, albumQuer
 // A search field or held pointer can already be active before the first
 // usable batch arrives. Freeze that batch only while the interaction exists.
 watch([filteredAlbums, pendingSources], ([entries,pending]) => {
-  if (!searching.value) return
+  if (!listingAlbums.value) return
   // An empty result has no cards to displace. Let the active filter receive
   // newly available matches without making the user acknowledge them first.
   if (!entries.length && pending) { acceptResults(); return }
@@ -417,7 +424,6 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
     filter.value = route.name === 'favorites' || route.name === 'history' ? saved?.search ?? '' : ''
     sceneKind.value = null
   }
-  sourceView.value = undefined
   albumView.value = undefined
   failed.value = false
   const gesture = pendingRead?.path === current ? pendingRead : undefined
@@ -431,8 +437,9 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   const homeUpdate = current === previous?.[0] && homeMembership.value !== previous[3] && sourceCatalogRevision.value === previous[2]
-  const partialRetry = homeUpdate || (current === previous?.[0] && reload.value !== previous[1])
-  if (!partialRetry) homeSources.value = []
+  const partialRetry = homeUpdate || (current === previous?.[0] && reload.value !== previous[1] &&
+    sourceCatalogRevision.value === previous[2])
+  if (!partialRetry) clearCatalog()
   loading.value = true
   try {
     if (outsideSite.value) return
@@ -450,15 +457,16 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
     }
     if (!contentRoute.value || !path.value) return
     if (route.name === 'source') {
-      const result = await retryRead(() => loadSource(String(route.params.name), signal), signal)
-      if (controller.signal.aborted) return
-      sourceView.value = result
+      await loadCatalog([String(route.params.name)], true, signal, partialRetry)
+      if (signal.aborted) return
+      const result = sourceView.value
+      if (!result) { failed.value = true; return }
       if (current !== previous?.[0]) restoreCard(lastAlbumQueries.get(current)?.card,signal)
       remember({ path: path.value, title: result.source.name || result.source.sourceName })
     } else {
       const hint = route.query.source
       if (hint !== undefined && typeof hint !== 'string') throw new Error('Invalid source link.')
-      const result = await retryRead(() => loadAlbum(String(route.params.cid), hint, signal), signal)
+      const result = await loadAlbum(String(route.params.cid), hint, signal)
       if (controller.signal.aborted) return
       albumView.value = result
       if (linkedScene.value) {
@@ -573,19 +581,8 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
       <button v-for="(label, group) in sourceGroups" :key="group" type="button" class="chip"
         :aria-pressed="sourceGroup === group" @click="selectSourceGroup(group)">{{ label }}</button>
     </div>
-    <div v-if="pendingSources" class="catalog-warning floating catalog-new-results" role="status">
-      <span>{{ t.newCatalogResults }}
-        <small v-if="offline">{{ t.offline }}</small>
-        <small v-else-if="loading">{{ t.catalogStillLoading }}</small>
-        <small v-if="failedSources || failed">{{ t.partialCatalog }}</small>
-      </span>
-      <button class="secondary compact" type="button" @click="showNewResults">{{ t.showNewResults }}</button>
-    </div>
-    <LoadState v-else-if="loading" :kind="filteredAlbums.length ? 'progress' : 'album'" :offline="offline" />
-    <div v-else-if="failed || failedSources" class="catalog-warning" :class="{ floating: filteredAlbums.length }" role="status">
-      <span>{{ offline ? t.offline : failed || !globalViews.length ? t.sourceUnavailable : t.partialCatalog }}</span>
-      <button class="secondary compact" :disabled="loading || offline" @click="reload++">{{ t.retry }}</button>
-    </div>
+    <CatalogStatus :pending="pendingSources" :has-items="!!filteredAlbums.length" :warning="catalogWarning"
+      :loading="loading" :offline="offline" @update="showNewResults" @retry="reload++" />
     <AlbumGrid v-if="filteredAlbums.length || (!loading && !failed && !failedSources)" :entries="filteredAlbums"
       :empty-text="albumEntries.length || sourceGroup !== 'all' ? t.noResults : t.noItems" :show-source="!single" />
   </section>
@@ -615,7 +612,9 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
     <h1>{{ t.siteSourceOnly }}</h1>
     <RouterLink to="/" class="button">{{ t.browse }}</RouterLink>
   </section>
-  <section v-else-if="contentRoute && path" class="directory-view" @click.capture="preventRepeatPress" :class="{ 'source-view': route.name === 'source', 'album-view': route.name === 'album' }">
+  <section v-else-if="contentRoute && path" ref="searchView" class="directory-view" :tabindex="listingAlbums ? -1 : undefined"
+    :class="{ 'source-view': route.name === 'source', 'album-view': route.name === 'album' }"
+    @focusin="protectCatalog" @pointerdown="catalogPointerDown" @click.capture="preventRepeatPress">
     <nav v-if="route.name !== 'scene' || !albumView" class="breadcrumbs" :aria-label="t.browse">
       <RouterLink to="/">{{ single ? t.albums : t.sourceLibrary }}</RouterLink>
       <span v-if="albumView && !single" aria-hidden="true">›</span>
@@ -634,18 +633,21 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
         :share-target="shareTarget" :allowed-sources="previewSourceNames()" @favorite="favorite" />
     </header>
 
-    <LoadState v-if="loading" :kind="route.name === 'scene' ? 'reader' : route.name === 'album' ? 'scene' : 'album'" :offline="offline" />
+    <LoadState v-if="loading && !sourceView" :kind="route.name === 'scene' ? 'reader' : route.name === 'album' ? 'scene' : 'album'" :offline="offline" />
     <div v-else-if="failed" class="panel" role="status">
       <p>{{ offline ? t.offline : t.unavailable }}</p><button class="secondary" :disabled="offline" @click="reload++">{{ t.retry }}</button>
       <p><a :href="download">{{ t.download }}</a></p>
     </div>
 
     <template v-else-if="sourceView">
-      <AlbumFilters v-model="albumQuery" :sources="[sourceView.source]" :entries="albumEntries" />
+      <AlbumFilters :model-value="albumQuery" @update:model-value="applySearch" :sources="[sourceView.source]" :entries="albumEntries" />
       <div class="section-heading album-heading"><h2>{{ t.albums }} <span class="section-count">{{ filteredAlbums.length }}</span></h2>
         <button v-if="albumEntries.length > 1" :disabled="filteredAlbums.length < 2" class="secondary compact" @click="randomAlbum">{{ t.randomAlbum }}</button>
       </div>
-      <AlbumGrid :entries="filteredAlbums" :empty-text="albumEntries.length ? t.noResults : t.noItems" />
+      <CatalogStatus :pending="pendingSources" :has-items="!!filteredAlbums.length" :warning="catalogWarning"
+        :loading="loading" :offline="offline" @update="showNewResults" @retry="reload++" />
+      <AlbumGrid v-if="filteredAlbums.length || (!loading && !failedSources)" :entries="filteredAlbums"
+        :empty-text="albumEntries.length ? t.noResults : t.noItems" />
     </template>
 
     <template v-else-if="albumView && route.name !== 'scene'">

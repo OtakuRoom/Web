@@ -1,9 +1,11 @@
 import { expect, test } from '@playwright/test'
 import { fixtureModule } from './reader-fixture'
 
-const catalog = fixtureModule
+// The production reader retries each catalog operation independently.
+// These fixture sources represent one manifest each.
+const catalog = "import {retryRead} from '/src/network/read-retry.ts'\n" + fixtureModule
   .replace('loadSourceNames=async()=>[name]', 'loadSourceNames=async()=>["first","second","third","fourth","fifth"]')
-  .replace('loadSource=async()=>({source,albums:[album]})', `loadSource=async address=>{
+  .replace('loadSource=async()=>({source,albums:[album]})', `loadSource=(address,signal)=>retryRead(async()=>{
     const log=window.log??={calls:{},running:0,peak:0}
     log.calls[address]=(log.calls[address]??0)+1
     log.peak=Math.max(++log.running,log.peak)
@@ -13,7 +15,7 @@ const catalog = fixtureModule
       if(address==='third' && log.calls.third===1) throw Error('Unavailable directory')
       return {source:{...source,sourceName:address},albums:[{...album,name:address,sourceName:address,identity:address,ipfsHash:address}]}
     } finally { --log.running }
-  }`)
+  },signal)`)
 
 test('a delayed first directory cannot block the fifth, and recovery only reads the failed one', async ({page}) => {
   await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:catalog}))
@@ -210,7 +212,8 @@ test('late nonmatching sources describe loading and failure without promising se
 })
 
 test('going offline during backoff retains the directory, then reconnects without purchasing', async ({page}) => {
-  const fixture = fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})', `loadAlbum=async()=>{
+  const fixture = "import {retryRead} from '/src/network/read-retry.ts'\n" +
+    fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})', `loadAlbum=(cid,hint,signal)=>retryRead(async()=>{
     if(!window.calls){
       window.calls=1
       setTimeout(()=>{
@@ -221,7 +224,7 @@ test('going offline during backoff retains the directory, then reconnects withou
     }
     ++window.calls
     return {source,album,scenes}
-  }`)
+  },signal)`)
   await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.goto('/album/view/fixture/scene/one')
@@ -341,4 +344,38 @@ test('opening an account preserves a partially scrolled album',async({page})=>{
   await page.locator('.account-popover a[href^="/account"]').first().click()
   await page.locator('.account-page .back').click()
   await expect.poll(async()=>Math.abs((await card.boundingBox())!.y-y)).toBeLessThanOrEqual(2)
+})
+
+for (const url of ['/search','/source/view/fixture']) test('retrying a partial source keeps the selected list stable on '+url, async ({page})=>{
+  const body=fixtureModule.replace('loadSource=async()=>({source,albums:[album]})', `loadSource=async(address,signal,previous)=>{
+    if (!window.initialView) return window.initialView={source,albums:[album],partial:true}
+    if (previous!==window.initialView) throw Error('Dropped the partial view')
+    await new Promise(resolve=>window.finishManifest=resolve)
+    return {source,albums:[{...album,identity:'new',ipfsHash:'new',name:'Earlier album'},album],partial:false}
+  }`)
+  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.setViewportSize({width:390,height:844})
+  await page.goto(url)
+  const titles=page.locator('.album-grid .card-meta strong')
+  await expect(titles).toHaveText(['Test album'])
+  await expect(page.getByText('Some albums could not be loaded.')).toBeVisible({timeout:2000})
+  const link=page.locator('.album-grid a').first()
+  const before=await link.boundingBox()
+  await page.getByRole('button',{name:'Retry',exact:true}).click()
+  await page.waitForFunction(()=>Reflect.has(window,'finishManifest'))
+  await expect(titles).toHaveText(['Test album'])
+  await link.focus()
+  const stable=await link.boundingBox()
+  expect(stable?.height).toBe(before?.height)
+  await page.evaluate(()=>Reflect.get(window,'finishManifest')())
+  const update=page.getByRole('button',{name:'Update list'})
+  await expect(update).toBeVisible()
+  await expect(link).toBeFocused()
+  expect(await link.boundingBox()).toEqual(stable)
+  await expect(titles).toHaveText(['Test album'])
+  await update.click()
+  await expect(titles).toHaveText(['Earlier album','Test album'])
+  await expect(page.locator('.catalog-warning')).toHaveCount(0)
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
 })

@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test'
-import { readFile, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { generateKeyPair, publicKeyToProtobuf } from '@libp2p/crypto/keys'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createServer, type ViteDevServer } from 'vite'
 import { createFixtureNetwork } from '../network/fixture'
 import { Root, parse } from 'protobufjs'
@@ -13,7 +15,7 @@ type Fixture = {
   close():Promise<void>
 }
 
-test('signed isolated publications control the Gift panel and recommended subscriptions',async({page})=>{
+test('signed isolated publications control gifts, subscriptions and partial album recovery',async({page})=>{
   test.setTimeout(150_000)
   const network=await createFixtureNetwork()
   let server: ViteDevServer | undefined
@@ -27,7 +29,29 @@ test('signed isolated publications control the Gift panel and recommended subscr
     }
     canonical.resolveAll()
     const sourceType=canonical.lookupType('p2p.Source')
+    // Two independently signed album manifests on the isolated publisher.
+    const key=await generateKeyPair('Ed25519')
+    const sign=(value:string)=>key.sign(new TextEncoder().encode(value))
+    const cover=new URL('../media/fixtures/red.png',import.meta.url)
+    const sceneCid=await network.addFile(fileURLToPath(cover))
+    const manifests: {sourceAddress:string;metaIpfsHash:string;albumNum:number;sceneNum:number}[]=[]
+    for(const identity of ['River','Garden']) {
+      const album=join(network.root,identity)
+      await mkdir(album)
+      await copyFile(cover,join(album,'crop_thumbnail'))
+      await writeFile(join(album,'scene_meta_list'),canonical.lookupType('album.SceneMetaList').encode({
+        scenes:[{identity,bookmark:identity,version:1,ipfsHash:sceneCid,type:3}],
+      }).finish())
+      const ipfsHash=await network.addDirectory(album)
+      const file=album+'.pb'
+      await writeFile(file,canonical.lookupType('album.AlbumMetaList').encode({albums:[{
+        identity,name:identity,version:1,sceneNum:1,ipfsHash,publicKey:publicKeyToProtobuf(key.publicKey),
+        signature:await sign(identity),ipfsHashSignature:await sign(ipfsHash+'@1'),
+      }]}).finish())
+      manifests.push({sourceAddress:network.sourceName,metaIpfsHash:await network.addFile(file),albumNum:1,sceneNum:1})
+    }
     const bytes=sourceType.encode({
+      manifests,
       name:'Synthetic source',publisherName:'Local synthetic publisher',
       giftAdvertisement:{enabled:true,advertisements:[
         {url:'https://example.com/opaque?campaign=synthetic',weight:1,note:'Private editor text',
@@ -120,7 +144,16 @@ test('signed isolated publications control the Gift panel and recommended subscr
       : route.fulfill({contentType:'text/javascript',body:`
         export * from '/src/network/client.ts?local'
         import {NetworkClient as Client} from '/src/network/client.ts?local'
-        export class NetworkClient extends Client { constructor(){super(${JSON.stringify(loopback)})} }
+        const counts=window.manifestReads=[0,0]
+        export class NetworkClient extends Client {
+          constructor(){super(${JSON.stringify(loopback)})}
+          async readFile(path,options){
+            const page=${JSON.stringify(manifests.map(m=>m.metaIpfsHash))}.indexOf(path)
+            if(page>=0)counts[page]++
+            if(page===1 && counts[page]<=2)throw new DOMException('Delayed manifest','TimeoutError')
+            return super.readFile(path,options)
+          }
+        }
       `}))
     await page.goto(base)
     const empty=page.locator('.home-view .empty-state')
@@ -148,6 +181,20 @@ test('signed isolated publications control the Gift panel and recommended subscr
     await page.locator('.site-nav a[href="/"]').click()
     await expect(card).toHaveText(/Synthetic source/,{timeout:30_000})
     await expect(card).toHaveAttribute('href','/source/view/'+network.sourceName)
+    await card.click()
+    const titles=page.locator('.album-grid .card-meta strong')
+    const reads=()=>page.evaluate(()=>Reflect.get(window,'manifestReads'))
+    await expect(titles).toHaveText(['River'],{timeout:15_000})
+    expect(await reads()).toEqual([1,2])
+    await page.locator('.catalog-warning button').click()
+    await page.locator('.catalog-new-results button').click()
+    await expect(titles).toHaveText(['River','Garden'])
+    expect(await reads()).toEqual([1,3])
+    await titles.first().click()
+    await expect(page.locator('.scene-grid .gallery-link')).toHaveCount(1)
+    expect(await reads()).toEqual([2,3])
+    await page.locator('.site-nav a[href="/"]').click()
+    await expect(card).toHaveCount(1)
     await publishPolicy({...recommended,blockedViewAndAdd:[network.sourceName]})
     await page.evaluate(()=>window.dispatchEvent(new Event('online')))
     await expect(empty).toBeVisible({timeout:30_000})

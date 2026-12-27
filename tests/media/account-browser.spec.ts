@@ -38,6 +38,7 @@ async function prepare(page:Page, url='/tests/media/fixtures/red.png',withInvita
         return {userId:'test-user',signInId:id,coin:5,...(withInvitations?{invitation:reward().invitation}:{})}
       },
       async signIn(installationId,signInId) {
+        if (localStorage.getItem('test-sign-in-offline')) throw Error('Sign-in unavailable')
         if (installationId!==localStorage.getItem('test-device')) throw Error('Wrong fixture device')
         return {userId:signInId===id?'test-user':'test-second-user',signInId,coin:9,...(withInvitations?reward():{})}
       },
@@ -318,6 +319,8 @@ test('switching requires the entire private ID and signing out offers a safe way
     await expect(login).toHaveAttribute('aria-invalid','true')
     await expect(button('Sign in')).toBeDisabled()
     await login.press('Enter')
+    await expect(page).toHaveURL(/\/account\/security$/)
+    expect(page.url()).not.toContain(encodeURIComponent(invalid))
     expect(await state(page)).toMatchObject({status:'signed-in',userId:'test-user'})
   }
   await login.fill(credential)
@@ -349,6 +352,48 @@ test('switching requires the entire private ID and signing out offers a safe way
   expect(await page.evaluate(()=>localStorage.getItem('test-create-count'))).toBe('1')
 })
 
+test('initialization failure permits setup retry without requesting an ID',async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/account/security')
+  await expect(page.getByRole('button',{name:'Retry',exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Sign in with an existing ID'})).toHaveCount(0)
+  expect(await page.evaluate(()=>localStorage.getItem('test-create-count'))).toBeNull()
+})
+
+test('a failed switch never retries a different login and keeps the old account optional',async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.setViewportSize({width:320,height:568})
+  await prepare(page,'/account/security'); await start(page)
+  const panel=page.locator('.account-card'),input=panel.locator('#private-sign-in-id')
+  const button=(name:string)=>panel.getByRole('button',{name,exact:true})
+  const credential='Y'.repeat(32)
+  async function fail() {
+    await page.evaluate(()=>localStorage.setItem('test-sign-in-offline','yes'))
+    await button('Sign in with an existing ID').click()
+    await input.fill(credential); await input.press('Enter')
+    await expect(panel.getByRole('status')).toHaveText(/Sign-in failed.*again/)
+    await expect(input).toHaveValue('')
+    await expect(input).toBeFocused()
+    await expect(button('Retry')).toHaveCount(0)
+    expect(await state(page)).toMatchObject({status:'sign-in-failed'})
+    await page.evaluate(()=>localStorage.removeItem('test-sign-in-offline'))
+  }
+  await fail()
+  await expect(panel.getByText(/Reloading.*previous account/)).toBeVisible()
+  await button('Return to previous account').click()
+  await expect.poll(()=>state(page)).toMatchObject({status:'signed-in',userId:'test-user'})
+  await fail()
+  await prepare(page,'/account/security'); await start(page)
+  expect(await state(page)).toMatchObject({status:'signed-in',userId:'test-user'})
+  await button('Sign out').click(); await button('Sign out now').click()
+  await expect(panel.getByText('Not signed in',{exact:true})).toBeVisible()
+  await fail()
+  await expect(button('Return to previous account')).toHaveCount(0)
+  await input.fill(credential); await input.press('Enter')
+  await expect.poll(()=>state(page)).toMatchObject({status:'signed-in',userId:'test-second-user'})
+  expect(await page.evaluate(()=>localStorage.getItem('test-create-count'))).toBe('1')
+})
+
 // Simulate the output of the verified operation observer, never a live server.
 async function setRewardRules(page:Page, seconds:number|'pending'=3600) {
   await page.evaluate(async duration=>{
@@ -372,7 +417,8 @@ test('missing invitation info has one message and no reward claims in every lang
     await page.locator('.language select').selectOption(language)
     await expect(panel.getByRole('status')).toHaveText(message)
     await expect(panel.locator('p')).toHaveCount(1)
-    await expect(panel.locator('details, button, input')).toHaveCount(0)
+    await expect(panel.locator('details, input')).toHaveCount(0)
+    await expect(panel.getByRole('button')).toHaveCount(1)
     expect(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true)
   }
   await setRewardRules(page)
@@ -437,9 +483,9 @@ test('invitation UI requires explicit redemption and confirms unknown results wi
   }
   await input.fill(code);await input.press('Enter')
   const result=panel.getByRole('status')
-  await expect(result).toHaveText(/couldn’t confirm.*Refresh your balance.*won’t retry automatically/)
+  await expect(result).toHaveText(/couldn’t confirm.*won’t retry automatically/)
   await expect(result).toBeFocused()
-  const refresh=panel.getByRole('button',{name:'Refresh balance'})
+  const refresh=panel.getByRole('button',{name:'Check link status'})
   // The recovery action is adjacent and accessible without scrolling to the wallet above.
   await expect(refresh).toBeInViewport({ratio:.99})
   expect((await refresh.boundingBox())!.height).toBeGreaterThanOrEqual(44)
@@ -475,9 +521,20 @@ test('lost committed invitation receipt resolves at the nearby keyboard refresh 
   const panel=page.getByRole('region',{name:'Invitation code'}),result=panel.getByRole('status')
   const input=panel.getByRole('textbox')
   await input.fill('io2r'+'b'.repeat(26));await input.press('Enter')
-  await expect(result).toHaveText(/couldn’t confirm.*Refresh your balance.*won’t retry automatically/)
+  await expect(result).toHaveText(/couldn’t confirm.*won’t retry automatically/)
   await expect(result).toBeFocused()
-  const refresh=panel.getByRole('button',{name:'Refresh balance'})
+  const refresh=panel.getByRole('button',{name:'Check link status'})
+  await page.evaluate(()=>localStorage.setItem('test-balance-offline','yes'))
+  for(let i=0;i<2;i++) {
+    await refresh.click()
+    await expect(result).toHaveText(/couldn’t confirm.*won’t retry automatically/)
+    await expect(result).toBeFocused()
+    await expect(refresh).toBeEnabled()
+    await expect(page.locator('.account-card')).not.toContainText(/purchase|0 Coins/)
+    await expect(input).toHaveCount(0)
+    expect(await page.evaluate(()=>localStorage.getItem('test-invite-count'))).toBe('1')
+  }
+  await page.evaluate(()=>localStorage.removeItem('test-balance-offline'))
   await expect(refresh).toBeInViewport({ratio:.99})
   await page.keyboard.press('Tab')
   await expect(refresh).toBeFocused()

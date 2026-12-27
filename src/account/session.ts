@@ -29,6 +29,11 @@ function errorCode(error: unknown): AccountErrorCode {
   const code = error instanceof Error ? (error as Error & {code?: unknown}).code : undefined
   return knownCodes.has(code) || (typeof code === 'number' && Number.isSafeInteger(code)) ? code as AccountErrorCode : 'unknown-outcome'
 }
+// A failed balance read is never an unconfirmed debit.
+function walletReadError(error: unknown): AccountErrorCode {
+  const code = errorCode(error)
+  return code === 'unknown-outcome' ? 'unavailable' : code
+}
 export interface AccountAdapter {
   peerIdentity(): Promise<string>
   createTemporary(installationId: string): Promise<AccountReceipt>
@@ -40,6 +45,7 @@ export interface AccountAdapter {
   purchase(request: Pick<PurchaseRequest, 'kind'|'sourceAddress'|'packet'>, signal?: AbortSignal, beforeSend?: () => void): Promise<PurchaseReceipt>
 }
 export type AccountState = { status: 'idle' | 'connecting' | 'signed-out' | 'error' | 'creation-uncertain'; issue?: AccountErrorCode }
+  | { status: 'sign-in-failed'; previousUserId?: string; issue?: AccountErrorCode }
   | { status: 'signed-in'; userId: string; coin?: number; lastCost?:number; issue?: AccountErrorCode; invitation?:InvitationInfo; invitationUncertain?:boolean; invitationRetryAllowed?:boolean }
 
 type SavedAccount = { userId: string; signInId: string }
@@ -70,6 +76,7 @@ export class AccountSession {
   private state: AccountState = { status: 'idle' }
   private activeAdapter?: AccountAdapter
   private activeIdentity?: SavedAccount
+  private previousInstallation?: string
   private generation=0
   private readonly purchased = new Map<string, { key: string; displayed: boolean }>()
   private invitationPermit?:{userId:string;attempt:string}
@@ -101,11 +108,11 @@ export class AccountSession {
     return this.options.storage.setItem(accountStorageKey, JSON.stringify(value))
   }
 
-  private async action(run: () => Promise<void>) {
+  private async action(run: () => Promise<void>, failure: 'error' | 'sign-in-failed' = 'error') {
     // A single shared lock protects creation and account replacement across tabs.
     try { await this.options.exclusive(run) }
     catch {
-      this.publish({ status: 'error' })
+      this.publish({ status: failure })
       await this.disconnect()
     }
   }
@@ -120,7 +127,8 @@ export class AccountSession {
     if (adapter) { try { await adapter.disconnect() } catch { /* local access remains invalidated */ } }
   }
 
-  private async connect(record: Record, signInId?: string) {
+  private async connect(record: Record, signInId?: string, manual = false) {
+    const previous = this.state
     this.publish({ status: 'connecting' })
     await this.disconnect()
     const adapter = this.options.adapter()
@@ -168,13 +176,21 @@ export class AccountSession {
       const beforeSignIn = error instanceof Error && (error as Error & {beforeSignIn?:boolean}).beforeSignIn===true
       // A failed recovery attempt cannot erase an earlier uncertain creation.
       if (creating && beforeSignIn && !recovering) await this.write({installationId:record.installationId,phase:'new'})
-      this.publish({ status: creating && (recovering || !beforeSignIn) ? 'creation-uncertain' : 'error',
-        ...(error instanceof Error && 'code' in error ? {issue:code} : {}) })
+      const issue = error instanceof Error && 'code' in error ? {issue:code} : {}
+      if (manual) {
+        // Keep only the identity of the previous wallet. Never save the attempted login.
+        const userId = previous.status === 'signed-in' ? previous.userId
+          : previous.status === 'sign-in-failed' && this.previousInstallation === record.installationId ? previous.previousUserId : undefined
+        const canResume = userId && record.phase === 'saved' && record.account?.userId === userId
+        this.previousInstallation = canResume ? record.installationId : undefined
+        this.publish({ status: 'sign-in-failed', ...(canResume ? {previousUserId:userId} : {}), ...issue })
+      } else this.publish({ status: creating && (recovering || !beforeSignIn) ? 'creation-uncertain' : 'error', ...issue })
     }
   }
 
   start() {
     return this.action(async () => {
+      if (this.state.status === 'sign-in-failed') return
       const current = await this.read()
       if (current?.phase === 'creating') return this.connect(current)
       if (current?.phase === 'signed-out') { this.publish({ status: 'signed-out' }); return }
@@ -190,6 +206,8 @@ export class AccountSession {
     })
   }
 
+  get canSignIn() { return Boolean(this.options.adapter()) }
+
   signIn(signInId: string) {
     if (!validSignInId(signInId)) return Promise.resolve(false)
     // Cancel the old reader now, even if a sent purchase holds the account lock.
@@ -201,8 +219,21 @@ export class AccountSession {
         ? { installationId: current?.installationId ?? this.options.newInstallationId(), phase: 'signed-out' as const }
         : current
       if (record !== current) await this.write(record)
-      await this.connect(record, signInId)
-    }).then(() => this.state.status === 'signed-in')
+      await this.connect(record, signInId, true)
+    }, 'sign-in-failed').then(() => this.state.status === 'signed-in')
+  }
+
+  resumeSaved() {
+    return this.action(async () => {
+      if (this.state.status !== 'sign-in-failed' || !this.state.previousUserId) return
+      const record = await this.read()
+      if (record?.phase !== 'saved' || record.installationId !== this.previousInstallation ||
+          record.account?.userId !== this.state.previousUserId) {
+        this.publish({ status: 'signed-out' })
+        return
+      }
+      await this.connect(record, record.account.signInId, true)
+    }, 'sign-in-failed')
   }
 
   signOut() {
@@ -269,7 +300,7 @@ export class AccountSession {
   }
 
   /** A server-confirmed bound state is conclusive; an unbound state never triggers a retry itself. */
-  private async invitationWallet(userId:string,wallet:Wallet,allowRetry=false) {
+  private async invitationWallet(userId:string,wallet:Wallet,allowRetry=false,signal?:AbortSignal) {
     const view={coin:wallet.coin,...(wallet.invitation ? {invitation:wallet.invitation} : {})}
     try {
       const pending=await this.pendingInvitations()
@@ -282,8 +313,9 @@ export class AccountSession {
         }
         return view
       }
-      if (allowRetry && wallet.invitation) this.invitationPermit={userId,attempt:marker.attempt}
-      const permitted=wallet.invitation && this.invitationPermit?.userId===userId && this.invitationPermit.attempt===marker.attempt
+      if (allowRetry) this.invitationPermit=!signal?.aborted && wallet.invitation?.bound===false
+        ? {userId,attempt:marker.attempt} : undefined
+      const permitted=wallet.invitation?.bound===false && this.invitationPermit?.userId===userId && this.invitationPermit.attempt===marker.attempt
       if (!permitted) this.invitationPermit=undefined
       return {...view,invitationUncertain:true,...(permitted ? {invitationRetryAllowed:true} : {})}
     } catch {
@@ -313,29 +345,44 @@ export class AccountSession {
     return wallet
   }
 
-  private async refreshCurrentBalance(signal?:AbortSignal,allowInvitationRetry=false) {
+  private async walletUnavailable(userId:string,issue:AccountErrorCode) {
+    this.invitationPermit=undefined
+    const pending=await this.pendingInvitations().then(records=>records.has(userId),()=>true)
+    this.publish({status:'signed-in',userId,issue,...(pending ? {invitationUncertain:true} : {})})
+  }
+
+  private async refreshCurrentBalance(signal?:AbortSignal,invitationUserId?:string) {
     const current=await this.session()
+    if (invitationUserId!==undefined && invitationUserId!==current.identity.userId) return
     try {
       const wallet=await this.currentWallet(current,signal)
       const {invitation:_,invitationUncertain:__,invitationRetryAllowed:___,...state}=current.state
-      this.publish({...state,...await this.invitationWallet(current.identity.userId,wallet,allowInvitationRetry),issue:undefined})
+      this.publish({...state,...await this.invitationWallet(current.identity.userId,wallet,invitationUserId!==undefined,signal),issue:undefined})
     } catch(error) {
-      this.publish({status:'signed-in',userId:current.identity.userId,issue:errorCode(error)})
+      await this.walletUnavailable(current.identity.userId,walletReadError(error))
     }
   }
 
   async refreshBalance(signal?:AbortSignal) {
-    await this.options.exclusive(()=>this.refreshCurrentBalance(signal,true))
+    await this.options.exclusive(()=>this.refreshCurrentBalance(signal))
+  }
+
+  // Only a deliberate check on the invitation page may permit the same code again.
+  async checkInvitation(userId:string,signal?:AbortSignal) {
+    await this.options.exclusive(()=>this.refreshCurrentBalance(signal,userId))
   }
 
   // A notification from a peer tab is never proof of payment. Only the
   // signed-in server session may supply the new balance or invitation state.
   invalidateWallet() {
-    if (this.state.status === 'signed-in') this.publish({...this.state, coin:undefined, lastCost:undefined})
+    if (this.state.status !== 'signed-in') return
+    this.invitationPermit=undefined
+    const {invitationRetryAllowed:_,...state}=this.state
+    this.publish({...state, coin:undefined, lastCost:undefined})
   }
 
   async syncWallet() {
-    await this.options.exclusive(() => this.refreshCurrentBalance())
+    await this.refreshBalance()
   }
 
   async redeemInvitation(expectedUserId:string,code:string,signal?:AbortSignal):Promise<InvitationResult> {
@@ -345,7 +392,10 @@ export class AccountSession {
       const current=await this.session()
       if (current.identity.userId!==expectedUserId || !current.adapter.exchangeInvitation) return 'unavailable'
       let wallet:Wallet
-      try { wallet=await this.currentWallet(current,signal) } catch { return 'unavailable' }
+      try { wallet=await this.currentWallet(current,signal) } catch {
+        await this.walletUnavailable(expectedUserId,'unavailable')
+        return 'unavailable'
+      }
       signal?.throwIfAborted()
       const {invitation:_,invitationUncertain:__,invitationRetryAllowed:___,...state}=current.state
       this.publish({...state,...await this.invitationWallet(expectedUserId,wallet)})
@@ -508,7 +558,7 @@ export class AccountSession {
       try {
         wallet=await this.currentWallet(current,signal)
       } catch(error) {
-        this.publish({status:'signed-in',userId:identity.userId,issue:errorCode(error)})
+        await this.walletUnavailable(identity.userId,walletReadError(error))
         throw new Error('Account session unavailable.')
       }
       guard?.()
@@ -534,9 +584,12 @@ export class AccountSession {
         const code=errorCode(error)
         // The server emits these two session errors before entering either debit path.
         const denied=code===13000 || code===10004 || code==='not-enough-coin' || code==='not-enough-voucher' || code==='daily-limit'
-        if (denied) { try { await this.clearPending(target,pending) } catch { /* Fail closed if durable cleanup fails. */ } }
-        this.publish({status:'signed-in',userId:identity.userId,...(denied ? await this.invitationWallet(identity.userId,wallet) : {}),issue:code})
-        if (denied) throw new PurchaseDenied(code)
+        if (denied) {
+          try { await this.clearPending(target,pending) } catch { /* Fail closed if durable cleanup fails. */ }
+          this.publish({status:'signed-in',userId:identity.userId,...await this.invitationWallet(identity.userId,wallet),issue:code})
+          throw new PurchaseDenied(code)
+        }
+        await this.walletUnavailable(identity.userId,code)
         this.options.onWalletChange?.()
         throw new Error('Purchase outcome is unknown.')
       }

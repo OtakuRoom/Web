@@ -5,7 +5,7 @@ import { validInvitationCode } from './account/invitation'
 import { validSignInId, type InvitationResult } from './account/session'
 import { locale } from './i18n'
 
-const props=defineProps<{disabled:boolean;refreshLabel:string;refreshBalance:(signal?:AbortSignal)=>Promise<void>}>()
+const props=defineProps<{disabled:boolean}>()
 const coins=(amount:number)=>`${amount} ${amount===1?'coin':'coins'}`
 const labels={
   en:{
@@ -16,7 +16,7 @@ const labels={
     inviter:(amount:number,time:string)=>`The inviter qualifies for ${coins(amount)} only after the invitee spends more than ${time} online in total.`,
     rulesUnavailable:'Reward details are currently unavailable.',unavailable:'Invitation codes are unavailable. Please try again later.',
     redeemed:'Invitation code linked.',bound:'An invitation code is already linked.',invalid:'Invalid invitation code.',
-    unknown:'We couldn’t confirm whether the code was linked. Refresh your balance to check. We won’t retry automatically.',
+    unknown:'We couldn’t confirm whether the code was linked. We won’t retry automatically.', check:'Check link status',
     retry:'No code is linked. To try again, submit the same code.',
   },
   cn:{
@@ -27,7 +27,7 @@ const labels={
     inviter:(amount:number,time:string)=>`受邀者累计在线超过 ${time}，邀请者才有资格获得 ${amount} 金币。`,
     rulesUnavailable:'暂时无法查看奖励详情。',unavailable:'推荐码暂不可用，请稍后再试。',
     redeemed:'推荐码绑定成功。',bound:'已绑定推荐码。',invalid:'推荐码无效。',
-    unknown:'尚未确认是否绑定成功，请刷新余额核实。系统不会自动重试。',
+    unknown:'尚未确认是否绑定成功，系统不会自动重试。',check:'核对绑定状态',
     retry:'尚未绑定。如需重试，请提交上次的推荐码。',
   },
   tw:{
@@ -38,7 +38,7 @@ const labels={
     inviter:(amount:number,time:string)=>`受邀者累計上線時間超過 ${time}，邀請者才有資格獲得 ${amount} 金幣。`,
     rulesUnavailable:'暫時無法查看獎勵詳情。',unavailable:'推薦碼暫時無法使用，請稍後再試。',
     redeemed:'推薦碼綁定成功。',bound:'已綁定推薦碼。',invalid:'推薦碼無效。',
-    unknown:'尚未確認是否綁定成功，請重新整理餘額確認。系統不會自動重試。',
+    unknown:'尚未確認是否綁定成功，系統不會自動重試。',check:'確認綁定狀態',
     retry:'尚未綁定。如需重試，請提交上次的推薦碼。',
   },
   ja:{
@@ -49,7 +49,7 @@ const labels={
     inviter:(amount:number,time:string)=>`招待した人が${amount}コインの対象になるのは、招待された人の累計オンライン時間が${time}を超えた後です。`,
     rulesUnavailable:'現在、報酬の詳細を確認できません。',unavailable:'現在、招待コードは利用できません。しばらくしてからもう一度お試しください。',
     redeemed:'招待コードを登録しました。',bound:'招待コードは登録済みです。',invalid:'無効な招待コードです。',
-    unknown:'登録結果を確認できません。残高を更新してご確認ください。自動では再試行しません。',
+    unknown:'登録結果を確認できません。自動では再試行しません。',check:'登録状況を確認',
     retry:'まだ登録されていません。再試行するには同じコードを送信してください。',
   },
 }
@@ -146,7 +146,8 @@ async function refresh() {
   const controller=request=new AbortController(),userId=state.value.userId,previous=document.activeElement
   pending.value=true
   status.value=undefined
-  try { await props.refreshBalance(controller.signal) }
+  try { await accountSession.checkInvitation(userId,controller.signal) }
+  catch { if (stillCurrent(controller,userId)) status.value='unavailable' }
   finally {
     if (stillCurrent(controller,userId)) {
       pending.value=false
@@ -191,7 +192,7 @@ async function redeem() {
       <p v-else-if="!statusText" class="invitation-hint">{{ t.rulesUnavailable }}</p>
     </template>
     <p v-show="statusText" ref="result" role="status" tabindex="-1" class="invitation-result">{{ statusText }}</p>
-    <button v-if="state?.invitationUncertain" type="button" class="secondary" :disabled="disabled || pending" @click="refresh">{{ refreshLabel }}</button>
+    <button v-if="!info || state?.invitationUncertain" type="button" class="secondary" :disabled="disabled || pending" @click="refresh">{{ t.check }}</button>
     <form v-if="info && !info.bound" @submit.prevent="redeem">
       <label for="invitation-input">{{ t.placeholder }}</label>
       <input id="invitation-input" :value="code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"

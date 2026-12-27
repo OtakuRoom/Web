@@ -6,7 +6,7 @@ import { t } from './account-ui'
 
 const input = ref('')
 const multilinePaste = ref(false)
-const switching = ref(false)
+const switching = ref(accountState.value.status === 'sign-in-failed')
 const signingOut = ref(false)
 const pending = ref(false)
 const id = useId()
@@ -50,6 +50,9 @@ function clearWhenHidden() {
   multilinePaste.value = false
 }
 watch(accountRevision, resetActions, { flush: 'sync' })
+watch(() => accountState.value.status, (_, previous) => {
+  if (previous === 'sign-in-failed') resetActions()
+}, {flush:'sync'})
 onMounted(() => {
   document.addEventListener('visibilitychange', clearWhenHidden)
   document.addEventListener('keydown', escape)
@@ -115,13 +118,17 @@ async function confirmSignOut(show: boolean) {
   if (show) cancelSignOut.value?.focus()
   else signOutButton.value?.focus()
 }
-async function signIn() {
-  if (busy.value || !validSignInId(input.value)) return
+async function signIn(resume = false) {
+  if (busy.value || (!resume && !validSignInId(input.value))) return
   const id = input.value
   resetActions()
   security.value?.focus()
   pending.value = true
-  try { await accountSession.signIn(id) } finally { pending.value = false }
+  try {
+    if (resume) await accountSession.resumeSaved()
+    else await accountSession.signIn(id)
+  } finally { pending.value = false }
+  if (accountState.value.status === 'sign-in-failed') await switchAccount(true)
 }
 async function signOut() {
   if (busy.value || !signingOut.value || accountState.value.status !== 'signed-in') return
@@ -143,7 +150,7 @@ function escape(event: KeyboardEvent) {
 </script>
 
 <template>
-  <section ref="security" class="account-security" tabindex="-1" :aria-label="t.security">
+  <section v-if="accountState.status !== 'error' || accountSession.canSignIn" ref="security" class="account-security" tabindex="-1" :aria-label="t.security">
     <template v-if="accountState.status === 'signed-in'">
       <p>{{ t.userId }}: <code>{{ accountState.userId }}</code></p>
       <div v-if="!switching" class="account-recovery">
@@ -157,7 +164,7 @@ function escape(event: KeyboardEvent) {
         <p v-if="recoveryStatus" role="status">{{ t[recoveryStatus] }}</p>
       </div>
     </template>
-    <form v-if="switching" @submit.prevent="signIn">
+    <form v-if="switching" @submit.prevent="signIn()">
       <label for="private-sign-in-id">{{ t.id }}</label>
       <input id="private-sign-in-id" ref="login" v-model="input" type="password"
         @paste="rejectMultiline" @input="multilinePaste = false"
@@ -177,6 +184,10 @@ function escape(event: KeyboardEvent) {
     <div v-else class="account-actions">
       <button ref="switchButton" type="button" class="secondary" :disabled="busy" @click="switchAccount(true)">{{ t.switch }}</button>
       <button v-if="accountState.status === 'signed-in'" ref="signOutButton" type="button" class="secondary" :disabled="busy" @click="confirmSignOut(true)">{{ t.signOut }}</button>
+    </div>
+    <div v-if="accountState.status === 'sign-in-failed' && accountState.previousUserId" class="account-actions">
+      <button type="button" class="secondary" :aria-describedby="id+'-resume'" :disabled="busy" @click="signIn(true)">{{ t.resume }}</button>
+      <p :id="id+'-resume'" class="recovery-hint">{{ t.resumeHint }}</p>
     </div>
   </section>
 </template>
