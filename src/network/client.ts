@@ -12,6 +12,7 @@ import { multiaddr } from '@multiformats/multiaddr'
 import { createHeliaLight } from 'helia/light'
 import { CID } from 'multiformats/cid'
 import { peerIdFromPrivateKey } from '@libp2p/peer-id'
+import { PurchaseBlockedBeforeSend } from '../account/session'
 import { startProjectPeering } from './project-peers'
 import { loadPeerIdentity } from './peer-identity'
 import { denyPublicDial } from './browser-addresses'
@@ -242,7 +243,11 @@ export class NetworkClient {
         const signal = this.signal(abort)
         beforeSend?.()
         const stream = await connection.newStream(userProtocol, { signal }).catch(error => {
-          beforeSend?.() // a failed stream open cannot have sent this request
+          // Opening a stream cannot send the purchase. After stream.send
+          // even a thrown error must be treated as an unknown outcome.
+          if (method === 'buy_scene' || method === 'buy_attachment') {
+            throw new PurchaseBlockedBeforeSend('No stream was opened for this purchase.')
+          }
           throw error
         })
         const cancel = () => stream.abort(new Error('User request cancelled.'))

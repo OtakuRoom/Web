@@ -8,6 +8,7 @@ import { multiaddr } from '@multiformats/multiaddr'
 import { encode } from '@ipld/dag-cbor'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
+import { PurchaseBlockedBeforeSend } from '../../src/account/session'
 import { NetworkClient } from '../../src/network/client'
 import { UserAccountClient } from '../../src/network/user-account'
 import { decodeInvitationRules } from '../../src/account/invitation'
@@ -174,6 +175,26 @@ it('offers signed WSS then WT in one dial and never replays a sent purchase afte
   expect(dial).toHaveBeenCalledWith([wss,wt].map(a=>multiaddr(a+'/p2p/'+peer)),expect.objectContaining({force:true}))
   expect(newStream).toHaveBeenCalledOnce()
   expect(stream.send).toHaveBeenCalledOnce()
+})
+
+it('distinguishes a failure to open the stream from failure after calling send', async () => {
+  const f = clientFixture()
+  const {peer:remotePeer,addresses} = operationEndpoint(endpoint)
+  f.readFile.mockResolvedValue(endpoint as Uint8Array<ArrayBuffer>)
+  const send = vi.fn(() => { throw Error('send interrupted') })
+  const newStream = vi.fn(async () => ({send,abort:vi.fn()}))
+  Object.assign(f.client,{node:{libp2p:{getConnections:()=>[{
+    status:'open',remotePeer,remoteAddr:addresses[0],newStream,
+  }]}}})
+  const channel = await f.client.openUserChannel()
+  for (const method of ['buy_scene','buy_attachment']) {
+    newStream.mockRejectedValueOnce(Error('disconnected'))
+    await expect(channel.request(method,Uint8Array.of(1))).rejects.toBeInstanceOf(PurchaseBlockedBeforeSend)
+    await expect(channel.request(method,Uint8Array.of(1))).rejects.toThrow('send interrupted')
+  }
+  newStream.mockRejectedValueOnce(Error('detail unavailable'))
+  await expect(channel.request('user_detail',Uint8Array.of(1))).rejects.toThrow('detail unavailable')
+  expect(send).toHaveBeenCalledTimes(2)
 })
 
 it('rechecks authorization on the actual UserChannel immediately before stream.send',async()=>{

@@ -16,9 +16,9 @@ function purchaseTarget(userId: string, item: ReadingTarget, kind: PurchaseReque
   return JSON.stringify([userId, item.sourceAddress, item.sceneIdentity, item.sceneIpfsHash, kind])
 }
 export type PurchaseReceipt = {key: string; coin: number; costCoin: number}
-/** A synchronous authorization guard refused before any purchase bytes were sent. */
+/** Only the guard or transport may prove that no purchase bytes were sent. */
 export class PurchaseBlockedBeforeSend extends Error {
-  constructor() { super('The current publication policy refused this purchase.') }
+  constructor(reason = 'The current publication policy refused this purchase.') { super(reason) }
 }
 export type AccountErrorCode = 'unavailable' | 'invalid-receipt' | 'unknown-outcome' | 'not-signed-in' | 'not-enough-coin' | 'not-enough-voucher' | 'daily-limit' | number
 export class PurchaseDenied extends Error {
