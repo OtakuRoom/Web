@@ -108,7 +108,11 @@ export function frameInView(frame?: Element) {
   const x = Math.max(left, stage.left, 0), y = Math.max(top, stage.top, 0)
   const visibleWidth = Math.min(left + width, stage.right, innerWidth) - x
   const visibleHeight = Math.min(top + height, stage.bottom, innerHeight) - y
-  if (visibleWidth < 16 || visibleHeight < 16) return false
+  // Require a useful portion of the smaller of the displayed media and the
+  // reading viewport. A fully visible small image is not held to a large page's size.
+  const minWidth = Math.max(16, Math.min(width,stage.width,innerWidth) / 4)
+  const minHeight = Math.max(16, Math.min(height,stage.height,innerHeight) / 4)
+  if (visibleWidth < minWidth || visibleHeight < minHeight) return false
   // A decoded frame behind other UI, or a tiny exposed sliver, is not a usable page.
   let visible = 0
   for (const dy of [.2,.5,.8]) for (const dx of [.2,.5,.8]) {

@@ -285,6 +285,72 @@ test('revealing an already decoded frame records progress without another debit'
   expect(counts).toEqual({requests:1,debits:1,balance:90,frames:1})
 })
 
+for(const strip of [8,20]) test('a visible strip is not a page and pure scrolling can reveal it: '+strip+'px',async({page,context})=>{
+  const {counts}=await setup(context,'hold')
+  await page.setViewportSize({width:390,height:844})
+  await page.goto(path)
+  await page.addStyleTag({content:`.reader-stage .reader-actions-view{align-items:flex-start;min-height:0!important}
+    .reader-stage .reader-action{place-items:start center}
+    .reader-stage img{width:240px!important;height:240px!important;margin-top:calc(100cqh - ${strip}px);max-height:none!important}`})
+  await buy(page).click()
+  await page.waitForFunction(()=>!!Reflect.get(window,'deliver'))
+  await page.evaluate(()=>Reflect.get(window,'deliver')())
+  const image=page.locator('.reader-stage img'),stage=page.locator('.reader-stage')
+  await image.evaluate((img:HTMLImageElement)=>img.decode())
+  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  const clipped=await image.evaluate(el=>{
+    const image=el.getBoundingClientRect(),stage=el.closest('.reader-stage')!.getBoundingClientRect()
+    return Math.min(image.bottom,stage.bottom)-Math.max(image.top,stage.top)
+  })
+  expect(clipped).toBeGreaterThan(strip-2);expect(clipped).toBeLessThan(strip+2)
+  const progress=()=>page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))
+  expect(await progress()).toBe(false)
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
+  if(strip===20){
+    await page.clock.install()
+    await page.getByRole('button',{name:'Slideshow'}).click()
+    await page.clock.runFor(4500)
+    await expect(page).toHaveURL(/\/scene\/one$/)
+    expect(counts.debits).toBe(1)
+  }
+  await stage.evaluate(el=>{el.scrollTop=el.scrollHeight-el.clientHeight})
+  await expect(image).toBeInViewport({ratio:.9})
+  await expect.poll(progress).toBe(true)
+  await expect.poll(()=>counts.frames).toBe(1)
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:1})
+})
+
+test('a pending frame is acknowledged when ordinary page scrolling brings it into view',async({page,context})=>{
+  const {counts}=await setup(context,'hold')
+  await page.setViewportSize({width:1024,height:800})
+  await page.goto(path)
+  await page.addStyleTag({content:'.scene-reader{margin-top:200vh}.reader-stage img{width:240px!important;height:240px!important}'})
+  await buy(page).click()
+  await page.waitForFunction(()=>!!Reflect.get(window,'deliver'))
+  await page.evaluate(()=>Reflect.get(window,'deliver')())
+  const image=page.locator('.reader-stage img')
+  await image.evaluate(async(img:HTMLImageElement)=>{await img.decode();window.scrollBy(0,img.getBoundingClientRect().top-innerHeight+8)})
+  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  const progress=()=>page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))
+  expect(await progress()).toBe(false)
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
+  await image.evaluate(el=>window.scrollBy(0,el.getBoundingClientRect().top-180))
+  await expect(image).toBeInViewport({ratio:.9})
+  await expect.poll(progress).toBe(true)
+  await expect.poll(()=>counts.frames).toBe(1)
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:1})
+})
+
+test('a fully visible small image is not measured against a large page',async({page,context})=>{
+  const {counts}=await setup(context,'normal')
+  await page.goto(path)
+  await page.addStyleTag({content:'.reader-stage img{width:32px!important;height:32px!important}'})
+  await buy(page).click()
+  await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))).toBe(true)
+  await expect.poll(()=>counts.frames).toBe(1)
+  expect(counts).toEqual({requests:1,debits:1,balance:90,frames:1})
+})
+
 test('expanding a collapsed reader acknowledges the first visible page only after resize', async ({page,context}) => {
   const {counts} = await setup(context,'hold')
   await page.goto(path)

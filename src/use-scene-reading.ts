@@ -70,9 +70,19 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
     const overlays = new MutationObserver(updateForeground)
     overlays.observe(document.body, {subtree:true, childList:true, attributeFilter:['open','hidden','aria-expanded','class','style']})
     document.addEventListener('visibilitychange', updateForeground)
+    // Intersection can change from a thin strip to a readable page without
+    // crossing the observer's threshold. Capture both page and reader scrolling.
+    let scheduled: number | undefined
+    const onScroll = () => {
+      if (scheduled !== undefined) return
+      scheduled = requestAnimationFrame(() => { scheduled = undefined; updateForeground() })
+    }
+    window.addEventListener('scroll', onScroll, {capture:true, passive:true})
     cleanup(() => {
       overlays.disconnect()
       document.removeEventListener('visibilitychange', updateForeground)
+      window.removeEventListener('scroll', onScroll, true)
+      if (scheduled !== undefined) cancelAnimationFrame(scheduled)
     })
     updateForeground()
   }, {flush:'sync'})
