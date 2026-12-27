@@ -16,6 +16,29 @@ test('a failed entry script leaves a keyboard reload link on the same deep link'
   expect(settings).toBe(1)
 })
 
+for (const missing of [['any'], ['timeout'], ['any','timeout']]) {
+  test(`starts through the explicit config with missing AbortSignal APIs: ${missing.join(',')}`, async ({page}) => {
+    const requests: string[] = []
+    await page.addInitScript(names => {
+      for (const name of names) Object.defineProperty(AbortSignal,name,{value:undefined,configurable:true})
+    },missing)
+    await page.route('**/*', route => {
+      const url=new URL(route.request().url())
+      return url.hostname === '127.0.0.1' ? route.continue() : route.abort('blockedbyclient')
+    })
+    await page.route('**/config.json', route => {
+      requests.push(route.request().url())
+      return route.fulfill({json:{}})
+    })
+    await page.goto('/')
+    await expect(page.locator('.site-header')).toBeVisible()
+    await expect(page.locator('.site-config-error')).toHaveCount(0)
+    expect(requests).toHaveLength(1)
+    // The application must not patch browser globals to get through startup.
+    expect(await page.evaluate(names=>names.every(name=>typeof (AbortSignal as unknown as Record<string,unknown>)[name]==='undefined'),missing)).toBe(true)
+  })
+}
+
 test('temporary configuration errors retry once and respect Retry-After', async ({page}) => {
   let attempts = 0
   await page.route('**/config.json', route => {
@@ -29,7 +52,9 @@ test('temporary configuration errors retry once and respect Retry-After', async 
   await page.waitForTimeout(950)
   expect(attempts).toBe(1)
   await expect(page.locator('.site-header')).toHaveCount(0)
-  await page.locator('.site-config-error button').click()
+  const retry = await page.locator('.site-config-error button').boundingBox()
+  expect(retry).not.toBeNull()
+  await page.mouse.dblclick(retry!.x + retry!.width/2, retry!.y + retry!.height/2)
   await expect(page.locator('.site-header')).toBeVisible()
   expect(attempts).toBe(3)
 })

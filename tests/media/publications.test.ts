@@ -7,6 +7,7 @@ import { sha256 } from 'multiformats/hashes/sha2';
 import { Root, parse } from 'protobufjs';
 import { PublicationReader, isNativeSceneAccess } from '../../src/content/publications';
 import { decodeScenePackets, loadNativeScene } from '../../src/media/native-scene';
+import { abortScope } from '../../src/network/abort-scope';
 import baseProto from '../../src/content/schema/common/base.proto?raw';
 import filterProto from '../../src/content/schema/album/filter.proto?raw';
 import fileTreeProto from '../../src/content/schema/album/file_tree.proto?raw';
@@ -302,6 +303,74 @@ describe('explicit native fixture authorization',()=>{
       expect(listDirectory).toHaveBeenCalledTimes(3);
       expect(network.readFile).toHaveBeenCalledTimes(3);
     } finally { timer.mockRestore() }
+  });
+  it.each(['backoff','in-flight','parent','success'] as const)('settles the authorized parallel Hive read as one operation on legacy signals: %s',async(mode)=>{
+    vi.resetModules();
+    const {PublicationReader:Reader}=await import('../../src/content/publications');
+    const {loadNativeScene:load}=await import('../../src/media/native-scene');
+    const {network,sourceName,manifestCid,sceneCid,icon}=await fixture();
+    const reader=new Reader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
+    const source=await reader.readSource(sourceName);
+    const [album]=await reader.readAlbums(source,manifestCid);
+    const [scene]=await reader.readScenes(album);
+    const access=reader.createNativeSceneAccess(scene);
+    const sharing=new Uint8Array([1]), data=new Uint8Array([2]);
+    const parent=new AbortController(), failure=new Error('Invalid sharing box'), cancelled=new Error('Reader left');
+    const authorize=vi.fn(async()=> '0123456789abcdef');
+    const decoder=vi.fn(()=>JSON.stringify({layout:'stack',actions:[{id:'0',bytes:Buffer.from(icon).toString('base64')}]}));
+    class LegacyAbortSignal extends AbortSignal {}
+    for (const name of ['any','timeout']) Object.defineProperty(LegacyAbortSignal,name,{value:undefined});
+    vi.stubGlobal('AbortSignal',LegacyAbortSignal);
+    vi.stubGlobal('navigator',{onLine:true});
+    vi.stubGlobal('location',{origin:'http://127.0.0.1'});
+    vi.stubGlobal('window',{decodeNativeTestScene:decoder,resolveNativeTestAttachment:vi.fn()});
+    vi.stubGlobal('document',{createElement:()=>({}),head:{append:(script:{onload:()=>void})=>script.onload()}});
+    vi.useFakeTimers();
+    const signals:AbortSignal[]=[];
+    let attempts=0;
+    const read=vi.fn(async(path:string,{signal}:{signal?:AbortSignal})=>{
+      const isSharing=path.endsWith('/sharing_box.hive');
+      if (mode==='success') return isSharing?sharing:data;
+      if (mode!=='parent' && isSharing) {
+        await new Promise(resolve=>setTimeout(resolve,10));
+        throw failure;
+      }
+      signals.push(signal!);
+      if (!isSharing && mode==='backoff' && ++attempts===1) throw new DOMException('Transient sibling read','NetworkError');
+      return new Promise<Uint8Array>((resolve,reject)=>{
+        const cancel=()=>{clearTimeout(timer);reject(signal!.reason)};
+        const timer=setTimeout(()=>{signal!.removeEventListener('abort',cancel);resolve(isSharing?sharing:data)},1000);
+        signal!.addEventListener('abort',cancel,{once:true});
+      });
+    });
+    const scope=abortScope(60_000,parent.signal);
+    try {
+      // Use the same ordering as the UI: the load exits its scope before the
+      // owning scene recovery cancels the failed reader.
+      const result=load({network:{...network,readFile:read},authorize,access,signal:scope.signal})
+        .finally(()=>scope.dispose()).then(value=>({value}),error=>({error}));
+      await vi.advanceTimersByTimeAsync(20);
+      if(mode==='parent') parent.abort(cancelled);
+      const outcome=await result;
+      if(mode==='success') {
+        expect(outcome).toMatchObject({value:{layout:'stack',actions:[{id:'0',media:{type:'image/jpeg'}}]}});
+        expect(decoder).toHaveBeenCalledWith(sharing,data,'0123456789abcdef');
+      } else {
+        expect(outcome).toEqual({error:mode==='parent'?cancelled:failure});
+        if(mode!=='parent') parent.abort(cancelled);
+        expect(signals.length).toBeGreaterThan(0);
+        expect(decoder).not.toHaveBeenCalled();
+      }
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(read.mock.calls.map(([path])=>path)).toEqual([`/ipfs/${sceneCid}/sharing_box.hive`,`/ipfs/${sceneCid}/data_box.hive`]);
+      expect(signals.every(signal=>signal.aborted)).toBe(true);
+      expect(authorize).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      scope.dispose();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
   it('accepts an absent material box only when the authorized directory proves it',async()=>{
     vi.resetModules();

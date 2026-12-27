@@ -14,6 +14,7 @@ import { CID } from 'multiformats/cid'
 import { peerIdFromPrivateKey } from '@libp2p/peer-id'
 import { PurchaseBlockedBeforeSend } from '../account/session'
 import { startProjectPeering } from './project-peers'
+import { abortScope } from './abort-scope'
 import { loadPeerIdentity } from './peer-identity'
 import { denyPublicDial } from './browser-addresses'
 import { officialOperation, operationEndpoint, frameRequest, readReply, userProtocol, type UserChannel } from './user-wire'
@@ -147,12 +148,12 @@ export class NetworkClient {
       }
       await this.node.start()
       if (!this.options.isolated) this.waitForPin = startProjectPeering(this.node.libp2p, this.lifetime.signal)
-      const addresses = this.options.bootstrapAddresses ?? []
-      const results = await Promise.allSettled(addresses.map(address =>
-        this.node.libp2p.dial(multiaddr(address), {
-          signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(10_000)]),
-        }),
-      ))
+      const addresses = (this.options.bootstrapAddresses ?? []).map(address => multiaddr(address))
+      const results = await Promise.allSettled(addresses.map(async address => {
+        const scope = abortScope(10_000, this.lifetime.signal)
+        try { return await this.node.libp2p.dial(address, {signal: scope.signal}) }
+        finally { scope.dispose() }
+      }))
       if (this.options.isolated && !results.some(result => result.status === 'fulfilled')) {
         throw new Error('No isolated bootstrap peer is reachable: ' + results.map(result => result.status === 'rejected' ? String(result.reason) : '').join('; '))
       }
@@ -172,18 +173,20 @@ export class NetworkClient {
     this.starting = undefined
   }
 
-  private signal(signal?: AbortSignal): AbortSignal {
-    return AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(30_000), ...(signal ? [signal] : [])])
+  private scope(signal?: AbortSignal) {
+    return abortScope(30_000, this.lifetime.signal, signal)
   }
 
   /** Resolve the fixed signed Operation (the isolated override is test-only). */
   async readOperation(signal?: AbortSignal): Promise<Uint8Array> {
     let attempted: typeof this.operationHead
+    let scope: ReturnType<typeof abortScope> | undefined
     try {
       const publisher = this.options.isolated ? this.options.isolatedOperationName ?? officialOperation : officialOperation
       signal?.throwIfAborted()
       await this.start()
-      const bounded = this.signal(signal)
+      scope = this.scope(signal)
+      const bounded = scope.signal
       // Only the fixed publisher's first, validated IPNS record is authoritative.
       // The sequence in the signed DAG-CBOR data, not the optional protobuf field,
       // works for both V2-only and V1+V2 records.
@@ -223,56 +226,65 @@ export class NetworkClient {
       // An older in-flight read must not invalidate a newer validated result.
       if (!attempted || attempted === this.operationHead) this.operationObserver?.(undefined)
       throw error
-    }
+    } finally { scope?.dispose() }
   }
 
   /** Resolve the signed Operation and pin this account session to one authenticated Web connection. */
   async openUserChannel(): Promise<UserChannel> {
     const { peer, addresses } = operationEndpoint(await this.readOperation())
-    const signal = this.signal()
-    // Only reuse signed addresses. libp2p tries WSS before WT in one bounded
-    // dial, before any account stream is opened or request bytes are sent.
-    const reusable = this.node.libp2p.getConnections(peer).find(c => c.status === 'open' && addresses.some(a => a.equals(c.remoteAddr)))
-    const connection = reusable ?? await this.node.libp2p.dial(addresses, { force: true, signal })
-    if (!connection.remotePeer.equals(peer) || !addresses.some(a => a.equals(connection.remoteAddr))) {
-      await connection.close({ signal })
-      throw Error('User server transport identity mismatch.')
-    }
-    return {
-      request: async (method, bytes, abort, beforeSend) => {
-        const purchase = method === 'buy_scene' || method === 'buy_attachment'
-        const budget = this.signal()
-        const signal = abort ? AbortSignal.any([budget, abort]) : budget
-        const checkSend = () => {
-          beforeSend?.()
-          if (purchase && signal.aborted) throw new PurchaseBlockedBeforeSend('Purchase cancelled before sending.')
-          signal.throwIfAborted()
-        }
-        checkSend()
-        const stream = await connection.newStream(userProtocol, { signal }).catch(error => {
-          // Opening a stream cannot send the purchase. After stream.send
-          // even a thrown error must be treated as an unknown outcome.
-          if (purchase) {
-            throw new PurchaseBlockedBeforeSend('No stream was opened for this purchase.')
+    const dialScope = this.scope()
+    const signal = dialScope.signal
+    try {
+      // Only reuse signed addresses. libp2p tries WSS before WT in one bounded
+      // dial, before any account stream is opened or request bytes are sent.
+      const reusable = this.node.libp2p.getConnections(peer).find(c => c.status === 'open' && addresses.some(a => a.equals(c.remoteAddr)))
+      const connection = reusable ?? await this.node.libp2p.dial(addresses, { force: true, signal })
+      if (!connection.remotePeer.equals(peer) || !addresses.some(a => a.equals(connection.remoteAddr))) {
+        await connection.close({ signal })
+        throw Error('User server transport identity mismatch.')
+      }
+      return {
+        request: async (method, bytes, abort, beforeSend) => {
+          const purchase = method === 'buy_scene' || method === 'buy_attachment'
+          const budget = this.scope()
+          const requestScope = abort ? abortScope(undefined, budget.signal, abort) : budget
+          const signal = requestScope.signal
+          try {
+            const checkSend = () => {
+              beforeSend?.()
+              if (purchase && signal.aborted) throw new PurchaseBlockedBeforeSend('Purchase cancelled before sending.')
+              signal.throwIfAborted()
+            }
+            checkSend()
+            const stream = await connection.newStream(userProtocol, { signal }).catch(error => {
+              // Opening a stream cannot send the purchase. After stream.send
+              // even a thrown error must be treated as an unknown outcome.
+              if (purchase) {
+                throw new PurchaseBlockedBeforeSend('No stream was opened for this purchase.')
+              }
+              throw error
+            })
+            // A sent debit belongs to the account, not the reader that initiated it.
+            // Drain its receipt within the same request budget even after navigation.
+            const responseSignal = purchase ? budget.signal : signal
+            const cancel = () => stream.abort(new Error('User request cancelled.'))
+            responseSignal.addEventListener('abort', cancel, { once: true })
+            try {
+              checkSend()
+              if (!stream.send(frameRequest(method, bytes))) await stream.onDrain({ signal:responseSignal })
+              await stream.close({ signal:responseSignal }) // finish the request; the response half remains readable
+              return await readReply(stream)
+            } catch (error) {
+              stream.abort(new Error('User request ended.'))
+              throw error
+            } finally { responseSignal.removeEventListener('abort', cancel) }
+          } finally {
+            requestScope.dispose()
+            budget.dispose()
           }
-          throw error
-        })
-        // A sent debit belongs to the account, not the reader that initiated it.
-        // Drain its receipt within the same request budget even after navigation.
-        const responseSignal = purchase ? budget : signal
-        const cancel = () => stream.abort(new Error('User request cancelled.'))
-        responseSignal.addEventListener('abort', cancel, { once: true })
-        try {
-          checkSend()
-          if (!stream.send(frameRequest(method, bytes))) await stream.onDrain({ signal:responseSignal })
-          await stream.close({ signal:responseSignal }) // finish the request; the response half remains readable
-          return await readReply(stream)
-        } catch (error) {
-          stream.abort(new Error('User request ended.'))
-          throw error
-        } finally { responseSignal.removeEventListener('abort', cancel) }
-      },
-    }
+        },
+      }
+    } finally { dialScope.dispose() }
   }
 
   async readFile(value: string, options: ReadOptions): Promise<Uint8Array> {
@@ -298,10 +310,11 @@ export class NetworkClient {
     const key = cid.toV1().toString()
     let pending = this.rangeRoots.get(key)
     if (!pending && start) {
-      const shared = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(8_000)])
-      pending = this.fs.stat(cid, { signal: shared }).finally(async () => {
+      const scope = abortScope(8_000, this.lifetime.signal)
+      pending = this.fs.stat(cid, { signal: scope.signal }).finally(async () => {
+        scope.dispose()
         // Bitswap removes cancelled wants on a debounced send, not at abort.
-        if (shared.aborted) await new Promise(resolve => setTimeout(resolve, 100))
+        if (scope.signal.aborted) await new Promise(resolve => setTimeout(resolve, 100))
         if (this.rangeRoots.get(key) === pending) this.rangeRoots.delete(key)
       })
       this.rangeRoots.set(key, pending)
@@ -325,33 +338,36 @@ export class NetworkClient {
     options.signal?.throwIfAborted()
     if (range?.length === 0) return new Uint8Array()
     await this.start()
-    const signal = this.signal(options.signal)
-    if (range) {
-      // Non-extended UnixFS stat reads the root metadata, not the contents of skipped blocks.
-      if (path && range.offset === 0) await this.waitForRangeRoot(cid, signal, true)
-      signal.throwIfAborted()
-      const stat = await this.fs.stat(cid, { path, signal })
-      signal.throwIfAborted()
-      if (stat.type === 'directory') throw new Error('IPFS path is not a file')
-      const remaining = stat.size - BigInt(range.offset)
-      if (remaining <= 0n) return new Uint8Array()
-      if (remaining < BigInt(range.length)) range = { offset: range.offset, length: Number(remaining) }
-    }
-    const chunks: Uint8Array[] = []
-    let size = 0
-    for await (const chunk of this.fs.cat(cid, { path, signal, ...range })) {
-      signal.throwIfAborted()
-      size += chunk.byteLength
-      if (size > options.maxBytes) throw new RangeError('IPFS file exceeds size limit')
-      chunks.push(chunk)
-    }
-    const bytes = new Uint8Array(size)
-    let offset = 0
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset)
-      offset += chunk.byteLength
-    }
-    return bytes
+    const scope = this.scope(options.signal)
+    const signal = scope.signal
+    try {
+      if (range) {
+        // Non-extended UnixFS stat reads the root metadata, not the contents of skipped blocks.
+        if (path && range.offset === 0) await this.waitForRangeRoot(cid, signal, true)
+        signal.throwIfAborted()
+        const stat = await this.fs.stat(cid, { path, signal })
+        signal.throwIfAborted()
+        if (stat.type === 'directory') throw new Error('IPFS path is not a file')
+        const remaining = stat.size - BigInt(range.offset)
+        if (remaining <= 0n) return new Uint8Array()
+        if (remaining < BigInt(range.length)) range = { offset: range.offset, length: Number(remaining) }
+      }
+      const chunks: Uint8Array[] = []
+      let size = 0
+      for await (const chunk of this.fs.cat(cid, { path, signal, ...range })) {
+        signal.throwIfAborted()
+        size += chunk.byteLength
+        if (size > options.maxBytes) throw new RangeError('IPFS file exceeds size limit')
+        chunks.push(chunk)
+      }
+      const bytes = new Uint8Array(size)
+      let offset = 0
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      return bytes
+    } finally { scope.dispose() }
   }
 
   async resolveName(value: string, options: { signal?: AbortSignal } = {}): Promise<string> {
@@ -359,17 +375,20 @@ export class NetworkClient {
     if (!name) throw new Error('Invalid IPNS name')
     options.signal?.throwIfAborted()
     await this.start()
-    const signal = this.signal(options.signal)
-    const results = this.names.resolve(name, { signal, nocache: true })
-    let target: string | undefined
-    for await (const result of results) {
-      signal.throwIfAborted()
-      target = result.value
-    }
-    if (!target?.startsWith('/ipfs/')) throw new Error('IPNS name does not resolve to IPFS')
-    const path = [target, ...parts].join('/')
-    parseIpfsPath(path)
-    return path
+    const scope = this.scope(options.signal)
+    const signal = scope.signal
+    try {
+      const results = this.names.resolve(name, { signal, nocache: true })
+      let target: string | undefined
+      for await (const result of results) {
+        signal.throwIfAborted()
+        target = result.value
+      }
+      if (!target?.startsWith('/ipfs/')) throw new Error('IPNS name does not resolve to IPFS')
+      const path = [target, ...parts].join('/')
+      parseIpfsPath(path)
+      return path
+    } finally { scope.dispose() }
   }
 
   async listDirectory(
@@ -382,14 +401,17 @@ export class NetworkClient {
     options.signal?.throwIfAborted()
     await this.start()
     const entries: DirectoryEntry[] = []
-    const signal = this.signal(options.signal)
-    await this.waitForRangeRoot(cid, signal)
-    signal.throwIfAborted()
-    for await (const entry of this.fs.ls(cid, { path, signal })) {
+    const scope = this.scope(options.signal)
+    const signal = scope.signal
+    try {
+      await this.waitForRangeRoot(cid, signal)
       signal.throwIfAborted()
-      if (entries.length >= maxEntries) throw new RangeError('IPFS directory exceeds entry limit')
-      entries.push({ name: entry.name, cid: entry.cid.toString(), size: entry.size })
-    }
-    return entries
+      for await (const entry of this.fs.ls(cid, { path, signal })) {
+        signal.throwIfAborted()
+        if (entries.length >= maxEntries) throw new RangeError('IPFS directory exceeds entry limit')
+        entries.push({ name: entry.name, cid: entry.cid.toString(), size: entry.size })
+      }
+      return entries
+    } finally { scope.dispose() }
   }
 }

@@ -9,7 +9,9 @@ import { p2p } from '../../src/content/schema/user.static.js'
 
 const text = 'isolated OtakuRoom browser Bitswap fixture\n'
 
-test('real browser reads and discovers blocks from ordinary isolated Kubo peers, without HTTP blocks', async ({ page }) => {
+for (const missingAny of [false,true]) test(
+  `real browser reads and discovers blocks from ordinary isolated Kubo peers, without HTTP blocks (${missingAny?'missing AbortSignal.any':'native signals'})`,
+  async ({ page }) => {
   test.setTimeout(150_000)
   const network = await createFixtureNetwork()
   const root = network.root
@@ -43,8 +45,10 @@ test('real browser reads and discovers blocks from ordinary isolated Kubo peers,
       return route.abort('blockedbyclient')
     })
     page.on('console', message => { if (message.type() === 'error') console.error('browser:', message.text()) })
+    if (missingAny) await page.addInitScript(()=>Object.defineProperty(AbortSignal,'any',{value:undefined,configurable:true}))
     await page.goto(base + 'tests/network/browser.html')
     await page.waitForFunction(() => 'NetworkClient' in window)
+    expect(await page.evaluate(()=>typeof AbortSignal.any==='undefined')).toBe(missingAny)
     const nextText = 'updated isolated fixture\n'
     await page.exposeFunction('publishUpdatedFixture', async () => {
       await writeFile(join(fixture, 'sample.txt'), nextText)

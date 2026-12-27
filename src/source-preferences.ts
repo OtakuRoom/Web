@@ -1,6 +1,7 @@
 import { shallowRef, unref, type MaybeRef, type Ref } from 'vue'
 import { canListSource, catalogSources, type CatalogSources, type SourcePolicy } from './content/source-policy'
 import { parseSourceList, type SiteConfig } from './site-config'
+import { abortScope } from './network/abort-scope'
 
 const key = 'otakuroom-custom-sources-v1'
 const fixed = shallowRef<readonly string[]>()
@@ -50,8 +51,10 @@ export function buildCatalog(policy: SourcePolicy, countryCode: string): Catalog
 
 // Storage events update other tabs after a write. Serialize the whole read/modify/write
 // so a concurrent edit cannot overwrite a newer list with a stale snapshot.
-function editSources<T>(edit: () => T): Promise<T> {
-  return navigator.locks.request(key, { signal: AbortSignal.timeout(5000) }, edit)
+async function editSources<T>(edit: () => T): Promise<T> {
+  const scope = abortScope(5_000)
+  try { return await navigator.locks.request(key, { signal: scope.signal }, edit) }
+  finally { scope.dispose() }
 }
 
 export async function addSource(source: string, policy: MaybeRef<SourcePolicy | undefined>, countryCode: string):
