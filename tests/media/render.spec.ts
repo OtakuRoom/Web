@@ -44,9 +44,11 @@ test('authorized synthetic unencrypted VP9 MP4 decodes a non-first frame', async
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = 32;
       const ctx = canvas.getContext('2d')!;
-      // The 2 fps fixture has PTS 0, 0.5, 1.0, 1.5. Wait for the desired
-      // frame's presentation, not just seeked, which can precede it.
-      const sample = (pts: number, start: () => void) => new Promise<number[]>((resolve,reject) => {
+      // For a paused seek into a 2 fps frame, engines report either the
+      // frame's original PTS or the seek time. Verify both the playhead and
+      // the presented frame before inspecting its pixels.
+      const sample = (time: number, start: () => void) => new Promise<number[]>((resolve,reject) => {
+        const pts = Math.floor(time * 2) / 2;
         let callback: number;
         const cleanup = () => {
           video.cancelVideoFrameCallback(callback);
@@ -56,7 +58,8 @@ test('authorized synthetic unencrypted VP9 MP4 decodes a non-first frame', async
         const onError = () => { cleanup(); reject(new Error('VP9 MP4 unsupported')); };
         const timeout = setTimeout(() => { cleanup(); reject(new Error('Expected VP9 frame was not presented')); },5000);
         const onFrame: VideoFrameRequestCallback = (_, metadata) => {
-          if (Math.abs(metadata.mediaTime - pts) > 0.001) {
+          const presented = [pts, time].some(t => Math.abs(metadata.mediaTime - t) <= 0.001);
+          if (!presented || Math.abs(video.currentTime - time) > 0.001) {
             callback = video.requestVideoFrameCallback(onFrame);
             return;
           }
@@ -71,7 +74,7 @@ test('authorized synthetic unencrypted VP9 MP4 decodes a non-first frame', async
         try { start(); } catch (error) { cleanup(); reject(error); }
       });
       const first = await sample(0,() => { video.src = url; });
-      const later = await sample(1,() => { video.currentTime = 1.25; });
+      const later = await sample(1.25,() => { video.currentTime = 1.25; });
       const back = await sample(0,() => { video.currentTime = 0; });
       return {first,later,back};
     } finally {

@@ -1,16 +1,19 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { fixtureModule } from './reader-fixture'
+import { albumPath, fixtureCid, fixtureModule, purchases } from './reader-actions'
+import { serveCatalog } from './catalog-fixture'
 
 type Scenario = 'temporary' | 'manual' | 'invalid' | 'offline' | 'queue' | 'lazy'
 
 async function openAlbum(page: Page, scenario: Scenario) {
+  const distant = scenario === 'queue' || scenario === 'lazy' ? Array.from({ length: 60 }, (_, i) => ({
+    identity: 'item-' + i, ipfsHash: fixtureCid('item-' + i), bookmark: 'Item ' + i,
+  })) : []
   const body = fixtureModule.replace('loadSceneThumbnail=image', 'loadSceneThumbnail=thumbnail') + `
-    import { createArtworkCache } from '/src/artwork-cache.ts'
+    import { createArtworkCache, previewImage } from '/src/catalog/artwork.ts'
     const cache = createArtworkCache()
     const scenario = '${scenario}'
-    if (scenario === 'queue' || scenario === 'lazy') {
-      for (let i = 0; i < 60; i++) scenes.push({...scenes[0], identity:'item-'+i, ipfsHash:'test-'+i, bookmark:'Item '+i})
-    }
+    for (const item of ${JSON.stringify(distant)}) scenes.push({...scenes[0], ...item})
+    album.sceneNum=scenes.length
     function count(key) {
       const n = Number(sessionStorage.getItem(key)) + 1
       sessionStorage.setItem(key, String(n))
@@ -35,17 +38,11 @@ async function openAlbum(page: Page, scenario: Scenario) {
       if (scene.identity === 'one' && attempt <= (scenario === 'manual' ? 3 : scenario === 'temporary' ? 1 : 0)) {
         throw Error('Temporary thumbnail failure')
       }
-      return image()
+      return previewImage(new Uint8Array(await (await image()).arrayBuffer()))
     }
   `
-  await page.context().route('**/*', route => {
-    const request = route.request()
-    return new URL(request.url()).hostname === '127.0.0.1' && request.method() === 'GET'
-      ? route.continue() : route.abort()
-  })
-  await page.route('**/src/browse-content.ts*', route => route.fulfill({ contentType: 'text/javascript', body }))
-  await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'en'))
-  await page.goto('/album/view/fixture')
+  await serveCatalog(page, body)
+  await page.goto(albumPath)
   const cards = page.locator('.scene-grid .card-artwork')
   await expect(cards).toHaveCount(scenario === 'queue' || scenario === 'lazy' ? 62 : 2)
   const count = (key: string) => page.evaluate(k => Number(sessionStorage.getItem(k)), key)
@@ -90,8 +87,8 @@ test('each keyboard retry reads only the failed image once and stays on the albu
   await decoded(second)
   expect(await count('one')).toBe(4)
   expect(await count('two')).toBe(1)
-  await expect(page).toHaveURL(/\/album\/view\/fixture$/)
-  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+  await expect(page).toHaveURL(albumPath)
+  expect(await purchases(page)).toBe(0)
 })
 
 test('album retry keeps keyboard focus and ignores repeated activation until the cover decodes', async ({ page }) => {
@@ -104,8 +101,7 @@ test('album retry keeps keyboard focus and ignores repeated activation until the
       return image()
     }
   `
-  await page.route('**/src/browse-content.ts*', route => route.fulfill({ contentType: 'text/javascript', body }))
-  await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'en'))
+  await serveCatalog(page, body)
   await page.setViewportSize({ width: 320, height: 568 })
   await page.goto('/search')
   const card = page.locator('.card-artwork.album')
@@ -121,7 +117,7 @@ test('album retry keeps keyboard focus and ignores repeated activation until the
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/search$/)
   expect(await page.evaluate(() => sessionStorage.getItem('covers'))).toBe('2')
-  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+  expect(await purchases(page)).toBe(0)
 })
 
 test('missing artwork has no retry and an undecodable image offers a manual read', async ({ page }) => {
@@ -156,7 +152,8 @@ test('distant thumbnails are read only as they approach the viewport', async ({ 
   await decoded(first)
   await decoded(second)
   expect(await count('item-59')).toBe(0)
-  await expect(last.locator('.artwork-placeholder')).toHaveCount(0, { timeout: 1000 })
+  await expect(last.locator('img')).toHaveCount(0)
+  await expect(last).toHaveAttribute('aria-busy', 'true')
   const src = await first.locator('img').getAttribute('src')
   const size = await first.evaluate(el => el.getBoundingClientRect().height)
   await first.focus()
@@ -168,7 +165,7 @@ test('distant thumbnails are read only as they approach the viewport', async ({ 
   await expect(first).toBeFocused()
   await expect(first.locator('img')).toHaveCount(1)
   await first.blur()
-  await expect(first.locator('img, .artwork-placeholder')).toHaveCount(0, { timeout: 2000 })
+  await expect(first.locator('img')).toHaveCount(0, { timeout: 2000 })
   expect(await page.evaluate(url => fetch(url!).then(r => r.ok, () => false), src)).toBe(false)
   expect(await first.evaluate(el => el.getBoundingClientRect().height)).toBe(size)
   await page.context().setOffline(true)
@@ -189,7 +186,7 @@ test('recent previews return offline after leaving the grid without another read
   await decoded(second)
   expect(await count('one')).toBe(2)
   expect(await count('two')).toBe(1)
-  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+  expect(await purchases(page)).toBe(0)
 })
 
 test('leaving the grid cancels all four active reads and drops queued cards', async ({ page }) => {
@@ -201,4 +198,34 @@ test('leaving the grid cancels all four active reads and drops queued cards', as
   await expect.poll(() => count('aborts')).toBe(4)
   expect(await count('starts')).toBe(4)
   expect(await count('item-59')).toBe(0)
+})
+
+test('a discovery thumbnail and a stale publisher row can retry without opening details', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const fixture = fixtureModule
+    .replace('previewSourceNames=()=>[name]', "previewSourceNames=group=>group==='official'?[]:[name]")
+    .replace('loadSourceSummary=async()=>source', 'loadSourceSummary=summary')
+    .replace('loadSourceIcon=image', 'loadSourceIcon=icon') + `
+    let reads = 0, icons = 0
+    async function summary() {
+      reads++
+      if (reads === 2 || reads === 3) throw new DOMException('Delayed publisher', 'TimeoutError')
+      return { ...source, name: 'Edition ' + reads }
+    }
+    async function icon() {
+      return ++icons === 1 ? new Blob(['broken'], { type: 'image/png' }) : image()
+    }`
+  await serveCatalog(page, fixture)
+  await page.goto('/explore')
+  const row = page.locator('.source-list li')
+  await expect(row.locator('.details')).toContainText('Edition 1')
+  await row.locator('.thumbnail-retry').click({ timeout: 3500 })
+  await expect(row.locator('img')).toBeVisible()
+  await expect(page).toHaveURL('/explore')
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await row.getByRole('button', { name: 'Retry', exact: true }).click({ timeout: 4500 })
+  await expect(row.locator('.details')).toContainText('Edition 4')
+  await expect(page).toHaveURL('/explore')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await purchases(page)).toBe(0)
 })

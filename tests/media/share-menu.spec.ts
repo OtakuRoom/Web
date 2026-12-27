@@ -1,32 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
-import { CID } from 'multiformats/cid'
-import { sha256 } from 'multiformats/hashes/sha2'
+import { prepareCatalog } from './app-catalog'
+import { purchases } from './reader-actions'
 
-const source = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
-const cid = CID.createV1(0x55, await sha256.digest(new TextEncoder().encode('share dialog fixture'))).toString()
-const album = '/album/view/' + cid
-const scene = album + '/scene/page-2'
-
-// Exercise the real routes and actions with no live account, publication or social provider.
 async function prepare(page: Page) {
-  await page.route('**/src/browse-content.ts*', route => route.fulfill({
-    contentType: 'text/javascript',
-    body: `
-      const source = {sourceName:'${source}', name:'Test source', tags:{}, filters:[], tagIds:[]}
-      const album = {ipfsHash:'${cid}', name:'Test album', systemTagIds:[], customTagKeys:[], sceneNum:24}
-      const scenes = Array.from({length:24}, (_,i) => ({identity:'page-'+(i+1), bookmark:'Sample '+(i+1), actionNum:1, kind:i===3?2:0}))
-      export const isProductionReading=()=>true, isPublicMetadataOnly=()=>false, canReadScenes=()=>true
-      export const currentPolicy={__v_isRef:true,value:undefined}
-      export const previewSourceNames=()=>[source.sourceName], loadSourceNames=async()=>previewSourceNames()
-      export const sourceCatalogRevision={__v_isRef:true,value:0}, initializeConfiguredAccount=async()=>{}
-      export const loadSourceSummary=async()=>source, loadSource=async()=>({source,albums:[album]})
-      export const loadAlbum=async()=>({source,album,scenes})
-      export const loadSourceIcon=async()=>{}, loadAlbumCover=loadSourceIcon, loadSceneThumbnail=loadSourceIcon
-      export async function loadSceneContent(){ throw Error('Sharing must never read a scene') }
-    `,
-  }))
+  const catalog = await prepareCatalog(page, { locale: 'en' })
+  // Use signed publications and the real app. Keep clipboard and OS sharing inside this tab.
   await page.addInitScript(() => {
-    localStorage.setItem('otakuroom-language', 'en')
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (url: string) => {
       if (sessionStorage.getItem('deny')) throw new DOMException('Denied', 'NotAllowedError')
       sessionStorage.setItem('copied', url)
@@ -37,23 +16,27 @@ async function prepare(page: Page) {
       throw new DOMException('User cancelled', 'AbortError')
     } })
   })
+  return catalog
 }
 
-test('source, album and scene share the exact verified location and keep the desktop list in place', async ({ page }) => {
-  await prepare(page)
-  await page.setViewportSize({ width: 1280, height: 720 })
-  for (const path of ['/source/view/' + source, album + '?source=' + source, scene + '?source=' + source]) {
+test('source, album and scene share only the verified location and keep the desktop list in place', async ({ page }) => {
+  const catalog = await prepare(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  for (const path of [catalog.source, catalog.album, catalog.scene]) {
     await page.goto(path + (path.includes('?') ? '&' : '?') + '_invitation=private&token=fake#secret')
     const trigger = page.locator('button.publication-share')
     const dialog = page.getByRole('dialog', { name: 'Share', exact: true })
     await expect(trigger).toBeVisible()
-    if (path.startsWith(album + '?')) await page.evaluate(() => window.scrollBy(0, 35))
+    if (path === catalog.source) await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
+    if (path === catalog.album) await page.evaluate(() => window.scrollBy(0, 35))
+    if (path === catalog.scene) await expect(page.getByTestId('confirm-scene')).toBeEnabled()
     const position = () => trigger.evaluate(el => {
       const box = el.getBoundingClientRect()
-      return { right: box.right, bottom: box.bottom, scroll: window.scrollY, documentHeight: document.documentElement.scrollHeight }
+      return { right: box.right, bottom: box.bottom, scroll: scrollY, height: document.documentElement.scrollHeight }
     })
     await trigger.focus()
     const before = await position()
+    if (path === catalog.album) expect(before.scroll).toBeGreaterThan(0)
     await page.keyboard.press('Enter')
     await expect(dialog).toBeVisible()
     const box = (await dialog.boundingBox())!
@@ -64,48 +47,64 @@ test('source, album and scene share the exact verified location and keep the des
     const url = 'https://web.otakuroom.net' + path
     await expect(dialog.getByRole('status')).toHaveText('Link copied.')
     expect(await page.evaluate(() => sessionStorage.getItem('copied'))).toBe(url)
-    for (const [name, key] of [['X', 'url'], ['Telegram', 'url'], ['Facebook', 'u']]) {
+    for (const [name, key, origin] of [
+      ['X', 'url', 'https://twitter.com/intent/tweet'],
+      ['Telegram', 'url', 'https://t.me/share/url'],
+      ['Facebook', 'u', 'https://www.facebook.com/sharer/sharer.php'],
+    ]) {
       const link = dialog.getByRole('link', { name, exact: true })
-      expect([...new URL((await link.getAttribute('href'))!).searchParams]).toEqual([[key, url]])
+      await expect(link).toHaveAttribute('href', origin + '?' + key + '=' + encodeURIComponent(url))
       await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+      await expect(link).toHaveAttribute('target', '_blank')
     }
     await page.mouse.move(1, 1)
     await page.mouse.wheel(0, 200)
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
     expect(await position()).toEqual(before)
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
     await expect(trigger).toBeFocused()
     expect(await position()).toEqual(before)
+    expect(await purchases(page)).toBe(0)
   }
+  expect(catalog.outside).toEqual([])
 })
 
-test('wide desktop sharing leaves every visible scene card and the scroll offset unchanged',async({page})=>{
-  await prepare(page)
-  await page.goto(album+'?source='+source)
-  const trigger=page.locator('.publication-share'), grid=page.locator('.scene-grid')
-  await expect(grid.locator('li')).toHaveCount(24)
-  for(const [width,height] of [[1440,900],[1920,1080],[2560,1440]]){
-    await page.setViewportSize({width,height})
+test('wide desktop sharing leaves every scene card and the scroll offset unchanged', async ({ page }) => {
+  const catalog = await prepare(page)
+  // Choose a signed directory long enough to scroll even on an ultrawide monitor.
+  await page.goto(catalog.source)
+  await page.locator('.album-grid').getByRole('link', { name: /岛屿间的蓝鲸/ }).click()
+  const trigger = page.locator('.publication-share')
+  const grid = page.locator('.scene-grid')
+  await expect(grid.locator('li')).toHaveCount(87)
+  for (const [width, height] of [[1440, 900], [1920, 1080], [2560, 1440]]) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(() => window.scrollTo(0, 145))
     await trigger.focus()
-    const layout=()=>grid.evaluate(el=>({scroll:scrollY,cards:[...el.children].map(card=>{
-      const r=card.getBoundingClientRect();return [card.querySelector('a')?.getAttribute('href'),r.x,r.y,r.width,r.height]
-    })}))
-    const before=await layout()
+    const layout = () => grid.evaluate(el => ({ scroll: scrollY, cards: [...el.children].map(card => {
+      const r = card.getBoundingClientRect()
+      return [card.querySelector('a')!.getAttribute('href'), r.x, r.y, r.width, r.height]
+    }) }))
+    const before = await layout()
+    expect(before.scroll).toBe(145)
     await trigger.press('Enter')
-    await expect(page.getByRole('dialog',{name:'Share',exact:true})).toBeVisible()
+    await expect(page.getByRole('dialog', { name: 'Share', exact: true })).toBeVisible()
     expect(await layout()).toEqual(before)
     await page.keyboard.press('Escape')
     await expect(trigger).toBeFocused()
     expect(await layout()).toEqual(before)
-    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
   }
+  expect(await purchases(page)).toBe(0)
 })
 
 test('fullscreen menu restores focus and ignores a late clipboard rejection after reopening', async ({ page }) => {
-  await prepare(page)
-  await page.goto(scene + '?source=' + source)
-  const trigger = page.locator('button.publication-share')
+  const catalog = await prepare(page)
+  await page.goto(catalog.scene)
+  const trigger = page.locator('.reader-toolbar button.publication-share')
   const dialog = page.getByRole('dialog')
+  await expect(page.getByTestId('confirm-scene')).toBeEnabled()
   await trigger.evaluate(el => {
     navigator.clipboard.writeText = () => new Promise<void>((_, reject) => {
       window.addEventListener('reject-copy', () => reject(new Error('Permission denied')), { once: true })
@@ -113,26 +112,35 @@ test('fullscreen menu restores focus and ignores a late clipboard rejection afte
     return el.closest('main')!.requestFullscreen()
   })
   await trigger.click()
-  await dialog.getByRole('button', { name: 'Copy link' }).click()
-  await page.keyboard.press('Escape')
+  const copy = dialog.getByRole('button', { name: 'Copy link' })
+  await copy.click()
+  await expect(copy).toHaveAttribute('aria-disabled', 'true')
+  // Some browsers reserve Escape for exiting fullscreen. Close the sheet
+  // with its keyboard control while the page remains in native fullscreen.
+  await dialog.getByRole('button', { name: 'Close' }).press('Enter')
   await expect(trigger).toBeFocused()
   expect(await page.evaluate(() => document.fullscreenElement === document.querySelector('main'))).toBe(true)
   await trigger.click()
   await page.evaluate(() => window.dispatchEvent(new Event('reject-copy')))
-  await expect(dialog.getByRole('button', { name: 'Copy link' })).toBeFocused()
+  await expect(copy).toBeFocused()
+  await expect(copy).toBeEnabled()
   await expect(dialog.getByRole('textbox')).toHaveCount(0)
+  expect(await purchases(page)).toBe(0)
 })
 
 test.describe('touch sharing', () => {
   test.use({ hasTouch: true })
   test('four locales keep dialog names and touch targets usable on narrow screens', async ({ page }) => {
-    await prepare(page)
+    const catalog = await prepare(page)
     await page.setViewportSize({ width: 320, height: 568 })
-    await page.goto(scene + '?source=' + source)
+    await page.goto(catalog.scene)
+    await page.locator('.reader-options').tap()
+    const options = page.locator('dialog:has(.reader-actions)')
     for (const [code, name, close] of [['en', 'Share', 'Close'], ['cn', '分享', '关闭'],
       ['tw', '分享', '關閉'], ['ja', '共有', '閉じる']]) {
-      await page.locator('.language select').selectOption(code)
-      await page.getByRole('button', { name, exact: true }).tap()
+      await options.locator('.language select').selectOption(code)
+      const trigger = options.getByRole('button', { name, exact: true })
+      await trigger.tap()
       const dialog = page.getByRole('dialog', { name, exact: true })
       await expect(dialog).toBeVisible()
       expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth &&
@@ -141,33 +149,38 @@ test.describe('touch sharing', () => {
           return width >= 44 && height >= 44
         }))).toBe(true)
       await dialog.getByRole('button', { name: close, exact: true }).tap()
+      await expect(trigger).toBeFocused()
     }
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.reader-options')).toBeFocused()
+    expect(await purchases(page)).toBe(0)
   })
 
   test('album actions stay compact while the share dialog keeps readable full-size buttons', async ({ page }) => {
-    await prepare(page)
-    await page.goto(album+'?source='+source)
-    const trigger=page.locator('.publication-share')
-    const grid=page.locator('ul.scene-grid')
-    const dialog=page.locator('.share-dialog')
-    for(const [width,height] of [[320,568],[390,844],[621,375],[844,390],[768,1024]]) {
-      await page.setViewportSize({width,height})
-      for(const lang of ['cn','en','tw','ja']) {
+    const catalog = await prepare(page)
+    await page.goto(catalog.album)
+    const trigger = page.locator('.publication-share')
+    const grid = page.locator('ul.scene-grid')
+    const dialog = page.locator('.share-dialog')
+    for (const [width, height] of [[320, 568], [390, 844], [621, 375], [844, 390], [768, 1024]]) {
+      await page.setViewportSize({ width, height })
+      for (const lang of ['cn', 'en', 'tw', 'ja']) {
         await page.locator('.language select').selectOption(lang)
         await expect(trigger).toBeVisible()
-        const position=()=>grid.evaluate(el=>{
-          const {top,width}=el.getBoundingClientRect()
-          return [top,scrollY,width]
+        await trigger.scrollIntoViewIfNeeded()
+        const position = () => grid.evaluate(el => {
+          const { top, width } = el.getBoundingClientRect()
+          return [top, scrollY, width, document.querySelector('.album-info')!.scrollTop]
         })
-        const before=await position()
-        expect(before[0]).toBeLessThan(Math.min(300,height-80))
+        const before = await position()
+        expect(before[0]).toBeLessThan(Math.min(420, height - 108))
         await trigger.tap()
-        const copy=dialog.locator('.share-methods button').first()
+        const copy = dialog.locator('.share-methods button').first()
         await expect(copy).toBeVisible()
-        expect(await copy.evaluate(el=>{
-          const style=getComputedStyle(el), box=el.getBoundingClientRect()
-          return box.width>=124 && box.height>=44 && box.height<=72 && el.scrollWidth<=el.clientWidth &&
-            style.backgroundColor!=='rgba(0, 0, 0, 0)' && style.color!==style.backgroundColor
+        expect(await copy.evaluate(el => {
+          const style = getComputedStyle(el), box = el.getBoundingClientRect()
+          return box.width >= 124 && box.height >= 44 && box.height <= 72 && el.scrollWidth <= el.clientWidth &&
+            style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.color !== style.backgroundColor
         })).toBe(true)
         expect(await position()).toEqual(before)
         await page.keyboard.press('Escape')
@@ -175,40 +188,48 @@ test.describe('touch sharing', () => {
         expect(await position()).toEqual(before)
       }
     }
+    expect(await purchases(page)).toBe(0)
   })
 
   test('bottom sheet survives rotation, cancellation, manual copy, and backdrop dismissal', async ({ page }) => {
-    await prepare(page)
+    const catalog = await prepare(page)
     await page.setViewportSize({ width: 320, height: 568 })
-    const path = scene + '?source=' + source
-    await page.goto(path)
-    const trigger = page.locator('button.publication-share')
-    const dialog = page.getByRole('dialog')
+    await page.goto(catalog.scene)
+    await page.locator('.reader-options').tap()
+    const trigger = page.locator('.reader-compact-menu button.publication-share')
+    const dialog = page.locator('.share-dialog')
+    const app = dialog.getByRole('button', { name: 'Share with another app' })
+    const url = 'https://web.otakuroom.net' + catalog.scene
     await trigger.tap()
-    await dialog.getByRole('button', { name: 'Share with another app' }).tap()
-    expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('shared')!))).toEqual({ url: 'https://web.otakuroom.net' + path })
+    await app.tap()
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('shared')!))).toEqual({ url })
     await expect(dialog.getByRole('textbox')).toHaveCount(0)
     await page.evaluate(() => sessionStorage.setItem('deny', 'yes'))
     await dialog.getByRole('button', { name: 'Copy link' }).tap()
     const field = dialog.getByRole('textbox')
     await expect(field).toBeFocused()
-    expect(await field.evaluate((el: HTMLInputElement) => el.value.slice(el.selectionStart!, el.selectionEnd!))).toBe('https://web.otakuroom.net' + path)
+    expect(await field.evaluate((el: HTMLInputElement) => el.value.slice(el.selectionStart!, el.selectionEnd!))).toBe(url)
     for (const [width, height] of [[320, 568], [568, 320], [667, 375], [390, 844]]) {
       await page.setViewportSize({ width, height })
       const box = (await dialog.boundingBox())!
       expect(Math.abs(box.y + box.height - height)).toBeLessThanOrEqual(1)
       expect(box.y).toBeGreaterThan(0)
       expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
+      await expect(field).toHaveValue(url)
     }
     await page.touchscreen.tap(5, 5)
     await expect(dialog).toHaveCount(0)
     await expect(trigger).toBeFocused()
-    await trigger.tap()
-    await expect(dialog.getByRole('textbox')).toHaveCount(0)
     await page.evaluate(() => sessionStorage.setItem('unsupported', 'yes'))
-    await dialog.getByRole('button', { name: 'Share with another app' }).tap()
+    await trigger.tap()
+    await expect(app).toHaveCount(0)
+    await expect(field).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Copy link' }).tap()
     await expect(field).toBeFocused()
+    await expect(field).toHaveValue(url)
     await dialog.getByRole('button', { name: 'Close', exact: true }).tap()
     await expect(trigger).toBeFocused()
+    expect(await purchases(page)).toBe(0)
+    expect(catalog.outside).toEqual([])
   })
 })

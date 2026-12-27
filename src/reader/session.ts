@@ -1,0 +1,272 @@
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { accountRevision, accountSession, accountState } from '../account/browser'
+import { MissingAuthorization, PurchaseDenied, type ReadingTarget } from '../account/session'
+import {
+  canReadScenes, loadSceneContent, pendingPolicy, previewSourceNames, sourceCatalogRevision,
+  type AlbumView, type PublicScene, type SceneContent,
+} from '../app/runtime'
+import { readingEdition } from '../catalog/identity'
+import { supportedSceneKind } from '../catalog/metadata'
+import { CorruptMediaError, mediaIssue, UnavailableAttachmentError } from '../media/native-assets'
+import { abortScope, waitFor } from '../network/abort-scope'
+import { albumEntry } from '../records/edition'
+import { rememberLastRead } from '../records/storage'
+import { frameInView, readingPaused, visualMedia, type ReaderAction } from './state'
+
+export type Purchase = 'scene' | 'attachment'
+export type ReaderPhase = Purchase | 'loading' | 'ready' | 'pending' | 'interrupted' | 'login' | 'retry' | 'reload'
+  | 'busy' | 'limit' | 'readerMissing' | 'assets' | 'unavailable' | 'corrupt' | 'unsupported'
+export type ReaderNotice = 'insufficient' | 'denied' | 'dailyLimit' | 'read' | 'decode'
+interface Publication { view: AlbumView; scene: PublicScene }
+
+export function videoAction(item: ReaderAction) {
+  return !!item.video || (!!item.media && visualMedia(item.media.type) === 'video')
+}
+
+/** Hold the reservation for this reader's lifetime. A second tab never queues
+ * a purchase behind another tab. AccountSession owns any dispatched receipt. */
+function reserve(target: ReadingTarget, signal: AbortSignal) {
+  const key = JSON.stringify(['otakuroom-reader', target.sourceAddress, target.sceneIdentity, target.sceneIpfsHash])
+  return new Promise<boolean>((accept, reject) => {
+    navigator.locks.request(key, { ifAvailable: true }, async lock => {
+      if (!lock || signal.aborted) return accept(false)
+      accept(true)
+      await new Promise<void>(done => signal.addEventListener('abort', () => done(), { once: true }))
+    }).catch(reject)
+  })
+}
+
+function makeSession({ view, scene }: Publication) {
+  const controller = new AbortController()
+  const target: ReadingTarget = {
+    sourceAddress: view.album.sourceName,
+    sceneIdentity: scene.identity,
+    sceneIpfsHash: scene.ipfsHash,
+    edition: readingEdition(view.album, scene),
+  }
+  return { controller, target, scene, view, reserved: false, reported: false, attachmentShown: false }
+}
+type Session = ReturnType<typeof makeSession>
+
+export function useReaderSession(props: Publication, allowSlide: (scene: PublicScene) => boolean) {
+  const phase = ref<ReaderPhase>('loading')
+  const notice = ref<ReaderNotice>()
+  const content = shallowRef<SceneContent>()
+  const repairing = ref<string>()
+  const receiptFailed = ref(false)
+  const savingReceipt = ref(false)
+  let confirmation: (() => Promise<void>) | undefined
+  const user = computed(() => accountState.value.status === 'signed-in' ? accountState.value.userId : undefined)
+  const allowed = computed(() => !pendingPolicy.value && previewSourceNames().includes(props.view.album.sourceName))
+  let asleep = false
+  const activation = ref(0)
+  let current: Session | undefined
+  let intent = 0
+
+  function cancelConsent() { intent++ }
+  function stop() {
+    cancelConsent()
+    current?.controller.abort()
+    current = undefined
+    confirmation = undefined
+    receiptFailed.value = savingReceipt.value = false
+    content.value = undefined
+    repairing.value = undefined
+    notice.value = undefined
+  }
+
+  function active(session: Session) {
+    return session === current && !session.controller.signal.aborted &&
+      session.scene === props.scene && session.view === props.view && !!user.value
+  }
+
+  async function access(session: Session) {
+    const scope = abortScope(15_000, session.controller.signal)
+    try {
+      return await waitFor(accountSession.readingAccess(session.target), scope.signal)
+    } finally { scope.dispose() }
+  }
+
+  async function inspect() {
+    stop()
+    if (asleep || pendingPolicy.value) { phase.value = 'loading'; return }
+    if (!allowed.value || !canReadScenes() || props.scene.missingPacket || !supportedSceneKind(props.scene.kind)) {
+      phase.value = 'readerMissing'
+      return
+    }
+    if (props.scene.attachmentTooLarge) { phase.value = 'limit'; return }
+    if (!user.value) {
+      phase.value = ['idle', 'connecting'].includes(accountState.value.status) ? 'loading' : 'login'
+      return
+    }
+    const session = current = makeSession(props)
+    phase.value = 'loading'
+    try {
+      const result = await access(session)
+      if (!active(session)) return
+      if (result === 'authorized') return load(session, 'reload')
+      if (result === 'new' && allowSlide(session.scene)) return load(session, 'scene', true)
+      phase.value = result === 'new' ? 'scene' : result
+    } catch {
+      if (active(session)) phase.value = 'retry'
+    }
+  }
+
+  async function refused(session: Session, error: unknown, request: Purchase | 'reload') {
+    // Check the durable outcome even if the visible page failed for a different reason.
+    let grant
+    try { grant = await access(session) }
+    catch {
+      if (active(session)) phase.value = 'retry'
+      return
+    }
+    if (!active(session)) return
+    if (grant === 'pending' || grant === 'interrupted') { phase.value = grant; return }
+    if (error instanceof MissingAuthorization) {
+      phase.value = error.kind === 'attachment' && grant === 'authorized' ? 'attachment' : 'interrupted'
+      return
+    }
+    if (error instanceof UnavailableAttachmentError) { phase.value = 'unavailable'; return }
+    if (error instanceof PurchaseDenied) {
+      notice.value = error.code === 'not-enough-coin' ? 'insufficient'
+        : error.code === 'daily-limit' ? 'dailyLimit' : 'denied'
+      phase.value = request === 'attachment' && grant === 'authorized' ? 'attachment' : 'scene'
+      return
+    }
+    const problem = mediaIssue(error)
+    if (problem !== 'read' && problem !== 'decode') { phase.value = problem; return }
+    notice.value = problem
+    phase.value = grant === 'authorized' ? 'reload' : request === 'scene' ? 'scene' : 'interrupted'
+  }
+
+  async function load(session: Session, request: Purchase | 'reload', automatic = false) {
+    if (!active(session) || !allowed.value || (request !== 'reload' && readingPaused())) {
+      if (active(session)) phase.value = 'retry'
+      return
+    }
+    const { signal } = session.controller
+    const ticket = ++intent
+    const beforeSend = () => {
+      signal.throwIfAborted()
+      if (!active(session) || !allowed.value || (request !== 'reload' &&
+          (ticket !== intent || readingPaused() || (automatic && !allowSlide(session.scene))))) {
+        throw Error('Reading permission changed.')
+      }
+    }
+    phase.value = 'loading'
+    notice.value = undefined
+    try {
+      if (!session.reserved) {
+        session.reserved = await reserve(session.target, signal)
+        if (!active(session)) return
+        if (!session.reserved) { phase.value = 'busy'; return }
+      }
+      beforeSend()
+      const data = await loadSceneContent(session.scene, signal, request, beforeSend)
+      if (!active(session)) return
+      if (!data.actions.length) throw new CorruptMediaError()
+      content.value = data
+      phase.value = 'ready'
+    } catch (error) {
+      if (active(session)) await refused(session, error, request)
+    }
+  }
+
+  function confirm(kind: Purchase) {
+    if (phase.value !== kind || !current || !allowed.value || readingPaused()) return
+    void load(current, kind)
+  }
+
+  function retry() {
+    if (phase.value === 'reload' && current) return void load(current, 'reload')
+    if (phase.value === 'busy' || phase.value === 'retry') void inspect()
+  }
+
+  async function repair(item: ReaderAction) {
+    const session = current
+    const original = content.value
+    if (!session || !original?.actions.includes(item) || repairing.value || !allowed.value) return
+    repairing.value = item.id
+    let replacement: ReaderAction
+    try {
+      const result = await loadSceneContent(session.scene, session.controller.signal, 'reload', undefined, item.id)
+      const repaired = result.actions.find(page => page.id === item.id)
+      if (!repaired || result.layout !== original.layout) throw new CorruptMediaError()
+      replacement = repaired
+    } catch (error) {
+      replacement = { id: item.id, label: item.label, path: item.path, problem: mediaIssue(error) }
+    }
+    if (!active(session)) return
+    repairing.value = undefined
+    content.value = { ...original, actions: original.actions.map(page => page === item ? replacement : page) }
+  }
+
+  async function saveReceipt(save: () => Promise<void>) {
+    // Preserve the exact grants visible at presentation. The retry button
+    // never reads content or starts a new authorization.
+    confirmation = save
+    savingReceipt.value = true
+    try {
+      await save()
+      if (confirmation !== save) return
+      receiptFailed.value = savingReceipt.value = false
+      confirmation = undefined
+    } catch {
+      if (confirmation !== save) return
+      receiptFailed.value = true
+      savingReceipt.value = false
+    }
+  }
+
+  function retryReceipt() {
+    if (confirmation && receiptFailed.value && !savingReceipt.value && allowed.value) void saveReceipt(confirmation)
+  }
+
+  function visible(item: ReaderAction, frame: Element) {
+    const session = current
+    const scene = content.value
+    if (!session || !active(session) || !allowed.value || !user.value ||
+        !scene?.actions.includes(item) || !frameInView(frame)) return
+    // A poster or an unrelated still in a video scene is never delivery of the clip.
+    if ((scene.layout === 'video' || session.scene.kind === 2) && !videoAction(item)) return
+    const attachment = scene.layout === 'attachment' || videoAction(item)
+    if (session.reported && (!attachment || session.attachmentShown)) return
+    const kind = attachment ? undefined : 'scene'
+    if (!session.reported) {
+      const { album } = session.view
+      rememberLastRead(user.value, albumEntry(album, session.scene), album)
+    }
+    session.reported = true
+    session.attachmentShown = attachment
+    void saveReceipt(accountSession.displayConfirmation(session.target, kind))
+    return true
+  }
+
+  watch([accountRevision, sourceCatalogRevision], stop, { flush: 'sync' })
+  // Watch getters only. A shallow source in this tuple would force a complete
+  // reload whenever the same user receives a new balance.
+  watch([() => props.scene, () => props.view, () => accountRevision.value, () => sourceCatalogRevision.value,
+    () => accountState.value.status, user, activation], inspect, { immediate: true })
+  watch(pendingPolicy, pending => {
+    if (pending) cancelConsent()
+    else if (!current && !asleep) activation.value++
+  })
+  const life = new AbortController()
+  window.addEventListener('pagehide', () => {
+    asleep = true
+    stop()
+    phase.value = 'loading'
+  }, { signal: life.signal })
+  window.addEventListener('pageshow', () => {
+    if (!asleep) return
+    asleep = false
+    // A fast history restore may hide and reveal in one event-loop turn.
+    // A monotonically changing activation survives Vue's batched updates.
+    activation.value++
+  }, { signal: life.signal })
+  onScopeDispose(() => { life.abort(); stop() })
+  return {
+    phase, content, notice, allowed, repairing, confirm, retry, repair, visible, cancelConsent,
+    receiptFailed, savingReceipt, retryReceipt,
+  }
+}

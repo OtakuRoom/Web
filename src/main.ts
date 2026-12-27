@@ -1,27 +1,17 @@
 import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
-import App from './App.vue'
-import Browse from './Browse.vue'
-import AccountPage from './AccountPage.vue'
-import './style.css'
+import { routes } from './app/routes'
+import { trackNavigation } from './app/navigation'
+import Shell from './app/Shell.vue'
+import './ui/base.css'
 
-const router = createRouter({
-  history: createWebHistory(),
-  scrollBehavior: () => ({top:0}),
-  routes: [
-    { path: '/', name: 'home', component: Browse },
-    { path: '/explore', name: 'explore', component: () => import('./ExploreSources.vue') },
-    { path: '/search', name: 'search', component: Browse },
-    { path: '/source/view/:name', name: 'source', component: Browse },
-    { path: '/album/view/:cid', name: 'album', component: Browse },
-    { path: '/album/view/:cid/scene/:sceneIdentity', name: 'scene', component: Browse },
-    { path: '/favorites', name: 'favorites', component: Browse },
-    { path: '/history', name: 'history', component: Browse },
-    { path: '/account', name: 'account', component: AccountPage },
-    { path: '/account/security', name: 'security', component: AccountPage },
-    { path: '/account/invitations', name: 'invitations', component: AccountPage },
-    { path: '/gifts', name: 'gifts', component: AccountPage },
-    { path: '/:pathMatch(.*)*', name: 'not-found', component: Browse },
-  ],
-})
-createApp(App).use(router).mount('#app')
+const router = createRouter({ history: createWebHistory(), routes, strict: true })
+trackNavigation(router)
+// A quick account response can precede a slow first route. Keep source-bound
+// actions out of the DOM until the actual deep link is resolved. On failure
+// leave the original document's same-address reload action usable.
+const app = createApp(Shell).use(router)
+void router.isReady().then(
+  () => app.mount('#app'),
+  () => document.querySelector<HTMLElement>('.startup-reload')?.focus({ preventScroll: true }),
+)

@@ -2,7 +2,7 @@
 <title>Isolated browser IPFS test</title>
 <script type="module">
   import { NetworkClient } from '../../src/network/client.ts'
-  import { catalogSourceNames, decodeSourcePolicy } from '../../src/content/source-policy.ts'
+  import { catalogSourceNames, decodeSourcePolicy } from '../../src/catalog/policy.ts'
   window.operationCatalog = bytes => catalogSourceNames(decodeSourcePolicy(bytes), 'Unknown')
   window.NetworkClient = NetworkClient
   window.runNetworkWorker = (data) => new Promise((resolve, reject) => {

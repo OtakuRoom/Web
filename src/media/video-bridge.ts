@@ -1,191 +1,230 @@
 import { abortScope } from '../network/abort-scope'
 import { isTransientRead, retryRead } from '../network/read-retry'
-import { UnsupportedMediaError } from './native-assets'
+import { CorruptMediaError, UnsupportedMediaError } from './native-assets'
 import { parseVideoRange, rangeBytes, type VideoFile, type VideoType } from './video-range'
 
-type Request = {range: string | null; head: boolean}
-type Handler = (request: Request, port: MessagePort) => void
-const handlers = new Map<string, Handler>()
-const path = '/media-worker.js'
-let tested: ServiceWorker | undefined
+type VideoRequest = { range: string | null; head: boolean }
+type Handler = (request: VideoRequest, port: MessagePort) => void
+const owners = new Map<string, Handler>()
+const script = '/media-worker.js'
+let verified: ServiceWorker | undefined
 
-function message(event: MessageEvent) {
+function dispatch(event: MessageEvent) {
   const port = event.ports[0]
-  if (!port || event.origin !== location.origin || event.source !== navigator.serviceWorker.controller ||
-      event.data?.type !== 'media:1') return
-  const respond = handlers.get(event.data.token)
-  if (respond) respond(event.data, port)
-  else { port.postMessage(null); port.close() }
+  if (!port || event.origin !== location.origin || event.data?.type !== 'media:1' ||
+      event.source !== navigator.serviceWorker.controller) return
+  const owner = owners.get(event.data.token)
+  if (owner) owner(event.data, port)
+  else {
+    port.postMessage(null)
+    port.close()
+  }
 }
 
-function register(handler: Handler, signal: AbortSignal) {
-  signal.throwIfAborted()
+function publish(lifetime: AbortSignal, serve: Handler) {
+  lifetime.throwIfAborted()
   const token = crypto.randomUUID()
-  handlers.set(token, handler)
-  signal.addEventListener('abort', () => { handlers.delete(token) }, {once:true})
+  owners.set(token, serve)
+  lifetime.addEventListener('abort', () => owners.delete(token), { once: true })
   return '/_media/' + token
 }
 
-// A service worker can be installed but unable to see native media requests.
-// Exercise a real, empty video request before authorizing a paid scene.
-export async function prepareVideo(signal: AbortSignal, type?: VideoType) {
+function playbackType(player: HTMLVideoElement, type: VideoType) {
+  if (player.canPlayType(type)) return type
+  // Some engines report only the ISO BMFF MIME even when they demux
+  // MP4-compatible QuickTime files. A real frame is still required.
+  if (type === 'video/quicktime' && player.canPlayType('video/mp4')) return 'video/mp4'
+  if (type === 'video/x-matroska' && player.canPlayType('video/matroska')) return 'video/matroska'
+}
+
+/** Verify that this browser actually sends video requests to this page's worker before charging. */
+export async function prepareVideo(signal: AbortSignal, type?: VideoType): Promise<void> {
+  signal.throwIfAborted()
   const sw = navigator.serviceWorker
   const player = document.createElement('video')
-  const playable = type ? player.canPlayType(type) : player.canPlayType('video/mp4') || player.canPlayType('video/webm')
-  if (!sw || !crypto.randomUUID || !playable) {
+  const formats: VideoType[] = type ? [type] : ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-matroska']
+  if (!sw || typeof crypto.randomUUID !== 'function' || !formats.some(format => playbackType(player, format))) {
     throw new UnsupportedMediaError('Native range playback is unavailable.')
   }
-  if (tested && tested === sw.controller) return
-  const probe = new AbortController()
-  const scope = abortScope(8_000, signal, probe.signal)
+  if (verified && verified === sw.controller) return
+
+  const done = new AbortController()
+  const scope = abortScope(8_000, signal, done.signal)
+  const stopped = new Promise<never>((_, reject) => {
+    scope.signal.addEventListener('abort', () => reject(scope.signal.reason), { once: true })
+  })
+  const expected = new URL(script, location.origin).href
   try {
-    const script = new URL(path, location.origin).href
-    const cancelled = new Promise<never>((_,reject) => {
-      scope.signal.throwIfAborted()
-      scope.signal.addEventListener('abort', () => reject(scope.signal.reason), {once:true})
-    })
-    const owner = await Promise.race([sw.getRegistration(),cancelled])
-    scope.signal.throwIfAborted()
-    if ([sw.controller,owner?.installing,owner?.waiting,owner?.active].some(worker => worker && worker.scriptURL !== script)) {
+    const registration = await Promise.race([sw.getRegistration('/'), stopped])
+    const existing = [sw.controller, registration?.active, registration?.waiting, registration?.installing]
+    if (existing.some(worker => worker && worker.scriptURL !== expected)) {
       throw new UnsupportedMediaError('A different worker controls this site.')
     }
-    sw.addEventListener('message', message)
-    await Promise.race([sw.register(path, {scope:'/'}),cancelled])
-    await new Promise<void>((resolve,reject) => {
-      const {signal} = scope
-      signal.throwIfAborted()
-      signal.addEventListener('abort', () => reject(signal.reason), {once:true})
-      const check = () => {
-        const controller = sw.controller
-        if (controller?.scriptURL !== script) return reject(new UnsupportedMediaError())
-        player.muted = true
-        player.playsInline = true
-        player.preload = 'metadata'
-        player.src = register(({range,head},port) => {
-          port.postMessage({status:204})
-          port.close()
-          if (head) return
-          if ((range !== null && !parseVideoRange(range, Number.MAX_SAFE_INTEGER)) || sw.controller !== controller) return reject(new UnsupportedMediaError())
-          tested = controller
-          resolve()
-        }, signal)
-        player.load()
+    sw.addEventListener('message', dispatch)
+    if (!sw.controller) {
+      const candidate = await Promise.race([sw.register(script, { scope: '/' }), stopped])
+      if (!sw.controller) {
+        const claimed = new Promise<void>(resolve => {
+          sw.addEventListener('controllerchange', () => resolve(), { once: true, signal: scope.signal })
+        })
+        if (candidate.active?.scriptURL === expected) candidate.active.postMessage({ type: 'media:claim' })
+        await Promise.race([claimed, stopped])
       }
-      if (sw.controller) check()
-      else sw.addEventListener('controllerchange', check, {once:true,signal})
+    }
+    scope.signal.throwIfAborted()
+    const controller = sw.controller
+    if (controller?.scriptURL !== expected) throw new UnsupportedMediaError('Video worker is unavailable.')
+    const requested = new Promise<void>((resolve, reject) => {
+      player.muted = player.playsInline = true
+      player.preload = 'metadata'
+      player.src = publish(scope.signal, ({ head, range }, port) => {
+        port.postMessage({ status: 204 })
+        port.close()
+        if (head) return
+        if (range !== null && !parseVideoRange(range, Number.MAX_SAFE_INTEGER)) reject(new UnsupportedMediaError())
+        else resolve()
+      })
+      player.load()
     })
+    await Promise.race([requested, stopped])
+    scope.signal.throwIfAborted()
+    if (controller !== sw.controller) throw new UnsupportedMediaError('Video worker changed.')
+    verified = controller
   } finally {
-    probe.abort()
+    done.abort()
     scope.dispose()
     player.removeAttribute('src')
     player.load()
   }
 }
 
-// Support a first GET without Range (WebKit) and explicit ranges (Chromium).
-// The native consumer provides backpressure. A seek can briefly overlap the
-// old request. Drop superseded readers before admitting another one.
-export function openVideo(file: VideoFile, signal: AbortSignal, failed: (error: unknown) => void) {
-  const pending = new Set<() => void>()
-  // WebKit may cancel and reopen a GET during retry backoff. Charge only
-  // actual failures to this URL and offset, never a cancelled request.
+/**
+ * Bind a single opaque URL to a verified file. A seek can overlap the old GET,
+ * but browser reopens must not give a failed offset an unlimited retry budget.
+ */
+export function openVideo(file: VideoFile, signal: AbortSignal, failed: (error: unknown) => void): string {
+  signal.throwIfAborted()
+  const owner = new AbortController()
+  const lifetime = owner.signal
+  const stop = () => owner.abort()
+  signal.addEventListener('abort', stop, { once: true })
+  lifetime.addEventListener('abort', () => signal.removeEventListener('abort', stop), { once: true })
+  window.addEventListener('pagehide', stop, { once: true, signal: lifetime })
+  navigator.serviceWorker.addEventListener('controllerchange', stop, { once: true, signal: lifetime })
+  const type = playbackType(document.createElement('video'), file.type) ?? file.type
+  const active = new Set<() => void>()
+  const pending = new Map<number, Promise<Uint8Array>>()
+  const failures = new Map<number, number>()
   let delivered = false
-  const failures = new Map<number, 'retry' | 'reconnect' | 'permanent'>()
-  const reads = new Map<number, Promise<Uint8Array>>()
-  window.addEventListener('offline', () => {
-    for (const [offset,reason] of failures) if (reason !== 'permanent') failures.delete(offset)
-  }, {signal})
-  function readChunk(offset: number, count: number, signal: AbortSignal) {
-    const attempt = async () => {
+  window.addEventListener('offline', () => failures.clear(), { signal: lifetime })
+
+  function fail(error: unknown) {
+    if (lifetime.aborted) return
+    stop()
+    failed(error)
+  }
+
+  async function chunk(offset: number, count: number, readSignal: AbortSignal) {
+    const read = async () => {
       try {
-        const bytes = await file.read(offset,count,signal)
+        const bytes = await file.read(offset, count, readSignal)
+        readSignal.throwIfAborted()
+        if (bytes.byteLength !== count) throw new CorruptMediaError('Short video data.')
         failures.delete(offset)
         return bytes
       } catch (error) {
-        if (navigator.onLine && !signal.aborted && isTransientRead(error)) {
-          failures.set(offset, failures.has(offset) ? 'reconnect' : 'retry')
+        if (!readSignal.aborted && navigator.onLine && isTransientRead(error)) {
+          failures.set(offset, (failures.get(offset) ?? 0) + 1)
         }
         throw error
       }
     }
-    return failures.has(offset) ? attempt() : retryRead(attempt,signal)
+    return failures.has(offset) ? read() : retryRead(read, readSignal)
   }
-  return register(({range,head}, port) => {
-    const headers: Record<string,string> = {
-      'Accept-Ranges':'bytes', 'Content-Type':file.type, 'Cache-Control':'no-store',
-      'X-Content-Type-Options':'nosniff', 'Content-Length':String(file.size),
+
+  return publish(lifetime, ({ head, range }, port) => {
+    const headers: Record<string, string> = {
+      'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': String(file.size),
+      'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
     }
-    const part = range === null ? {offset:0,length:file.size} : parseVideoRange(range,file.size)
+    const part = range === null ? { offset: 0, length: file.size } : parseVideoRange(range, file.size)
     if (head || !part) {
       if (!head) {
         headers['Content-Range'] = 'bytes */' + file.size
         headers['Content-Length'] = '0'
       }
-      port.postMessage({status:head ? 200 : 416,headers})
+      port.postMessage({ status: head ? 200 : 416, headers })
       port.close()
       return
     }
-    if (pending.size >= 2) pending.values().next().value!()
+
+    if (active.size === 2) active.values().next().value!()
     const request = new AbortController()
     function close() {
-      if (!pending.delete(close)) return
-      signal.removeEventListener('abort',close)
+      if (!active.delete(close)) return
       request.abort()
+      lifetime.removeEventListener('abort', close)
       port.postMessage(null)
       port.close()
     }
-    pending.add(close)
-    signal.addEventListener('abort',close,{once:true})
-    let {offset,length} = part
-    if (range) headers['Content-Range'] = 'bytes ' + offset + '-' + (offset+length-1) + '/' + file.size
+    active.add(close)
+    lifetime.addEventListener('abort', close, { once: true })
+    let { offset, length } = part
+    if (range !== null) headers['Content-Range'] = 'bytes ' + offset + '-' + (offset + length - 1) + '/' + file.size
     headers['Content-Length'] = String(length)
-    port.postMessage({status:range ? 206 : 200,headers,length})
-    function awaitConnection() {
+    port.postMessage({ status: range === null ? 200 : 206, headers, length })
+
+    // Browsers may prefetch beyond the last cached block. Leave buffered
+    // playback usable and resume this exact request only after reconnect.
+    function reconnect() {
       port.postMessage('offline')
-      window.addEventListener('online',pull,{once:true,signal:request.signal})
+      window.addEventListener('online', pull, { once: true, signal: request.signal })
     }
+
+    let reading = false
     async function pull() {
+      if (request.signal.aborted || reading) return
+      reading = true
+      const scope = abortScope(30_000, request.signal)
       const start = offset
-      let read: Promise<Uint8Array> | undefined
-      const scope = abortScope(30_000,request.signal)
+      let operation: Promise<Uint8Array> | undefined
       try {
-        const count = Math.min(rangeBytes,length)
-        const prior = reads.get(offset)
-        if (prior) {
-          // Wait for the outcome, never reuse a transferred or stale buffer.
-          await prior.catch(() => {})
+        // Another GET owns its transferred bytes and reports its own errors.
+        // Wait for its retry accounting before deciding whether we may read.
+        while (pending.has(start)) {
+          await pending.get(start)!.catch(() => {})
           scope.signal.throwIfAborted()
         }
-        const reason = failures.get(offset)
-        if (reason && reason !== 'retry') return awaitConnection()
-        read = readChunk(offset,count,scope.signal)
-        reads.set(offset,read)
-        const bytes = await read
+        if ((failures.get(start) ?? 0) >= 2) return reconnect()
+        const count = Math.min(rangeBytes, length)
+        operation = chunk(start, count, scope.signal)
+        pending.set(start, operation)
+        const bytes = await operation
         scope.signal.throwIfAborted()
+        // A transport may return a view of a cached block. Transfer only the
+        // requested slice and never detach the backing cache or adjacent data.
+        const transfer = new Uint8Array(bytes)
+        port.postMessage(transfer, [transfer.buffer])
         delivered = true
-        port.postMessage(bytes,[bytes.buffer])
         offset += count
         length -= count
         if (!length) close()
       } catch (error) {
         if (request.signal.aborted) return
-        // Prefetch can pass the end of an offline cache while the player has
-        // usable frames. Keep its request pending until reconnect or teardown.
-        if (!navigator.onLine && error instanceof Error &&
-            (error.name === 'BlockNotFoundWhileOfflineError' || isTransientRead(error))) return awaitConnection()
+        if (!navigator.onLine && (isTransientRead(error) ||
+            (error instanceof Error && error.name === 'BlockNotFoundWhileOfflineError'))) return reconnect()
         if (isTransientRead(error)) {
-          failures.set(offset,'reconnect')
-          if (delivered) return awaitConnection()
-        } else if (!(error instanceof Error && error.name === 'AbortError')) {
-          failures.set(offset,'permanent')
+          failures.set(start, 2)
+          if (delivered && failures.size <= 32) return reconnect()
         }
-        failed(error)
-        close()
+        fail(error)
       } finally {
-        if (reads.get(start) === read) reads.delete(start)
+        if (pending.get(start) === operation) pending.delete(start)
         scope.dispose()
+        reading = false
       }
     }
-    port.onmessage = ({data}) => data === 'pull' ? void pull() : close()
-  }, signal)
+    port.onmessageerror = close
+    port.onmessage = ({ data }) => data === 'pull' ? void pull() : close()
+  })
 }

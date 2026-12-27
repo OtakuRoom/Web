@@ -3,7 +3,7 @@ import $protobuf from "protobufjs/minimal.js";
 
 // Common aliases
 const $Reader = $protobuf.Reader, $Writer = $protobuf.Writer, $util = $protobuf.util;
-const $Object = $util.global.Object, $undefined = $util.global.undefined, $Error = $util.global.Error, $RangeError = $util.global.RangeError, $Array = $util.global.Array, $TypeError = $util.global.TypeError, $String = $util.global.String, $Boolean = $util.global.Boolean, $Number = $util.global.Number, $parseInt = $util.global.parseInt, $BigInt = $util.global.BigInt, $isFinite = $util.global.isFinite;
+const $Object = $util.global.Object, $undefined = $util.global.undefined, $Error = $util.global.Error, $RangeError = $util.global.RangeError, $Array = $util.global.Array, $TypeError = $util.global.TypeError, $String = $util.global.String, $Number = $util.global.Number, $isFinite = $util.global.isFinite, $Boolean = $util.global.Boolean, $parseInt = $util.global.parseInt, $BigInt = $util.global.BigInt;
 
 // Exported root namespace
 const $root = $protobuf.roots["otakuroomPublication"] || ($protobuf.roots["otakuroomPublication"] = {});
@@ -31,6 +31,7 @@ export const p2p = $root.p2p = (() => {
          * @property {Object.<string,p2p.Tag.$Properties>|null} [tags] Source tags
          * @property {Array.<album.Filter.$Properties>|null} [filters] Source filters
          * @property {p2p.SourceAdvertisementConfig.$Properties|null} [giftAdvertisement] Source giftAdvertisement
+         * @property {number|null} [publishedTimestamp] Source publishedTimestamp
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -139,6 +140,14 @@ export const p2p = $root.p2p = (() => {
         Source.prototype.giftAdvertisement = null;
 
         /**
+         * Source publishedTimestamp.
+         * @member {number} publishedTimestamp
+         * @memberof p2p.Source
+         * @instance
+         */
+        Source.prototype.publishedTimestamp = 0;
+
+        /**
          * Creates a new Source instance using the specified properties.
          * @function create
          * @memberof p2p.Source
@@ -191,6 +200,8 @@ export const p2p = $root.p2p = (() => {
             if (message.manifests != null && message.manifests.length)
                 for (let i = 0; i < message.manifests.length; ++i)
                     $root.album.Manifest.encode(message.manifests[i], writer.uint32(/* id 20, wireType 2 =*/162).fork(), _depth + 1).ldelim();
+            if (message.publishedTimestamp != null && $Object.hasOwnProperty.call(message, "publishedTimestamp") && !$Object.is(message.publishedTimestamp, 0))
+                writer.uint32(/* id 41, wireType 1 =*/329).double(message.publishedTimestamp);
             if (message.giftAdvertisement != null && $Object.hasOwnProperty.call(message, "giftAdvertisement"))
                 $root.p2p.SourceAdvertisementConfig.encode(message.giftAdvertisement, writer.uint32(/* id 55, wireType 2 =*/442).fork(), _depth + 1).ldelim();
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
@@ -358,6 +369,15 @@ export const p2p = $root.p2p = (() => {
                         message.giftAdvertisement = $root.p2p.SourceAdvertisementConfig.decode(reader, reader.size(), $undefined, _depth + 1, message.giftAdvertisement);
                         continue;
                     }
+                case 41: {
+                        if (wireType !== 1)
+                            break;
+                        if (!$Object.is(value = reader.double(), 0))
+                            message.publishedTimestamp = value;
+                        else
+                            delete message.publishedTimestamp;
+                        continue;
+                    }
                 }
                 reader.skipType(wireType, _depth, tag);
                 if (!reader.discardUnknown) {
@@ -458,6 +478,9 @@ export const p2p = $root.p2p = (() => {
                 if (error)
                     return "giftAdvertisement." + error;
             }
+            if (message.publishedTimestamp != null && $Object.hasOwnProperty.call(message, "publishedTimestamp"))
+                if (typeof message.publishedTimestamp !== "number")
+                    return "publishedTimestamp: number expected";
             return null;
         };
 
@@ -538,6 +561,9 @@ export const p2p = $root.p2p = (() => {
                     throw $TypeError(".p2p.Source.giftAdvertisement: object expected");
                 message.giftAdvertisement = $root.p2p.SourceAdvertisementConfig.fromObject(object.giftAdvertisement, _depth + 1);
             }
+            if (object.publishedTimestamp != null)
+                if (!$Object.is($Number(object.publishedTimestamp), 0))
+                    message.publishedTimestamp = $Number(object.publishedTimestamp);
             return message;
         };
 
@@ -576,6 +602,7 @@ export const p2p = $root.p2p = (() => {
                     if (options.bytes !== $Array)
                         object.iconBytes = $util.newBuffer(object.iconBytes);
                 }
+                object.publishedTimestamp = 0;
                 object.giftAdvertisement = null;
             }
             if (message.name != null && $Object.hasOwnProperty.call(message, "name"))
@@ -610,6 +637,8 @@ export const p2p = $root.p2p = (() => {
                 for (let j = 0; j < message.manifests.length; ++j)
                     object.manifests[j] = $root.album.Manifest.toObject(message.manifests[j], options, _depth + 1);
             }
+            if (message.publishedTimestamp != null && $Object.hasOwnProperty.call(message, "publishedTimestamp"))
+                object.publishedTimestamp = options.json && !$isFinite(message.publishedTimestamp) ? $String(message.publishedTimestamp) : message.publishedTimestamp;
             if (message.giftAdvertisement != null && $Object.hasOwnProperty.call(message, "giftAdvertisement"))
                 object.giftAdvertisement = $root.p2p.SourceAdvertisementConfig.toObject(message.giftAdvertisement, options, _depth + 1);
             return object;
@@ -1979,6 +2008,7 @@ export const album = $root.album = (() => {
          * @property {string|null} [extendIpfsHash] Manifest extendIpfsHash
          * @property {number|null} [albumNum] Manifest albumNum
          * @property {number|null} [sceneNum] Manifest sceneNum
+         * @property {number|Long|null} [size] Manifest size
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -2051,6 +2081,14 @@ export const album = $root.album = (() => {
         Manifest.prototype.sceneNum = 0;
 
         /**
+         * Manifest size.
+         * @member {number|Long} size
+         * @memberof album.Manifest
+         * @instance
+         */
+        Manifest.prototype.size = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+        /**
          * Creates a new Manifest instance using the specified properties.
          * @function create
          * @memberof album.Manifest
@@ -2092,6 +2130,8 @@ export const album = $root.album = (() => {
                 writer.uint32(/* id 20, wireType 0 =*/160).int32(message.albumNum);
             if (message.sceneNum != null && $Object.hasOwnProperty.call(message, "sceneNum") && message.sceneNum !== 0)
                 writer.uint32(/* id 21, wireType 0 =*/168).int32(message.sceneNum);
+            if (message.size != null && $Object.hasOwnProperty.call(message, "size") && (typeof message.size === "object" ? message.size.low || message.size.high : message.size !== 0))
+                writer.uint32(/* id 30, wireType 0 =*/240).int64(message.size);
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -2194,6 +2234,15 @@ export const album = $root.album = (() => {
                             delete message.sceneNum;
                         continue;
                     }
+                case 30: {
+                        if (wireType !== 0)
+                            break;
+                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
+                            message.size = value;
+                        else
+                            delete message.size;
+                        continue;
+                    }
                 }
                 reader.skipType(wireType, _depth, tag);
                 if (!reader.discardUnknown) {
@@ -2257,6 +2306,9 @@ export const album = $root.album = (() => {
             if (message.sceneNum != null && $Object.hasOwnProperty.call(message, "sceneNum"))
                 if (!$util.isInteger(message.sceneNum))
                     return "sceneNum: integer expected";
+            if (message.size != null && $Object.hasOwnProperty.call(message, "size"))
+                if (!$util.isInteger(message.size) && !(message.size && $util.isInteger(message.size.low) && $util.isInteger(message.size.high)))
+                    return "size: integer|Long expected";
             return null;
         };
 
@@ -2293,6 +2345,16 @@ export const album = $root.album = (() => {
             if (object.sceneNum != null)
                 if ($Number(object.sceneNum) !== 0)
                     message.sceneNum = object.sceneNum | 0;
+            if (object.size != null)
+                if (typeof object.size === "object" ? object.size.low || object.size.high : $Number(object.size) !== 0)
+                    if ($util.Long)
+                        message.size = $util.Long.fromValue(object.size, false);
+                    else if (typeof object.size === "string")
+                        message.size = $parseInt(object.size, 10);
+                    else if (typeof object.size === "number")
+                        message.size = object.size;
+                    else if (typeof object.size === "object")
+                        message.size = new $util.LongBits(object.size.low >>> 0, object.size.high >>> 0).toNumber();
             return message;
         };
 
@@ -2319,6 +2381,11 @@ export const album = $root.album = (() => {
                 object.extendIpfsHash = "";
                 object.albumNum = 0;
                 object.sceneNum = 0;
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, false);
+                    object.size = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
+                } else
+                    object.size = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
             }
             if (message.sourceAddress != null && $Object.hasOwnProperty.call(message, "sourceAddress"))
                 object.sourceAddress = message.sourceAddress;
@@ -2330,6 +2397,13 @@ export const album = $root.album = (() => {
                 object.albumNum = message.albumNum;
             if (message.sceneNum != null && $Object.hasOwnProperty.call(message, "sceneNum"))
                 object.sceneNum = message.sceneNum;
+            if (message.size != null && $Object.hasOwnProperty.call(message, "size"))
+                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
+                    object.size = typeof message.size === "number" ? $BigInt(message.size) : $util.Long.fromBits(message.size.low >>> 0, message.size.high >>> 0, false).toBigInt();
+                else if (typeof message.size === "number")
+                    object.size = options.longs === $String ? $String(message.size) : message.size;
+                else
+                    object.size = options.longs === $String ? $util.Long.prototype.toString.call(message.size) : options.longs === $Number ? new $util.LongBits(message.size.low >>> 0, message.size.high >>> 0).toNumber() : message.size;
             return object;
         };
 

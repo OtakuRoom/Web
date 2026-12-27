@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { peerIdFromString } from '@libp2p/peer-id'
 import { p2p } from '../../src/content/schema/user.static.js'
-import { canAddSource, canViewSource, catalogAllowsStoredPath, catalogSourceNames, catalogSources, decodeSourcePolicy } from '../../src/content/source-policy'
+import { canAddSource, canViewSource, catalogAllowsStoredPath, catalogSourceNames, catalogSources, decodeSourcePolicy } from '../../src/catalog/policy'
 
 const a = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
 const b = 'k51qzi5uqu5diawzktwy3wpi6urg11uya4ykceva88yde9j44fzcalo4nspjga'

@@ -234,7 +234,7 @@ describe('account identity and authoritative wallet',()=>{
     expect(exchangeInvitation).toHaveBeenCalledTimes(1)
     await session.checkInvitation('user-a')
     a.purchase.mockRejectedValueOnce(Error('Lost purchase receipt'))
-    const item={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',packet:'packet'}
+    const item={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     await expect(session.purchase(item)).rejects.toThrow('unknown')
     expect(state()).toMatchObject({issue:'unknown-outcome',invitationUncertain:true})
     expect(state()).not.toHaveProperty('invitationRetryAllowed')
@@ -388,7 +388,7 @@ describe('account identity and authoritative wallet',()=>{
     const a=adapter(), first=make(a)
     await first.session.start()
     storage.setItem=async()=>{throw Error('IDB commit rejected')}
-    await expect(first.session.purchase({kind:'scene',sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',packet:'packet'})).rejects.toThrow('storage unavailable')
+    await expect(first.session.purchase({kind:'scene',sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'})).rejects.toThrow('storage unavailable')
     expect(a.purchase).not.toHaveBeenCalled()
     expect(first.state()).toEqual({status:'error'})
   })
@@ -416,7 +416,7 @@ describe('account identity and authoritative wallet',()=>{
     const a=adapter(),first=make(a)
     await first.session.start()
     const authorize=first.session.authorizer()
-    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',packet:'packet'}
+    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     await authorize(scene)
     a.userDetail.mockRejectedValueOnce(Object.assign(Error('Expired'),{code:13000}))
     await first.session.refreshBalance()
@@ -434,7 +434,7 @@ describe('account identity and authoritative wallet',()=>{
     await first.session.start()
     a.userDetail.mockRejectedValueOnce(Object.assign(Error('Expired'),{code:13000}))
     a.reauthenticate.mockRejectedValueOnce(Object.assign(Error('Unavailable'),{code:'unavailable'}))
-    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',packet:'packet'}
+    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     await expect(first.session.purchase(scene)).rejects.toThrow()
     expect(a.purchase).not.toHaveBeenCalled()
     expect(raw.has('otakuroom-pending-purchases-v1')).toBe(false)
@@ -444,7 +444,7 @@ describe('account identity and authoritative wallet',()=>{
     const {make,adapter}=fixture()
     const a=adapter(),first=make(a)
     await first.session.start()
-    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',packet:'packet'}
+    const scene={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     a.purchase.mockRejectedValueOnce(Object.assign(Error('Session expired'),{code}))
     await expect(first.session.purchase(scene)).rejects.toThrow('Purchase denied')
     expect(a.purchase).toHaveBeenCalledTimes(1)
@@ -455,7 +455,7 @@ describe('account identity and authoritative wallet',()=>{
     const {make,adapter,raw}=fixture()
     const a=adapter(), first=make(a)
     await first.session.start()
-    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',packet:'real-packet'}
+    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',edition:'album-1',packet:'real-packet'}
     expect(await first.session.purchase(request)).toBe('0123456789abcdef')
     expect(first.state()).toEqual({status:'signed-in',userId:'user-a',coin:20,lastCost:1.5})
     expect(await first.session.purchase(request)).toBe('0123456789abcdef')
@@ -474,7 +474,7 @@ describe('account identity and authoritative wallet',()=>{
     const {make,adapter,raw}=fixture()
     const a=adapter(), first=make(a)
     await first.session.start()
-    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',packet:'packet'}
+    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     a.purchase.mockRejectedValueOnce(Object.assign(new Error('lost'),{code:'unknown-outcome'}))
     await expect(first.session.purchase(request)).rejects.toThrow('unknown')
     expect(first.state()).toEqual({status:'signed-in',userId:'user-a',issue:'unknown-outcome'})
@@ -495,7 +495,7 @@ describe('account identity and authoritative wallet',()=>{
     const a=adapter(), first=make(a)
     await first.session.start()
     const authorize=first.session.authorizer()
-    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',packet:'packet'}
+    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     await authorize(request)
     await first.session.signIn(otherId)
     await expect(authorize({...request,kind:'attachment'})).rejects.toThrow('Account changed')
@@ -505,7 +505,7 @@ describe('account identity and authoritative wallet',()=>{
     const {make,adapter}=fixture()
     const a=adapter(), first=make(a)
     await first.session.start()
-    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',packet:'packet'}
+    const request={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',edition:'album-1',packet:'packet'}
     const abort=new AbortController()
     a.purchase.mockImplementationOnce(async()=>{abort.abort(); return {key:'0123456789abcdef',coin:19,costCoin:2.5}})
     await expect(first.session.purchase(request,abort.signal)).rejects.toThrow()
@@ -542,7 +542,7 @@ it('only clears this unwired purchase marker when the source is revoked during d
       storage.setItem=async(k,v)=>{await set(k,v);if(k===key && JSON.parse(v).length>1)allowed=false}
     }
     const authorize=session.authorizer(()=>{if(!allowed)throw Error('Source revoked')})
-    const target={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',packet:'AQID'}
+    const target={kind:'scene' as const,sourceAddress:'source',sceneIdentity:'scene',sceneIpfsHash:'cid',edition:'album-1',packet:'AQID'}
     await expect(authorize(target)).rejects.toThrow('policy refused')
     expect(sent).not.toHaveBeenCalled()
     expect(a.purchase).toHaveBeenCalledTimes(phase==='storage'?0:1)
@@ -555,7 +555,7 @@ it('limits recovery to this account, source, version and kind while keeping keys
   const a = adapter()
   const {session} = make(a)
   await session.start()
-  const item = {sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid'}
+  const item = {sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1'}
   const scene = {...item,kind:'scene' as const,packet:'scene-packet'}
   const file = {...item,kind:'attachment' as const,packet:'file-packet'}
   await session.purchase(scene)
@@ -584,7 +584,7 @@ it('opening a video scene only reuses attachment authorization until explicit pl
   const {make,adapter}=fixture()
   const a=adapter(),{session}=make(a)
   await session.start()
-  const target={sourceAddress:'source',sceneIdentity:'video',sceneIpfsHash:'cid'}
+  const target={sourceAddress:'source',sceneIdentity:'video',sceneIpfsHash:'cid',edition:'album-1'}
   const scene={...target,kind:'scene' as const,packet:'scene-packet'}
   const attachment={...target,kind:'attachment' as const,packet:'file-packet'}
   const open=session.authorizer(undefined,'scene')
@@ -601,7 +601,7 @@ it('keeps a missing attachment receipt separate from a successful scene charge',
   const a = adapter()
   const {session} = make(a)
   await session.start()
-  const item = {sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid'}
+  const item = {sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid',edition:'album-1'}
   const attachment = {...item,kind:'attachment' as const,packet:'file'}
   await session.purchase({...item,kind:'scene',packet:'scene'})
   a.purchase.mockRejectedValueOnce(Object.assign(new Error('lost reply'),{code:'unknown-outcome'}))

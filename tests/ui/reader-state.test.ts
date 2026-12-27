@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attachmentParentKeys, attachmentRows, moveAction, presentation, rightToLeft, visualMedia } from '../../src/reader-state'
+import { hasDisplayableText, attachmentParentKeys, attachmentRows, moveAction, presentation, rightToLeft, visualMedia } from '../../src/reader/state'
 
 describe('native reading navigation', () => {
   it('keeps stack single, honors tile directions and scroll layout', () => {
@@ -39,10 +39,25 @@ describe('native reading navigation', () => {
   })
   it('never embeds arbitrary executable or vector attachment data', () => {
     expect(visualMedia('image/png')).toBe('image')
-    expect(visualMedia('video/mp4')).toBe('video')
+    for (const mime of ['video/mp4', 'video/x-m4v', 'video/quicktime', 'video/webm', 'video/x-matroska', 'video/matroska']) {
+      expect(visualMedia(mime + '; codecs="example"')).toBe('video')
+    }
     expect(visualMedia('text/html; charset=utf-8')).toBe('text')
     expect(visualMedia('image/svg+xml')).toBe('unsupported')
     expect(visualMedia('application/octet-stream')).toBe('unsupported')
     expect(visualMedia('application/javascript')).toBe('unsupported')
+  })
+  it('rejects whitespace-only and directional formatting-only documents', () => {
+    expect(hasDisplayableText('  \u202e\u2060\u200d\ufeff')).toBe(false)
+    expect(hasDisplayableText('緑')).toBe(true)
+  })
+  it('preserves a usable sibling alongside an unreadable file and a duplicate directory name', () => {
+    const actions = [
+      { id: 'a', path: ['x', 'y', 'a.txt'], problem: 'read' as const },
+      { id: 'b', path: ['z', 'y', 'b.md'], media: new Blob(['x']) },
+      { id: 'c', path: ['.', 'c.txt'], problem: 'unsupported' as const },
+    ]
+    expect(attachmentRows(actions, attachmentParentKeys(actions[1])).map(row => [row.name, row.action]))
+      .toEqual([['x', undefined], ['z', undefined], ['y', undefined], ['b.md', 1], ['c', 2]])
   })
 })

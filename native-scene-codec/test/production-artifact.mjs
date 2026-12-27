@@ -117,16 +117,27 @@ try {
   await new Promise((done,reject)=>server.listen(0,'127.0.0.1',done).once('error',reject))
   const base = `http://127.0.0.1:${server.address().port}`
   browser = await chromium.launch({executablePath:process.env.MEDIA_TEST_CHROMIUM_EXECUTABLE||undefined,
-    args:['--disable-quic','--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
+    args:['--disable-quic','--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'],
     proxy:{server:'http://127.0.0.1:9',bypass:'127.0.0.1,localhost'},
   })
-  // Load the real built application shell with every external network path
-  // blocked, so this measurement never reaches a public UserServer.
-  const homeContext = await browser.newContext({locale:'en-US',serviceWorkers:'block'})
+  // Never contact real peers or a UserServer. Only the fixed-source test
+  // needs the same-origin media worker. Verify HTTP responses even from workers.
+  let localResponses=0, externalResponses=0
+  async function localContext(serviceWorkers='block') {
+    const context=await browser.newContext({locale:'en-US',viewport:{width:1440,height:900},serviceWorkers})
+    await context.routeWebSocket('**/*',socket=>socket.close())
+    await context.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort())
+    context.on('response',response=>{
+      if (response.url().startsWith(base+'/')) localResponses++
+      else if (/^https?:/.test(response.url())) externalResponses++
+    })
+    return context
+  }
+  const homeContext=await localContext()
   const home = await homeContext.newPage()
   const homeRequests=[]
   home.on('request',request=>{if(request.url().startsWith(base+'/'))homeRequests.push(new URL(request.url()).pathname)})
-  await home.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort())
   async function configResponse(action,status) {
     const [response]=await Promise.all([home.waitForResponse(base+'/config.json'),action()])
     assert.equal(response.status(),status)
@@ -141,7 +152,10 @@ try {
   const served=await home.request.get(base+'/config.json',{maxRedirects:0})
   assert.deepEqual(await served.body(),readFileSync(join(dist,'config.json')))
   await home.locator('.site-header').waitFor()
-  await home.locator('.source-tools').waitFor()
+  const addSource=home.getByRole('button',{name:'Add source',exact:true})
+  const explore=home.getByRole('link',{name:'Explore',exact:true})
+  await addSource.waitFor()
+  await explore.waitFor()
   await home.waitForTimeout(800)
   assert.ok(homeRequests.some(path=>path.startsWith('/assets/index-')),'actual application shell did not load')
   assert.equal(homeRequests.filter(path=>path==='/config.json').length,1)
@@ -171,7 +185,10 @@ try {
   await configResponse(()=>retry.click(),200)
   await home.locator('.site-header').waitFor()
   await home.locator('.search-view').waitFor()
-  assert.equal(await home.locator('.source-tools').count(),0)
+  await home.getByRole('link',{name:'Album',exact:true}).waitFor()
+  assert.equal(await addSource.count(),0)
+  assert.equal(await explore.count(),0)
+  assert.equal(await home.getByRole('button',{name:'Manage subscriptions'}).count(),0)
   assert.equal(await home.locator('.site-config-error').count(),0)
   assert.equal(homeRequests.filter(path=>path.includes('_native-production')).length,0)
   configOverride=undefined
@@ -179,7 +196,7 @@ try {
   await homeContext.close()
 
   for (const replacement of [false,true]) {
-    const context = await browser.newContext()
+    const context = await localContext()
     const page = await context.newPage()
     await page.route('**/*',route => {
       if (!route.request().url().startsWith(base+'/')) return route.abort()
@@ -290,16 +307,16 @@ try {
   const metadata={
     [signedPath]:[...p2p.Source.encode({name:'Synthetic deployment test',manifests:[{sourceAddress:sourceName,metaIpfsHash:manifestCid,albumNum:1,sceneNum:2}]}).finish()],
     [manifestCid]:[...album.AlbumMetaList.encode({albums:[{publicKey:publicKeyToProtobuf(key.publicKey),identity:'test-album',signature:await key.sign(encoder.encode('test-album')),ipfsHash:albumCid,ipfsHashSignature:await key.sign(encoder.encode(albumCid+'@1')),version:1,name:'Test album',sceneNum:2}]}).finish()],
+    [`/ipfs/${albumCid}/crop_thumbnail`]:[...readFileSync(join(inputs,'crop-thumbnail.jpg'))],
     [`/ipfs/${albumCid}/scene_meta_list`]:[...scenes.finish()],
   }
   configOverride={status:200,body:JSON.stringify(fixed)}
-  await verifyFixedSource({browser,base,client:chunkNames(dist).client,fixture,sourceName,signedPath,metadata,albumCid,sceneCid,videoCid,videoRoot,clip})
+  await verifyFixedSource({context:await localContext('allow'),base,client:chunkNames(dist).client,fixture,sourceName,signedPath,metadata,albumCid,sceneCid,videoCid,videoRoot,clip})
   configOverride=undefined
   async function openPage(root) {
-    const context=await browser.newContext()
+    const context=await localContext()
     const page=await context.newPage(), requests=[]
     page.on('request',request=>{if(request.url().startsWith(base+'/'))requests.push(new URL(request.url()).pathname)})
-    await page.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort())
     await page.goto(base)
     await page.locator('.site-header').waitFor()
     await page.waitForTimeout(300)
@@ -354,6 +371,9 @@ try {
   assert.match(missing.error,/assets for this page are unavailable/)
   assert.ok(missingTab.requests.filter(path=>path.includes('_native-production')).every(request=>request.startsWith('/'+nativePath+'/')))
   await missingTab.context.close()
+  assert.ok(localResponses>0)
+  assert.equal(externalResponses,0,'production harness received an external HTTP response')
+  console.log('Loopback isolation:',{localResponses,externalResponses})
   console.log('Rolling deployment: old and new pages loaded only their own version; missing old codec requested no authorization, no reload, and no source archive downloads.')
   console.log('Production codec: real Dart image/text/complex/video/attachment, wrong key, CENC VP9 frames, invalid CENC, and replaceable LibAV passed under strict CSP.')
 } finally {

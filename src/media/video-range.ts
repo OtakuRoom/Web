@@ -2,68 +2,109 @@ import type { NetworkClient } from '../network/client'
 import { CorruptMediaError } from './native-assets'
 
 export const rangeBytes = 256 * 1024
-export type VideoType = 'video/mp4' | 'video/webm'
+export type VideoType = 'video/mp4' | 'video/quicktime' | 'video/webm' | 'video/x-matroska'
+
 export interface VideoFile {
-  type: VideoType
-  size: number
+  readonly type: VideoType
+  readonly size: number
   read(offset: number, length: number, signal: AbortSignal): Promise<Uint8Array>
 }
 
-// Advertised ranges may span gigabytes. Individual UnixFS reads stay bounded.
-export function parseVideoRange(range: string | null, size: number) {
-  const match = range?.match(/^bytes=(\d*)-(\d*)$/i)
-  if (!match || (!match[1] && !match[2])) return
-  const start = Number(match[1])
-  const end = Number(match[2])
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return
-  const offset = match[1] ? start : Math.max(0, size - end)
-  const last = match[1] && match[2] ? Math.min(size-1, end) : size-1
-  if (offset > last) return
-  return {offset, length: last - offset + 1}
+function bmff(type: VideoType) {
+  return type === 'video/mp4' || type === 'video/quicktime'
 }
 
-// The path and its verified file CID stay in the authorizing page. Only the
-// selected video touches UnixFS, even when a scene contains several videos.
+/** The signed file tree has names and byte counts, but no codec metadata. */
+export function videoType(name: string, size: number): VideoType | undefined {
+  if (!Number.isSafeInteger(size) || size < 4) return
+  const extension = name.slice(name.lastIndexOf('.')).toLowerCase()
+  if (extension === '.webm') return 'video/webm'
+  if (extension === '.mkv') return 'video/x-matroska'
+  if (size < 12) return
+  if (extension === '.mov') return 'video/quicktime'
+  if (extension === '.mp4' || extension === '.m4v') return 'video/mp4'
+}
+
+/** A response may span gigabytes. Never truncate browser offsets to 32 bits. */
+export function parseVideoRange(header: string | null, size: number) {
+  if (!Number.isSafeInteger(size) || size <= 0 || !header || header.length > 100) return
+  const range = /^bytes=(\d*)-(\d*)$/i.exec(header)
+  if (!range) return
+  const first = Number(range[1])
+  const last = Number(range[2])
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return
+  if (!range[1]) {
+    const length = Math.min(last, size)
+    if (length) return { offset: size - length, length }
+    return
+  }
+  const end = range[2] ? Math.min(last, size - 1) : size - 1
+  if (first <= end) return { offset: first, length: end - first + 1 }
+}
+
+function checkSignature(type: VideoType, bytes: Uint8Array, size: number) {
+  if (bmff(type)) {
+    const atom = String.fromCharCode(...bytes.subarray(4, 8))
+    const length = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0)
+    // Older QuickTime writers can put media data before the movie index.
+    const known = atom === 'ftyp' || (type === 'video/quicktime' && ['moov', 'wide', 'mdat', 'free'].includes(atom))
+    if (known && (length === 1 || (length >= (atom === 'ftyp' ? 12 : 8) && length <= size))) return
+  } else if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return
+  throw new CorruptMediaError('Invalid video header.')
+}
+
+/**
+ * Keep the verified UnixFS path in the granting page. A pending policy returns
+ * its wake-up promise. Waking only means it is time to check that policy again.
+ */
 export function videoFile(
-  network: Pick<NetworkClient, 'statFile' | 'readFileRange'>, verify: (signal: AbortSignal) => void | Promise<void>,
+  network: Pick<NetworkClient, 'statFile' | 'readFileRange'>,
+  verify: (signal: AbortSignal) => void | Promise<void>,
   path: string, size: number, type: VideoType,
 ): VideoFile {
+  const prefix = bmff(type) ? 12 : 4
+  if (!Number.isSafeInteger(size) || size < prefix) throw new CorruptMediaError('Invalid video size.')
   let cid: string | undefined
-  let checked = false
-  const prefix = type === 'video/mp4' ? 12 : 4
-  function checkHeader(bytes: Uint8Array) {
-    checked = type === 'video/mp4' ? bytes.length >= prefix && new TextDecoder().decode(bytes.subarray(4,8)) === 'ftyp'
-      : bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3
-    if (!checked) throw new CorruptMediaError('Invalid video header.')
+  let identified = false
+
+  function permission(signal: AbortSignal) {
+    signal.throwIfAborted()
+    return verify(signal)
   }
+
   return {
     size, type,
     async read(offset, length, signal) {
-      if (offset < 0 || length < 1 || length > rangeBytes || offset + length > size) throw new RangeError()
-      // Only a pending policy yields. Always recheck synchronously before
-      // starting a read or delivering bytes, including after each wake-up.
+      if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 ||
+          length < 1 || length > rangeBytes || offset > size - length) throw new RangeError('Invalid video range.')
+      // Avoid an asynchronous gap between a synchronous permission decision
+      // and I/O. The same checks apply to data from the offline block cache.
       let pending: void | Promise<void>
-      signal.throwIfAborted()
-      while ((pending = verify(signal))) await pending
+      while ((pending = permission(signal))) await pending
       if (!cid) {
-        const file = await network.statFile(path, {signal})
-        signal.throwIfAborted()
-        while ((pending = verify(signal))) await pending
-        if (file.size !== BigInt(size)) throw new CorruptMediaError('Video size mismatch.')
-        cid = file.cid
+        const stat = await network.statFile(path, { signal })
+        while ((pending = permission(signal))) await pending
+        if (!stat.cid || stat.size !== BigInt(size) || (cid && stat.cid !== cid)) {
+          throw new CorruptMediaError('Video does not match its attachment.')
+        }
+        cid = stat.cid
       }
-      // Safari can start with a two-byte probe, then seek to the tail index.
-      if (!checked && (offset !== 0 || length < prefix)) {
-        const start = await network.readFileRange(cid, {offset:0, length:prefix, signal})
-        signal.throwIfAborted()
-        while ((pending = verify(signal))) await pending
-        checkHeader(start)
+      // A two-byte probe or a tail-index seek can be the first request.
+      if (!identified && (offset !== 0 || length < prefix)) {
+        const start = await network.readFileRange(cid, { offset: 0, length: prefix, signal })
+        while ((pending = permission(signal))) await pending
+        if (start.byteLength !== prefix) throw new CorruptMediaError('Short video header.')
+        checkSignature(type, start, size)
+        identified = true
+        if (offset + length <= prefix) return start.slice(offset, offset + length)
       }
-      const bytes = await network.readFileRange(cid, {offset, length, signal})
-      signal.throwIfAborted()
-      while ((pending = verify(signal))) await pending
-      if (bytes.length !== length) throw new CorruptMediaError('Short video data.')
-      if (!checked) checkHeader(bytes)
+      const bytes = await network.readFileRange(cid, { offset, length, signal })
+      while ((pending = permission(signal))) await pending
+      if (bytes.byteLength !== length) throw new CorruptMediaError('Short video data.')
+      if (!identified) {
+        checkSignature(type, bytes, size)
+        identified = true
+      }
       return bytes
     },
   }

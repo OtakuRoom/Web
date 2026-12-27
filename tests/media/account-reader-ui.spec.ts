@@ -1,87 +1,123 @@
-import {expect,test} from '@playwright/test'
+import {expect,test,type Page} from '@playwright/test'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 
-import { fixtureModule } from './reader-fixture'
+import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, purchases, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
+import { swipeReader } from './reader-touch'
 
-test('page controls stop at the scene boundary without spending on the next scene', async ({page}) => {
+async function historyFromReader(page: Page) {
+  await page.locator('.reader-options').click()
+  await page.getByRole('dialog').getByRole('link', { name: 'History', exact: true }).click()
+  await expect(page).toHaveURL('/history')
+}
+
+async function setDirection(page: Page, choice: string) {
+  await page.locator('.reader-options').click()
+  const select = page.getByLabel('Reading direction')
+  await select.selectOption(choice)
+  await expect(select).toHaveValue(choice)
+  await page.keyboard.press('Escape')
+}
+
+async function zoom(page: Page, times: number) {
+  const compact = page.viewportSize()!.width <= 756
+  if (compact) await page.locator('.reader-options').click()
+  const control = page.getByRole('button',{name:times ? 'Zoom in' : 'Reset zoom'})
+  for (let i=0; i<Math.max(times,1); i++) await control.click()
+  if (compact) await page.keyboard.press('Escape')
+}
+
+test('page controls stop at the scene boundary and navigation alone never spends', async ({page}) => {
   const fixture=fixtureModule.replaceAll('actionNum:1','actionNum:2')
     .replace("actions:[{id:'one',media:await image()}]", "actions:[{id:'one',media:await image()},{id:'two',media:await image()}]")
     .replace("if(new TextDecoder().decode(body.sceneEncryptionData??body.attachmentEncryptionData)==='two')throw Error('fake response lost');", '')
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.route('**/src/app/runtime.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture/scene/one')
-  await page.getByRole('button',{name:'Read using coins'}).click()
+  await page.goto(scenePath())
+  await confirmScene(page,0)
   await expect(page.locator('.reader-stage img')).toBeVisible()
-  const count=()=>page.evaluate(()=>Number(localStorage.getItem('test-purchases')??0))
-  const next=page.getByRole('button',{name:'Next page'})
+  const next=page.getByRole('button',{name:'Next image'})
   await next.click()
   await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
   await expect(next).toBeDisabled()
-  await page.locator('.scene-reader').focus()
-  await page.keyboard.press('ArrowRight')
-  await expect(page).toHaveURL(/\/scene\/one$/)
-  expect(await count()).toBe(1)
-  await page.getByRole('button',{name:'Next scene'}).click()
-  await expect(page).toHaveURL(/\/scene\/two$/)
+  await expect(page.locator('.reader-stage img')).toHaveAttribute('alt','Page 2')
+  await page.locator('.reader-stage img').evaluate((image:HTMLImageElement)=>image.decode())
+  await page.locator('.scene-reader').press('ArrowRight')
+  await expect(page).toHaveURL(scenePath('two'))
+  await expect(page.getByTestId('confirm-scene')).toBeVisible()
+  expect(await purchases(page)).toBe(1)
+  await page.getByRole('button',{name:'Previous scene'}).press('Enter')
+  await expect(page).toHaveURL(scenePath())
+  await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
+  await page.getByRole('button',{name:'Next scene'}).press('Enter')
+  await expect(page).toHaveURL(scenePath('two'))
+  await confirmScene(page,1)
   await expect(page.locator('.reader-stage img')).toBeVisible()
-  expect(await count()).toBe(2)
+  expect(await purchases(page)).toBe(2)
 })
 
-test('RTL page keys stay within the scene while an actual touch swipe can cross it', async ({browser})=>{
+test('RTL page keys and an actual touch tap followed by a native or simulated swipe reach only a purchase prompt', async ({browser, browserName})=>{
   const context=await browser.newContext({hasTouch:true,viewport:{width:390,height:844}})
   try {
     const page=await context.newPage()
     const fixture=fixtureModule.replaceAll('actionNum:1','actionNum:2')
       .replace("layout:'stack',actions:[{id:'one',media:await image()}]", "layout:'tileRight',actions:[{id:'one',media:await image()},{id:'two',media:await image()}]")
       .replace("if(new TextDecoder().decode(body.sceneEncryptionData??body.attachmentEncryptionData)==='two')throw Error('fake response lost');", '')
-    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+    await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
     await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-    await page.goto('/album/view/fixture/scene/one')
+    await page.goto(scenePath())
     await page.getByRole('button',{name:'Read using coins'}).tap()
     const reader=page.locator('.scene-reader'),stage=page.locator('.reader-stage')
     await expect(stage.locator('img')).toHaveCount(2)
-    await expect(page.getByRole('button',{name:'Previous page'})).toBeDisabled()
+    await expect(page.getByRole('button',{name:'Previous image'})).toBeDisabled()
     await reader.focus();await page.keyboard.press('ArrowRight')
     await expect(page.locator('.reader-progress')).toHaveText('1 / 2')
     await page.keyboard.press('ArrowLeft')
     await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
-    await expect(page.getByRole('button',{name:'Next page'})).toBeDisabled()
+    await expect(page.getByRole('button',{name:'Next image'})).toBeDisabled()
+    await expect(stage.locator('img').last()).toBeInViewport()
     await page.keyboard.press('ArrowLeft')
-    await expect(page).toHaveURL(/\/scene\/one$/)
-    expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+    await expect(page).toHaveURL(scenePath('two'))
+    await expect(page.getByTestId('confirm-scene')).toBeVisible()
+    expect(await purchases(page)).toBe(1)
+    await page.getByRole('button',{name:'Previous scene'}).press('Enter')
+    await expect(page).toHaveURL(scenePath())
+    await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
+    await expect(stage.locator('img').last()).toBeInViewport()
     const rect=(await stage.boundingBox())!,y=rect.y+rect.height/2,x=rect.x+rect.width/4
-    const cdp=await context.newCDPSession(page)
-    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
-    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+120,y}]})
-    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-    await expect(page).toHaveURL(/\/scene\/two$/)
+    await swipeReader(page, browserName, [{x,y}, {x:x+120,y}])
+    await expect(page).toHaveURL(scenePath('two'))
+    await confirmScene(page,1)
     await expect(stage.locator('img')).toHaveCount(2)
     expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('2')
     await page.getByRole('button',{name:'Previous scene'}).click()
-    await expect(page).toHaveURL(/\/scene\/one$/)
+    await expect(page).toHaveURL(scenePath('one'))
     await expect(stage.locator('img')).toHaveCount(2)
     expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('2')
   }finally{await context.close()}
 })
 
 test('only fresh reading gestures consume coins; history, reload and unknown targets do not replay',async({page})=>{
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   const count=()=>page.evaluate(()=>Number(localStorage.getItem('test-purchases')??0))
   const read=page.getByRole('button',{name:'Read using coins'})
 
-  await page.goto('/album/view/fixture/scene/one')
+  await page.goto(scenePath())
   await expect(read).toBeVisible()
   expect(await count()).toBe(0)
-  await page.goto('/album/view/fixture')
+  await page.goto(albumPath)
   await page.locator('a[href*="/scene/one"]').click()
+  await confirmScene(page,0)
   await expect(page.locator('.reader-stage img')).toBeVisible()
   await expect(page.locator('.reader-stage img')).toHaveAttribute('alt','Page 1')
-  await page.locator('.account-panel > button').click()
-  await expect(page.locator('.account-wallet p')).toHaveText('Last purchase: 1 Coin')
+  await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('otakuroom-last-read-v1:')))).toBe(true)
+  await page.locator('.reader-options').click()
+  await expect(page.getByRole('dialog').getByRole('link',{name:/Account/})).toContainText('Last purchase 1 Coins')
   expect(await count()).toBe(1)
-  await page.reload()
+  // Use the page's native reload. Firefox's remote reload command can append
+  // another entry, hiding the actual Back path between the album and scene.
+  await Promise.all([page.waitForEvent('load'), page.evaluate(() => location.reload())])
   await expect(read).toBeVisible()
   expect(await count()).toBe(1)
   await page.goBack()
@@ -91,6 +127,7 @@ test('only fresh reading gestures consume coins; history, reload and unknown tar
   expect(await count()).toBe(1)
   await page.goBack()
   await page.locator('a[href*="/scene/two"]').click()
+  await confirmScene(page,1)
   await expect(page.getByText('The previous purchase could not be confirmed. It will not be repeated automatically.')).toBeVisible()
   expect(await count()).toBe(2)
   await expect(read).toHaveCount(0)
@@ -98,21 +135,21 @@ test('only fresh reading gestures consume coins; history, reload and unknown tar
   await page.reload()
   await expect(page.getByText('The previous purchase could not be confirmed. It will not be repeated automatically.')).toBeVisible()
   expect(await count()).toBe(2)
-  await page.evaluate(async()=>{
+  await page.evaluate(async({sourceAddress,sceneIpfsHash})=>{
     const {accountSession}=await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
     const before=accountSession.authorizer()
     await accountSession.signIn('z'.repeat(32))
-    await before({kind:'attachment',sourceAddress:'fixture',packet:'attachment',sceneIdentity:'one',sceneIpfsHash:'cid'}).then(()=>{throw Error('Old reader unexpectedly authorized')},()=>{})
-  })
+    await before({kind:'attachment',sourceAddress,packet:btoa('attachment'),sceneIdentity:'one',sceneIpfsHash,edition:'first'}).then(()=>{throw Error('Old reader unexpectedly authorized')},()=>{})
+  }, {sourceAddress:sourceName,sceneIpfsHash:fixtureCid('reader-one')})
   expect(await count()).toBe(2)
 })
 
 
 test('foreground expiry recovers the same wallet; a rejected purchase waits for a new gesture',async({page})=>{
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   const count=(key:string)=>page.evaluate(key=>Number(localStorage.getItem(key)??0),key)
-  await page.goto('/album/view/fixture/scene/one')
+  await page.goto(scenePath())
   const read=page.getByRole('button',{name:'Read using coins'})
   await expect(read).toBeVisible()
   await page.evaluate(()=>{localStorage.setItem('test-expired','yes');localStorage.setItem('test-denied','yes')})
@@ -135,17 +172,20 @@ test('missing pinned reader resources are not reloaded or repurchased by the old
     "return {layout:'stack',actions:[{id:'one',media:await image()}]}",
     "throw new NativeAssetUnavailableError()",
   )
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:missing}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:missing}))
   await page.addInitScript(()=>{
     localStorage.setItem('otakuroom-language','en')
     localStorage.setItem('test-page-loads',String(Number(localStorage.getItem('test-page-loads')??0)+1))
   })
-  await page.goto('/album/view/fixture/scene/one')
+  await page.goto(scenePath())
   await page.getByRole('button',{name:'Read using coins'}).click()
-  await expect(page.getByText('The reader resources for this page are unavailable.',{exact:false})).toBeVisible()
+  await expect(page.getByText('The reader for this version is unavailable.',{exact:false})).toBeVisible()
   await expect(page.getByRole('button',{name:'Read using coins'})).toHaveCount(0)
-  await page.locator('.reader-pagination a').first().click()
-  await expect(page.getByText('The reader resources for this page are unavailable.',{exact:false})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Reload content'})).toHaveCount(0)
+  await page.getByRole('button',{name:'Next scene'}).press('Enter')
+  await expect(page.getByTestId('confirm-scene')).toBeVisible()
+  await page.getByRole('button',{name:'Previous scene'}).press('Enter')
+  await expect(page.getByText('The reader for this version is unavailable.',{exact:false})).toBeVisible()
   expect(await page.evaluate(()=>[localStorage.getItem('test-purchases'),localStorage.getItem('test-page-loads')])).toEqual(['1','1'])
 })
 
@@ -154,15 +194,15 @@ test('missing lazy canvas after authorization stops the old reader instead of re
     "return {layout:'stack',actions:[{id:'one',media:await image()}]}",
     "return {layout:'stack',actions:[{id:'one',canvas:{config:{},textures:[]}}]}",
   )
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:canvas}))
-  await page.route('**/src/SharedCanvasReadOnly.vue*',route=>route.abort())
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:canvas}))
+  await page.route('**/src/reader/CanvasLayer.vue*',route=>route.abort())
   await page.addInitScript(()=>{
     localStorage.setItem('otakuroom-language','en')
     localStorage.setItem('test-page-loads',String(Number(localStorage.getItem('test-page-loads')??0)+1))
   })
-  await page.goto('/album/view/fixture/scene/one')
+  await page.goto(scenePath())
   await page.getByRole('button',{name:'Read using coins'}).click()
-  await expect(page.getByText('The reader resources for this page are unavailable.',{exact:false})).toBeVisible()
+  await expect(page.getByText('The reader for this version is unavailable.',{exact:false})).toBeVisible()
   await expect(page.getByRole('button',{name:'Read using coins'})).toHaveCount(0)
   expect(await page.evaluate(()=>[localStorage.getItem('test-purchases'),localStorage.getItem('test-page-loads')])).toEqual(['1','1'])
 })
@@ -173,7 +213,7 @@ for(const outcome of ['success','partial','denied','unknown']){
     const fixture=fixtureModule
       .replaceAll('actionNum:1','actionNum:2')
       .replace('const image=async',outcome==='partial'
-        ? "scenes.push({...scenes[1],identity:'three',ipfsHash:'scene-three'});const image=async" : 'const image=async')
+        ? "scenes.push({...scenes[1],identity:'three',ipfsHash:'"+fixtureCid('reader-three')+"'});const image=async" : 'const image=async')
       .replace("coinInfo:{coin:7}","coinInfo:{coin:Number(localStorage.getItem('test-wallet')??9)}")
       .replace("if(new TextDecoder().decode(body.sceneEncryptionData??body.attachmentEncryptionData)==='two')throw Error('fake response lost');",
         `const second=new TextDecoder().decode(body.sceneEncryptionData??body.attachmentEncryptionData)==='two';
@@ -183,35 +223,35 @@ for(const outcome of ['success','partial','denied','unknown']){
       .replace("coinInfo:{coin:8},costCoin:1","coinInfo:{coin:balance},costCoin:1")
       .replace("actions:[{id:'one',media:await image()}]",`actions:[scene.identity==='two' && '${outcome}'==='partial' && intent!=='reload'
         ? {id:'one',problem:'read'} : {id:'one',media:await image()},{id:'two',media:await image()}]`)
-    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+    await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
     await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-    await page.goto('/album/view/fixture/scene/one')
+    await page.goto(scenePath())
     await page.getByRole('button',{name:'Read using coins'}).click()
     await expect(page.locator('.reader-stage img')).toBeVisible()
-    const warning=page.getByText('Slideshow may spend coins to unlock subsequent scenes.')
+    const warning=page.getByText(/Each scene is charged separately/)
     await expect(warning).toHaveCount(0)
     await page.clock.install()
     if(outcome==='success')await page.getByRole('button',{name:/Full screen/i}).click()
-    await page.getByRole('button',{name:'Slideshow'}).click()
-    await expect(warning).toBeVisible()
+    await startSlides(page,outcome==='partial'?2:1)
+    await expect(page.locator('.reader-end [aria-pressed]')).toHaveAttribute('aria-pressed','true')
     if(outcome==='success'){
       await page.clock.runFor(3000)
       await expect(page.locator('.scene-reader')).toHaveClass(/tools-hidden/)
-      await expect(warning).toBeVisible()
       await page.clock.runFor(1000)
     }else{
       await page.clock.runFor(4000)
     }
     await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
-    expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
-    await page.clock.runFor(4000)
-    await expect(page).toHaveURL(/\/scene\/two$/)
+    expect(await purchases(page)).toBe(1)
+    await expect(page.locator('.reader-stage img')).toHaveAttribute('alt','Page 2')
+    await page.clock.runFor(4400)
+    await expect(page).toHaveURL(scenePath('two'))
     if(outcome==='success'){
       await expect(page.locator('.reader-stage img')).toBeVisible()
-      await expect(page.getByRole('button',{name:'Slideshow'})).toHaveAttribute('aria-pressed','true')
-      await page.clock.runFor(4000)
+      await expect(page.locator('.reader-end [aria-pressed]')).toHaveAttribute('aria-pressed','true')
+      await page.clock.runFor(4400)
       await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
-      await expect(page.getByRole('button',{name:'Slideshow'})).toHaveAttribute('aria-pressed','false')
+      await expect(page.locator('.reader-end [aria-pressed=true]')).toHaveCount(0)
     }else if(outcome==='partial'){
       const play=page.getByRole('button',{name:'Slideshow'})
       await expect(play).toHaveAttribute('aria-pressed','false')
@@ -219,14 +259,14 @@ for(const outcome of ['success','partial','denied','unknown']){
       await page.getByRole('button',{name:'Reload content'}).click()
       await expect(page.locator('.reader-stage img')).toBeVisible()
       await page.clock.runFor(9000)
-      await expect(page).toHaveURL(/\/scene\/two$/)
+      await expect(page).toHaveURL(scenePath('two'))
       await expect(page.locator('.reader-progress')).toHaveText('1 / 2')
       await expect(play).toHaveAttribute('aria-pressed','false')
     }else{
       await expect(page.getByText(outcome==='denied'?'Not enough coins.':'The previous purchase could not be confirmed. It will not be repeated automatically.',{exact:true})).toBeVisible()
       if (outcome==='denied') {
-        await expect(page.getByText('Check or refresh your balance in Account, or return to the album.')).toBeVisible()
-        await expect(page.getByRole('link',{name:'Back to album'})).toBeVisible()
+        await expect(page.getByRole('button',{name:/Check balance/})).toBeVisible()
+        await expect(page.getByRole('button',{name:'Back to album'})).toBeVisible()
       }
     }
     await page.clock.runFor(12000)
@@ -239,26 +279,37 @@ for(const outcome of ['success','partial','denied','unknown']){
   })
 }
 
-test('short landscape fullscreen keeps reader controls and the slideshow warning reachable', async ({ page }) => {
+test('short landscape fullscreen keeps reader controls and the slideshow warning reachable', async ({ page, browserName }) => {
   const twoActions = fixtureModule.replaceAll('actionNum:1', 'actionNum:2')
     .replace("layout:'stack',actions:[{id:'one',media:await image()}]", "layout:'tileLeft',actions:[{id:'one',media:await image()},{id:'two',media:await image()}]")
-  await page.route('**/src/browse-content.ts*', route => route.fulfill({ contentType:'text/javascript', body:twoActions }))
+  await page.route('**/src/app/runtime.ts*', route => route.fulfill({ contentType:'text/javascript', body:twoActions }))
   await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'en'))
-  await page.goto('/album/view/fixture/scene/one')
+  await page.goto(scenePath())
   await page.getByRole('button', { name:'Read using coins' }).click()
   await expect(page.locator('.reader-stage img').first()).toBeVisible()
   await page.clock.install()
   const reader = page.locator('.scene-reader')
-  const warning = page.getByText('Slideshow may spend coins to unlock subsequent scenes.')
-  const cdp = await page.context().newCDPSession(page)
-  const { windowId } = await cdp.send('Browser.getWindowForTarget')
-  for (const width of [568, 667]) {
+  const warning = page.getByText(/Each scene is charged separately/)
+  const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : undefined
+  const windowId = (await cdp?.send('Browser.getWindowForTarget'))?.windowId
+  async function expectWindowRestored() {
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull()
     // Chromium headless shell cannot resize an OS-fullscreen window.
-    await expect.poll(async () => (await cdp.send('Browser.getWindowBounds', { windowId })).bounds.windowState).toBe('normal')
+    if (cdp) await expect.poll(async () => (await cdp.send('Browser.getWindowBounds', { windowId: windowId! })).bounds.windowState).toBe('normal')
+  }
+  // Firefox switches to the host screen size in native fullscreen. Run the
+  // same controls there and in the reader's in-page fallback at both sizes.
+  const modes = browserName === 'firefox' ? ['native', 'in-page'] : ['native']
+  for (const mode of modes) for (const width of [568, 667]) {
+    await expectWindowRestored()
     await page.setViewportSize({ width, height:320 })
-    await page.getByRole('button', { name:'Full screen' }).click()
+    if (mode === 'in-page') {
+      await reader.evaluate(element => Object.defineProperty(element, 'requestFullscreen', { value: undefined, configurable: true }))
+    }
+    await page.getByRole('button', { name:'Full Screen' }).click()
     await expect(reader).toHaveClass(/\bfull\b/)
-    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.classList.contains('scene-reader'))).toBe(true)
+    const nativeFullscreen = () => reader.evaluate(element => document.fullscreenElement === element)
+    await expect.poll(nativeFullscreen).toBe(mode === 'native')
     await reader.focus()
     await page.keyboard.press('Tab')
     const back = reader.getByRole('button', {name:'Back to album'})
@@ -267,36 +318,54 @@ test('short landscape fullscreen keeps reader controls and the slideshow warning
     await expect(back).toBeFocused()
     await expect(back).toBeVisible()
     await expect(reader.getByRole('button', {name:'Next scene'})).toBeVisible()
-    await page.getByLabel('Reading direction').selectOption('left')
-    await page.getByRole('button', { name:'Slideshow' }).click()
+    // Escape can be consumed by the browser to exit fullscreen before the
+    // dialog sees it. Close the options explicitly and stay in fullscreen.
+    await page.locator('.reader-options').click()
+    const options = page.getByRole('dialog', { name: 'More' })
+    const direction = options.getByLabel('Reading direction')
+    await direction.selectOption('left')
+    await expect(direction).toHaveValue('left')
+    await options.getByRole('button', { name: 'Close' }).click()
+    await expect(options).toHaveCount(0)
+    await expect.poll(nativeFullscreen).toBe(mode === 'native')
+    await page.getByRole('button', { name:'Slideshow',exact:true }).click()
+    const sheet = page.getByRole('dialog',{name:'Slideshow'})
+    await expect(sheet.getByRole('checkbox')).not.toBeChecked()
+    await sheet.getByRole('checkbox').check()
+    await warning.scrollIntoViewIfNeeded()
+    await expect(warning).toBeInViewport({ratio:1})
+    await sheet.getByRole('button',{name:'Start slideshow'}).scrollIntoViewIfNeeded()
+    await expect(sheet.getByRole('button',{name:'Start slideshow'})).toBeInViewport({ratio:1})
+    await expect(warning).toBeInViewport({ratio:1})
+    await page.clock.runFor(3000)
     await expect(warning).toBeVisible()
+    await sheet.getByRole('button',{name:'Start slideshow'}).click()
     const geometry = await reader.evaluate(element => {
-      const top = element.querySelector('.reader-head')!.getBoundingClientRect()
-      const bottom = element.querySelector('.reader-footer')!.getBoundingClientRect()
+      const top = element.querySelector('.reader-toolbar')!.getBoundingClientRect()
+      const bottom = element.querySelector('.reader-controls')!.getBoundingClientRect()
       const stage = element.querySelector('.reader-stage')!.getBoundingClientRect()
-      const warning = element.querySelector('.reader-slideshow-notice')!.getBoundingClientRect()
       return {
         width: window.innerWidth, height: window.innerHeight,
-        fits: top.top >= 0 && bottom.bottom <= window.innerHeight && stage.height > 0 && warning.top >= 0 && warning.bottom <= window.innerHeight,
+        fits: top.top >= 0 && bottom.bottom <= window.innerHeight && stage.height > 0,
       }
     })
-    expect(geometry).toEqual({ width, height: 320, fits: true })
+    const viewport = browserName === 'firefox' && mode === 'native'
+      ? await page.evaluate(() => ({ width: screen.width, height: screen.height }))
+      : { width, height: 320 }
+    expect(geometry).toEqual({ ...viewport, fits: true })
     await page.clock.runFor(3000)
     await expect(reader).toHaveClass(/tools-hidden/)
-    await expect(warning).toBeVisible()
-    await expect(page.getByRole('button', { name:'Show controls' })).toBeVisible()
-    await reader.focus()
-    await expect(page.locator('.reader-footer')).toBeVisible()
-    await page.getByRole('button', { name:'Slideshow' }).click()
+    await reader.press('Tab')
+    await expect(page.locator('.reader-controls')).toBeVisible()
+    await page.getByRole('button', { name:'Stop slideshow' }).click()
     await expect(warning).toHaveCount(0)
     await reader.focus()
     await page.keyboard.press('Escape')
     await expect(reader).not.toHaveClass(/\bfull\b/)
-    await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull()
-    await expect.poll(async () => (await cdp.send('Browser.getWindowBounds', { windowId })).bounds.windowState).toBe('normal')
+    await expectWindowRestored()
     expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBe('1')
   }
-  await cdp.detach()
+  await cdp?.detach()
 })
 
 const groupedFixture = fixtureModule
@@ -306,41 +375,40 @@ const groupedFixture = fixtureModule
     return group==='official'?official:group==='great'?[otherName]:[...official,otherName]
   },loadSourceNames=async()=>previewSourceNames(),`)
   .replace("isProductionReading=()=>false", "isProductionReading=()=>true")
+  .replace('currentPolicy={__v_isRef:true,value:undefined}', 'currentPolicy={__v_isRef:true,value:{official:[name],great:[otherName],blockedAdd:[],blockedViewAndAdd:[],regionAccessPolicies:[]}}')
   .replace("export const loadSourceSummary=async()=>source,loadSource=async()=>({source,albums:[album]}),", `const featured={...source,sourceName:otherName,name:'Featured test source'}
     export const loadSourceSummary=async address=>address===otherName?featured:source,
-      loadSource=async address=>address===otherName?{source:featured,albums:[{...album,identity:'featured',ipfsHash:'featured',sourceName:otherName,name:'Featured test album'}]}:{source,albums:[album]},`)
+      loadSource=async address=>address===otherName?{source:featured,albums:[{...album,identity:'featured',ipfsHash:'${fixtureCid('featured')}',sourceName:otherName,name:'Featured test album'}]}:{source,albums:[album]},`)
 
 test('home limits itself to official sources and subscriptions while search includes featured sources',async({page})=>{
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:groupedFixture}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:groupedFixture}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.goto('/')
-  const tabs = page.getByRole('group',{name:'Sources'})
-  const official = tabs.getByRole('button',{name:'Official sources'})
-  const featured = tabs.getByRole('button',{name:'Featured sources'})
-  const cards=page.locator('.source-grid .gallery-card')
-  await expect(cards).toHaveCount(1)
-  await official.click()
-  await expect(cards).toContainText('Test source')
-  await tabs.getByRole('button',{name:'Subscriptions'}).click()
-  await expect(cards).toHaveCount(0)
-  await expect(page.getByRole('link',{name:'Explore sources'})).toBeVisible()
-  await tabs.getByRole('button',{name:'All',exact:true}).click()
-  await expect(cards).toHaveCount(1)
-  await page.getByRole('link',{name:'Search albums',exact:true}).click()
-  const albums=page.locator('.album-grid .gallery-card')
-  await expect(albums).toHaveCount(2)
-  await featured.click()
-  await expect(albums).toHaveCount(1)
-  await expect(albums).toContainText('Featured test album')
-  await official.click()
-  await expect(albums).toHaveCount(1)
-  await expect(albums).toContainText('Test album')
+  const cards=page.locator('.source-grid .source-name')
+  await expect(cards).toHaveText(['Test source'])
+  await expect(page.locator('.album-tile')).toHaveCount(0)
+  await expect(page.getByText('Official sources')).toHaveCount(0)
+  await page.getByRole('link',{name:'Explore',exact:true}).click()
+  await expect(page.locator('.source-list strong')).toHaveText(['Featured test source'])
+  await expect(page.locator('.source-list .album-tile')).toHaveCount(0)
+  await page.getByRole('link',{name:'Global Search',exact:true}).click()
+  const albums=page.locator('.album-grid .card-meta strong')
+  await expect(albums).toHaveText(['Test album','Featured test album'])
+  await expect(page.locator('.source-list,.source-grid')).toHaveCount(0)
+  for (const [name,title] of [['Featured test source','Featured test album'],['Test source','Test album']]) {
+    await page.getByRole('button',{name:'Advanced Search'}).click()
+    const dialog=page.getByRole('dialog')
+    await dialog.getByRole('button',{name:'Reset'}).click()
+    await dialog.getByRole('checkbox',{name,exact:true}).check()
+    await dialog.getByRole('button',{name:'Apply'}).click()
+    await expect(albums).toHaveText([title])
+  }
 })
 
 test('catalog retry preserves the current filter and does not confuse failure with an empty result', async ({page}) => {
   const fixture = groupedFixture.replace('loadSource=async address=>address===otherName?',
     "loadSource=async address=>address===otherName && localStorage.getItem('test-catalog-fail')==='yes'?Promise.reject(Error('Fixture source unavailable')):address===otherName?")
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await page.addInitScript(()=>{localStorage.setItem('otakuroom-language','en');localStorage.setItem('test-catalog-fail','yes')})
   await page.goto('/search')
   const filter = page.getByRole('searchbox',{name:'Search albums'})
@@ -362,49 +430,50 @@ test('compact scene actions retain precise favorites, App links and unobstructed
   const fixture = groupedFixture.replace('loadSceneThumbnail=image', "loadSceneThumbnail=async()=>{throw Error('offline')}")
     .replace('coinInfo:{coin:9}', 'coinInfo:{coin:101}').replace('coinInfo:{coin:8}', 'coinInfo:{coin:100}')
     .replace("layout:'stack',actions:[{id:'one',media:await image()}]", "layout:'tileLeft',actions:[{id:'one',media:await image()},{id:'two',media:await image()}]")
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  const source='k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
-  const scene='/album/view/fixture/scene/one?source='+source
+  const scene=scenePath()
   const count=()=>page.evaluate(()=>Number(localStorage.getItem('test-purchases')??0))
-  const save=page.getByRole('button',{name:'Save to favorites'})
-  const remove=page.getByRole('button',{name:'Remove from favorites'})
+  const save=page.getByRole('button',{name:'Add to watchlist'})
+  const remove=page.getByRole('button',{name:'Remove from watchlist'})
   const app=page.getByRole('link',{name:'Open in OtakuRoom'})
   await page.setViewportSize({width:320,height:800})
   await page.goto(scene)
+  const options=page.locator('.reader-options')
+  await options.click()
   await expect(save).toBeVisible()
-  await expect(app).toHaveAttribute('href','https://go.otakuroom.net/album/view/fixture?scene=one')
+  await expect(app).toHaveAttribute('href','https://go.otakuroom.net/album/view/'+albumCid+'?scene=one')
   await save.click()
   await expect(remove).toHaveAttribute('aria-pressed','true')
   expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('otakuroom-favorites')!))).toEqual([{path:scene,title:'Test album · Scene one'}])
   expect(await count()).toBe(0)
-  await page.getByRole('button',{name:'Read using coins'}).click()
+  await page.keyboard.press('Escape')
+  await confirmScene(page,0)
   await expect(page.locator('.reader-stage img').first()).toBeVisible()
-  const options=page.locator('.reader-options > summary')
   await options.click()
-  await expect(app).toHaveAttribute('href','https://go.otakuroom.net/album/view/fixture?scene=one')
+  await expect(app).toHaveAttribute('href','https://go.otakuroom.net/album/view/'+albumCid+'?scene=one')
   await expect(remove).toBeVisible()
-  await options.click()
-  const language=page.locator('.language select')
+  await page.keyboard.press('Escape')
   for (const locale of ['en','ja']) {
-    await language.selectOption(locale)
+    await readerLanguage(page,locale)
     for (const width of [320,390]) {
       await page.setViewportSize({width,height:800})
       await page.evaluate(()=>window.scrollTo(0,0))
       const geometry=await page.locator('.scene-reader').evaluate(root=>{
         const bounds=(selector:string)=>root.querySelector(selector)!.getBoundingClientRect()
         const title=root.querySelector('.reader-title h1')!
-        const progress=root.querySelector('.reader-title span')!
-        const nav=document.querySelector('.site-nav')!.getBoundingClientRect()
+        const progress=root.querySelector('.reader-title p')!
+        const position=root.querySelector('.reader-title .scene-position')!
         const tools=[...root.querySelectorAll('.reader-controls button:not(:disabled),.reader-controls input,.reader-controls select')]
         return {
           stageY:bounds('.reader-stage').top, stageHeight:bounds('.reader-stage').height,
-          footerVisible:bounds('.reader-footer').bottom<=nav.top+1,
-          titleVisible:title.scrollWidth<=title.clientWidth+1 && title.clientWidth>120,
-          progressSingleLine:progress.getBoundingClientRect().height<=parseFloat(getComputedStyle(progress).fontSize)*1.6,
+          footerVisible:bounds('.reader-controls').bottom<=innerHeight+1,
+          titleVisible:title.scrollWidth<=title.clientWidth+1 && title.clientWidth>=(innerWidth<355?96:120),
+          progressSingleLine:progress.getBoundingClientRect().height<=parseFloat(getComputedStyle(progress).fontSize)*1.6 &&
+            position.getBoundingClientRect().right<=progress.getBoundingClientRect().right+1 && position.textContent?.includes('1 / 2'),
           toolsReachable:tools.every(tool=>{
             const rect=tool.getBoundingClientRect()
-            return tool.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))
+            return !tool.getClientRects().length || tool.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))
           })
         }
       })
@@ -413,70 +482,74 @@ test('compact scene actions retain precise favorites, App links and unobstructed
       expect(geometry).toMatchObject({footerVisible:true,titleVisible:true,progressSingleLine:true,toolsReachable:true})
     }
   }
-  await language.selectOption('en')
+  await readerLanguage(page,'en')
   await options.click()
   await remove.click()
   await expect(save).toHaveAttribute('aria-pressed','false')
   expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('otakuroom-favorites')!))).toEqual([])
-  await save.click()
-  await options.click()
-  await page.getByRole('link',{name:'Favorites',exact:true}).click()
+  await save.press('Enter')
+  await expect(remove).toHaveAttribute('aria-pressed','true')
+  await page.keyboard.press('Escape')
+  await historyFromReader(page)
+  await page.getByRole('link',{name:'Watchlist',exact:true}).click()
   await page.getByRole('link',{name:'Test album · Scene one'}).click()
   await expect(page).toHaveURL(scene)
-  await expect(page.getByRole('button',{name:'Read',exact:true})).toBeVisible()
+  await expect(page.locator('.reader-stage img').first()).toBeInViewport()
+  await expect(page.getByTestId('confirm-scene')).toHaveCount(0)
   expect(await count()).toBe(1)
-  await page.goto('/album/view/fixture?source='+source)
+  await page.goto(albumPath)
   const artwork=page.locator('.scene-grid .card-artwork').first()
   await expect(artwork.getByRole('button',{name:/Retry/})).toBeVisible()
   for (const width of [320,390]) {
     await page.setViewportSize({width,height:800})
     const geometry=await artwork.evaluate(element=>{
-      const label=element.querySelector('.artwork-placeholder span')!.getBoundingClientRect()
+      const label=element.querySelector(':scope > span')!.getBoundingClientRect()
       const retry=element.querySelector('button')!.getBoundingClientRect()
       const card=element.getBoundingClientRect()
-      return {separated:label.bottom<=retry.top,usable:retry.height>=44&&retry.top>=card.top&&retry.bottom<=card.bottom}
+      return {separated:label.bottom<=retry.top || getComputedStyle(element.querySelector(':scope > span')!).clipPath !== 'none',
+        usable:retry.height>=44&&retry.top>=card.top&&retry.bottom<=card.bottom &&
+          element.querySelector('button')!.contains(document.elementFromPoint(retry.x+retry.width/2,retry.y+retry.height/2))}
     })
     expect(geometry).toEqual({separated:true,usable:true})
   }
 })
 
-test('continue reading saves only a successful scene for its account and returns to the manual read action',async({page})=>{
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:groupedFixture}))
+test('continue reading saves only a successful scene for its account and reopens an existing grant without another debit',async({page})=>{
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:groupedFixture}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  const source='k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
   const count=()=>page.evaluate(()=>Number(localStorage.getItem('test-purchases')??0))
   const continuation=page.getByRole('heading',{name:'Continue reading'})
   const read=page.getByRole('button',{name:'Read using coins'})
-  const history=page.getByRole('link',{name:'History',exact:true})
 
-  await page.goto('/album/view/fixture/scene/one?source='+source)
+  await page.goto(scenePath())
   await expect(read).toBeVisible()
-  await history.click()
+  await historyFromReader(page)
   await expect(continuation).toHaveCount(0)
   expect(await count()).toBe(0)
-  await page.goto('/album/view/fixture/scene/one?source='+source)
+  await page.goto(scenePath())
   await expect(read).toBeVisible()
   await page.evaluate(()=>localStorage.setItem('test-denied','yes'))
   await read.click()
-  await expect(page.getByText('Reading was not authorized.',{exact:false})).toBeVisible()
-  await history.click()
+  await expect(page.getByText('Purchase declined.',{exact:false})).toBeVisible()
+  await historyFromReader(page)
   await expect(continuation).toHaveCount(0)
   expect(await count()).toBe(0)
 
-  await page.goto('/album/view/fixture/scene/one?source='+source)
+  await page.goto(scenePath())
   await read.click()
   await expect(page.locator('.reader-stage img')).toBeVisible()
   expect(await count()).toBe(1)
-  await history.click()
+  await historyFromReader(page)
   await expect(continuation).toBeVisible()
   await page.getByRole('link',{name:'Test album · Scene one',exact:true}).click()
-  await expect(page.getByRole('button',{name:'Read',exact:true})).toBeVisible()
+  await expect(page.locator('.reader-stage img').first()).toBeInViewport()
+  await expect(page.getByTestId('confirm-scene')).toHaveCount(0)
   expect(await count()).toBe(1)
 
-  await page.goto('/album/view/fixture/scene/two?source='+source)
+  await page.goto(scenePath('two'))
   await read.click()
   await expect(page.getByText('The previous purchase could not be confirmed. It will not be repeated automatically.')).toBeVisible()
-  await history.click()
+  await historyFromReader(page)
   await expect(page.getByRole('link',{name:'Test album · Scene one',exact:true})).toBeVisible()
   await expect(page.getByRole('link',{name:'Test album · Scene two',exact:true})).toHaveCount(0)
   expect(await count()).toBe(2)
@@ -494,7 +567,7 @@ test('continue reading saves only a successful scene for its account and returns
 
   await page.evaluate(()=>localStorage.setItem('test-source-revoked','yes'))
   await page.reload()
-  await expect(page.getByRole('heading',{name:'History'})).toBeVisible()
+  await expect(page.getByRole('group',{name:'History'})).toBeVisible()
   await expect(continuation).toHaveCount(0)
   await page.evaluate(()=>localStorage.removeItem('test-source-revoked'))
   await page.reload()
@@ -513,16 +586,16 @@ for(const outcome of ['failed','cancelled']){
       outcome==='failed' ? "throw Error('synthetic decode failure')" :
         "await new Promise(resolve=>{window.addEventListener('fixture-decode',resolve,{once:true});window.fixtureDecodeStarted=true});const media=await image();window.fixtureDecodeFinished=true;return {layout:'stack',actions:[{id:'one',media}]}",
     )
-    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+    await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
     await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-    await page.goto('/album/view/fixture/scene/one')
+    await page.goto(scenePath())
     await page.getByRole('button',{name:'Read using coins'}).click()
     if(outcome==='failed'){
       await expect(page.getByRole('button',{name:'Reload content'})).toBeVisible()
     }else{
       await page.waitForFunction(()=>Reflect.get(window,'fixtureDecodeStarted')===true)
     }
-    await page.getByRole('link',{name:'History',exact:true}).click()
+    await historyFromReader(page)
     if(outcome==='cancelled'){
       await page.evaluate(()=>window.dispatchEvent(new Event('fixture-decode')))
       await page.waitForFunction(()=>Reflect.get(window,'fixtureDecodeFinished')===true)
@@ -534,7 +607,7 @@ for(const outcome of ['failed','cancelled']){
 }
 
 test('clear active album filters without opening advanced and explain an inconsistent scene range',async({page})=>{
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.goto('/search')
   await expect(page.getByRole('link',{name:/Test album/})).toBeVisible()
@@ -542,36 +615,40 @@ test('clear active album filters without opening advanced and explain an inconsi
   const clear=page.getByRole('button',{name:'Clear filters'})
   await search.fill('zzzzzzzzzzzz')
   await expect(page.getByText('No matching results.')).toBeVisible()
-  await expect(page.locator('.advanced-filters')).not.toHaveAttribute('open')
+  await expect(page.getByRole('button',{name:'Advanced Search'})).toHaveAttribute('aria-expanded','false')
   await expect(clear).toBeVisible()
   await clear.click()
   await expect(page.getByRole('link',{name:/Test album/})).toBeVisible()
-  await page.getByRole('button',{name:'Filters',exact:true}).click()
+  await page.getByRole('button',{name:'Advanced Search',exact:true}).click()
   const minimum=page.getByRole('spinbutton',{name:'Minimum scenes'})
   const maximum=page.getByRole('spinbutton',{name:'Maximum scenes'})
   await minimum.fill('10')
   await maximum.fill('2')
-  await expect(page.getByRole('alert')).toHaveText('Minimum scenes cannot exceed maximum scenes.')
+  await expect(page.getByRole('alert')).toHaveText('Check the scene count range.')
   await expect(minimum).toHaveAttribute('aria-invalid','true')
   await expect(maximum).toHaveAttribute('aria-invalid','true')
-  await page.getByRole('dialog').getByRole('button',{name:'Clear filters'}).click()
+  await expect(page.getByRole('button',{name:'Apply',exact:true})).toBeDisabled()
+  await expect(minimum).toHaveAccessibleDescription('Check the scene count range.')
+  await expect(maximum).toHaveAccessibleDescription('Check the scene count range.')
+  await page.getByRole('dialog').getByRole('button',{name:'Reset'}).click()
   await expect(page.getByRole('alert')).toHaveCount(0)
   await page.getByRole('button',{name:'Apply',exact:true}).click()
   await expect(page.getByRole('link',{name:/Test album/})).toBeVisible()
 })
 
 test('return from reading to the same album scene filters without carrying them to another album',async({page})=>{
-  const fixture=fixtureModule.replace('albums:[album]','albums:[album,{...album,identity:"other",ipfsHash:"other",name:"Second album"}]')
-    .replace("ipfsHash:'scene-two',version:1,kind:0", "ipfsHash:'scene-two',version:1,kind:2")
-    .replace('loadAlbum=async()=>({source,album,scenes})','loadAlbum=async(cid)=>({source,album:cid==="other"?{...album,identity:"other",ipfsHash:"other",name:"Second album"}:album,scenes})')
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  const fixture=fixtureModule.replace('albums:[album]','albums:[album,{...album,identity:"other",ipfsHash:"'+fixtureCid('second-album')+'",name:"Second album"}]')
+    .replace("ipfsHash:'"+fixtureCid('reader-two')+"',version:1,kind:0", "ipfsHash:'"+fixtureCid('reader-two')+"',version:1,kind:2")
+    .replace('loadAlbum=async()=>({source,album,scenes})','loadAlbum=async(cid)=>({source,album:cid==="'+fixtureCid('second-album')+'"?{...album,identity:"other",ipfsHash:"'+fixtureCid('second-album')+'",name:"Second album"}:album,scenes})')
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture')
+  await page.goto(albumPath)
   await page.getByRole('button',{name:'Image',exact:true}).click()
   const query=page.locator('.list-filter[type=search]')
   await query.fill('Scene one')
   await expect(page.locator('.scene-grid li')).toHaveCount(1)
   await page.getByRole('link',{name:/Scene one/}).click()
+  await confirmScene(page,0)
   await expect(page.locator('.reader-stage img')).toBeVisible()
   await page.getByRole('button',{name:'Back to album'}).click()
   await expect(query).toHaveValue('Scene one')
@@ -585,16 +662,25 @@ test('return from reading to the same album scene filters without carrying them 
 })
 
 test('global search presents fast sources while preserving catalog order and ignoring a late old search',async({page})=>{
+  const sources = [
+    'k51qzi5uqu5dij1qf2jk33702v1xrudb9dd6mwe08dnmhghqe08au1ixy4dbjd',
+    'k51qzi5uqu5dgrxtmc7jbgf1z478idtyjq2eqvskbvxnkoj926mm97j730itam',
+    'k51qzi5uqu5dm1lpt143ibinkep0y032m9kpfg8r2y42i2n0fvifzm9oxjibfn',
+  ]
+  const ids = Object.fromEntries(['old','new'].map(generation=>[generation,
+    ['slow','alpha','beta'].map(title=>fixtureCid(title+generation))]))
   const fixture=fixtureModule
-    .replace('previewSourceNames=()=>[name],loadSourceNames=async()=>[name]','previewSourceNames=()=>["slow","fast","fail"],loadSourceNames=async()=>["slow","fast","fail"]')
+    .replace('previewSourceNames=()=>[name],loadSourceNames=async()=>[name]', 'previewSourceNames=()=>'+JSON.stringify(sources)+',loadSourceNames=async()=>previewSourceNames()')
     .replace('loadSource=async()=>({source,albums:[album]})', `loadSource=async(address)=>{
+      const [slow,fast,fail]=previewSourceNames()
       const generation=localStorage.getItem("fixture-generation")??"old"
-      if(address==="slow") await new Promise(resolve=>{window.fixtureRelease??={};window.fixtureRelease[generation]=resolve})
-      if(address==="fail") throw Error("Synthetic source failure")
-      const names=address==="fast"?["Alpha "+generation,"Beta "+generation]:["Slow "+generation]
-      return {source:{...source,sourceName:address,name:address},albums:names.map((name,i)=>({...album,identity:address+generation+i,ipfsHash:address+generation+i,sourceName:address,name}))}
+      if(address===slow) await new Promise(resolve=>{window.fixtureRelease??={};window.fixtureRelease[generation]=resolve})
+      if(address===fail) throw Error("Synthetic source failure")
+      const names=address===fast?["Alpha "+generation,"Beta "+generation]:["Slow "+generation]
+      const ids=${JSON.stringify(ids)}
+      return {source:{...source,sourceName:address,name:address},albums:names.map((name,i)=>({...album,identity:address+generation+i,ipfsHash:ids[generation][address===fast?i+1:0],sourceName:address,name}))}
     }`)
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.goto('/search')
   const cards=page.locator('.album-grid .card-meta strong')
@@ -604,9 +690,9 @@ test('global search presents fast sources while preserving catalog order and ign
   await query.fill('Beta old')
   await expect(cards.first()).toHaveText('Beta old')
   await expect(query).toBeFocused()
-  await page.getByRole('link',{name:'Browse',exact:true}).first().click()
+  await page.getByRole('link',{name:'Workshop',exact:true}).first().click()
   await page.evaluate(()=>localStorage.setItem('fixture-generation','new'))
-  await page.getByRole('link',{name:'Search albums',exact:true}).click()
+  await page.getByRole('link',{name:'Global Search',exact:true}).click()
   await query.fill('')
   await expect(cards).toHaveText(['Alpha new','Beta new'])
   const release=(which:string)=>page.evaluate(which=>{
@@ -623,20 +709,20 @@ test('global search presents fast sources while preserving catalog order and ign
 })
 
 test('focused short reader retains accessible controls and shares only the visible public scene',async({page})=>{
-  const source='k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
   const cid=CID.createV1(0x55,await sha256.digest(new TextEncoder().encode('synthetic public album'))).toString()
-  const fixture=groupedFixture.replace("ipfsHash:'fixture'","ipfsHash:'"+cid+"'")
+  const fixture=groupedFixture.replace("ipfsHash:'"+albumCid+"'","ipfsHash:'"+cid+"'")
     .replaceAll('actionNum:1','actionNum:2')
     .replace("actions:[{id:'one',media:await image()}]","actions:[{id:'one',media:await image()},{id:'two',media:await image()}]")
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await page.addInitScript(()=>{
     localStorage.setItem('otakuroom-language','en')
     Object.defineProperty(navigator,'clipboard',{value:{writeText:async(value:string)=>localStorage.setItem('test-copy',value)}})
   })
   await page.setViewportSize({width:667,height:375})
-  await page.goto('/album/view/'+cid+'/scene/one?source='+source)
-  await expect(page.locator('.site-header')).toBeVisible()
-  await page.getByRole('button',{name:'Read using coins'}).click()
+  await page.goto('/album/view/'+cid+'/scene/one?source='+sourceName)
+  await expect(page.locator('.reader-toolbar')).toBeVisible()
+  await expect(page.locator('.site-header')).toBeHidden()
+  await confirmScene(page,0)
   const reader=page.locator('.scene-reader')
   await expect(reader).toBeFocused()
   await page.keyboard.press('ArrowRight')
@@ -648,7 +734,8 @@ test('focused short reader retains accessible controls and shares only the visib
       await expect(page.locator('.site-nav')).toBeHidden()
     }
     const geometry=await reader.evaluate(root=>{
-      const controls=[...root.querySelectorAll('.reader-head > button,.reader-options>summary,.reader-thumb,.reader-controls button:not(:disabled),.reader-controls input,.reader-controls select')]
+      const controls=[...root.querySelectorAll('.reader-toolbar > button,.reader-balance,.reader-thumb,.reader-controls button:not(:disabled),.reader-controls input,.reader-controls select')].filter(e=>e.getClientRects().length)
+      if(controls.length < 6) throw Error('Missing toolbar controls')
       return {stage:root.querySelector('.reader-stage')!.getBoundingClientRect().height,
         reachable:controls.every(e=>{const r=e.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&
           r.left>=0&&r.right<=innerWidth&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}),
@@ -662,60 +749,67 @@ test('focused short reader retains accessible controls and shares only the visib
   for(const [width,height] of [[768,1024],[1024,768],[1280,800],[1440,900],[1920,1080],[2560,1440]]) {
     await page.setViewportSize({width,height})
     await expect(reader.locator('.reader-progress')).toHaveText('2 / 2')
+    if (width === 1024) {
+      const details=reader.getByRole('button',{name:'Detail',exact:true})
+      await expect(details).toBeVisible()
+      if (await details.getAttribute('aria-expanded')==='false') await details.click()
+      await expect(reader.locator('.reader-aside')).toHaveCSS('width','280px')
+    }
     await expect(page.locator('.reader-stage img')).toHaveAttribute('src',priorFrame!)
     const geometry=await reader.locator('.reader-stage').evaluate(el=>({width:el.clientWidth,height:el.clientHeight,document:document.documentElement.scrollWidth}))
     expect(geometry.height).toBeGreaterThan(150)
-    expect(geometry.width).toBeLessThanOrEqual(1360)
+    // The full-window reader reserves a 280px details column on wide displays.
+    await expect.poll(() => reader.locator('.reader-stage').evaluate(el=>el.clientWidth)).toBe(width >= 1024 ? width-280 : width)
+    expect(geometry.width).toBeLessThanOrEqual(width)
     expect(geometry.document).toBeLessThanOrEqual(width)
     expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
   }
   await page.setViewportSize({width:844,height:390})
-  const options=reader.locator('.reader-options>summary')
   const share=reader.locator('button.publication-share')
-  await options.click()
   await share.click()
-  const expected='https://web.otakuroom.net/album/view/'+cid+'/scene/one?source='+source
+  const expected='https://web.otakuroom.net/album/view/'+cid+'/scene/one?source='+sourceName
   await page.getByRole('button',{name:'Copy link'}).click()
   expect(await page.evaluate(()=>localStorage.getItem('test-copy'))).toBe(expected)
   const x=await page.getByRole('link',{name:'X',exact:true}).getAttribute('href')
   expect(new URL(x!).searchParams.get('url')).toBe(expected)
-  await share.focus()
+  await expect(page.getByRole('dialog',{name:'Share'})).toBeVisible()
   await page.keyboard.press('ArrowRight')
   await expect(reader.locator('.reader-progress')).toHaveText('2 / 2')
   await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
-  await expect(options).toBeFocused()
+  await expect(share).toBeFocused()
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
   await page.getByRole('button',{name:'Back to album'}).click()
   await expect(page.locator('.site-header')).toBeVisible()
   await expect(page.locator('.site-nav')).toBeVisible()
-  await expect(page.getByRole('link',{name:'Browse',exact:true}).first()).toHaveAttribute('aria-current','location')
+  await expect(page.getByRole('link',{name:'Workshop',exact:true}).first()).toHaveAttribute('aria-current','location')
 })
 
+// The album and reader reuse the same verified directory. Delay its scene packet
+// after confirmation and before the authorizer, while the real tab lock is held.
+const pendingScene = fixtureModule.replace('await accountSession.authorizer(',
+  "await new Promise(resolve=>window.releaseScene=resolve);await accountSession.authorizer(")
+
 test('changing accounts during navigation cannot spend from the replacement wallet', async ({page}) => {
-  const delayed = fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})',
-    "loadAlbum=async()=>{if(location.pathname.includes('/scene/'))await new Promise(resolve=>window.releaseAlbum=resolve);return {source,album,scenes}}")
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:delayed}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:pendingScene}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture')
-  await expect(page.locator('.account-panel > button')).toHaveText(/9 Coins/)
+  await page.goto(albumPath)
+  await expect(page.locator('.account-enter')).toHaveAccessibleDescription('9 Coins')
   await page.locator('a[href*="/scene/one"]').click()
-  await page.waitForFunction(()=>!!Reflect.get(window,'releaseAlbum'))
+  await confirmScene(page,0)
+  await page.waitForFunction(()=>!!Reflect.get(window,'releaseScene'))
   await page.evaluate(async()=>{
     const {accountSession} = await import('/src/account/browser.ts' as string)
     await accountSession.signIn('z'.repeat(32))
-    Reflect.get(window,'releaseAlbum')()
+    Reflect.get(window,'releaseScene')()
   })
   await expect(page.getByRole('button',{name:'Read using coins'})).toBeVisible()
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
 })
 
 test('a second tab cannot queue an overlapping debit before the first reader sends', async ({context,page}) => {
-  const delayed = fixtureModule.replace('await accountSession.authorizer(',
-    "await new Promise(resolve=>window.releaseScene=resolve);await accountSession.authorizer(")
-  await context.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:delayed}))
+  await context.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:pendingScene}))
   await context.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  const path='/album/view/fixture/scene/one'
+  const path=scenePath()
   await page.goto(path)
   await expect(page.getByRole('button',{name:'Read using coins'})).toBeVisible()
   const other=await context.newPage()
@@ -731,60 +825,60 @@ test('a second tab cannot queue an overlapping debit before the first reader sen
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
 
-const delayedDirectory = fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})',
-  "loadAlbum=async()=>{if(location.pathname.includes('/scene/'))await new Promise(resolve=>window.releaseAlbum=resolve);return {source,album,scenes}}")
-
-test('the first click reserves a scene while its directory is still pending', async ({context,page}) => {
-  await context.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:delayedDirectory}))
+test('the first confirmation reserves a scene while its authorization packet is still pending', async ({context,page}) => {
+  await context.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:pendingScene}))
   await context.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   const other = await context.newPage()
   for (const tab of [page,other]) {
-    await tab.goto('/album/view/fixture')
-    await expect(tab.locator('.account-panel > button')).toHaveText(/Coins/)
+    await tab.goto(albumPath)
+    await expect(tab.locator('.account-enter')).toHaveAccessibleDescription('9 Coins')
     await tab.locator('a[href*="/scene/one"]').click()
-    await tab.waitForFunction(()=>!!Reflect.get(window,'releaseAlbum'))
+    await confirmScene(tab,0)
+    if (tab===page) await tab.waitForFunction(()=>!!Reflect.get(window,'releaseScene'))
   }
-  await other.evaluate(()=>Reflect.get(window,'releaseAlbum')())
   await expect(other.getByText(/open in another tab/)).toBeVisible()
-  await page.evaluate(()=>Reflect.get(window,'releaseAlbum')())
+  await page.evaluate(()=>Reflect.get(window,'releaseScene')())
   await expect(page.locator('.reader-stage img')).toBeVisible()
   await page.getByRole('button',{name:'Back to album'}).click()
-  await other.getByRole('button',{name:'Check access'}).click()
+  await expect(page.locator('.scene-grid')).toBeVisible()
+  await other.getByRole('button',{name:'Retry'}).click()
   await expect(other.getByRole('button',{name:'Read using coins'})).toBeVisible()
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
 
 test('opening and closing the gift panel during a delayed scene transition cancels consent', async ({page}) => {
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:delayedDirectory}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:pendingScene}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture')
-  await expect(page.getByRole('button',{name:'Gifts'})).toBeVisible()
+  await page.goto(albumPath)
+  await expect(page.getByRole('link',{name:'Gift',exact:true})).toBeVisible()
   await page.locator('a[href*="/scene/one"]').click()
-  await page.waitForFunction(()=>!!Reflect.get(window,'releaseAlbum'))
-  await page.getByRole('button',{name:'Gifts'}).click()
+  await confirmScene(page,0)
+  await page.waitForFunction(()=>!!Reflect.get(window,'releaseScene'))
+  await page.getByRole('button',{name:'Gift',exact:true}).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.keyboard.press('Escape')
-  await page.evaluate(()=>Reflect.get(window,'releaseAlbum')())
+  await page.evaluate(()=>Reflect.get(window,'releaseScene')())
   await expect(page.getByRole('button',{name:'Read using coins'})).toBeVisible()
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
 })
 
-test('a background transition before an attachment cannot reuse scene consent', async ({page}) => {
-  const paused = fixtureModule.replace('return {layout:', `
-    await new Promise(resolve=>window.releaseAttachment=resolve)
-    await accountSession.authorizer(beforeSend,intent)({kind:'attachment',sourceAddress:name,packet:btoa('file'),sceneIdentity:scene.identity,sceneIpfsHash:scene.ipfsHash},signal)
+for (const sameTask of [true,false]) test('a background transition before an attachment cannot reuse scene consent, same task: '+sameTask, async ({page}) => {
+  const paused = fixtureModule.replace('kind:0','kind:1').replace('return {layout:', `
+    if(intent==='scene')await new Promise(resolve=>window.releaseAttachment=resolve)
+    await accountSession.authorizer(beforeSend,intent)({kind:'attachment',sourceAddress:name,packet:btoa('file'),sceneIdentity:scene.identity,sceneIpfsHash:scene.ipfsHash,edition:readingEdition(album,scene)},signal)
     return {layout:`)
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:paused}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:paused}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture/scene/one')
+  await page.goto(scenePath())
   await page.getByRole('button',{name:'Read using coins'}).click()
   await page.waitForFunction(()=>!!Reflect.get(window,'releaseAttachment'))
-  await page.evaluate(()=>{
+  await page.evaluate(async sameTask=>{
     window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}))
+    if (!sameTask) await new Promise(resolve=>setTimeout(resolve,0))
     window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))
     Reflect.get(window,'releaseAttachment')()
-  })
-  await expect(page.getByRole('button',{name:'Read',exact:true})).toBeVisible()
+  },sameTask)
+  await expect(page.getByRole('button',{name:'Buy attachment using coins'})).toBeVisible()
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
 
@@ -798,9 +892,9 @@ test('zooming a panoramic page keeps its center visible and a wheel gesture pres
       context.fillRect(0,0,1200,150)
       return canvas.convertToBlob()
     }`
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:panorama}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:panorama}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture/scene/one')
+  await page.goto(scenePath())
   await page.getByRole('button',{name:'Read using coins'}).click()
   const image = page.locator('.reader-stage img')
   const stage = page.locator('.reader-stage')
@@ -808,18 +902,18 @@ test('zooming a panoramic page keeps its center visible and a wheel gesture pres
   const {x,y,width,height} = (await stage.boundingBox())!
   const centerY = y + height / 2
   const centerX = x + width / 2
-  for (let i=0; i<8; i++) await page.getByRole('button',{name:'Zoom in'}).click()
+  await zoom(page,8)
   const large = (await image.boundingBox())!
   expect(Math.abs(large.y+large.height/2 - centerY)).toBeLessThan(2)
   expect(Math.abs(large.x+large.width/2 - centerX)).toBeLessThan(2)
-  await page.getByRole('button',{name:'Reset zoom'}).click()
+  await zoom(page,0)
   const target = Math.round(x + width * .75)
   const before = (await image.boundingBox())!
   await page.mouse.move(target, centerY)
   await page.keyboard.down('Control')
   await page.mouse.wheel(0, -60)
   await page.keyboard.up('Control')
-  await expect(page.getByText('125%')).toBeVisible()
+  await expect(page.locator('.reader-adjust .reader-scale')).toHaveText('125%')
   const after = (await image.boundingBox())!
   expect((target-after.x)/after.width).toBeCloseTo((target-before.x)/before.width,2)
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
@@ -830,9 +924,9 @@ for (const layout of ['tileTop', 'tileLeft', 'tileRight']) test(`${layout} keeps
   const partial = fixtureModule.replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}",`
     const invalid=new Blob(['bad'],{type:'image/png'})
     return {layout:'${layout}',actions:[{id:'one',media:intent==='reload'?await image():invalid},{id:'two',media:await image()}]}`)
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:partial}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:partial}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture/scene/one')
+  await page.goto(scenePath())
   await page.getByRole('button',{name:'Read using coins'}).click()
   const retry=page.getByRole('button',{name:'Reload content'})
   await expect(retry).toBeVisible()
@@ -848,8 +942,8 @@ for (const layout of ['tileTop', 'tileLeft', 'tileRight']) test(`${layout} keeps
     expect(await page.locator('.reader-navigation button').evaluateAll(buttons =>
       new Set(buttons.map(button=>button.getBoundingClientRect().top)).size)).toBe(1)
   }
-  for (let i=0; i<8; i++) await page.getByRole('button',{name:'Zoom in'}).click()
-  await expect(page.getByText('300%')).toBeVisible()
+  await zoom(page,8)
+  await expect(page.locator('.reader-adjust .reader-scale')).toHaveText('300%')
   for (const offset of [0, 900]) {
     await stage.evaluate((el, {layout, offset}) => {
       if (layout === 'tileTop') el.scrollLeft = offset
@@ -860,7 +954,9 @@ for (const layout of ['tileTop', 'tileLeft', 'tileRight']) test(`${layout} keeps
   expect(await progress()).toBe(0)
   await retry.press('Enter')
   await expect(page.locator('.scene-reader')).toBeFocused()
+  await page.locator('.reader-counter').click()
   await expect(page.locator('.reader-thumb img').first()).toBeVisible()
+  await page.keyboard.press('Escape')
   await expect(page.locator('.reader-stage img')).toHaveCount(2)
   await expect(page.locator('.reader-stage img').nth(1)).toHaveAttribute('src',sibling!)
   await expect.poll(progress).toBe(1)
@@ -869,6 +965,16 @@ for (const layout of ['tileTop', 'tileLeft', 'tileRight']) test(`${layout} keeps
 
 test('repairing the second page keeps the chosen page, zoom, first image and existing grant',async({page})=>{
   await page.setViewportSize({width:390,height:844})
+  await page.addInitScript(()=>{
+    const original=URL.createObjectURL.bind(URL)
+    const objects=new Map<string,Blob|MediaSource>()
+    URL.createObjectURL=(object:Blob|MediaSource)=>{
+      const url=original(object)
+      objects.set(url,object)
+      return url
+    }
+    Reflect.set(window,'fixtureImages',objects)
+  })
   const partial = fixtureModule.replace('scene,signal,intent,beforeSend)', 'scene,signal,intent,beforeSend,retryId)')
     .replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}",`
       if (intent === 'reload') {
@@ -876,23 +982,35 @@ test('repairing the second page keeps the chosen page, zoom, first image and exi
         return {layout:'stack',actions:[{id:'two',media:await image()}]}
       }
       return {layout:'stack',actions:[{id:'one',media:await image()},{id:'two',problem:'read'}]}`)
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:partial}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:partial}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture/scene/one')
+  await page.goto(scenePath())
   await page.getByRole('button',{name:'Read using coins'}).click()
+  // A compact list revokes its thumbnail URLs on close. Check the underlying
+  // Blob identity rather than requiring the browser to leak a detached URL.
+  const first=page.locator('.reader-stage img')
+  await first.evaluate((img:HTMLImageElement)=>img.decode())
+  const firstURL=await first.getAttribute('src')
+  await page.locator('.reader-counter').click()
   const thumb=page.locator('.reader-thumb').first().locator('img')
-  const first=await thumb.getAttribute('src')
+  await expect(thumb).toHaveJSProperty('naturalWidth',16)
   await page.locator('.reader-thumb').nth(1).click()
-  await page.getByRole('button',{name:'Zoom in'}).click()
+  await zoom(page,1)
   await expect(page.locator('.reader-message')).toBeInViewport({ratio:1})
   expect(await page.locator('.reader-stage').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0)
   await page.getByRole('button',{name:'Reload content'}).click()
   await expect(page.locator('.reader-stage img')).toBeVisible()
   await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
-  await expect(page.getByText('125%')).toBeVisible()
-  await expect(thumb).toHaveAttribute('src',first!)
+  await expect(page.locator('.reader-adjust .reader-scale')).toHaveText('125%')
+  await page.locator('.reader-counter').click()
+  await expect(thumb).toHaveJSProperty('naturalWidth',16)
+  expect(await thumb.evaluate((img:HTMLImageElement,url)=>{
+    const objects = Reflect.get(window,'fixtureImages')
+    return objects.has(url) && objects.get(img.src)===objects.get(url)
+  },firstURL)).toBe(true)
+  await page.keyboard.press('Escape')
   const stage=page.locator('.reader-stage')
-  for (let i=0; i<7; i++) await page.getByRole('button',{name:'Zoom in'}).click()
+  await zoom(page,7)
   const pan=()=>stage.evaluate(el=>[el.scrollLeft,el.scrollTop])
   await stage.evaluate(el=>new Promise<void>(resolve=>{
     el.addEventListener('scroll',()=>resolve(),{once:true})
@@ -914,9 +1032,9 @@ test('RTL reader recovery links allow pointer and keyboard activation without tr
     const fixture=fixtureModule.replace('scene,signal,intent,beforeSend)','scene,signal,intent,beforeSend,retryId)')
       .replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}",`if(intent==='reload')return {layout:'tileRight',actions:[{id:retryId,media:await image()}]};
         return {layout:'tileRight',actions:[{id:'one',problem:'unsupported'},{id:'two',problem:'read'}]}`)
-    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+    await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
     await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-    await page.goto('/album/view/fixture/scene/one')
+    await page.goto(scenePath())
     await page.getByRole('button',{name:'Read using coins'}).click()
     const stage=page.locator('.reader-stage'),link=stage.getByRole('link',{name:'Open in OtakuRoom'}),retry=stage.getByRole('button',{name:'Reload content'})
     await expect(stage.locator('.reader-actions-view')).toHaveClass(/rtl/)
@@ -937,12 +1055,16 @@ test('RTL reader recovery links allow pointer and keyboard activation without tr
     await expect.poll(counts).toEqual({links:1,captures:0})
     await link.locator('span').tap()
     await expect.poll(counts).toEqual({links:2,captures:0})
-    await link.focus();await page.keyboard.press('Shift+Tab');await page.keyboard.press('Tab')
-    await expect(link).toBeFocused();await link.press('Enter')
+    await link.focus()
+    await page.keyboard.press('Tab')
+    await expect(retry).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(link).toBeFocused()
+    await link.press('Enter')
     await expect.poll(counts).toEqual({links:3,captures:0})
     await retry.locator('span').click()
     await expect(stage.locator('img')).toBeVisible()
-    await expect(page).toHaveURL(/\/scene\/one$/)
+    await expect(page).toHaveURL(scenePath('one'))
     expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
     expect(await counts()).toEqual({links:3,captures:0})
   }finally{await context.close()}
@@ -956,19 +1078,21 @@ test('four reader failure categories remain distinct and actionable in every lan
   const mixed=fixtureModule.replace("layout:'stack',actions:[{id:'one',media:await image()}]",`layout:'stack',actions:[
     {id:'one',problem:'read'},{id:'two',media:new Blob(['bad'],{type:'image/png'})},
     {id:'three',problem:'corrupt'},{id:'four',media:new Blob(['inert'],{type:'application/octet-stream'})}]`)
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:mixed}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:mixed}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture/scene/one')
+  await page.goto(scenePath())
   await page.getByRole('button',{name:'Read using coins'}).click()
   const message=page.locator('.reader-message')
+  await expect(message).toContainText('Network read failed.')
   for(const [lang,labels] of [
     ['en',['Network read failed.','This page could not be decoded.','This content is damaged.','This browser cannot display this format.']],
     ['cn',['网络读取失败。','此页解码失败。','内容已损坏','当前浏览器不支持此格式。']],
     ['tw',['網路讀取失敗。','此頁解碼失敗。','內容已損壞','目前的瀏覽器不支援此格式。']],
     ['ja',['ネットワークの読み込みに失敗しました。','このページをデコードできません。','コンテンツが破損','この形式はブラウザーで表示できません。']],
   ] as const){
-    await page.locator('.language select').selectOption(lang)
+    await readerLanguage(page,lang)
     for(const [index,label] of labels.entries()){
+      await page.locator('.reader-counter').click()
       await page.locator('.reader-thumb').nth(index).click()
       await expect(message).toContainText(label)
       await expect(message.locator('button')).toHaveCount(index<2?1:0)
@@ -983,18 +1107,18 @@ test('four reader failure categories remain distinct and actionable in every lan
 test('a slideshow stops on an unsupported page without skipping it or unlocking a later scene',async({page})=>{
   const mixed=fixtureModule.replace("layout:'stack',actions:[{id:'one',media:await image()}]",
     "layout:'stack',actions:[{id:'one',media:await image()},{id:'two',problem:'unsupported'},{id:'three',media:await image()}]")
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:mixed}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:mixed}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture/scene/one')
+  await page.goto(scenePath())
   await page.getByRole('button',{name:'Read using coins'}).click()
   await expect(page.locator('.reader-stage img')).toBeVisible()
   await page.clock.install()
   const play=page.getByRole('button',{name:'Slideshow'})
-  await play.click()
+  await startSlides(page,1)
   await page.clock.runFor(12000)
   await expect(play).toHaveAttribute('aria-pressed','false')
   await expect(play).toBeDisabled()
-  await expect(page.locator('.reader-slideshow-notice')).toBeEmpty()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('.reader-progress')).toHaveText('2 / 3')
   await expect(page.locator('.scene-reader')).toBeFocused()
   await page.keyboard.press('ArrowRight')
@@ -1004,40 +1128,57 @@ test('a slideshow stops on an unsupported page without skipping it or unlocking 
 
 test('a verified frame waits for the same catalog to return before saving progress', async ({page}) => {
   const temporary = fixtureModule
-    .replace("import {accountSession,", "import {accountState,accountSession,")
-    .replace('const name=', 'let valid=true;const name=')
-    .replace('previewSourceNames=()=>[name]', 'previewSourceNames=()=>accountState.value && valid?[name]:[]')
-    .replace('return {layout:', "valid=false;window.restoreCatalog=()=>{valid=true;accountState.value={...accountState.value}};return {layout:")
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:temporary}))
+    .replace('export const pendingPolicy={__v_isRef:true,value:false}', "export const pendingPolicy=(await import('/node_modules/.vite/deps/vue.js')).ref(false)")
+    .replace('return {layout:', "pendingPolicy.value=true;window.restoreCatalog=()=>{pendingPolicy.value=false};return {layout:")
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:temporary}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture/scene/one')
+  await page.goto(scenePath())
   await page.getByRole('button',{name:'Read using coins'}).click()
-  await expect(page.locator('.reader-stage img')).toBeVisible()
+  await page.locator('.reader-stage img').evaluate((img:HTMLImageElement)=>img.decode())
+  await expect(page.locator('.reader-stage img')).toBeHidden()
   const progress=()=>page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('otakuroom-last-read-v1')).length)
   expect(await progress()).toBe(0)
   await page.evaluate(()=>Reflect.get(window,'restoreCatalog')())
+  await expect(page.locator('.reader-stage img')).toBeInViewport()
   await expect.poll(progress).toBe(1)
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
 
 const sequentialScenes = fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})',
-    `loadAlbum=async()=>({source,album,scenes:Array.from({length:9},(_,i)=>({
-      ...scenes[0],identity:'p'+i,ipfsHash:'page-'+i,bookmark:'Frame '+i
+    `loadAlbum=async()=>({source,album:{...album,sceneNum:9},scenes:Array.from({length:9},(_,i)=>({
+      ...scenes[0],identity:'p'+i,ipfsHash:${JSON.stringify(Array.from({length:9},(_,i)=>fixtureCid('page-'+i)))}[i],bookmark:'Frame '+i
     }))})`)
 
+function separateAttachment(fixture: string) {
+  return fixture.replace('kind:0','kind:1').replace("return {layout:'attachment'", `
+    await accountSession.authorizer(beforeSend,intent)({
+      kind:'attachment',sourceAddress:name,packet:btoa('file-'+scene.identity),sceneIdentity:scene.identity,sceneIpfsHash:scene.ipfsHash,edition:readingEdition(album,scene)
+    },signal)
+    return {layout:'attachment'`)
+}
+
+async function buyAttachment(page: Page, before: number) {
+  await expect(page.locator('.access-body')).toContainText('Attachments are charged separately.')
+  await expect(page.getByTestId('confirm-scene')).toHaveCount(0)
+  expect(await purchases(page)).toBe(before)
+  await page.getByRole('button',{name:'Buy attachment using coins'}).press('Enter')
+}
+
 for (const layout of ['text','attachment']) test(`page keys scroll a long ${layout} without buying another scene`, async ({page}) => {
-  const fixture=sequentialScenes.replace("layout:'stack',actions:[{id:'one',media:await image()}]",
+  let fixture=sequentialScenes.replace("layout:'stack',actions:[{id:'one',media:await image()}]",
     `layout:'${layout}',actions:[{id:'one',media:new Blob(['Long paragraph.\\n'.repeat(180)],{type:'text/plain'})}]`)
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  fixture=layout==='attachment'?separateAttachment(fixture):fixture.replace('kind:0','kind:3')
+  await page.route('**/src/app/runtime.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   if (layout==='text') await page.setViewportSize({width:390,height:844})
-  await page.goto('/album/view/fixture/scene/p3')
-  await page.getByRole('button',{name:'Read using coins'}).click()
+  await page.goto(scenePath('p3'))
+  await confirmScene(page,0)
+  if(layout==='attachment') await buyAttachment(page,1)
   const stage=page.locator('.reader-stage')
   await expect(stage.locator('.reader-text')).toBeVisible()
   await page.locator('.scene-reader').focus()
   await page.keyboard.press('PageDown')
-  await expect(page).toHaveURL(/\/scene\/p3$/)
+  await expect(page).toHaveURL(scenePath('p3'))
   const fraction=await stage.evaluate(el=>el.scrollTop/el.clientHeight)
   expect(fraction).toBeGreaterThan(.8)
   expect(fraction).toBeLessThan(1)
@@ -1048,24 +1189,25 @@ for (const layout of ['text','attachment']) test(`page keys scroll a long ${layo
   await page.keyboard.down('PageDown')
   await page.keyboard.down('PageDown')
   await page.keyboard.up('PageDown')
-  await expect(page).toHaveURL(/\/scene\/p3$/)
-  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+  await expect(page).toHaveURL(scenePath('p3'))
+  expect(await purchases(page)).toBe(layout==='attachment'?2:1)
 })
 
-test('portrait pages fit the reading area, keep RTL in single mode and scroll inside long views', async ({page}) => {
+test('portrait pages fit the reading area, keep RTL in single mode and scroll inside long views', async ({page, browserName}) => {
   const fixture=sequentialScenes.replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}",`
     const art=new OffscreenCanvas(600,1600)
     art.getContext('2d').fillRect(0,0,600,1600)
     const media=await art.convertToBlob()
     return {layout:'tileRight',actions:[{id:'one',media},{id:'two',media}]}`)
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.route('**/src/app/runtime.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture/scene/p3')
+  await page.goto(scenePath('p3'))
   await page.getByRole('button',{name:'Read using coins'}).click()
   const direction=page.getByLabel('Reading direction')
   const stage=page.locator('.reader-stage')
   const reader=page.locator('.scene-reader')
-  await direction.selectOption('single')
+  await expect(stage.locator('img').first()).toBeVisible()
+  await setDirection(page,'single')
   await expect(stage.locator('img')).toHaveCount(1)
   await stage.locator('img').evaluate((image:HTMLImageElement)=>image.decode())
   for (const [width,height] of [[390,844],[320,568],[844,390]]) {
@@ -1080,101 +1222,102 @@ test('portrait pages fit the reading area, keep RTL in single mode and scroll in
   await image.evaluate((el:HTMLImageElement)=>{el.style.maxHeight='none'})
   await stage.scrollIntoViewIfNeeded()
   const box=(await stage.boundingBox())!, x=box.x+box.width/4, y=box.y+box.height*.7
-  const cdp=await page.context().newCDPSession(page)
-  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
-  await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-35}]})
-  await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+120,y:y-55}]})
-  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-  await cdp.detach()
-  expect(await stage.evaluate(el=>el.scrollTop)).toBeGreaterThan(0)
+  await swipeReader(page, browserName, [{x,y}, {x,y:y-35}, {x:x+120,y:y-55}])
+  await expect.poll(()=>stage.evaluate(el=>el.scrollTop)).toBeGreaterThan(0)
+  await expect(page).toHaveURL(scenePath('p3'))
+  expect(await purchases(page)).toBe(1)
   await image.evaluate((el:HTMLImageElement)=>el.style.removeProperty('max-height'))
-  await page.getByRole('button',{name:'Zoom in'}).click()
+  await zoom(page,1)
   await stage.evaluate(el=>el.scrollTop=0)
   await reader.press('PageDown')
   expect(await stage.evaluate(el=>el.scrollTop)).toBeGreaterThan(0)
-  await direction.selectOption('cascade')
+  await setDirection(page,'cascade')
   await stage.evaluate(el=>el.scrollTop=el.scrollHeight)
   await reader.press('PageDown')
-  await expect(page).toHaveURL(/\/scene\/p3$/)
+  await expect(page).toHaveURL(scenePath('p3'))
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
-  await direction.selectOption('single')
+  await setDirection(page,'single')
   await page.getByRole('button',{name:'Next scene'}).click()
-  await expect(page).toHaveURL(/\/scene\/p4$/)
+  await expect(page).toHaveURL(scenePath('p4'))
+  await confirmScene(page,1)
+  await expect(stage.locator('img')).toHaveCount(1)
+  await page.locator('.reader-options').click()
   await expect(direction).toHaveValue('single')
+  await page.keyboard.press('Escape')
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('2')
 })
 
-test('shortcuts and swipes cannot purchase from an unreadable page but explicit navigation remains available',async({page})=>{
+test('shortcuts and swipes cannot purchase from an unreadable page but explicit navigation remains available',async({page,browserName})=>{
   const fixture=sequentialScenes.replace("actions:[{id:'one',media:await image()}]",
     "actions:[scene.identity==='p3'?{id:'one',problem:'read'}:{id:'one',media:await image()}]")
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.route('**/src/app/runtime.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.setViewportSize({width:390,height:844})
-  await page.goto('/album/view/fixture/scene/p3')
+  await page.goto(scenePath('p3'))
   await page.getByRole('button',{name:'Read using coins'}).click()
   await expect(page.locator('.reader-message')).toBeVisible()
   for(const key of ['PageDown','ArrowRight','PageUp','ArrowLeft']){
     await page.locator('.scene-reader').press(key)
-    await expect(page).toHaveURL(/scene\/p3$/,{timeout:1200})
+    await expect(page).toHaveURL(scenePath('p3'),{timeout:1200})
   }
   const stage=await page.locator('.reader-stage').boundingBox()
-  const cdp=await page.context().newCDPSession(page)
   const y=stage!.y+50
   for(const [start,end] of [[280,90],[90,280]]){
-    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:start,y}]})
-    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:end,y}]})
-    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-    await expect(page).toHaveURL(/scene\/p3$/)
+    await swipeReader(page, browserName, [{x:start,y}, {x:end,y}])
+    await expect(page).toHaveURL(scenePath('p3'))
   }
-  await cdp.detach()
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
   await page.getByRole('button',{name:'Next scene'}).click()
+  await confirmScene(page,1)
   await expect(page.locator('.reader-stage img')).toBeVisible()
-  await expect(page).toHaveURL(/scene\/p4$/)
+  await expect(page).toHaveURL(scenePath('p4'))
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('2')
 })
 
-test('a swipe started while recovering a page cannot turn into a purchase when the image arrives', async ({page})=>{
+test('a swipe started while recovering a page cannot turn into a purchase when the image arrives', async ({page, browserName})=>{
   const fixture=sequentialScenes.replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}",`
     if(scene.identity==='p3' && intent!=='reload') return {layout:'stack',actions:[{id:'one',problem:'read'}]}
     if(intent==='reload') await new Promise(resolve=>window.finishRead=resolve)
     return {layout:'stack',actions:[{id:'one',media:await image()}]}`)
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.route('**/src/app/runtime.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.setViewportSize({width:390,height:844})
-  await page.goto('/album/view/fixture/scene/p3')
+  await page.goto(scenePath('p3'))
   await page.getByRole('button',{name:'Read using coins'}).click()
   await page.getByRole('button',{name:'Reload content'}).click()
   await page.waitForFunction(()=>Reflect.has(window,'finishRead'))
-  const cdp=await page.context().newCDPSession(page)
   const y=(await page.locator('.reader-stage').boundingBox())!.y+50
-  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:285,y}]})
-  await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:86,y}]})
-  await page.evaluate(()=>Reflect.get(window,'finishRead')())
-  await expect(page.locator('.reader-stage img')).toBeVisible()
-  await page.waitForFunction(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1:')))
-  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-  await cdp.detach()
+  await swipeReader(page, browserName, [{x:285,y}, {x:86,y}], async () => {
+    await page.evaluate(()=>Reflect.get(window,'finishRead')())
+    await expect(page.locator('.reader-stage img')).toBeVisible()
+    await page.waitForFunction(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1:')))
+  })
   await page.waitForTimeout(300)
-  await expect(page).toHaveURL(/scene\/p3$/,{timeout:1000})
+  await expect(page).toHaveURL(scenePath('p3'),{timeout:1000})
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
 
 test('a held navigation key cannot spend its way through successive scenes', async ({page}) => {
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:sequentialScenes}))
+  await page.route('**/src/app/runtime.ts*', route=>route.fulfill({contentType:'text/javascript',body:sequentialScenes}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture/scene/p3')
+  await page.goto(scenePath('p3'))
   await page.getByRole('button',{name:'Read using coins'}).click()
   const stage = page.locator('.reader-stage img')
   await expect(stage).toBeVisible()
-  for (const [key,index] of [['PageDown',4],['ArrowRight',5],['ArrowLeft',4],['PageUp',3]] as const) {
+  for (const [key,index,before] of [['PageDown',4,1],['ArrowRight',5,2],['ArrowLeft',4,3],['PageUp',3,3]] as const) {
+    await stage.evaluate((img:HTMLImageElement)=>img.decode())
     await page.keyboard.down(key)
-    await expect(page).toHaveURL(new RegExp('/scene/p'+index+'$'))
+    await expect(page).toHaveURL(scenePath('p'+index))
+    if(before<3) {
+      await expect(page.getByTestId('confirm-scene')).toBeVisible()
+      for(let repeat=0; repeat<4; repeat++) await page.keyboard.down(key)
+      await confirmScene(page,before)
+    }
     await expect(stage).toBeVisible()
     await expect(page.locator('.scene-reader')).toBeFocused()
     for(let repeat=0; repeat<4; repeat++) await page.keyboard.down(key)
     await page.keyboard.up(key)
-    await expect(page).toHaveURL(new RegExp('/scene/p'+index+'$'))
+    await expect(page).toHaveURL(scenePath('p'+index))
     await expect(stage).toBeVisible()
   }
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('3')
@@ -1183,13 +1326,13 @@ test('a held navigation key cannot spend its way through successive scenes', asy
 for (const close of [true,false]) {
   test('a first frame behind the gift dialog stays protected until visible, '+(close?'close':'reload'), async ({page}) => {
     const slow = fixtureModule.replace('return {layout:', 'await new Promise(resolve=>window.deliver=resolve);return {layout:')
-    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:slow}))
+    await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:slow}))
     await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
     await page.setViewportSize({width:390,height:486})
-    await page.goto('/album/view/fixture/scene/one')
+    await page.goto(scenePath())
     await page.getByRole('button',{name:'Read using coins'}).click()
     await page.waitForFunction(()=>!!Reflect.get(window,'deliver'))
-    await page.getByRole('button',{name:'Gifts'}).click()
+    await page.getByRole('button',{name:'Gift',exact:true}).click()
     await page.evaluate(()=>Reflect.get(window,'deliver')())
     await expect(page.locator('.reader-stage img')).toHaveJSProperty('complete',true)
     await expect(page.getByRole('dialog')).toBeVisible()
@@ -1208,33 +1351,50 @@ for (const close of [true,false]) {
 }
 
 test('a second click landing on a newly mounted Next button cannot unlock another scene', async ({page}) => {
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:sequentialScenes}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:sequentialScenes}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.setViewportSize({width:390,height:844})
-  await page.goto('/album/view/fixture/scene/p3')
+  await page.goto(scenePath('p3'))
   await page.getByRole('button',{name:'Read using coins'}).click()
   const next = page.getByRole('button',{name:'Next scene'})
-  await expect(next).toBeVisible()
+  await expect(page.locator('.reader-stage img')).toBeInViewport()
+  await expect(next).toBeEnabled()
   await page.clock.install()
   await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)))
-  await next.click()
-  await expect(page).toHaveURL(/scene\/p4$/)
-  await expect(page.locator('.reader-stage img')).toBeVisible()
+  // A locked scene has no slideshow or fullscreen buttons, so the center of
+  // Next moves. Hit its adjacent edge twice, within the same physical tap area.
+  const before=(await next.boundingBox())!
+  const x=before.x+before.width-2, y=before.y+before.height/2
+  const onNext = (point: number) => next.evaluate((button, [x,y]) =>
+    button.contains(document.elementFromPoint(x,y)), [point,y])
+  expect(await onNext(x)).toBe(true)
+  await page.mouse.click(x,y)
+  await expect(page).toHaveURL(scenePath('p4'))
+  await expect(page.getByTestId('confirm-scene')).toBeVisible()
+  expect(await purchases(page)).toBe(1)
+  const after=(await next.boundingBox())!
+  const nextX=Math.max(x,after.x+2)
+  expect(nextX).toBeLessThan(after.x+after.width)
+  expect(Math.abs(nextX-x)).toBeLessThan(16)
   await page.clock.fastForward(150)
-  await next.click()
-  await expect(page).toHaveURL(/scene\/p4$/)
+  expect(await onNext(nextX)).toBe(true)
+  await page.mouse.click(nextX,y)
+  await expect(page).toHaveURL(scenePath('p4'))
+  await confirmScene(page,1)
+  await expect(page.locator('.reader-stage img')).toBeVisible()
   await page.clock.fastForward(450)
   await next.click()
-  await expect(page).toHaveURL(/scene\/p5$/)
+  await expect(page).toHaveURL(scenePath('p5'))
+  await confirmScene(page,2)
   await expect(page.locator('.reader-stage img')).toBeVisible()
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('3')
 })
 
 for (const mode of ['toolbar','attachment','text','zoom','tall image']) test('navigation keys cannot buy a scene while using '+mode,async({page})=>{
   let fixture = sequentialScenes
-  if (mode === 'text') fixture = fixture.replace("layout:'stack',actions:[{id:'one',media:await image()}]",
+  if (mode === 'text') fixture = fixture.replace('kind:0','kind:3').replace("layout:'stack',actions:[{id:'one',media:await image()}]",
     "layout:'text',actions:[{id:'one',media:new Blob(['A short note.'],{type:'text/plain'})}]")
-  if (mode === 'attachment') fixture = fixture.replace("layout:'stack'", "layout:'attachment'")
+  if (mode === 'attachment') fixture = separateAttachment(fixture.replace("layout:'stack'", "layout:'attachment'"))
   if (mode === 'tall image') {
     await page.setViewportSize({width:390,height:844})
     fixture = fixture.replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}", `
@@ -1242,10 +1402,12 @@ for (const mode of ['toolbar','attachment','text','zoom','tall image']) test('na
       canvas.getContext('2d').fillRect(0,0,320,1800)
       return {layout:'stack',actions:[{id:'one',media:await canvas.convertToBlob()}]}`)
   }
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.route('**/src/app/runtime.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture/scene/p3')
-  await page.getByRole('button',{name:'Read using coins'}).click()
+  await page.goto(scenePath('p3'))
+  await confirmScene(page,0)
+  if (mode === 'attachment') await buyAttachment(page,1)
+  const spent=mode==='attachment'?2:1
   await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))).toBe(true)
   const reader=page.locator('.scene-reader')
   const next=page.getByRole('button',{name:'Next scene'})
@@ -1257,39 +1419,40 @@ for (const mode of ['toolbar','attachment','text','zoom','tall image']) test('na
     expect(await reader.locator('.reader-stage').evaluate(el=>el.scrollHeight>el.clientHeight+1)).toBe(true)
   }
   const targets=mode === 'toolbar' ? [next, page.getByRole('button',{name:'Back to album'})] :
-    mode === 'attachment' ? [page.locator('.attachment-row'),reader] : [reader]
+    mode === 'attachment' ? [page.locator('.reader-list .file'),reader] : [reader]
   for (const target of targets) {
     await target.focus()
     for (const key of ['PageDown','ArrowRight','ArrowLeft','PageUp']) await page.keyboard.press(key)
     await expect(target).toBeFocused()
-    await expect(page).toHaveURL(/\/scene\/p3$/)
+    await expect(page).toHaveURL(scenePath('p3'))
   }
-  const purchases=()=>page.evaluate(()=>localStorage.getItem('test-purchases'))
-  expect(await purchases()).toBe('1')
+  expect(await purchases(page)).toBe(spent)
   if (mode === 'tall image') {
     const box=(await reader.locator('.reader-stage').boundingBox())!
     await page.mouse.move(box.x+box.width*.84,box.y+box.height*.4)
     await page.mouse.down()
     await page.mouse.move(box.x+box.width*.2,box.y+box.height*.4-40,{steps:6})
     await page.mouse.up()
-    await expect(page).toHaveURL(/\/scene\/p3$/)
-    expect(await purchases()).toBe('1')
+    await expect(page).toHaveURL(scenePath('p3'))
+    expect(await purchases(page)).toBe(spent)
     await image.evaluate(el=>el.style.removeProperty('max-height'))
     await reader.press('ArrowRight')
   } else await next.press('Enter')
-  await expect(page).toHaveURL(/\/scene\/p4$/)
-  await expect.poll(purchases).toBe('2')
+  await expect(page).toHaveURL(scenePath('p4'))
+  await confirmScene(page,spent)
+  if (mode === 'attachment') await buyAttachment(page,spent+1)
+  await expect.poll(()=>purchases(page)).toBe(spent*2)
 })
 
 test('a swipe starting on a failed tile cannot spend on behalf of the visible page',async({page})=>{
   const fixture=sequentialScenes.replace("layout:'stack',actions:[{id:'one',media:await image()}]",
     "layout:'tileLeft',actions:[{id:'first',problem:'read'},{id:'second',media:await image()}]")
-  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.setViewportSize({width:390,height:844})
-  await page.goto('/album/view/fixture/scene/p3')
+  await page.goto(scenePath('p3'))
   await page.getByRole('button',{name:'Read using coins'}).click()
-  await page.getByRole('button',{name:'Next page'}).click()
+  await page.getByRole('button',{name:'Next image'}).click()
   await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
   await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))).toBe(true)
   for (const [selector,scene,count] of [['.reader-message p','p3','1'],['.reader-stage img','p4','2']]) {
@@ -1298,7 +1461,26 @@ test('a swipe starting on a failed tile cannot spend on behalf of the visible pa
     await page.mouse.down()
     await page.mouse.move(box.x+3,box.y+box.height*.7,{steps:5})
     await page.mouse.up()
-    await expect(page).toHaveURL(new RegExp('/scene/'+scene+'$'))
+    await expect(page).toHaveURL(scenePath(scene))
+    if(scene==='p4') await confirmScene(page,1)
     await expect.poll(()=>page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe(count)
   }
+})
+
+test('the default slideshow stops at a locked scene, including after an earlier paid run', async ({page}) => {
+  await page.route('**/src/app/runtime.ts*', route=>route.fulfill({contentType:'text/javascript',body:sequentialScenes}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto(scenePath('p3'))
+  await confirmScene(page,0)
+  await expect(page.locator('.reader-stage img')).toBeInViewport()
+  await page.clock.install()
+  await startSlides(page,5)
+  await page.getByRole('button',{name:'Stop slideshow'}).click()
+  await startSlides(page,0)
+  await page.clock.runFor(4400)
+  await expect(page).toHaveURL(scenePath('p4'))
+  await expect(page.getByTestId('confirm-scene')).toBeEnabled()
+  await page.clock.runFor(12000)
+  await expect(page.locator('.reader-end [aria-pressed=true]')).toHaveCount(0)
+  expect(await purchases(page)).toBe(1)
 })

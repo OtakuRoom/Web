@@ -47,6 +47,11 @@
               "type": "SourceAdvertisementConfig",
               "id": 55,
               "protoName": "gift_advertisement"
+            },
+            "publishedTimestamp": {
+              "type": "double",
+              "id": 41,
+              "protoName": "published_timestamp"
             }
           }
         },
@@ -135,6 +140,10 @@
               "type": "int32",
               "id": 21,
               "protoName": "scene_num"
+            },
+            "size": {
+              "type": "int64",
+              "id": 30
             }
           }
         },

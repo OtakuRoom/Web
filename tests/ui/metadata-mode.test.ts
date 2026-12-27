@@ -9,14 +9,14 @@ const album = 'bafybeidb5ab6uyemabuut4zlmmzpbbmdd5vnbopnp6wriwrlqmavplglky'
 const asBase58 = (name: string) => peerIdFromString(name).toString()
 const signal = () => new AbortController().signal
 
-afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.doUnmock('../../src/network/client'); vi.doUnmock('../../src/content/publications'); vi.resetModules() })
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.doUnmock('../../src/network/client'); vi.doUnmock('../../src/catalog/publications'); vi.resetModules() })
 
 describe('public metadata configuration', () => {
   it('does not start without an explicit source allowlist', async () => {
     vi.stubEnv('VITE_PUBLIC_METADATA_ONLY', 'true')
     vi.stubEnv('VITE_PREVIEW_ISOLATED', '')
     vi.stubEnv('VITE_PREVIEW_SOURCES', '')
-    const content = await import('../../src/browse-content')
+    const content = await import('../../src/app/runtime')
     expect(content.previewSourceNames()).toEqual([])
     expect(content.isPublicMetadataOnly()).toBe(false)
     await expect(content.loadSourceSummary('unconfigured', new AbortController().signal)).rejects.toThrow()
@@ -27,7 +27,7 @@ describe('public metadata configuration', () => {
     vi.stubEnv('VITE_PREVIEW_ISOLATED', 'true')
     vi.stubEnv('VITE_PREVIEW_SOURCES', first)
     vi.stubEnv('VITE_PREVIEW_PEERS', '/ip4/127.0.0.1/udp/1')
-    const content = await import('../../src/browse-content')
+    const content = await import('../../src/app/runtime')
     expect(content.previewSourceNames()).toEqual([])
     expect(content.isPublicMetadataOnly()).toBe(false)
     await expect(content.loadSourceSummary(first, new AbortController().signal)).rejects.toThrow()
@@ -39,7 +39,7 @@ describe('public metadata configuration', () => {
     vi.stubEnv('VITE_PREVIEW_SOURCES', first)
     vi.stubEnv('VITE_PREVIEW_SERVER', 'http://127.0.0.1:1234')
     const fetch = vi.spyOn(globalThis, 'fetch')
-    const content = await import('../../src/browse-content')
+    const content = await import('../../src/app/runtime')
     expect(content.previewSourceNames()).toEqual([first])
     expect(content.isPublicMetadataOnly()).toBe(true)
     await expect(content.loadSceneContent(
@@ -53,7 +53,7 @@ describe('public metadata configuration', () => {
     vi.stubEnv('VITE_PUBLIC_METADATA_ONLY', 'true')
     vi.stubEnv('VITE_PREVIEW_ISOLATED', '')
     vi.stubEnv('VITE_PREVIEW_SOURCES', first)
-    const content = await import('../../src/browse-content')
+    const content = await import('../../src/app/runtime')
     expect(content.previewSourceNames()).toEqual([first])
     expect(content.isPublicMetadataOnly()).toBe(true)
     const fetch = vi.spyOn(globalThis, 'fetch')
@@ -67,7 +67,7 @@ describe('public metadata configuration', () => {
     vi.stubEnv('VITE_PREVIEW_ISOLATED', 'true')
     vi.stubEnv('VITE_PREVIEW_PEERS', '/ip4/127.0.0.1/udp/1')
     vi.stubEnv('VITE_PREVIEW_SERVER', 'https://example.invalid')
-    expect((await import('../../src/browse-content')).previewSourceNames()).toEqual([])
+    expect((await import('../../src/app/runtime')).previewSourceNames()).toEqual([])
   })
 
   it('rejects IPv6 test peers in both browser and private build configuration', async () => {
@@ -78,7 +78,7 @@ describe('public metadata configuration', () => {
       VITE_PREVIEW_SERVER: 'http://127.0.0.1:1234',
     }
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value)
-    const content = await import('../../src/browse-content')
+    const content = await import('../../src/app/runtime')
     expect(content.previewSourceNames()).toEqual([])
     const result = spawnSync(process.execPath, ['native-scene-codec/build.mjs'], {
       env: {...process.env, ...env}, encoding: 'utf8',
@@ -101,7 +101,7 @@ describe('public metadata configuration', () => {
       source.sourceName === second ? [{ipfsHash: album}] : [])
     const readScenes = vi.fn(async (_album: unknown) => [])
     vi.doMock('../../src/network/client', () => ({NetworkClient: class {}}))
-    vi.doMock('../../src/content/publications', () => ({
+    vi.doMock('../../src/catalog/publications', () => ({
       createPublicationReader: () => ({readSource, readAlbums, readScenes}),
     }))
     return {readSource, readAlbums, readScenes}
@@ -109,7 +109,7 @@ describe('public metadata configuration', () => {
 
   it('deduplicates real base58, canonical CID and IPNS source aliases without permitting unknown or malformed sources', async () => {
     const network = readerMock(' invalid, ' + asBase58(second) + ',/ipns/' + second)
-    const content = await import('../../src/browse-content')
+    const content = await import('../../src/app/runtime')
     expect(content.previewSourceNames()).toEqual([second])
     const home = await content.loadSource(asBase58(second), signal())
     expect(home.source.sourceName).toBe(second)
@@ -124,7 +124,7 @@ describe('public metadata configuration', () => {
 
   it('accepts a base58 route alias when the source configuration uses the canonical CID', async () => {
     const network = readerMock(second)
-    const content = await import('../../src/browse-content')
+    const content = await import('../../src/app/runtime')
     await expect(content.loadAlbum(album, asBase58(second), signal())).resolves.toMatchObject({source:{sourceName:second}})
     expect(network.readSource.mock.calls.map(call => call[0])).toEqual([second])
   })
@@ -133,7 +133,7 @@ describe('public metadata configuration', () => {
     const network = readerMock(first + ',' + second)
     const failure = new Error('First source unavailable.')
     network.readSource.mockRejectedValueOnce(failure)
-    const content = await import('../../src/browse-content')
+    const content = await import('../../src/app/runtime')
     await expect(content.loadAlbum(album, undefined, signal())).resolves.toMatchObject({source:{sourceName:second}})
     expect(network.readSource.mock.calls.map(call => call[0])).toEqual([first,second])
     network.readSource.mockClear().mockRejectedValueOnce(failure)
@@ -155,7 +155,7 @@ describe('public metadata configuration', () => {
       controller.abort(aborted)
       throw new Error('Lookup stopped.')
     })
-    const content = await import('../../src/browse-content')
+    const content = await import('../../src/app/runtime')
     await expect(content.loadAlbum(album, undefined, controller.signal)).rejects.toBe(aborted)
     expect(network.readSource.mock.calls.map(call => call[0])).toEqual([first])
     network.readSource.mockClear()

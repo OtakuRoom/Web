@@ -15,7 +15,7 @@ function productionEnv() {
   for(const key of ['VITE_NATIVE_CODEC_TEST','VITE_PREVIEW_ISOLATED','VITE_PUBLIC_METADATA_ONLY','VITE_PREVIEW_SOURCES','VITE_PREVIEW_PEERS','VITE_PREVIEW_SERVER','VITE_TEST_OPERATION']) vi.stubEnv(key,'')
   vi.stubEnv('VITE_NATIVE_CODEC_PRODUCTION','true')
 }
-afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.doUnmock('../../src/network/client'); vi.doUnmock('../../src/content/publications'); vi.doUnmock('../../src/account/browser'); vi.doUnmock('../../src/media/native-scene'); vi.resetModules() })
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.doUnmock('../../src/network/client'); vi.doUnmock('../../src/catalog/publications'); vi.doUnmock('../../src/account/browser'); vi.doUnmock('../../src/media/native-scene'); vi.resetModules() })
 
 describe('formal production reading mode', () => {
   it.each([
@@ -29,7 +29,7 @@ describe('formal production reading mode', () => {
   ])('does not permit a production build with conflicting %s', async (key,value) => {
     productionEnv()
     vi.stubEnv(key,value)
-    const content = await import('../../src/browse-content')
+    const content = await import('../../src/app/runtime')
     expect(content.isProductionReading()).toBe(false)
     expect(content.canReadScenes()).toBe(false)
     expect(await content.loadSourceNames(signal(),true)).toEqual([])
@@ -51,11 +51,11 @@ describe('formal production reading mode', () => {
         catch(error){this.observer?.(undefined);throw error}
       }
     }}))
-    vi.doMock('../../src/content/publications',()=>({createPublicationReader:(_network:unknown,options:{sourceAllowed:(s:string)=>boolean})=>{
+    vi.doMock('../../src/catalog/publications',()=>({createPublicationReader:(_network:unknown,options:{sourceAllowed:(s:string)=>boolean})=>{
       expect(options.sourceAllowed(first)).toBe(true)
       return {readSource,readAlbums,readScenes,clearArtwork:vi.fn()}
     }}))
-    const content=await import('../../src/browse-content')
+    const content=await import('../../src/app/runtime')
     expect(content.isProductionReading()).toBe(true)
     expect(content.canReadScenes()).toBe(true)
     expect(content.previewSourceNames()).toEqual([])
@@ -88,7 +88,7 @@ it('uses a single verified Operation for all source groups and hides the catalog
     observeOperation(fn:typeof observe){observe=fn}
     readOperation=readOperation
   }}))
-  const content=await import('../../src/browse-content')
+  const content=await import('../../src/app/runtime')
   expect(await content.loadSourceNames(signal(),true)).toEqual([first,second])
   expect(content.previewSourceNames('official')).toEqual([first])
   expect(content.previewSourceNames('great')).toEqual([second])
@@ -159,15 +159,16 @@ it.each([true,false])('rechecks source after real account preflight reauthentica
     exclusive:action=>action(),newInstallationId:()=> 'synthetic-device',adapter:()=>account,onState:value=>{state.value=value}})
   vi.doMock('../../src/account/browser',()=>({accountState:state,accountRevision:shallowRef(0),accountSession:session,installAccountAdapter:()=>{},observeInvitationRules:()=>{}}))
   vi.doMock('../../src/network/client',()=>({NetworkClient:function(){return network}}))
-  const access={sourceAddress:first,sceneIdentity:'synthetic-scene',sceneIpfsHash:album,sceneEncryptionData:'AQID',sceneKind:0}
-  vi.doMock('../../src/content/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access,clearArtwork:vi.fn()})}))
+  const access={edition:'album-1',sourceAddress:first,sceneIdentity:'synthetic-scene',sceneIpfsHash:album,sceneEncryptionData:'AQID',sceneKind:0}
+  vi.doMock('../../src/catalog/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access,clearArtwork:vi.fn()})}))
   const protectedBody=vi.fn()
+  let target = {edition:'album-1',sourceAddress:first,sceneIdentity:access.sceneIdentity,sceneIpfsHash:album,packet:'AQID'}
   vi.doMock('../../src/media/native-scene',()=>({decodeScenePackets:()=>new Map(),loadNativeScene:async({authorize}:{authorize: (request:import('../../src/account/session').PurchaseRequest)=>Promise<string>})=>{
-    await authorize({kind:'scene',sourceAddress:first,sceneIdentity:access.sceneIdentity,sceneIpfsHash:album,packet:'AQID'})
+    await authorize({kind:'scene',...target})
     protectedBody()
     return {layout:'stack',actions:[]}
   }}))
-  const content=await import('../../src/browse-content')
+  const content=await import('../../src/app/runtime')
   await content.initializeConfiguredAccount()
   expect(await content.loadSourceNames(signal(),true)).toEqual([first])
   expect(state.value).toMatchObject({status:'signed-in',coin:100})
@@ -184,8 +185,92 @@ it.each([true,false])('rechecks source after real account preflight reauthentica
     expect(wire.filter(x=>x==='buy_scene')).toHaveLength(1)
     expect(protectedBody).toHaveBeenCalledTimes(1)
     expect(content.previewSourceNames()).toEqual([first])
+
+    // A cached scene may outlive the network connection, never its verified
+    // source, issued grant or exact target. No extra Operation poll or RPC.
+    const calls = vi.spyOn(network, 'readOperation')
+    const view = {} as Parameters<typeof content.loadSceneContent>[0]
+    const reload = () => content.loadSceneContent(view,signal(),'reload')
+    const sent = [...wire]
+    vi.stubGlobal('navigator', {onLine:false})
+    await expect(reload()).resolves.toMatchObject({layout:'stack'})
+    expect(protectedBody).toHaveBeenCalledTimes(2)
+    await expect(content.loadSceneContent(view,signal(),'scene')).rejects.toThrow('connection')
+    const original = target
+    for (const wrong of [{sourceAddress:second},{sceneIdentity:'different'},{sceneIpfsHash:'other'}]) {
+      target = {...original,...wrong}
+      await expect(reload()).rejects.toThrow('policy refused')
+    }
+    target = {...original,packet:'BAUG'}
+    await expect(reload()).rejects.toThrow()
+    target = original
+    session.revokeReadingGrants(first)
+    await expect(reload()).rejects.toThrow()
+    expect(calls).not.toHaveBeenCalled()
+    expect(wire).toEqual(sent)
+    vi.stubGlobal('navigator', {onLine:true})
+    await expect(reload()).rejects.toThrow()
+    expect(calls).toHaveBeenCalledTimes(1)
+    expect(wire).toEqual(sent)
   }
   expect(wire.filter(x=>x==='sign_in')).toHaveLength(2)
+})
+
+it('keeps a scene receipt when the network drops before separate attachment consent', async () => {
+  productionEnv()
+  const { AccountSession, MissingAuthorization } = await import('../../src/account/session')
+  const login = { userId: 'synthetic', signInId: 'x'.repeat(32), coin: 10 }
+  const state = shallowRef<import('../../src/account/session').AccountState>({ status: 'idle' })
+  const storage = new Map<string, string>()
+  const purchase = vi.fn(async () => ({ key: '0123456789abcdef', coin: 9, costCoin: 1 }))
+  const session = new AccountSession({
+    exclusive: task => task(), newInstallationId: () => 'synthetic',
+    storage: { getItem: async key => storage.get(key) ?? null, setItem: async (key, value) => { storage.set(key, value) } },
+    onState: value => { state.value = value },
+    adapter: () => ({
+      peerIdentity: async () => 'synthetic', disconnect: async () => {}, userDetail: async () => ({ coin: 10 }),
+      createTemporary: async () => login, signIn: async () => login, reauthenticate: async () => login, purchase,
+    }),
+  })
+  vi.doMock('../../src/account/browser', () => ({
+    accountState: state, accountRevision: shallowRef(0), accountSession: session, observeInvitationRules: vi.fn(),
+  }))
+  let observe!: (body: Uint8Array | undefined) => void
+  let dropped = false
+  const readOperation = vi.fn(async () => {
+    if (dropped) { observe(undefined); throw new DOMException('Late poll', 'TimeoutError') }
+    observe(policy({ official: [first] }))
+  })
+  vi.doMock('../../src/network/client', () => ({ NetworkClient: class {
+    clearMediaCache = vi.fn()
+    observeOperation(fn: typeof observe) { observe = fn }
+    readOperation = readOperation
+  }}))
+  const access = { edition: 'album-1', sourceAddress: first, sceneIdentity: 'film', sceneIpfsHash: album, sceneEncryptionData: 'AQID' }
+  vi.doMock('../../src/catalog/publications', () => ({ createPublicationReader: () => ({
+    createNativeSceneAccess: () => access, clearArtwork: vi.fn(),
+  }) }))
+  type Options = Parameters<typeof import('../../src/media/native-scene').loadNativeScene>[0]
+  vi.doMock('../../src/media/native-scene', () => ({ decodeScenePackets: vi.fn(), loadNativeScene: async ({ authorize }: Options) => {
+    await authorize({ ...access, kind: 'scene', packet: 'AQID' })
+    dropped = purchase.mock.calls.length === 1 && readOperation.mock.calls.length === 1
+    await authorize({ ...access, kind: 'attachment', packet: 'BAUG' })
+    return { layout: 'video', actions: [] }
+  } }))
+  await session.start()
+  const content = await import('../../src/app/runtime')
+  const read = (intent: 'scene' | 'reload' | 'attachment') => content.loadSceneContent(
+    {} as Parameters<typeof content.loadSceneContent>[0], signal(), intent)
+  await expect(read('scene')).rejects.toMatchObject({ kind: 'attachment' })
+  expect(readOperation).toHaveBeenCalledTimes(1)
+  expect(await session.readingAccess(access)).toBe('authorized')
+  dropped = false
+  await expect(read('reload')).rejects.toBeInstanceOf(MissingAuthorization)
+  expect(purchase).toHaveBeenCalledTimes(1)
+  await expect(read('attachment')).resolves.toMatchObject({ layout: 'video' })
+  expect(purchase).toHaveBeenCalledTimes(2)
+  expect(purchase).toHaveBeenNthCalledWith(2, expect.objectContaining({ kind: 'attachment' }), expect.anything(), expect.any(Function))
+  expect(readOperation).toHaveBeenCalledTimes(4)
 })
 
 it.each(['revocation','invalid policy','account change','leave'])('holds paid video ranges across a pending signed policy, ending on %s',async ending=>{
@@ -206,18 +291,18 @@ it.each(['revocation','invalid policy','account change','leave'])('holds paid vi
   const accountRevision=shallowRef(0)
   vi.doMock('../../src/account/browser',()=>({accountState:shallowRef({status:'signed-in'}),accountRevision,
     accountSession:{authorizer:()=>authorize},observeInvitationRules:()=>{}}))
-  const access={sourceAddress:first,sceneIdentity:'video',sceneIpfsHash:album,packet:'AQID'}
+  const access={edition:'album-1',sourceAddress:first,sceneIdentity:'video',sceneIpfsHash:album,packet:'AQID'}
   const clearArtwork=vi.fn()
-  vi.doMock('../../src/content/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access,clearArtwork})}))
+  vi.doMock('../../src/catalog/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access,clearArtwork})}))
   type Options=Parameters<typeof import('../../src/media/native-scene').loadNativeScene>[0]
   vi.doMock('../../src/media/native-scene',()=>({decodeScenePackets:vi.fn(),loadNativeScene:async({authorize,video}:Options)=>{
     await authorize({...access,kind:'scene'})
     await authorize({...access,kind:'attachment'})
     return {layout:'video',actions:[{id:'one',video:video!.open('movie.webm',64,'video/webm')}]}
   }}))
-  const content=await import('../../src/browse-content')
+  const content=await import('../../src/app/runtime')
   const reader=new AbortController()
-  const scene=await content.loadSceneContent({} as Parameters<typeof content.loadSceneContent>[0],reader.signal)
+  const scene=await content.loadSceneContent({} as Parameters<typeof content.loadSceneContent>[0],reader.signal,'attachment')
   const video=scene.actions[0].video!
   expect(await video.read(0,4,signal())).toEqual(bytes)
 
@@ -268,7 +353,7 @@ it('does not clear a newer catalog when an older concurrent read fails after its
     observeOperation(fn:typeof observe){observe=fn}
     readOperation=readOperation
   }}))
-  const content=await import('../../src/browse-content')
+  const content=await import('../../src/app/runtime')
   expect(await content.loadSourceNames(signal(),true)).toEqual([first])
   readOperation.mockImplementationOnce(()=>new Promise((_,reject)=>{rejectOld=reject}))
   const old=content.loadSourceNames(signal(),true)
@@ -298,17 +383,17 @@ describe('verified multi-manifest sources', () => {
     const entry = Object.freeze({ipfsHash:album})
     const readAlbums = vi.fn(async (_source: unknown, hash: string) => hash === 'a' ? [entry] : [{ipfsHash:hash}])
     const readScenes = vi.fn(async () => [])
-    vi.doMock('../../src/content/publications', () => ({
+    vi.doMock('../../src/catalog/publications', () => ({
       createPublicationReader: () => ({readSource, readAlbums, readScenes, clearArtwork:vi.fn()}),
     }))
-    const content = await import('../../src/browse-content')
+    const content = await import('../../src/app/runtime')
     await content.loadSourceNames(signal())
     const calls = () => readAlbums.mock.calls.map(([,hash]) => hash)
     return {content, readSource, readAlbums, readScenes, calls, publish, entry, manifests}
   }
 
   it('always resolves the signed path and only reuses a source verified by this reader', async () => {
-    const {PublicationReader} = await import('../../src/content/publications')
+    const {PublicationReader} = await import('../../src/catalog/publications')
     const {p2p} = await import('../../src/content/schema/publication.static.js')
     const resolveName = vi.fn(async () => '/ipfs/v1')
     const readFile = vi.fn(async () => p2p.Source.encode({name:'Original'}).finish())
@@ -343,6 +428,45 @@ describe('verified multi-manifest sources', () => {
     expect(readScenes).toHaveBeenCalledWith(entry, expect.any(AbortSignal))
   })
 
+  it('publishes a verified first page before slow pages and refreshes a visible edition atomically', async () => {
+    const { content, calls, readAlbums, entry } = await fixture()
+    let release!: () => void
+    const blocked = new Promise<void>(resolve => { release = resolve })
+    readAlbums.mockResolvedValueOnce([entry]).mockImplementationOnce(async () => {
+      await blocked
+      return [{ ipfsHash: 'b' }]
+    })
+    const seen: import('../../src/app/runtime').SourceView[] = []
+    const read = content.loadSource(first, signal(), undefined, page => seen.push(page))
+    await vi.waitFor(() => expect(calls()).toEqual(['a', 'b']))
+    expect(seen.map(page => page.albums)).toEqual([[], [entry]])
+    expect(seen.every(page => page.partial)).toBe(true)
+    release()
+    const result = await read
+    expect(result.albums.map(value => value.ipfsHash)).toEqual([album, 'b', 'c'])
+    expect(seen[1].albums).toEqual([entry])
+    const next = vi.fn()
+    await content.loadSource(first, signal(), result, next)
+    expect(next).not.toHaveBeenCalled()
+    expect(calls()).toEqual(['a', 'b', 'c', 'a', 'b', 'c'])
+  })
+
+  it('revocation during a slow manifest prevents late progress and reuse of earlier pages', async () => {
+    const { content, calls, readAlbums, publish, entry } = await fixture()
+    readAlbums.mockResolvedValueOnce([entry]).mockImplementationOnce(async () => {
+      publish(policy({ official: [second] }))
+      return [{ ipfsHash: 'b' }]
+    })
+    const seen: import('../../src/app/runtime').SourceView[] = []
+    await expect(content.loadSource(first, signal(), undefined, page => seen.push(page))).rejects.toThrow('catalog')
+    expect(seen.map(page => page.albums)).toEqual([[], [entry]])
+    expect(calls()).toEqual(['a', 'b'])
+    await expect(content.loadSource(first, signal(), seen[1])).rejects.toThrow('catalog')
+    publish(policy({ official: [first] }))
+    await content.loadSource(first, signal(), seen[1])
+    expect(calls()).toEqual(['a', 'b', 'a', 'b', 'c'])
+  })
+
   it('keeps both sides of a timeout and retries only missing pages in signed order', async () => {
     const {content, calls, readSource, readAlbums, publish, entry, manifests} = await fixture()
     readAlbums.mockResolvedValueOnce([entry]).mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
@@ -371,8 +495,8 @@ describe('verified multi-manifest sources', () => {
 
   it('requires a unique fully verified edition before replacing a local favorite', async () => {
     const {readAlbums, readScenes} = await fixture()
-    const {verifyEdition, previousEdition} = await import('../../src/favorite-edition')
-    const {favorites} = await import('../../src/library')
+    const {verifyEdition, previousEdition} = await import('../../src/records/edition')
+    const {favorites} = await import('../../src/records/storage')
     const old = CID.createV1(0x55,await sha256.digest(new TextEncoder().encode('old'))).toString()
     const edition = (cid:string, version:number) => ({
       path:'/album/view/'+cid+'?source='+first, title:'River', album:{identity:'river',signer:'publisher',version},

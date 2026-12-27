@@ -1,0 +1,22 @@
+.library-view { gap: 12px; align-content: start }
+.library-view .saved-list {
+  list-style: none;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  grid-template-columns: repeat(auto-fill, minmax(min(113px, 100%), 1fr));
+  align-items: start;
+  gap: 10px 8px;
+}
+.library-view .saved-list.rows { grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)) }
+.library-view .saved-list li { min-width: 0 }
+.library-view .saved-list:not(.rows) .actions .icon-button { color: #fff; background: radial-gradient(closest-side, #191320ab 69%, transparent 73%) }
+.library-view .saved-list .icon-button { color: var(--primary) }
+.library-view .saved-list:not(.rows) .actions .icon-button:hover { background: radial-gradient(closest-side, #191320eb 72%, transparent 76%) }
+.library-view .row.status { flex-wrap: wrap; padding-inline: 6px; color: var(--muted) }
+@media (min-width: 720px) {
+  .library-view .saved-list { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 16px 12px }
+}
+@media (min-width: 1080px) {
+  .library-view .saved-list { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)) }
+}

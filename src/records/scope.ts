@@ -1,0 +1,54 @@
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { accountState } from '../account/browser'
+import { sourceHintOf } from '../app/links'
+import { canReadScenes, currentPolicy, isProductionReading, previewSourceNames } from '../app/runtime'
+import { fixedSources } from '../catalog/subscriptions'
+import { lastReadFor, lastReadForAlbum } from './storage'
+import type { PublicAlbum } from '../catalog/publications'
+
+export const owner = computed(() => accountState.value.status === 'signed-in' ? accountState.value.userId : '')
+export const waiting = computed(() => isProductionReading() && !currentPolicy.value && !previewSourceNames().length)
+
+export function inScope(path: string) {
+  if (!isProductionReading() && !fixedSources.value) return true
+  const name = sourceHintOf(path)
+  return !!name && (!fixedSources.value || fixedSources.value.includes(name)) && previewSourceNames().includes(name)
+}
+
+export function resumeFor(names: readonly string[], album?: PublicAlbum) {
+  if (!canReadScenes() || !owner.value || waiting.value) return
+  const allowed = (path: string) => {
+    const name = sourceHintOf(path)
+    return !!name && names.includes(name) && inScope(path)
+  }
+  if (!album) return lastReadFor(owner.value, allowed)
+  const entry = lastReadForAlbum(owner.value, album.sourceName, album.ipfsHash, album)
+  if (entry && allowed(entry.path)) return entry
+}
+
+// These filters belong to a single browser history entry. Preserve them on
+// Back without putting private queries or saved paths in shareable URLs.
+export function useRecordView() {
+  const saved = window.history.state?.records
+  const query = ref<string>(typeof saved?.query === 'string' ? saved.query : '')
+  const scenes = ref(saved?.scenes === true)
+  const list = ref(saved?.list === true)
+  const expanded = ref<string[]>(Array.isArray(saved?.expanded) ? saved.expanded.filter((x: unknown) => typeof x === 'string') : [])
+  const online = ref(navigator.onLine)
+  const connect = () => { online.value = navigator.onLine }
+  onMounted(() => {
+    window.addEventListener('online', connect)
+    window.addEventListener('offline', connect)
+  })
+  onBeforeUnmount(() => {
+    window.removeEventListener('online', connect)
+    window.removeEventListener('offline', connect)
+  })
+  watch([query, scenes, list, expanded], ([query, scenes, list, expanded]) => {
+    const records = { query, scenes, list, expanded: [...expanded] }
+    try { window.history.replaceState({ ...window.history.state, records }, '') }
+    catch { /* A throttled history API must not interrupt filtering. */ }
+  })
+  const needle = computed(() => query.value.trim().toLocaleLowerCase())
+  return { query, needle, scenes, expanded, list, online }
+}

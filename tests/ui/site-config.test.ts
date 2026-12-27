@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { peerIdFromString } from '@libp2p/peer-id'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { loadSiteConfig, parseSiteConfig } from '../../src/site-config'
+import { loadSiteConfig, parseSiteConfig } from '../../src/catalog/config'
 import { retryRead } from '../../src/network/read-retry'
 import { abortScope } from '../../src/network/abort-scope'
 

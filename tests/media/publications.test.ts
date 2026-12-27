@@ -5,9 +5,10 @@ import { base36 } from 'multiformats/bases/base36';
 import { CID } from 'multiformats/cid';
 import { sha256 } from 'multiformats/hashes/sha2';
 import { Root, parse } from 'protobufjs';
-import { PublicationReader, isNativeSceneAccess } from '../../src/content/publications';
+import { PublicationReader, isNativeSceneAccess } from '../../src/catalog/publications';
 import { decodeScenePackets, loadNativeScene } from '../../src/media/native-scene';
 import { UnsupportedMediaError } from '../../src/media/native-assets';
+import type { VideoType } from '../../src/media/video-range';
 import { abortScope } from '../../src/network/abort-scope';
 import baseProto from '../../src/content/schema/common/base.proto?raw';
 import filterProto from '../../src/content/schema/album/filter.proto?raw';
@@ -94,6 +95,30 @@ describe('public publication metadata',()=>{
     await expect(reader.readScenes({...album})).rejects.toThrow('verified');
     await expect(reader.readAlbums({...source},manifestCid)).rejects.toThrow('verified publication');
     expect(network.readFile).toHaveBeenCalledTimes(3);
+  });
+
+  it('reports only complete, owner-scoped source measurements in the signed wire snapshot', async () => {
+    const {network,sourceName,foreignName,manifestCid,foreignManifest}=await fixture();
+    const reader=new PublicationReader(network);
+    const type=proto.lookupType('p2p.Source');
+    const page={sourceAddress:sourceName,metaIpfsHash:manifestCid,size:4096,albumNum:12,sceneNum:95};
+    const other={...page,metaIpfsHash:foreignManifest};
+    const read=(manifests:object[],publishedTimestamp?:number)=>{
+      network.readFile.mockResolvedValueOnce(type.encode({publishedTimestamp,manifests}).finish());
+      return reader.readSource(sourceName);
+    };
+    const valid=await read([page,{...page,metaIpfsHash:'/ipfs/'+manifestCid},
+      {...other,sourceAddress:foreignName}],1700000000.5);
+    expect(valid).toMatchObject({sizeBytes:4096,albumCount:12,sceneCount:95,publishedTimestamp:1700000000.5});
+    expect(valid.manifests).toHaveLength(1);
+    // Proto3 drops zero-valued scalar fields, including the epoch sentinel.
+    expect(await read([{...page,size:0}],0)).toMatchObject({sizeBytes:undefined,publishedTimestamp:undefined});
+    expect(await read([page,other])).toMatchObject({sizeBytes:8192,publishedTimestamp:undefined});
+    expect(await read([page,{...other,size:undefined}])).toMatchObject({sizeBytes:undefined,albumCount:24});
+    expect(await read([page,{...other,size:Number.MAX_SAFE_INTEGER}])).toMatchObject({sizeBytes:undefined});
+    for (const invalid of [-1,Infinity,NaN,8640000000001]) {
+      expect(await read([{...page,size:-1}],invalid)).toMatchObject({sizeBytes:undefined,publishedTimestamp:undefined});
+    }
   });
 
   it('retains the early limit for bulk attachments while videos can be read in ranges',async()=>{
@@ -263,7 +288,11 @@ describe('explicit native fixture authorization',()=>{
     const [album]=await reader.readAlbums(source,manifestCid);
     const [scene,attachment]=await reader.readScenes(album);
     const access=reader.createNativeSceneAccess(scene);
-    expect(access).toEqual({sourceAddress:sourceName,sceneIdentity:scene.identity,sceneIpfsHash:sceneCid,sceneEncryptionData:'AQID',sceneKind:0});
+    expect(access).toEqual({sourceAddress:sourceName,sceneIdentity:scene.identity,sceneIpfsHash:sceneCid,
+      edition:JSON.stringify([album.identity,album.signer,album.ipfsHash,album.version,scene.version,scene.kind]),
+      sceneEncryptionData:'AQID',sceneKind:0});
+    expect(attachment.missingPacket).toBe(true);
+    expect(scene.missingPacket).toBeUndefined();
     expect(isNativeSceneAccess(access)).toBe(true);
     expect(isNativeSceneAccess({...access})).toBe(false);
     expect(()=>reader.createNativeSceneAccess({...scene})).toThrow('outside');
@@ -316,7 +345,7 @@ describe('explicit native fixture authorization',()=>{
   });
   it.each(['backoff','in-flight','parent','success'] as const)('settles the authorized parallel Hive read as one operation on legacy signals: %s',async(mode)=>{
     vi.resetModules();
-    const {PublicationReader:Reader}=await import('../../src/content/publications');
+    const {PublicationReader:Reader}=await import('../../src/catalog/publications');
     const {loadNativeScene:load}=await import('../../src/media/native-scene');
     const {network,sourceName,manifestCid,sceneCid,icon}=await fixture();
     const reader=new Reader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
@@ -387,7 +416,7 @@ describe('explicit native fixture authorization',()=>{
     const image=new Blob([new Uint8Array([1,2,3])],{type:'image/png'});
     const decodeFrames=vi.fn(async()=>new Map([[0,image]]));
     vi.doMock('../../src/media/native-frame',()=>({decodeNativeFrames:decodeFrames}));
-    const {PublicationReader:Reader}=await import('../../src/content/publications');
+    const {PublicationReader:Reader}=await import('../../src/catalog/publications');
     const {loadNativeScene:load}=await import('../../src/media/native-scene');
     const {network,sourceName,manifestCid,sceneCid}=await fixture();
     const reader=new Reader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
@@ -521,7 +550,7 @@ describe('explicit native fixture authorization',()=>{
   });
   it('rejects unavailable bundled texture IDs after scene authorization without fetching or substituting art',async()=>{
     vi.resetModules();
-    const {PublicationReader:Reader}=await import('../../src/content/publications');
+    const {PublicationReader:Reader}=await import('../../src/catalog/publications');
     const {loadNativeScene:load}=await import('../../src/media/native-scene');
     const {network,sourceName,manifestCid}=await fixture();
     const reader=new Reader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
@@ -551,7 +580,7 @@ describe('explicit native fixture authorization',()=>{
   });
   it('matches native scene-relative and legacy attachment-root-relative video paths without guessing',async()=>{
     vi.resetModules();
-    const {PublicationReader:Reader}=await import('../../src/content/publications');
+    const {PublicationReader:Reader}=await import('../../src/catalog/publications');
     const {loadNativeScene:load}=await import('../../src/media/native-scene');
     const {network,sourceName,manifestCid,sceneCid}=await fixture(false,false,false,2);
     const reader=new Reader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
@@ -571,7 +600,7 @@ describe('explicit native fixture authorization',()=>{
     vi.stubGlobal('window',{decodeNativeTestScene:decode,resolveNativeTestAttachment:resolve});
     vi.stubGlobal('document',{createElement:()=>({}),head:{append:(script:{onload:()=>void})=>script.onload()}});
     try {
-      const openVideo=vi.fn((_path:string,size:number,type:'video/mp4'|'video/webm')=>({size,type,read:vi.fn()}));
+      const openVideo=vi.fn((_path:string,size:number,type:VideoType)=>({size,type,read:vi.fn()}));
       const prepareVideo=vi.fn(async()=>{});
       const options={network,authorize,access,video:{open:openVideo,prepare:prepareVideo}};
       const setVideo=(path:string,nodes:object[]=children,name='attachment')=>{
@@ -583,6 +612,16 @@ describe('explicit native fixture authorization',()=>{
         const result=await load(options);
         expect(result.actions[0]).toMatchObject({path:['Videos','movie.mp4'],video:{type:'video/mp4',size:video.length}});
         expect(openVideo).toHaveBeenLastCalledWith(`/ipfs/${attachmentCid}/Videos/movie.mp4`,video.length,'video/mp4');
+      }
+      for (const [name, type] of [
+        ['clip.M4V','video/mp4'], ['clip.mov','video/quicktime'],
+        ['clip.webm','video/webm'], ['clip.MKV','video/x-matroska'],
+      ] as const) {
+        setVideo(name,[{...file,name,size:5*1024**3}]);
+        const {actions}=await load(options);
+        expect(prepareVideo).toHaveBeenLastCalledWith(type);
+        expect(actions[0].video).toMatchObject({type,size:5*1024**3});
+        expect(openVideo).toHaveBeenLastCalledWith(`/ipfs/${attachmentCid}/${name}`,5*1024**3,type);
       }
       for (const path of ['wrong/Videos/movie.mp4','attachment/../Videos/movie.mp4','movie.mp4']) {
         const reads=network.readFile.mock.calls.length;
@@ -608,14 +647,14 @@ describe('explicit native fixture authorization',()=>{
       await expect(load(options)).rejects.toThrow('Attachment files exceed limit');
       setVideo('movie.mp4',[]);
       await expect(load(options)).rejects.toThrow('empty');
-      for (const [name,size] of [['movie.mkv',100],['movie.mp4',11],['movie.webm',3]] as const) {
+      for (const [name,size] of [['movie.avi',100],['movie.mp4',11],['movie.webm',3]] as const) {
         setVideo(name,[{...file,name,size}]);
         await expect(load(options)).rejects.toThrow('unsupported');
       }
       setVideo('movie.mp4',Array.from({length:129},(_,i)=>({...file,name:i+'.mp4'})));
       await expect(load(options)).rejects.toThrow('Attachment files exceed limit');
-      expect(authorize.mock.calls.filter(([request])=>request.kind==='attachment')).toHaveLength(3);
-      expect(resolve).toHaveBeenCalledTimes(3);
+      expect(authorize.mock.calls.filter(([request])=>request.kind==='attachment')).toHaveLength(7);
+      expect(resolve).toHaveBeenCalledTimes(7);
       expect(network.readFile.mock.calls.filter(([path])=>String(path).startsWith(`/ipfs/${attachmentCid}/`)).length).toBe(0);
       expect(network.readFile.mock.calls.some(([path])=>String(path)===`/ipfs/${sceneCid}/attachment/Videos/movie.mp4`)).toBe(false);
     } finally {
@@ -671,21 +710,35 @@ describe('explicit native fixture authorization',()=>{
         expect(network.readFile.mock.calls.length).toBe(reads+2);
       }
       root.mockReturnValue(CID.createV1(0x70,directory).toString())
+      // Native text attachments use the same inert reader as inline text.
+      const docs = ['index.htm', 'story.HTML', 'notes.markdown', 'plain.txt']
+      const textTree = proto.lookupType('album.FileTree').encode({ root: {
+        type: 0, name: 'attachment', children: docs.map(name => ({type: 2, name, size: 5})),
+      } }).finish()
+      decode.mockReturnValueOnce(JSON.stringify({ layout: 'attachment', actions: [], attachmentPacket: 'BAUG',
+        attachmentTree: btoa(String.fromCharCode(...textTree)) }))
+      network.readFile.mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2]))
+      for (const _ of docs) network.readFile.mockResolvedValueOnce(encoder.encode('hello'))
+      authorize.mockClear().mockResolvedValue('0123456789abcdef')
+      const text = await loadNativeScene({ network, authorize, access })
+      expect(text.actions.map(action => action.media?.type)).toEqual(['text/html', 'text/html', 'text/markdown', 'text/plain'])
+      expect(authorize.mock.calls.map(([request]) => request.kind)).toEqual(['scene', 'attachment'])
       // An unsupported video cannot block an image or another playable
       // container, nor can a single-image retry depend on the video bridge.
       const video={
         prepare:vi.fn(async(type?:string)=>{if(type==='video/webm') throw new UnsupportedMediaError('WebM unavailable')}),
-        open:vi.fn((_path:string,size:number,type:'video/mp4'|'video/webm')=>({size,type,read:vi.fn()})),
+        open:vi.fn((_path:string,size:number,type:VideoType)=>({size,type,read:vi.fn()})),
       }
+      const png=await readFile(new URL('./fixtures/red.png', import.meta.url));
       for(const sibling of ['note.png','clip.mp4',undefined]) {
         const files=[{type:2,name:'bad.webm',size:20}]
-        if(sibling)files.push({type:2,name:sibling,size:12})
+        if(sibling)files.push({type:2,name:sibling,size:sibling==='note.png'?png.length:12})
         const list=proto.lookupType('album.FileTree').encode({root:{type:0,name:'attachment',children:files}}).finish()
         const fixture=()=>{
           decode.mockReturnValueOnce(JSON.stringify({layout:'attachment',actions:[],attachmentPacket:'BAUG',attachmentTree:btoa(String.fromCharCode(...list))}))
           authorize.mockClear().mockResolvedValue('0123456789abcdef')
           network.readFile.mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2]))
-          if(sibling==='note.png') network.readFile.mockResolvedValueOnce(Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0))
+          if(sibling==='note.png') network.readFile.mockResolvedValueOnce(png)
         }
         fixture()
         const read=loadNativeScene({network,access,authorize,video})
@@ -818,7 +871,7 @@ it('does not authorize or fetch the paid scene when its production decoder is mi
   vi.stubEnv('VITE_NATIVE_CODEC_PRODUCTION','true');
   vi.stubEnv('VITE_NATIVE_CODEC_TEST','');
   vi.stubEnv('VITE_NATIVE_CODEC_ASSET_BASE','_native-production/'+'a'.repeat(64));
-  const {PublicationReader:Reader}=await import('../../src/content/publications');
+  const {PublicationReader:Reader}=await import('../../src/catalog/publications');
   const {loadNativeScene:load,decodeScenePackets:decode}=await import('../../src/media/native-scene');
   const {network,sourceName,manifestCid}=await fixture();
   const reader=new Reader(network,{sourceAllowed:name=>name===sourceName,decodeScenePackets:decode});

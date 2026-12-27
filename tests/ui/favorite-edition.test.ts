@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
-import { loadSource, loadSourceNames, sourceCatalogRevision, type SourceView } from '../../src/browse-content'
-import { favoriteEntry, favoriteSource, inspectEdition, verifyEdition } from '../../src/favorite-edition'
+import { loadSource, loadSourceNames, sourceCatalogRevision, type SourceView } from '../../src/app/runtime'
+import { favoriteEntry, favoriteSource, inspectEdition, verifyEdition } from '../../src/records/edition'
 
-vi.mock('../../src/browse-content', () => ({
+vi.mock('../../src/app/runtime', () => ({
   loadSource:vi.fn(), loadSourceNames:vi.fn(), sourceCatalogRevision:{value:0},
 }))
 

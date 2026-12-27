@@ -1,0 +1,150 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { type PublicationSource, currentPolicy, isProductionReading, loadSourceSummary, previewSourceNames } from '../app/runtime'
+import { customSources, fixedSources } from '../catalog/subscriptions'
+import { t } from '../locales'
+import { retryRead } from '../network/read-retry'
+import ResumeLink from '../records/ResumeLink.vue'
+import Artwork from '../ui/Artwork.vue'
+import Icon from '../ui/Icon.vue'
+import { useDirectory } from './directory'
+import { status } from './labels'
+import PublicationLink from './PublicationLink.vue'
+import SourceFacts from './SourceFacts.vue'
+import SourceTools from './SourceTools.vue'
+import { sourceLabels as labels } from './sourceLabels'
+
+const editable = computed(() => isProductionReading() && !fixedSources.value)
+const { list, available, loading, waiting, failed, slow, offline, refresh } = useDirectory<PublicationSource>({
+  select(all) {
+    if (!editable.value || !currentPolicy.value) return all
+    const included = new Set([...previewSourceNames('official'), ...customSources.value])
+    return [...included].filter(name => all.includes(name))
+  },
+  load: (name, signal, previous) => retryRead(() => loadSourceSummary(name, signal, previous), signal),
+})
+const sources = computed(() => list.value.flatMap(row => row.data ? [row.data] : []))
+</script>
+
+<template>
+  <section class="page subscriptions" :data-loading="loading">
+    <ResumeLink :names="available" />
+    <div v-if="offline || slow || failed && list.length" class="network-status row card" role="status">
+      <span>{{ offline ? sources.length ? status.offline : t.offline : slow ? status.slow : labels.failure }}</span>
+      <button v-if="failed && !offline && !loading" class="button" @click="refresh('all')">{{ t.retry }}</button>
+    </div>
+    <div v-if="failed && !list.length" class="empty-state" role="alert">
+      <Icon name="alert" :size="36" />{{ labels.failure }}
+      <button class="button tonal" :disabled="offline" @click="refresh()">{{ t.retry }}</button>
+    </div>
+    <ul v-else-if="list.length || loading" class="source-grid" :aria-busy="loading" :aria-label="t.subscribed">
+      <template v-if="!list.length">
+        <li v-for="n in 4" :key="n" class="skeleton" />
+      </template>
+      <li v-for="row in list" :key="row.name" :class="{ skeleton: row.loading && !row.data }">
+        <template v-if="row.data">
+          <div class="source-icon"><Artwork :source="row.data" /></div>
+          <PublicationLink :to="'/source/view/' + row.name" :source="row.data" :data-place="row.name" class="source-name">
+            <strong>{{ row.data.name || row.name }}</strong>
+          </PublicationLink>
+          <span v-if="row.data.publisherName" class="publisher ellipsis" :title="row.data.publisherName">
+            {{ labels.publisher }} <b>{{ row.data.publisherName }}</b>
+          </span>
+          <SourceFacts :source="row.data" />
+          <span v-if="row.failed" class="stale muted">{{ labels.stale }}</span>
+          <button v-if="row.failed" class="icon-button retry" :aria-label="t.retry + ' · ' + row.data.name" @click="refresh('retry', row.name)">
+            <Icon name="retry" />
+          </button>
+        </template>
+        <template v-else-if="row.failed">
+          <Icon name="alert" class="muted" :size="32" />
+          <span>{{ labels.failure }}</span>
+          <code class="ellipsis" :title="row.name">{{ row.name }}</code>
+          <button class="button" :disabled="offline" @click="refresh('retry', row.name)">{{ t.retry }}</button>
+        </template>
+      </li>
+    </ul>
+    <div v-else class="empty-state">
+      <Icon name="pin" :size="40" />
+      <p>{{ editable ? labels.empty : labels.nothing }}</p>
+      <RouterLink v-if="editable" to="/explore" class="button tonal">{{ labels.discover }}</RouterLink>
+    </div>
+    <div v-if="editable || list.length || failed" class="bottom-tools row">
+      <button class="button" :disabled="offline || loading" @click="refresh('all')">
+        <span v-if="waiting" class="spinner" /><Icon v-else name="refresh" :size="20" />{{ t.refresh }}
+      </button>
+      <SourceTools v-if="editable" :sources="sources" />
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.subscriptions {
+  --tools-inset: 68px;
+  padding-bottom: calc(var(--tools-inset) + 16px);
+  display: grid;
+  gap: 12px;
+}
+.source-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
+  margin: 0;
+  padding: 0;
+  gap: 12px;
+  list-style: none;
+}
+/* A status message with a retry button can appear above the toolbar after focus moves. */
+.source-grid :deep(:is(a, button)) { scroll-margin-block-end: calc(var(--tools-inset) + 84px) }
+.source-grid li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 244px;
+  border-radius: 12px;
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+  padding: 12px 8px 10px;
+}
+.network-status {
+  position: fixed; width: max-content; max-width: calc(100% - var(--rail) - 24px);
+  bottom: calc(var(--bottom-height) + var(--tools-inset)); right: max(12px, env(safe-area-inset-right));
+  padding: 10px 14px; z-index: 5; box-shadow: var(--shadow); font-size: 14px;
+}
+.stale { font-size: 12px; color: var(--danger) }
+.source-grid li:has(a:hover) { border-color: var(--primary); box-shadow: 0 2px 8px #2415300c }
+.source-grid li > * { max-width: 100% }
+.source-icon:has(.thumbnail-retry) { position: relative; z-index: 2; pointer-events: none }
+.source-icon :deep(.thumbnail-retry) { pointer-events: auto }
+.source-grid li:has(a:active) { background-color: var(--pressed) }
+.source-icon { width: min(120px, 100%); aspect-ratio: 1; border-radius: 20%; margin-bottom: 2px }
+.source-name { font-size: 16px; line-height: 1.25 }
+.source-name strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.source-name::after { content: ''; position: absolute; inset: 0; border-radius: 12px }
+.source-name:focus-visible { outline: none }
+.source-name:focus-visible::after { outline: 3px solid var(--primary); outline-offset: 1px }
+.publisher { font-size: 12px; color: var(--muted) }
+.publisher b { font-size: 14px; color: var(--primary); font-weight: 500 }
+.source-facts { margin-top: auto; width: 100% }
+.retry { position: absolute; right: 6px; top: 6px; background: var(--surface); color: var(--danger) }
+.bottom-tools {
+  position: fixed;
+  inset: auto env(safe-area-inset-right) var(--bottom-height) calc(var(--rail) + env(safe-area-inset-left));
+  justify-content: center;
+  padding: 6px 4px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  z-index: 4;
+}
+@media (max-width: 600px) {
+  .source-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+  .bottom-tools .button, .bottom-tools :deep(.button) { padding-inline: 12px }
+}
+@media (max-width: 350px) {
+  .bottom-tools { gap: 4px }
+  .bottom-tools :deep(.button) { gap: 4px; padding-inline: 7px; font-size: 14px }
+}
+</style>

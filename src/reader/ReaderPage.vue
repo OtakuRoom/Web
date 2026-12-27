@@ -1,0 +1,437 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { accountRevision, accountState } from '../account/browser'
+import GiftPanel from '../account/GiftPanel.vue'
+import { accountLink } from '../account/links'
+import { albumPath, nativeShare, type PublicShareTarget } from '../app/links'
+import { appearance } from '../app/preferences'
+import { pendingPolicy, sourceCatalogRevision, type AlbumView, type PublicScene } from '../app/runtime'
+import { locale, localeOptions, t } from '../locales'
+import { albumEntry } from '../records/edition'
+import FollowButton from '../records/FollowButton.vue'
+import Icon from '../ui/Icon.vue'
+import ShareButton from '../ui/ShareButton.vue'
+import Sheet from '../ui/Sheet.vue'
+import AccessPanel from './AccessPanel.vue'
+import { labels } from './labels'
+import { positionKey, recall } from './position'
+import ReaderList from './ReaderList.vue'
+import ReaderStage from './ReaderStage.vue'
+import ZoomControls from './ZoomControls.vue'
+import { useReaderSession, videoAction } from './session'
+import { moveAction, onReadingPause, presentation, readingPaused, rightToLeft, type ReaderAction, type ReadingDirection } from './state'
+import './reader.css'
+
+const props = defineProps<{ view: AlbumView; scene: PublicScene }>()
+const emit = defineEmits<{ back: []; change: [scene: PublicScene]; displayed: [scene: PublicScene] }>()
+const route = useRoute()
+const root = ref<HTMLElement>()
+const stage = ref<InstanceType<typeof ReaderStage>>()
+const index = ref(0)
+const zoom = ref(1)
+const direction = ref<ReadingDirection>('auto')
+const indexOfScene = computed(() => props.view.scenes.indexOf(props.scene))
+const remaining = computed(() => Math.max(0, props.view.scenes.length - indexOfScene.value - 1))
+const position = computed(() => positionKey(props.view, props.scene, accountRevision.value, sourceCatalogRevision.value))
+const account = computed(() => accountState.value.status === 'signed-in' ? accountState.value : undefined)
+const favorite = computed(() => albumEntry(props.view.album, props.scene))
+const share = computed<PublicShareTarget>(() => ({
+  kind: 'scene', albumCid: props.view.album.ipfsHash, sourceName: props.view.source.sourceName,
+  sceneIdentity: props.scene.identity,
+}))
+const overlay = ref<'options' | 'list' | 'slides' | 'gift'>()
+const online = ref(navigator.onLine)
+const hidden = ref(document.hidden)
+const full = ref(false)
+const hideTools = ref(false)
+const wide = matchMedia('(min-width: 1024px) and (min-height: 540px)')
+const desktop = ref(wide.matches)
+const details = ref(wide.matches)
+const duration = ref(4)
+const paid = ref(false)
+const slideReady = ref(false)
+interface SlideRun {
+  view: AlbumView
+  paid: boolean
+  width: number
+  height: number
+  next?: PublicScene
+}
+const run = shallowRef<SlideRun>()
+let timer: ReturnType<typeof setTimeout> | undefined
+let toolbarTimer: ReturnType<typeof setTimeout> | undefined
+const reader = useReaderSession(props, allowedSlide)
+const { phase, content, notice, repairing, allowed, receiptFailed, savingReceipt } = reader
+const pages = computed(() => content.value?.actions ?? [])
+const item = computed(() => pages.value[index.value])
+const mode = computed(() => presentation(content.value?.layout ?? 'stack', direction.value))
+const rtl = computed(() => rightToLeft(content.value?.layout ?? 'stack', direction.value))
+const video = computed(() => item.value && videoAction(item.value))
+const files = computed(() => content.value?.layout === 'attachment')
+const canSlide = computed(() => !receiptFailed.value && !!content.value && ['stack', 'tileLeft', 'tileRight'].includes(content.value.layout) &&
+  !video.value && mode.value !== 'cascade' && (index.value + 1 < pages.value.length || remaining.value > 0))
+const canTurn = computed(() => content.value?.layout === 'tileLeft' || content.value?.layout === 'tileRight')
+const showList = computed(() => desktop.value && details.value && !full.value)
+const blocked = computed(() => hidden.value || !allowed.value || !!overlay.value)
+const appUrl = computed(() => allowed.value
+  ? nativeShare(albumPath(props.view.album.ipfsHash, props.view.source.sourceName, props.scene.identity)) : undefined)
+const sceneName = computed(() => props.scene.bookmark || t.value.scene + ' ' + (indexOfScene.value + 1))
+const sceneCounter = computed(() => (indexOfScene.value + 1) + ' / ' + props.view.scenes.length)
+const overlayTitle = computed(() => overlay.value === 'slides' ? labels.value.slides : overlay.value === 'list'
+  ? labels.value.detail : overlay.value === 'gift' ? t.value.gifts : t.value.more)
+
+function focus() { root.value?.focus({ preventScroll: true }) }
+
+function stopSlides() {
+  clearTimeout(timer)
+  run.value = undefined
+}
+
+function cancelAdvance() {
+  stopSlides()
+  reader.cancelConsent()
+}
+function pause() {
+  cancelAdvance()
+  stage.value?.pause()
+}
+
+function allowedSlide(scene: PublicScene) {
+  const consent = run.value
+  return !!consent?.paid && consent.view === props.view && consent.next === scene && !readingPaused() &&
+    consent.width === innerWidth && consent.height === innerHeight && innerHeight >= 180 && innerWidth >= 240
+}
+
+function schedule() {
+  const plan = run.value
+  if (!plan) return
+  clearTimeout(timer)
+  if (!canSlide.value || blocked.value || readingPaused() || !stage.value?.visible()) return stopSlides()
+  timer = setTimeout(() => {
+    if (plan !== run.value || blocked.value || readingPaused() || !stage.value?.visible() ||
+        innerWidth !== plan.width || innerHeight !== plan.height) return stopSlides()
+    const next = moveAction(index.value, pages.value.length, 1, indexOfScene.value, props.view.scenes.length)
+    if (!next) return stopSlides()
+    if ('action' in next) {
+      index.value = next.action
+      if (pages.value[next.action].problem || videoAction(pages.value[next.action])) stopSlides()
+    } else {
+      // Leaving the scene discards its only receipt retry. End this run even
+      // if a delayed save later succeeds, so no further debit is automatic.
+      if (savingReceipt.value || receiptFailed.value) return stopSlides()
+      plan.next = props.view.scenes[indexOfScene.value + 1]
+      emit('change', plan.next)
+    }
+  }, duration.value * 1000)
+}
+
+async function startSlides() {
+  const consent = paid.value
+  overlay.value = undefined
+  await nextTick()
+  if (!canSlide.value || !stage.value?.visible() || readingPaused() || !allowed.value) return
+  run.value = { view: props.view, paid: consent, width: innerWidth, height: innerHeight }
+  focus()
+  schedule()
+}
+
+function toggleSlides() {
+  if (run.value) return stopSlides()
+  paid.value = false
+  overlay.value = 'slides'
+}
+
+function presented(page: ReaderAction, element: Element) {
+  if (reader.visible(page, element)) emit('displayed', props.scene)
+  slideReady.value = true
+  if (run.value) {
+    run.value.next = undefined
+    schedule()
+  }
+}
+
+function changeScene(n: number) {
+  const scene = props.view.scenes[n]
+  if (!scene || !allowed.value) return
+  pause()
+  overlay.value = undefined
+  if (scene !== props.scene) emit('change', scene)
+}
+function choose(n: number) {
+  if (!pages.value[n]) return
+  stopSlides()
+  overlay.value = undefined
+  index.value = n
+}
+function gesture(step: 1 | -1) {
+  const next = moveAction(index.value, pages.value.length, step, indexOfScene.value, props.view.scenes.length)
+  if (!next) return
+  if ('action' in next) choose(next.action)
+  else changeScene(indexOfScene.value + next.scene)
+}
+async function repair(page: ReaderAction) {
+  stopSlides()
+  await reader.repair(page)
+  if (!overlay.value && !document.querySelector('dialog[open]')) focus()
+}
+function scale(value: number) {
+  stopSlides()
+  void stage.value?.zoomTo(value)
+}
+function toggleList() {
+  pause()
+  if (desktop.value && !full.value) details.value = !details.value
+  else overlay.value = 'list'
+}
+
+function wake() {
+  clearTimeout(toolbarTimer)
+  hideTools.value = false
+  if (!full.value || !content.value || overlay.value) return
+  toolbarTimer = setTimeout(() => {
+    const target = document.activeElement
+    if (!full.value || document.querySelector('dialog[open]') ||
+        (target !== root.value && target?.matches(':focus-visible'))) return
+    hideTools.value = true
+  }, 2500)
+}
+function revealTools(event: PointerEvent | TouchEvent) {
+  if (hideTools.value && (event.target as Element).closest('.reader-video,.reader-rich,.reader-text,.reader-message')) wake()
+}
+function tap() {
+  if (!full.value) return
+  if (hideTools.value) wake()
+  else hideTools.value = true
+}
+async function fullscreen(value: boolean) {
+  full.value = value
+  focus()
+  wake()
+  try {
+    if (value) await root.value?.requestFullscreen?.({ navigationUI: 'hide' })
+    else if (document.fullscreenElement === root.value) await document.exitFullscreen()
+  } catch { /* Keep the in-page full view where the platform lacks fullscreen. */ }
+}
+
+function keydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.metaKey || event.altKey || event.ctrlKey ||
+      overlay.value || document.querySelector('dialog[open]')) return
+  if (event.key === 'Escape') {
+    if (run.value) stopSlides()
+    else if (full.value) void fullscreen(false)
+    else emit('back')
+    return
+  }
+  wake()
+  const target = event.target as Element
+  if (!content.value || event.repeat || target.closest('a,button,select,input,textarea,video,[contenteditable]')) return
+  switch (event.key) {
+    case 'PageDown':
+    case 'PageUp':
+      stopSlides()
+      stage.value?.pageKey(event.key === 'PageDown' ? 1 : -1)
+      break
+    case 'ArrowRight':
+    case 'ArrowLeft':
+      stopSlides()
+      stage.value?.turn((event.key === 'ArrowRight') !== rtl.value ? 1 : -1)
+      break
+    case 'Home': choose(0); break
+    case 'End': choose(pages.value.length - 1); break
+    case '+':
+    case '=': scale(zoom.value + .25); break
+    case '-': scale(zoom.value - .25); break
+    case '0': scale(1); break
+    case 'f':
+    case 'F': void fullscreen(!full.value); break
+    default: return
+  }
+  event.preventDefault()
+}
+
+watch(item, page => {
+  slideReady.value = false
+  // A new scene can already contain an error before its first action mounts.
+  // There will be no presentation event to advance or stop the slideshow.
+  if (page && (page.problem || videoAction(page))) stopSlides()
+}, { flush: 'post' })
+watch(receiptFailed, failed => { if (failed) { stopSlides(); wake() } })
+watch(overlay, value => { if (value) pause(); wake() })
+watch([accountRevision, sourceCatalogRevision, pendingPolicy], () => {
+  pause()
+  overlay.value = undefined
+}, { flush: 'sync' })
+watch(() => props.scene, next => {
+  if (next !== run.value?.next) stopSlides()
+  overlay.value = undefined
+  wake()
+})
+watch(phase, status => {
+  if (status !== 'ready' && status !== 'loading') stopSlides()
+  if (status !== 'ready') hideTools.value = false
+})
+watch(content, async (data, previous) => {
+  if (!data || previous) return
+  const last = recall(position.value)
+  index.value = Math.max(0, data.actions.findIndex(page => page.id === last?.action))
+  zoom.value = last?.zoom ?? 1
+  if (last) direction.value = last.direction
+  await nextTick()
+  if (!document.querySelector('dialog[open]')) focus()
+  wake()
+})
+const lifetime = new AbortController()
+onMounted(() => {
+  const { signal } = lifetime
+  onReadingPause(pause, signal)
+  window.addEventListener('blur', cancelAdvance, { signal })
+  window.addEventListener('resize', () => { if (run.value) cancelAdvance() }, { signal })
+  document.addEventListener('visibilitychange', () => { hidden.value = document.hidden }, { signal })
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement) { full.value = false; hideTools.value = false }
+  }, { signal })
+  window.addEventListener('online', () => { online.value = true }, { signal })
+  window.addEventListener('offline', () => { online.value = false; cancelAdvance() }, { signal })
+  wide.addEventListener('change', () => { desktop.value = wide.matches }, { signal })
+  focus()
+})
+onBeforeUnmount(() => {
+  lifetime.abort()
+  pause()
+  clearTimeout(toolbarTimer)
+})
+</script>
+
+<template>
+  <section ref="root" class="scene-reader" :class="{ full, 'tools-hidden': hideTools, 'overlay-tools': full && content && !receiptFailed && (!video || hideTools) }"
+           tabindex="-1" @pointerup.capture="revealTools" @touchend.capture.passive="revealTools"
+           :aria-label="sceneName" @keydown="keydown" @pointermove="$event.pointerType === 'mouse' && wake()">
+    <header class="reader-toolbar" :inert="hideTools">
+      <button class="icon-button" :aria-label="labels.backToAlbum" :title="labels.backToAlbum" @click="emit('back')"><Icon name="back" /></button>
+      <div class="reader-title">
+        <h1 class="ellipsis">{{ sceneName }}</h1>
+        <p class="muted"><span class="ellipsis" :title="view.album.name">{{ view.album.name }}</span><span class="scene-position"> · {{ sceneCounter }}</span></p>
+      </div>
+      <RouterLink class="reader-balance" :to="accountLink(route, '/account')" :title="t.account"
+                  :aria-label="account?.coin === undefined ? t.account : t.account + ' ' + account.coin + ' ' + t.coins" @click="pause">
+        <Icon :name="account?.coin === undefined ? 'account' : 'coin'" :size="21" />
+        <span v-if="account?.coin !== undefined" class="ellipsis" aria-live="polite">{{ account.coin }}</span>
+      </RouterLink>
+      <FollowButton :entry="favorite" compact />
+      <ShareButton :target="share" compact />
+      <button v-if="account" class="icon-button gift-enter" :aria-label="t.gifts" :title="t.gifts"
+              aria-haspopup="dialog" @click="overlay = 'gift'"><Icon name="gift" :size="22" /></button>
+      <button class="icon-button reader-options" :aria-label="t.more" :title="t.more" aria-haspopup="dialog"
+              @click="overlay = 'options'"><Icon name="more" /></button>
+    </header>
+
+    <div class="reader-body">
+      <div class="reader-surface" :class="{ suspended: pendingPolicy }" :inert="pendingPolicy">
+        <div v-if="receiptFailed && allowed" role="alert" class="receipt-warning row">
+          <span>{{ labels.receiptFailed }}</span>
+          <button class="button tonal" type="button" data-intent="retry-receipt" :disabled="savingReceipt"
+                  @click="reader.retryReceipt">
+            <span v-if="savingReceipt" class="spinner" />{{ labels.retryReceipt }}
+          </button>
+        </div>
+        <ReaderStage v-if="content" :key="position" ref="stage" :content="content" :record-key="position"
+                     :index="index" :direction="direction" :mode="mode" :rtl="rtl" :zoom="zoom"
+                     :app-url="appUrl" :blocked="blocked" :hide-tools="hideTools" :repairing="repairing"
+                     @select="choose" @zoom="zoom = $event; stopSlides()" @move="gesture" @visible="presented"
+                     @error="slideReady = false; stopSlides()" @toggle="tap" @repair="repair" />
+        <AccessPanel v-else :key="position" :view="view" :scene="scene" :phase="phase" :online="online"
+                     :notice="notice" :app-url="appUrl" @confirm="reader.confirm" @retry="reader.retry" />
+      </div>
+      <p v-if="pendingPolicy" class="reader-policy" role="status"><span class="spinner" /> {{ t.loading }}</p>
+      <aside v-if="showList && allowed" class="reader-aside">
+        <div class="spread">
+          <h2>{{ labels.detail }}</h2>
+          <button class="icon-button" :aria-label="t.close" @click="toggleList"><Icon name="close" :size="20" /></button>
+        </div>
+        <ReaderList :scenes="view.scenes" :scene-index="indexOfScene" :content="content" :index="index"
+                    @scene="changeScene" @select="choose" />
+      </aside>
+    </div>
+
+    <footer class="reader-controls" :inert="hideTools">
+      <div class="reader-adjust">
+        <button class="icon-button" :aria-label="labels.detail" :title="labels.detail" :aria-expanded="showList" @click="toggleList">
+          <Icon name="list" />
+        </button>
+        <ZoomControls v-if="content && !video" :zoom="zoom" @scale="scale" />
+      </div>
+      <div class="reader-navigation">
+        <button class="icon-button" :disabled="indexOfScene < 1 || !allowed" :aria-label="labels.previous" :title="labels.previous"
+                data-intent="previous-scene" @click="changeScene(indexOfScene - 1)"><Icon name="previous" :size="21" /></button>
+        <button v-if="pages.length > 1" class="icon-button" :disabled="index === 0"
+                :aria-label="files ? labels.previousFile : labels.previousImage" :title="files ? labels.previousFile : labels.previousImage"
+                data-intent="previous-page" @click="choose(index - 1)"><Icon name="left" /></button>
+        <button class="reader-counter" :aria-label="labels.sceneList" :title="labels.detail" @click="toggleList">
+          <span v-if="pages.length > 1" class="reader-progress" aria-live="polite">{{ index + 1 }} / {{ pages.length }}</span>
+          <span v-else>{{ sceneCounter }}</span>
+          <Icon name="up" :size="15" />
+        </button>
+        <button v-if="pages.length > 1" class="icon-button" :disabled="index + 1 >= pages.length"
+                :aria-label="files ? labels.nextFile : labels.nextImage" :title="files ? labels.nextFile : labels.nextImage"
+                data-intent="next-page" @click="choose(index + 1)"><Icon name="right" /></button>
+        <button class="icon-button" :disabled="!remaining || !allowed" :aria-label="labels.next" :title="labels.next"
+                data-intent="next-scene" @click="changeScene(indexOfScene + 1)"><Icon name="next" :size="21" /></button>
+      </div>
+      <div class="reader-end">
+        <button v-if="canSlide || run" class="icon-button" :disabled="!slideReady && !run" :aria-pressed="!!run" :aria-label="run ? labels.stopSlides : labels.slides"
+                :title="run ? labels.stopSlides : labels.slides" @click="toggleSlides"><Icon :name="run ? 'pause' : 'play'" :size="21" /></button>
+        <button v-if="content || full" class="icon-button" :title="full ? labels.exitFull : labels.full" :aria-label="full ? labels.exitFull : labels.full"
+                @click="fullscreen(!full)"><Icon :name="full ? 'exitFull' : 'full'" :size="21" /></button>
+      </div>
+    </footer>
+
+    <Sheet v-if="overlay" :title="overlayTitle" @close="overlay = undefined">
+      <GiftPanel v-if="overlay === 'gift'" :source="view.source.sourceName" @close="overlay = undefined" />
+      <ReaderList v-else-if="overlay === 'list'" :scenes="view.scenes" :scene-index="indexOfScene" :content="content"
+                  :index="index" @scene="changeScene" @select="choose" />
+      <div v-else-if="overlay === 'slides'" class="stack">
+        <label>{{ labels.duration }}
+          <select v-model.number="duration" class="field">
+            <option v-for="n of [2, 4, 6, 10, 15, 30]" :key="n" :value="n">{{ labels.seconds.replace('{n}', String(n)) }}</option>
+          </select>
+        </label>
+        <label v-if="remaining" class="row slide-approval">
+          <input v-model="paid" type="checkbox">
+          {{ labels.allowSlides.replace('{n}', String(remaining)) }}
+        </label>
+        <p v-if="paid">{{ view.source.name || view.source.sourceName }} · {{ view.album.name }} · {{ labels.balance }} {{ account?.coin ?? '—' }} {{ t.coins }}</p>
+        <p class="muted">{{ paid ? labels.slideCost : labels.slideScope }}</p>
+        <button class="button primary" :disabled="!online || (paid && account?.coin === undefined)" data-intent="start-slides"
+                @click="startSlides">{{ labels.start }}</button>
+      </div>
+      <div v-else class="reader-actions">
+        <div class="reader-compact-menu">
+          <FollowButton :entry="favorite" />
+          <ShareButton :target="share" />
+        </div>
+        <div v-if="content && !video" class="reader-scale-menu spread">
+          <ZoomControls :zoom="zoom" @scale="scale" />
+        </div>
+        <label v-if="canTurn" class="list-row">
+          <Icon name="swap" :size="21" />{{ labels.direction }}
+          <select v-model="direction" class="field">
+            <option v-for="d in (['auto','left','right','single','cascade'] as const)" :key="d" :value="d">{{ labels[d] }}</option>
+          </select>
+        </label>
+        <label class="language list-row"><Icon name="language" :size="21" />{{ appearance.language }}
+          <select v-model="locale" class="field">
+            <option v-for="(label, code) in localeOptions" :key="code" :value="code">{{ label }}</option>
+          </select>
+        </label>
+        <RouterLink class="list-row" :to="accountLink(route, '/account')">
+          <Icon name="account" :size="21" />{{ t.account }}
+          <small v-if="account?.lastCost !== undefined" class="muted">{{ labels.cost }} {{ account.lastCost }} {{ t.coins }}</small>
+        </RouterLink>
+        <RouterLink v-if="account" class="list-row" :to="accountLink(route, '/gifts')"><Icon name="gift" :size="21" />{{ t.gifts }}</RouterLink>
+        <RouterLink class="list-row" to="/history"><Icon name="history" :size="21" />{{ t.history }}</RouterLink>
+        <a v-if="appUrl" class="list-row" :href="appUrl" target="_blank" rel="noreferrer noopener"><Icon name="external" :size="21" />{{ labels.app }}</a>
+      </div>
+    </Sheet>
+  </section>
+</template>

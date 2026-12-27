@@ -22,12 +22,12 @@ it('keeps every saved favorite after reload, independently of rolling history',a
   const original = Array.from({length:100},(_,i)=>entry(String(i)))
   const {values}=storage(original)
   values.set('otakuroom-history',JSON.stringify(original))
-  const tab = await import('../../src/library')
+  const tab = await import('../../src/records/storage')
   expect(await tab.editFavorite({after:entry('100')})).toBe('saved')
   tab.remember(entry('other'))
   expect(tab.history.value).toHaveLength(100)
   vi.resetModules()
-  const reload = await import('../../src/library')
+  const reload = await import('../../src/records/storage')
   reload.refreshFavorites()
   expect(reload.favorites.value).toEqual([entry('100'),...original])
 })
@@ -35,7 +35,7 @@ it('keeps every saved favorite after reload, independently of rolling history',a
 it('never publishes a failed add, removal or replacement as saved',async()=>{
   const before = edition(1), after = edition(2)
   const {write,list}=storage([before])
-  const tab = await import('../../src/library')
+  const tab = await import('../../src/records/storage')
   tab.refreshFavorites()
   for (const change of [{after:entry('other')},{before},{before,after}]) {
     write.mockImplementationOnce(()=>{throw new DOMException('Full','QuotaExceededError')})
@@ -50,7 +50,7 @@ it('never publishes a failed add, removal or replacement as saved',async()=>{
 
 it('does not treat unreadable or corrupt storage as an empty library',async()=>{
   const {values,read,write}=storage([entry('old')])
-  const tab = await import('../../src/library')
+  const tab = await import('../../src/records/storage')
   tab.refreshFavorites()
   read.mockImplementationOnce(()=>{throw Error('Blocked')})
   expect(await tab.editFavorite({after:entry('new')})).toBe('storage')
@@ -70,7 +70,7 @@ it('does not treat unreadable or corrupt storage as an empty library',async()=>{
 it('rechecks the current scope and latest rows inside the lock, including undo',async()=>{
   const before=entry('old'), hidden={...entry('hidden',other),extra:1}
   const {values,write,list}=storage([before, hidden])
-  const tab = await import('../../src/library')
+  const tab = await import('../../src/records/storage')
   const later = entry('later')
   const request = vi.fn(async(_name:string, _options:LockOptions, edit:()=>unknown)=>{
     values.set(key,JSON.stringify([later, before, hidden]))
@@ -93,7 +93,7 @@ it('rechecks the current scope and latest rows inside the lock, including undo',
 it('only updates a verified album candidate in place and never reverts another tab',async()=>{
   const before=edition(2), after=edition(3)
   const {list}=storage([entry('new'),{...before,note:'keep'},entry('old')])
-  const tab = await import('../../src/library')
+  const tab = await import('../../src/records/storage')
   expect(tab.sameFavoriteAlbum(before,after)).toBe(true)
   expect(tab.sameFavoriteAlbum(before,{...after,path:after.path.replace('?','/scene/one?')})).toBe(false)
   for (const invalid of [edition(1),edition(3,other),edition(3,source,'other'),entry('missing')]) {

@@ -1,0 +1,263 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
+import { useRoute } from 'vue-router'
+import { accountState } from '../account/browser'
+import { accountLink } from '../account/links'
+import { loadSiteConfig } from '../catalog/config'
+import { configureSite, fixedSources } from '../catalog/subscriptions'
+import { locale, localeOptions, t, useLabels } from '../locales'
+import { retryRead } from '../network/read-retry'
+import { restoreLibrary } from '../records/storage'
+import Icon from '../ui/Icon.vue'
+import { initializeConfiguredAccount, isProductionReading, loadSourceNames } from './runtime'
+import { failedPage, guardIntent, goBack, openPage, pageWait } from './navigation'
+import { appearance, rail } from './preferences'
+import WorkshopTabs from './WorkshopTabs.vue'
+import OpenLink from './OpenLink.vue'
+import RouteNotice from './RouteNotice.vue'
+
+const labels = useLabels({
+  config: ['无法加载站点配置', '無法載入網站設定', 'The site configuration could not be loaded.', 'サイト設定を読み込めませんでした'],
+  hint: ['请重试，或联系站点管理员检查 /config.json。', '請重試，或聯絡網站管理員檢查 /config.json。', 'Try again or ask the site owner to check /config.json.', '再試行するか、管理者に /config.json の確認を依頼してください。'],
+  accountStatus: ['正在连接', '正在連線', 'Connecting', '接続中'],
+  app: ['御宅室', '御宅室', 'OtakuRoom', '御宅室'],
+})
+const route = useRoute()
+const stage = ref<'config' | 'ready' | 'offline' | 'error'>()
+const reading = computed(() => route.name === 'scene')
+const inWorkshop = computed(() => ['home', 'explore', 'categories', 'search', 'favorites', 'history'].includes(String(route.name)))
+const viewKey = computed(() => route.name === 'album' || reading.value ? 'publication/' + route.params.cid : route.path)
+const settings = computed(() => route.name === 'settings')
+const account = computed(() => accountState.value.status === 'signed-in' ? accountState.value : undefined)
+const balance = computed(() => account.value?.coin === undefined ? '' : String(account.value.coin) + ' ' + t.value.coins)
+const titles = computed<Record<string, string>>(() => ({
+  home: t.value.subscribed, explore: t.value.explore, categories: t.value.categories,
+  search: t.value.globalSearch, favorites: t.value.watchlist, history: t.value.history,
+  account: t.value.account, security: t.value.security, invitations: t.value.invitation,
+  gifts: t.value.gifts, settings: t.value.settings, source: t.value.source, album: t.value.album, scene: t.value.scene,
+}))
+const title = computed(() => titles.value[String(route.name)] ?? labels.value.app)
+const fallback = computed(() => ['security', 'invitations', 'gifts'].includes(String(route.name)) ? accountLink(route, '/account') : '/')
+const lifetime = new AbortController()
+const { signal } = lifetime
+let timer: ReturnType<typeof setInterval> | undefined
+
+watchEffect(() => { document.title = title.value + ' · ' + labels.value.app })
+function checkPolicy(allowHidden = false) {
+  if (stage.value !== 'ready' || !isProductionReading() || !navigator.onLine || (!allowHidden && document.hidden)) return
+  void loadSourceNames(signal, true).catch(() => { /* Invalidations reach the active page through the policy observer. */ })
+}
+function limitRoutes() {
+  if (fixedSources.value && route.name === 'explore') openPage('/', true)
+}
+watch(() => route.path, () => {
+  limitRoutes()
+  if (!reading.value) checkPolicy()
+})
+
+async function start() {
+  if (stage.value === 'config' || stage.value === 'ready') return
+  stage.value = 'config'
+  try {
+    const config = await retryRead(() => loadSiteConfig(signal), signal)
+    signal.throwIfAborted()
+    configureSite(config)
+  } catch {
+    if (!signal.aborted) stage.value = navigator.onLine ? 'error' : 'offline'
+    return
+  }
+  restoreLibrary(signal)
+  limitRoutes()
+  stage.value = 'ready'
+  checkPolicy()
+  void initializeConfiguredAccount()
+  if (isProductionReading()) timer = setInterval(checkPolicy, 60_000)
+}
+
+onMounted(() => {
+  document.addEventListener('click', guardIntent, { capture: true, signal })
+  document.addEventListener('visibilitychange', () => checkPolicy(), { signal })
+  window.addEventListener('online', () => {
+    if (stage.value === 'offline') void start()
+    else checkPolicy(true)
+  }, { signal })
+  window.addEventListener('pageshow', e => { if (e.persisted) checkPolicy() }, { signal })
+  void start()
+})
+onBeforeUnmount(() => {
+  clearInterval(timer)
+  lifetime.abort()
+})
+</script>
+
+<template>
+  <main v-if="stage !== 'ready'" class="site-start">
+    <section v-if="stage === 'offline' || stage === 'error'" class="site-config-error stack" role="alert">
+      <h1>{{ stage === 'offline' ? t.offline : labels.config }}</h1>
+      <p v-if="stage === 'error'">{{ labels.hint }}</p>
+      <button class="button primary" @click="start"><Icon name="retry" :size="20" />{{ t.retry }}</button>
+    </section>
+    <p v-else class="row" role="status"><span class="spinner" />{{ t.loading }}</p>
+  </main>
+  <div v-else class="shell" :class="{ reading, detail: !inWorkshop }">
+    <a class="skip" href="#main" @click.prevent="($el as HTMLElement).querySelector<HTMLElement>('#main')?.focus()">{{ appearance.skip }}</a>
+    <nav class="site-nav" :aria-label="labels.app">
+      <button class="icon-button rail-toggle" :title="rail === 'expanded' ? appearance.collapse : appearance.expand"
+              :aria-label="rail === 'expanded' ? appearance.collapse : appearance.expand"
+              @click="rail = rail === 'expanded' ? 'collapsed' : 'expanded'">
+        <Icon :name="rail === 'expanded' ? 'collapse' : 'expand'" :size="21" />
+      </button>
+      <RouterLink to="/" :aria-current="settings ? undefined : route.name === 'home' ? 'page' : 'location'">
+        <i><Icon name="globe" /></i><span>{{ t.workshop }}</span>
+      </RouterLink>
+      <RouterLink to="/settings"><i><Icon name="settings" /></i><span>{{ t.settings }}</span></RouterLink>
+    </nav>
+    <header class="site-header">
+      <div class="app-bar">
+        <template v-if="!inWorkshop">
+          <button v-if="!settings" class="icon-button" :aria-label="t.back" @click="goBack(fallback)"><Icon name="back" /></button>
+          <h1>{{ title }}</h1>
+        </template>
+        <h1 v-else class="workshop-title">{{ t.workshop }}</h1>
+        <div class="app-tools">
+          <button class="account-enter" data-place="account-enter" type="button" :aria-label="t.account" :aria-description="balance || undefined"
+                  :title="account?.userId || t.account" @click="openPage(accountLink(route, '/account'))">
+            <span class="avatar"><Icon name="account" :size="20" /></span>
+            <template v-if="account?.coin !== undefined">
+              <Icon class="coin" name="coin" :size="20" /><span class="balance ellipsis" :title="balance">{{ account.coin }}</span>
+            </template>
+            <span v-else class="account-word">{{ accountState.status === 'connecting' ? labels.accountStatus : t.account }}</span>
+          </button>
+          <OpenLink />
+          <label v-if="!settings" class="language" :title="appearance.language">
+            <Icon name="language" :size="21" />
+            <select v-model="locale" :aria-label="appearance.language">
+              <option v-for="(label, code) of localeOptions" :key="code" :value="code">{{ label }}</option>
+            </select>
+          </label>
+          <RouterLink v-if="account && route.name !== 'gifts'" class="icon-button gift-enter" :aria-label="t.gifts"
+                      :title="t.gifts" :to="accountLink(route, '/gifts')"><Icon name="gift" /></RouterLink>
+        </div>
+      </div>
+      <WorkshopTabs v-if="inWorkshop" />
+    </header>
+    <main id="main" tabindex="-1">
+      <RouterView :key="viewKey" v-if="!(fixedSources && route.name === 'explore')" />
+    </main>
+    <RouteNotice v-if="failedPage || pageWait" />
+  </div>
+</template>
+
+<style scoped>
+.site-start { min-height: 100dvh; display: grid; place-items: center; padding: 24px; color: var(--primary) }
+.site-config-error { justify-items: center; color: var(--ink); text-align: center }
+.shell {
+  min-height: 100dvh;
+  padding-inline: calc(var(--rail) + env(safe-area-inset-left)) env(safe-area-inset-right);
+  padding-bottom: var(--bottom-height);
+}
+.shell.detail { --scroll-inset: calc(var(--header) + 8px) }
+.shell.reading:has(.scene-reader) { padding: 0 }
+.shell.reading:has(.scene-reader) > :is(.site-nav,.site-header,.skip) { display: none }
+@media (forced-colors: active) {
+  .site-nav [aria-current] i { outline: 2px solid Highlight }
+}
+#main:focus { outline: none }
+.skip { position: fixed; inset: 4px auto auto 4px; z-index: 100; padding: 12px; border-radius: 8px; background: var(--surface) }
+.skip:not(:focus) { transform: translateY(-160%) }
+.site-nav {
+  position: fixed;
+  z-index: 8;
+  display: flex;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  padding: max(12px, env(safe-area-inset-top)) 0 max(12px, env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  width: calc(var(--rail) + env(safe-area-inset-left));
+  align-items: center;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--soft);
+}
+.site-nav a {
+  min-height: 64px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 12px;
+  line-height: 1.25;
+  gap: 4px;
+}
+.site-nav i { width: 56px; height: 32px; border-radius: 28px; display: grid; place-items: center }
+.site-nav a:hover i { background: var(--pressed) }
+.site-nav a[aria-current] { color: var(--ink); font-weight: 700 }
+.site-nav [aria-current] i { background: var(--tonal); color: var(--on-tonal) }
+.site-nav a:focus-visible { outline-offset: -3px }
+.rail-toggle { display: none }
+.site-header {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  padding-top: env(safe-area-inset-top);
+  z-index: 10;
+  box-shadow: 0 1px 0 var(--line);
+}
+.app-bar { display: flex; align-items: center; height: var(--bar-height); padding-inline: var(--gutter) }
+h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.app-tools { display: flex; align-items: center; margin-inline-start: auto; gap: 4px }
+.account-enter { order: 1; min-width: 44px; height: 44px; padding-inline: 6px 8px; font-weight: 550; border-radius: 24px }
+.account-enter:hover { background: var(--pressed) }
+.avatar { background: var(--tonal); color: var(--on-tonal); width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center }
+.coin { color: #a56509 }
+:global(html[data-theme=dark]) .coin { color: #ffcc6b }
+.balance { font-variant-numeric: tabular-nums; max-width: min(24vw, 160px) }
+.account-enter .avatar, .account-enter .coin { flex: none }
+.language { overflow: hidden; display: grid; place-items: center; position: relative; height: 44px; width: 44px; border-radius: 50% }
+.language:hover { background: var(--pressed) }
+.language select { position: absolute; inset: 0; width: 44px; opacity: 0 }
+.language:focus-within { outline: 3px solid var(--primary) }
+.gift-enter { color: var(--primary) }
+@media (min-width: 1080px) {
+  .rail-toggle { display: inline-flex; margin: 0 0 16px }
+  :global(html[data-rail=expanded]) .site-nav a { font-size: 14px; gap: 6px; min-height: 72px }
+}
+@media (max-width: 1079px) {
+  .site-nav span { font-size: 11px; max-width: 68px }
+}
+@media (max-width: 719px) and (orientation: portrait), (max-width: 719px) and (min-height: 561px) {
+  .site-nav {
+    width: 100%;
+    height: var(--bottom-height);
+    top: auto;
+    flex-direction: row;
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    gap: 0;
+  }
+  .site-nav span { font-size: 12px; max-width: none }
+  .workshop-title { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+  .shell:not(.detail) .app-tools { width: 100%; margin: 0; gap: 0 }
+  .shell:not(.detail) .account-enter { order: -1; margin-inline-end: auto; padding-left: 4px }
+  .detail .account-enter { order: 0; padding-inline: 0 }
+  .detail .account-enter :is(.account-word, .balance, .coin) { display: none }
+  .detail .app-bar { padding-inline: 4px }
+  .detail .app-tools { gap: 0 }
+  .detail h1 { font-size: 16px }
+}
+@media (max-width: 460px) {
+  .detail .app-tools :deep(> button:not(.account-enter)) { display: none }
+}
+@media (orientation: landscape) and (max-height: 560px) {
+  .shell:not(.detail) .site-header { display: flex; flex-flow: row-reverse wrap; align-items: center }
+  .shell:not(.detail) .app-bar { padding: 0 4px }
+  .shell:not(.detail) .app-bar :is(.workshop-title,.account-word,.balance,.coin) { display: none }
+  .shell:not(.detail) .app-tools :deep(> button:not(.account-enter)) { display: none }
+  .shell:not(.detail) .app-tools { gap: 0 }
+  .shell:not(.detail) .workshop-tabs { flex: 1 0 auto }
+  .shell:not(.detail) .account-enter { padding: 0; width: 44px }
+}
+</style>

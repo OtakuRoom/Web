@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { emptyAlbumQuery, filterAlbums, filterScenes, sourceTag, systemTag, titleScore, type AlbumEntry } from '../../src/album-query'
-import { parseSourceFilter } from '../../src/album-tags'
-import type { PublicationSource, PublicAlbum } from '../../src/content/publications'
+import { emptyAlbumQuery, filterAlbums, filterScenes, sourceTag, systemTag, titleScore, type AlbumEntry } from '../../src/workshop/query'
+import { parseSourceFilter } from '../../src/workshop/presets'
+import type { PublicationSource, PublicAlbum } from '../../src/catalog/publications'
 
 const source: PublicationSource = {
   name: 'Catalog', publisherName: '', description: '', sourceName: 'k51qzi5uqu5dhcfivw8yfdw1dygs63fd2c21qjdxhucna902gu9esnqb41dku6',

@@ -147,7 +147,7 @@ describe('normal UserServer account and purchase wire contract',()=>{
     const session=new AccountSession({storage:{getItem:async key=>raw.get(key)??null,setItem:async(key,value)=>{raw.set(key,value)}},
       exclusive:action=>action(),newInstallationId:()=> 'device',adapter:()=>client,onState:()=>{}})
     await session.start()
-    const target={kind:'scene' as const,sourceAddress:'signed-source',sceneIpfsHash:'cid',packet:'YQ=='}
+    const target={kind:'scene' as const,sourceAddress:'signed-source',sceneIpfsHash:'cid',edition:'first',packet:'YQ=='}
     const pending=()=>JSON.parse(raw.get('otakuroom-pending-purchases-v1')??'[]')
       .map((entry:string)=>JSON.parse(entry)[2])
     for (const sceneIdentity of ['historical','conflicting']) {

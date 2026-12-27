@@ -1,0 +1,103 @@
+# Maintainer guide
+
+OtakuRoom Web is a Vue 3 and TypeScript reader. A deployment supplies a static
+site and a public `/config.json`. The browser talks to authenticated peers.
+There is no content proxy, local repository, upload or editing endpoint.
+
+## Follow a request
+
+| User action | Start here | What must hold |
+| --- | --- | --- |
+| Load the site | [Shell](../src/app/Shell.vue), [config](../src/catalog/config.ts) | A missing or invalid config blocks initialization. A fixed source list can only narrow access. |
+| Open a link | [routes](../src/app/routes.ts), [links](../src/app/links.ts) | Treat the address as a hint. Resolve the exact permitted source and edition. A scene query selects a card. A scene path opens a reader. |
+| Explore or subscribe | [directory](../src/workshop/directory.ts), [subscriptions](../src/catalog/subscriptions.ts) | Lists contain sources. Fetch previews for the selected source. Check the latest policy again while committing a subscription. |
+| Search or browse | [gallery](../src/workshop/gallery.ts), [query](../src/workshop/query.ts) | Results contain albums. Apply source and tag identity before ordering. Preserve what the reader is interacting with while other sources arrive. |
+| Open an album | [albumDetails](../src/workshop/albumDetails.ts), [SceneGrid](../src/workshop/SceneGrid.vue) | A repeated title cannot identify an edition. Locate scenes by their published identity. Never request a purchase on navigation. |
+| Read a scene | [session](../src/reader/session.ts), [access](../src/reader/access.ts), [ledger](../src/account/ledger.ts) | Establish account, policy and reader ownership before sending. Keep scene and attachment consent separate. |
+| Resume or return | [navigation](../src/app/navigation.ts), [records](../src/records/storage.ts), [position](../src/reader/position.ts) | Restore the same card and keyboard focus once the directory settles, or as soon as a card originally selected during loading reappears. An explicit gesture cancels restoration. Only a displayed frame advances reading progress. |
+| Manage an account or open Gift | [account session](../src/account/session.ts), [GiftPanel](../src/account/GiftPanel.vue) | Revalidate the current identity. Show only permitted text inventory. Never send a reward request from the gift screen. |
+
+The route names in [routes.ts](../src/app/routes.ts) are shared by direct
+loads, browser history and App-compatible Workshop aliases. Existing
+`/favorites` links open Watchlist. Labels in [locales](../src/locales/index.ts)
+and feature-local tables follow simplified Chinese, traditional Chinese,
+English and Japanese in that order. Keep reading and payment notices in all
+four languages.
+
+## Trust and lifetime
+
+1. [connection.ts](../src/app/connection.ts) owns one network client per page.
+   The [network client](../src/network/client.ts) verifies the signed Operation.
+   A newer head suspends the old policy while its body is checked. A rejected
+   or unavailable policy hides restricted records and prevents new access.
+   An older completion cannot overwrite a newer policy. Without a trusted
+   country provider, the client uses the App's `Unknown` rule.
+2. [PublicationReader](../src/catalog/publications.ts) issues public objects
+   from verified source manifests and content-addressed data. Private scene
+   packets have a separate projection. Copied metadata and saved URLs do not
+   confer reading authority. Preserve the [schema generation contract](../src/content/schema/README.md).
+3. [User service](../src/network/user-account.ts) and Pin connections use
+   distinct signed Web endpoints. Network reads may retry a transient error
+   once. An account write or purchase must never go through that retry path.
+4. The browser keeps the installation and account record in IndexedDB. Other
+   tabs receive invalidation notices without identifiers, balances or secrets.
+   Web Locks serialize account work. An expired wait cannot start an operation
+   later. An admitted purchase retains its lock until settlement.
+5. Before dispatch, the ledger records the user, publisher, scene identity,
+   scene CID and charge kind. A proven unsent request can be retried with a
+   fresh action. A missing receipt remains unresolved. A confirmed but unseen
+   grant can be retried in the original tab while still authorized. Only
+   [visible content](../src/reader/visibility.ts) can clear the unseen marker.
+   A poster, offscreen text or wallet refresh is insufficient. The v1 hold
+   spans editions. Reuse of a key additionally requires the same signer,
+   album identity, CID, signed version, scene version, type and packet.
+   A retry of a failed local acknowledgement uses the exact original grants.
+   It cannot request another purchase or acknowledge a replacement grant.
+6. Public visits and watchlist entries belong to this browser origin. Reading
+   positions are scoped to the account. Revalidate saved paths against the
+   active catalog before display, removal or restoration. The server protocol
+   has no purchase lookup, advance quote or idempotency key. Browser storage
+   cannot reconcile a transaction on another device.
+
+## Bounded work
+
+- Directory readers publish verified partial results, retry missing manifests
+  and cancel obsolete requests. A previously displayed result must not survive
+  a revoked source or account change.
+- [Artwork](../src/ui/Artwork.vue) limits transfer and decode concurrency,
+  retires distant images and releases object URLs. The [public preview cache](../src/catalog/artwork.ts)
+  accounts for both the Blob and retained bytes under a shared 8 MiB limit.
+- The [video bridge](../src/media/video-bridge.ts) gives the page's media
+  element an opaque same-origin handle. Its [worker](../public/media-worker.js)
+  binds reads to the requesting tab. The reader checks permission before
+  accessing ranges. The [block cache](../src/network/media-blockstore.ts)
+  retains at most 48 MiB and 512 blocks. The worker retains no account keys.
+  Reconnect and seek must reuse the live authorization or stop.
+- The [native decoder](../src/media/native-scene.ts) checks container support
+  before requesting an attachment. A browser may still reject the encrypted
+  stream's codec after authorization. Never label the video ready from a
+  poster or the resolution of `play()`.
+
+## Verification
+
+Use [the pinned toolchain](../README.md#development) and the same command
+order as [Web validation](../.github/workflows/app-ci.yml). Run the ordinary
+build and its browser tests before the production codec build replaces
+`dist`. Keep fixtures and issuer state on loopback.
+
+| Check | Coverage |
+| --- | --- |
+| `corepack pnpm test` and `corepack pnpm test:proto-sync` | State transitions, catalog policy, schema compatibility, network limits, release metadata |
+| `corepack pnpm build` and `corepack pnpm test:browser` | Public preview build, responsive UI, themes and startup failures |
+| `corepack pnpm exec playwright test -c tests/media/playwright.config.ts` | Actual Vue entry point, synthetic accounts, signed catalogs, billing, navigation and media. Requires FFmpeg and a browser with WebGL for the layered renderer. |
+| `corepack pnpm exec playwright test -c tests/network/playwright.config.ts` | Local Kubo peers, native browser transport, range and tab isolation |
+| [Native publication tests](../tests/native/README.md) | Signed source discovery, opaque packet provenance, inventory and partial manifests |
+| `corepack pnpm build:native-production` and `corepack pnpm test:native-production` | [Production codec](../native-scene-codec/README.md), isolated issuer, actual service worker, upgrade and recovery |
+| `node --test scripts/prepare-pages.test.mjs` | Deployment manifest validation and artifact integrity |
+
+For cross-engine checks, install the matching Playwright browsers and pass
+`--browser=firefox` or `--browser=webkit` to the media command. Run Firefox
+with a WebGL-capable display for the pixel test. Where native WebGL, a codec
+or a system share sheet is unavailable, record the limitation separately.
+An isolated test run cannot establish real service availability, billing,
+geographic enforcement, advertising rewards or physical device behavior.
