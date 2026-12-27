@@ -59,9 +59,15 @@ export function rememberLastRead(userId: string, entry: LibraryEntry) {
   try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* Browsing still works without storage. */ }
 }
 
-export function forgetLastRead(userId: string) {
+export function forgetLastRead(userId: string, inScope?: (path: string) => boolean) {
   if (!userId) return
   const key = lastReadKey(userId)
+  if (inScope) {
+    // Another tab may have changed the saved source since the page rendered.
+    refreshLastRead(key)
+    const entry = lastReads.get(key)
+    if (!entry || !inScope(entry.path)) return
+  }
   lastReads.set(key, undefined)
   try { localStorage.removeItem(key) } catch { /* Clear the in-memory position even without storage. */ }
 }
@@ -90,7 +96,7 @@ export function remember(entry: LibraryEntry) {
   save('otakuroom-history', history.value)
 }
 
-export function clearHistory() {
-  history.value = []
-  save('otakuroom-history', [])
+export function clearHistory(inScope?: (path: string) => boolean) {
+  history.value = inScope ? read('otakuroom-history', history.value).filter(item => !inScope(item.path)) : []
+  save('otakuroom-history', history.value)
 }

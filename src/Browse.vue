@@ -71,16 +71,24 @@ const saved = computed(() => favorites.value.some(item => item.path === libraryP
 function canShowLocalPath(value: string): boolean {
   return (!production && !fixed) || catalogAllowsStoredPath(value, previewSourceNames())
 }
-const localItems = computed(() => (route.name === 'favorites' ? favorites.value : history.value)
-  .filter(item => canShowLocalPath(item.path) && item.title.toLocaleLowerCase().includes(filter.value.toLocaleLowerCase())))
+const siteItems = computed(() => (route.name === 'favorites' ? favorites.value : history.value)
+  .filter(item => canShowLocalPath(item.path)))
 const currentLastRead = computed(() => accountState.value.status === 'signed-in' ? lastReadFor(accountState.value.userId) : undefined)
 const continuation = computed(() => {
   const entry = currentLastRead.value
   return readerEnabled && entry && catalogAllowsStoredPath(entry.path, previewSourceNames()) ? entry : undefined
 })
+const matchesTitle = (title: string) => title.toLocaleLowerCase().includes(filter.value.trim().toLocaleLowerCase())
+const historyResume = computed(() => route.name === 'history' && continuation.value && matchesTitle(continuation.value.title)
+  ? continuation.value : undefined)
+const localItems = computed(() => siteItems.value.filter(item => item.path !== historyResume.value?.path && matchesTitle(item.title)))
+const hasHistory = computed(() => fixed ? siteItems.value.length || continuation.value : history.value.length || currentLastRead.value)
 function clearLocalHistory() {
-  clearHistory()
-  if (accountState.value.status === 'signed-in') forgetLastRead(accountState.value.userId)
+  // A fixed deployment cannot delete another catalog's hidden entries.
+  // Search text affects display only.
+  const inScope = fixed ? canShowLocalPath : undefined
+  clearHistory(inScope)
+  if (accountState.value.status === 'signed-in') forgetLastRead(accountState.value.userId, inScope)
 }
 const sourceView = shallowRef<SourceView>()
 const albumView = shallowRef<AlbumView>()
@@ -412,15 +420,15 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
   <section v-else-if="route.name === 'favorites' || route.name === 'history'" class="directory-view">
     <div class="section-heading heading-page">
       <h1>{{ route.name === 'favorites' ? t.favorites : t.history }}</h1>
-      <button v-if="route.name === 'history' && (history.length || currentLastRead)" class="secondary compact" @click="clearLocalHistory">{{ t.clearHistory }}</button>
+      <button v-if="route.name === 'history' && hasHistory" class="secondary compact" @click="clearLocalHistory">{{ t.clearHistory }}</button>
     </div>
-    <template v-if="route.name === 'history' && continuation">
+    <template v-if="historyResume">
       <div class="section-heading"><h2>{{ t.continueReading }}</h2></div>
-      <ul class="saved-list"><li><RouterLink :to="continuation.path">{{ continuation.title }} <span aria-hidden="true">›</span></RouterLink></li></ul>
+      <ul class="saved-list"><li><RouterLink :to="historyResume.path">{{ historyResume.title }} <span aria-hidden="true">›</span></RouterLink></li></ul>
     </template>
     <input v-model="filter" :placeholder="t.search" :aria-label="t.search" class="list-filter" />
-    <div v-if="localItems.length === 0" class="empty-state" role="status"><p>{{ filter ? t.noResults : t.noItems }}</p></div>
-    <ul v-else class="saved-list">
+    <div v-if="!localItems.length && !historyResume" class="empty-state" role="status"><p>{{ filter ? t.noResults : t.noItems }}</p></div>
+    <ul v-if="localItems.length" class="saved-list">
       <li v-for="item in localItems" :key="item.path"><RouterLink :to="item.path">{{ item.title }} <span aria-hidden="true">›</span></RouterLink></li>
     </ul>
   </section>

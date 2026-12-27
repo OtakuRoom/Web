@@ -126,6 +126,7 @@ test('one fixed source lands on albums and ignores stale custom sources, history
     await page.goto(path)
     await expect(page.locator('.directory-view')).toBeVisible()
     await expect(page.getByText('Old private title')).toHaveCount(0)
+    await expect(page.getByRole('button',{name:'Clear history'})).toHaveCount(0)
   }
   for (const path of ['/source/view/'+official,'/album/view/fixture?source='+official,'/album/view/fixture/scene/one?source='+official]) {
     await page.goto(path)

@@ -112,6 +112,7 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   await page.addInitScript(({scene,sourceName,outside})=>{
     if (localStorage.getItem('otakuroom-history')) return
     localStorage.setItem('otakuroom-custom-sources-v1',JSON.stringify([outside]))
+    localStorage.setItem('otakuroom-last-read-v1:"local-user"',JSON.stringify({title:'Foreign progress',path:scene+outside}))
     localStorage.setItem('otakuroom-history',JSON.stringify([
       {title:'Allowed history',path:scene+sourceName},{title:'Foreign history',path:scene+outside},
     ]))
@@ -126,6 +127,14 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   await page.reload()
   await page.getByRole('link',{name:'Allowed history'}).waitFor()
   assert.equal(await page.getByText('Foreign history').count(),0)
+  const clear=page.getByRole('button',{name:'Clear history'})
+  await page.locator('.list-filter').fill('no matching title')
+  await clear.click()
+  assert.equal(await clear.count(),0)
+  assert.deepEqual(await page.evaluate(()=>[
+    ...JSON.parse(localStorage.getItem('otakuroom-history')).map(item=>item.title),
+    JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"local-user"'))?.title,
+  ]),['Foreign history','Foreign progress'])
   await page.goto(base+scene+outside)
   await page.getByText('This link is outside the sources available on this site.').waitFor()
   assert.deepEqual(reads,[],'foreign history or link reached publication I/O')
