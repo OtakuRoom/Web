@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
+import { holdVisit } from './visit-lock'
 
 const purchases = (page: Page) => page.evaluate(() => Number(localStorage.getItem('test-purchases')))
 const position = (page: Page) => page.evaluate(() =>
@@ -119,6 +120,62 @@ test('a keyboard user can page through a shelf and return to the same visible ca
   await expect(shelf).toHaveCount(0)
   await page.goBack()
   await expect(page.locator('[data-place=all-popular]')).toBeFocused()
+  expect(await purchases(page)).toBe(0)
+  expect(catalog.outside).toEqual([])
+})
+
+test('a late history shelf keeps the active album in place after Back', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const catalog = await prepareCatalog(page, { fixed: 'single' })
+  await page.goto(catalog.home)
+  const shelf = page.locator('[data-shelf=popular]')
+  const card = shelf.locator('a').first()
+  await expect(card).toBeVisible()
+  const visit = await holdVisit(page)
+  await card.focus()
+  const top = (await card.boundingBox())!.y
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.album-info')).toBeVisible()
+  await visit.queued()
+  await page.goBack()
+  await expect(card).toBeFocused()
+  await expect(page.locator('[data-shelf=history]')).toHaveCount(0)
+  await visit.finish()
+  await expect(page.locator('[data-shelf=history] a')).toHaveCount(1)
+  await expect(card).toBeFocused()
+  await expect.poll(async () => Math.abs((await card.boundingBox())!.y - top)).toBeLessThan(2)
+  expect(await purchases(page)).toBe(0)
+  expect(catalog.outside).toEqual([])
+})
+
+test('a late history reorder respects the user scrolling away from the focused card', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const catalog = await prepareCatalog(page, { fixed: 'single' })
+  await page.goto(catalog.home)
+  const popular = page.locator('[data-shelf=popular] a')
+  await expect(popular).toHaveCount(12)
+  await popular.evaluateAll(links => localStorage.setItem('otakuroom-history', JSON.stringify(
+    links.map(link => ({ path: link.getAttribute('href'), title: link.textContent })),
+  )))
+  await page.reload()
+  const shelf = page.locator('[data-shelf=history]')
+  const href = await shelf.locator('a').nth(2).getAttribute('href')
+  const card = shelf.locator('a[href="' + href + '"]')
+  const visit = await holdVisit(page)
+  await card.press('Enter')
+  await expect(page.locator('.album-info')).toBeVisible()
+  await visit.queued()
+  await page.goBack()
+  await expect(card).toBeFocused()
+  await shelf.evaluate(el => el.scrollTo({ left: el.scrollWidth, behavior: 'instant' }))
+  await expect(card).not.toBeInViewport()
+  await expect(card).toBeFocused()
+  const offset = await shelf.evaluate(el => el.scrollLeft)
+  expect(offset).toBeGreaterThan(600)
+  await visit.finish()
+  await expect(shelf.locator('a').first()).toHaveAttribute('href', href!)
+  await expect(card).toBeFocused()
+  await expect.poll(async () => Math.abs(await shelf.evaluate(el => el.scrollLeft) - offset)).toBeLessThan(2)
   expect(await purchases(page)).toBe(0)
   expect(catalog.outside).toEqual([])
 })

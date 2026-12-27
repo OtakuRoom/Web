@@ -3,7 +3,7 @@ import type { AccountStorage } from './storage'
 
 export type InvitationInfo = { code: string; invitedCount: number; bound: boolean }
 export type InvitationRules = { inviterCoin: number; inviteeCoin: number; feedbackDuration: number }
-export type InvitationResult = 'redeemed' | 'already-bound' | 'invalid' | 'unavailable' | 'unknown-outcome'
+export type InvitationResult = 'redeemed' | 'already-bound' | 'invalid' | 'terms-changed' | 'unavailable' | 'unknown-outcome'
 
 export function validInvitationCode(value: unknown): value is string {
   return typeof value === 'string' && /^io2r[a-z0-9]{26}$/.test(value)

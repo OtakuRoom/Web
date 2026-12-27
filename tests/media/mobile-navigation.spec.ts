@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
+import { holdVisit } from './visit-lock'
 import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, purchases, scenePath } from './reader-actions'
 
 const second = fixtureCid('second-album')
@@ -151,20 +152,13 @@ test('filter, focus and scroll survive an account visit in ' + section + (moveFo
   await expect.poll(async () => Math.abs(await position() - before)).toBeLessThan(2)
   // Force the visit write to finish after Back has restored the album.
   // Moving a focused row to the front can otherwise drop focus to the body.
-  if (section === 'history') await page.evaluate(() => new Promise<void>(held => {
-    void navigator.locks.request('otakuroom-history', () => new Promise<void>(release => {
-      window.addEventListener('finish-visit', () => release(), { once: true })
-      held()
-    }))
-  }))
+  const visitWrite = section === 'history' ? await holdVisit(page) : undefined
   const point = (await anchor.boundingBox())!
   await page.mouse.click(point.x + 10, point.y + 5)
   await expect(page).toHaveURL(entries[22].path)
-  if (section === 'history') await expect.poll(() => page.evaluate(async () =>
-    (await navigator.locks.query()).pending?.some(lock => lock.name === 'otakuroom-history'),
-  )).toBe(true)
+  await visitWrite?.queued()
   await page.goBack()
-  if (section === 'history') {
+  if (visitWrite) {
     await expect(anchor).toBeFocused()
     await expect(anchor).toBeInViewport()
     if (moveFocus) {
@@ -172,7 +166,7 @@ test('filter, focus and scroll survive an account visit in ' + section + (moveFo
       await expect(filter).toBeFocused()
     }
     const priorScroll = await page.evaluate(() => scrollY)
-    await page.evaluate(() => window.dispatchEvent(new Event('finish-visit')))
+    await visitWrite.finish()
     await expect(links.first()).toHaveAttribute('href', entries[22].path)
     if (moveFocus) {
       await expect(filter).toBeFocused()

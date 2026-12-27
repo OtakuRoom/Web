@@ -36,6 +36,25 @@ function save(route: string) {
   if (memory.size > 48) memory.delete(memory.keys().next().value!)
 }
 
+// A delayed visit can insert a shelf or move a keyed row after Back restored
+// focus. Keep its visible position without overriding a new focus choice.
+export async function preserveListFocus() {
+  const item = document.activeElement
+  if (!(item instanceof HTMLElement) || !item.matches('main [data-place]')) return
+  const before = item.getBoundingClientRect()
+  const shelf = item.closest('[data-shelf]')
+  const strip = shelf?.getBoundingClientRect()
+  await nextTick()
+  if (!item.isConnected) return
+  if (document.activeElement === document.body) item.focus({ preventScroll: true })
+  if (document.activeElement !== item || before.top < 0 || before.top >= innerHeight) return
+  // Horizontal scrolling can leave keyboard focus on an offscreen card.
+  if (strip && (before.right <= strip.left || before.left >= strip.right)) return
+  const after = item.getBoundingClientRect()
+  window.scrollBy(0, after.top - before.top)
+  if (shelf && after.left !== before.left) shelf.scrollBy({ left: after.left - before.left, behavior: 'instant' })
+}
+
 function restore(place: Place) {
   const lifetime = new AbortController()
   const signal = lifetime.signal

@@ -2,12 +2,13 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { sourceHintOf } from '../app/links'
-import { goBack, openPage } from '../app/navigation'
+import { goBack, openPage, preserveListFocus } from '../app/navigation'
 import UnavailablePage from '../app/UnavailablePage.vue'
 import { t, useLabels } from '../locales'
 import { sourceEntry } from '../records/edition'
 import FollowButton from '../records/FollowButton.vue'
 import ResumeLink from '../records/ResumeLink.vue'
+import { favorites, history as visits } from '../records/storage'
 import Artwork from '../ui/Artwork.vue'
 import Icon from '../ui/Icon.vue'
 import ShareButton from '../ui/ShareButton.vue'
@@ -37,6 +38,7 @@ const {
   query, sources, names, loading, waiting, failed, slow, offline, partial, shown, refresh, entries, results,
   deferred, accept, interact,
 } = useGallery(route.path, invalid ? '' : scoped, readQuery(), selected)
+watch([visits, favorites], preserveListFocus)
 const source = computed(() => scoped ? sources.value[0] : undefined)
 const entry = computed(() => source.value && sourceEntry(source.value))
 const expanded = ref(false)

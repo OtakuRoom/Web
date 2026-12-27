@@ -407,7 +407,8 @@ export class AccountSession {
     return this.options.exclusive(() => this.refresh(signal, user), signal)
   }
 
-  async redeemInvitation(user: string, code: string, signal?: AbortSignal): Promise<InvitationResult> {
+  async redeemInvitation(user: string, code: string, signal?: AbortSignal,
+                         termsCurrent?: () => boolean): Promise<InvitationResult> {
     if (!validInvitationCode(code)) return 'invalid'
     const generation = this.generation
     return this.options.exclusive(async () => {
@@ -426,6 +427,7 @@ export class AccountSession {
       if (!wallet.invitation || generation !== this.generation || signal?.aborted) return 'unavailable'
       if (wallet.invitation.bound) return 'already-bound'
       if (wallet.invitation.code === code) return 'invalid'
+      if (termsCurrent?.() === false) return 'terms-changed'
 
       const hold = await this.invitations.reserve(user, code)
       if (typeof hold === 'string') {
@@ -434,7 +436,9 @@ export class AccountSession {
         return hold
       }
       const beforeSend = () => {
-        if (signal?.aborted || generation !== this.generation) throw new PurchaseBlockedBeforeSend()
+        if (signal?.aborted || generation !== this.generation || termsCurrent?.() === false) {
+          throw new PurchaseBlockedBeforeSend()
+        }
       }
       try {
         beforeSend()
@@ -450,7 +454,8 @@ export class AccountSession {
         if (error instanceof PurchaseBlockedBeforeSend) {
           if (!hold.retry) await hold.clear()
           await this.publishWallet(user, wallet)
-          return hold.retry ? 'unknown-outcome' : 'unavailable'
+          if (hold.retry) return 'unknown-outcome'
+          return termsCurrent?.() === false ? 'terms-changed' : 'unavailable'
         }
         const reason = codeOf(error)
         if (reason === 15000 || reason === 10002 || reason === 13000 || reason === 10004) {

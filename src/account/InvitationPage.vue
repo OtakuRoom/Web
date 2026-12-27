@@ -24,6 +24,7 @@ const receipt = ref<number>()
 const message = ref<HTMLElement>()
 const field = ref<HTMLInputElement>()
 let operation: AbortController | undefined
+let termsVersion = 0
 
 const blocked = computed(() => !!pending.value || (uncertain.value && !retryAllowed.value))
 const valid = computed(() => validInvitationCode(code.value) && code.value !== info.value?.code)
@@ -41,6 +42,7 @@ const status = computed(() => {
   if (info.value?.bound) return result.value === 'redeemed' ? text.redeemed : text.bound
   if (uncertain.value) return retryAllowed.value ? text.retrySame : text.exchangeUnknown
   if (!info.value || result.value === 'unavailable') return text.codesMissing
+  if (result.value === 'terms-changed') return text.termsChanged
   if (result.value === 'invalid') return text.invalid
   if (result.value === 'unknown-outcome') return text.exchangeUnknown
 })
@@ -67,8 +69,13 @@ watch(() => info.value?.code, () => {
   receipt.value = undefined
   result.value = undefined
 }, { flush: 'sync' })
-// The user must see any changed terms before confirming the one-time exchange.
-watch([() => info.value?.bound, uncertain, retryAllowed, () => rules.value?.invitee], () => {
+// The same consent covers the dialog and the wait for the account lock and wire.
+watch([() => info.value?.code, () => invitationRules.value?.inviteeCoin,
+  () => invitationRules.value?.inviterCoin, () => invitationRules.value?.feedbackDuration], () => {
+  termsVersion++
+  confirmation.value = ''
+}, { flush: 'sync' })
+watch([() => info.value?.bound, uncertain, retryAllowed], () => {
   confirmation.value = ''
 }, { flush: 'sync' })
 
@@ -136,7 +143,8 @@ async function submit(action: 'exchange' | 'check') {
     if (action === 'check') {
       await accountSession.checkInvitation(owner, signal)
     } else {
-      const outcome = await accountSession.redeemInvitation(owner, candidate, signal)
+      const version = termsVersion
+      const outcome = await accountSession.redeemInvitation(owner, candidate, signal, () => version === termsVersion)
       if (signal.aborted || signedIn.value?.userId !== owner) return
       result.value = outcome
       // Only an authenticated exchange receipt can announce success. A later

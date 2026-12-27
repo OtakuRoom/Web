@@ -215,6 +215,35 @@ describe('account and publication lifetime', () => {
     expect(purchase).toHaveBeenCalledTimes(1)
   })
 
+  it('rechecks invitation terms at dispatch without clearing an earlier lost receipt', async () => {
+    const { open, adapter, records } = browser()
+    const marker = 'otakuroom-pending-invitations-v1'
+    const code = 'io2r' + 'b'.repeat(26)
+    const invitation = { code: 'io2r' + 'a'.repeat(26), invitedCount: 0, bound: false }
+    const send = vi.fn()
+    let current = true
+    const permitted = () => current
+    adapter.userDetail = async () => ({ coin: 10, invitation })
+    adapter.exchangeInvitation = async (_, _signal, beforeSend) => {
+      current = false
+      beforeSend?.()
+      send()
+      throw Error('Lost invitation response')
+    }
+    const { session, states } = await open()
+    expect(await session.redeemInvitation('viewer', code, undefined, permitted)).toBe('terms-changed')
+    expect(send).not.toHaveBeenCalled()
+    expect(JSON.parse(records.get(marker)!)).toEqual([])
+    expect(await session.redeemInvitation('viewer', code)).toBe('unknown-outcome')
+    await session.checkInvitation('viewer')
+    current = true
+    expect(await session.redeemInvitation('viewer', code, undefined, permitted)).toBe('unknown-outcome')
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(states.at(-1)).toMatchObject({ invitationUncertain: true })
+    expect(states.at(-1)).not.toHaveProperty('invitationRetryAllowed')
+    expect(JSON.parse(records.get(marker)!)).toEqual([['viewer', { code, attempt: expect.any(String) }]])
+  })
+
   it('invalidates an invitation retry after a failed commit and preserves the older uncertainty on cancellation', async () => {
     const { open, storage, records, adapter } = browser()
     const name = 'otakuroom-pending-invitations-v1'

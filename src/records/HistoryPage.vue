@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { accountRevision, accountState } from '../account/browser'
 import { historyAlbumKey, parseShare } from '../app/links'
+import { preserveListFocus } from '../app/navigation'
 import { canReadScenes, pendingPolicy, previewSourceNames, sourceCatalogRevision } from '../app/runtime'
 import { fixedSources } from '../catalog/subscriptions'
 import { languageTag, t } from '../locales'
@@ -108,19 +109,7 @@ const groups = computed(() => records.value.filter(group => matchesTitle(group.e
 
 const visitList = computed(() => category.value === 'scenes' ? groups.value.map(row => row.entry) : undefined)
 
-// A visit queued behind another tab's write may arrive after Back restored
-// this list. Moving a keyed row can blur its still-connected link.
-watch(history, async () => {
-  const link = document.activeElement
-  if (!(link instanceof HTMLAnchorElement) || !link.closest('.saved-list')) return
-  const top = link.getBoundingClientRect().top
-  await nextTick()
-  if (!link.isConnected) return
-  if (document.activeElement === document.body) link.focus({ preventScroll: true })
-  if (document.activeElement === link && top >= 0 && top < innerHeight) {
-    window.scrollBy(0, link.getBoundingClientRect().top - top)
-  }
-})
+watch(history, preserveListFocus)
 
 // The native toggle event can arrive after a fast navigation to a visit.
 // Save expansion on activation so Back can focus even the first such link.

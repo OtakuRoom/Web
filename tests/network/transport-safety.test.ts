@@ -4,11 +4,12 @@ import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { expect, it, vi } from 'vitest'
 import { PurchaseBlockedBeforeSend } from '../../src/account/session'
-import { p2p } from '../../src/content/schema/user.static.js'
+import { p2p, user } from '../../src/content/schema/user.static.js'
 import { denyPublicDial } from '../../src/network/browser-addresses'
 import { NetworkClient } from '../../src/network/client'
 import { MediaBlockstore } from '../../src/network/media-blockstore'
 import { isTransientRead, retryRead } from '../../src/network/read-retry'
+import { UserAccountClient } from '../../src/network/user-account'
 import { operationEndpoint } from '../../src/network/user-wire'
 
 const cid = CID.createV1(0x55, await sha256.digest(Uint8Array.of(4)))
@@ -113,6 +114,41 @@ it('stops an unsent debit if the signed server address changes during stream neg
   await expect(channel.request('buy_scene', Uint8Array.of(1))).rejects.toBeInstanceOf(PurchaseBlockedBeforeSend)
   expect(send).not.toHaveBeenCalled()
   expect(abort).toHaveBeenCalledOnce()
+})
+
+it('rechecks invitation consent on the negotiated stream before writing the request', async () => {
+  const {client, endpoint} = operationFixture()
+  const stream = {abort: vi.fn(), send: vi.fn()}
+  let consent = true
+  const connection = {
+    remotePeer: endpoint.peer, remoteAddr: endpoint.addresses[0], status: 'open',
+    newStream: async () => {
+      consent = false
+      return stream
+    },
+  }
+  Object.assign(client, {node: {libp2p: {getConnections: () => [connection]}}})
+  const channel = await client.openUserChannel()
+  const signInId = 'x'.repeat(32)
+  const response = user.UserServerResponse
+  const adapter = new UserAccountClient({
+    peerIdentity: async () => 'fixture-peer',
+    openUserChannel: async () => ({
+      async request(method, ...args) {
+        if (method === 'connect') return response.encode({connectResponse: {clientId: 'local'}}).finish()
+        if (method === 'sign_in') return response.encode({
+          signInResponse: {userId: 'viewer', signInId, coinInfo: {coin: 9}},
+        }).finish()
+        return channel.request(method, ...args)
+      },
+    }),
+  })
+  await adapter.signIn('device', signInId)
+  await expect(adapter.exchangeInvitation('io2r' + 'b'.repeat(26), undefined, () => {
+    if (!consent) throw new PurchaseBlockedBeforeSend()
+  })).rejects.toBeInstanceOf(PurchaseBlockedBeforeSend)
+  expect(stream.send).not.toHaveBeenCalled()
+  expect(stream.abort).toHaveBeenCalledOnce()
 })
 
 it('cancels a waiting exchange without writing to a stream that opens late', async () => {

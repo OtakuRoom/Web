@@ -32,7 +32,7 @@ async function prepare(page:Page, url='/tests/media/fixtures/red.png',withInvita
     const id='x'.repeat(32)
     const reward=()=>{
       const bound=localStorage.getItem('test-invite-bound')==='yes'
-      return {coin:bound?17:9,invitation:{code:'io2r'+'a'.repeat(26),invitedCount:0,bound}}
+      return {coin:bound?Number(localStorage.getItem('test-invite-wallet')??17):9,invitation:{code:'io2r'+'a'.repeat(26),invitedCount:0,bound}}
     }
     account.installAccountAdapter({
       async peerIdentity(){return localStorage.getItem('test-peer')??'fixture-authenticated-peer'},
@@ -54,10 +54,13 @@ async function prepare(page:Page, url='/tests/media/fixtures/red.png',withInvita
         if(localStorage.getItem('test-balance-offline')) throw Error('Wallet unavailable')
         return withInvitations?reward():{coin:9}
       },
-      ...(withInvitations?{async exchangeInvitation(code:string){
+      ...(withInvitations?{async exchangeInvitation(code:string,_signal?:AbortSignal,beforeSend?:()=>void){
         if(code!=='io2r'+'b'.repeat(26)) throw Error('unexpected fixture code')
+        window.dispatchEvent(new Event('fixture-before-invite'))
+        beforeSend?.()
         const n=Number(localStorage.getItem('test-invite-count')??0)+1
         localStorage.setItem('test-invite-count',String(n))
+        window.dispatchEvent(new Event('fixture-after-invite'))
         if(n===1 && localStorage.getItem('test-invite-direct')!=='yes') {
           if(localStorage.getItem('test-invite-lost-committed')==='yes') localStorage.setItem('test-invite-bound','yes')
           throw Error('Lost fixture reply.')
@@ -412,14 +415,16 @@ test('a failed switch never retries a different login and keeps the old account 
 })
 
 // Simulate the output of the verified operation observer, never a live server.
-async function setRewardRules(page:Page, seconds:number|'pending'=3600) {
-  await page.evaluate(async duration=>{
+async function setRewardRules(page:Page, seconds:number|'pending'=3600,changeAt?:'before'|'after') {
+  await page.evaluate(async ({duration,changeAt})=>{
     const {observeInvitationRules}=await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
     const {p2p}=await import('/src/content/schema/user.static.js' as string) as typeof import('../../src/content/schema/user.static.js')
-    observeInvitationRules(duration==='pending'?'pending':p2p.Operation.encode({
-      userServer:{inviterCoin:7,inviteeCoin:8,inviterFeedbackDuration:duration}
+    const apply=(inviteeCoin:number)=>observeInvitationRules(duration==='pending'?'pending':p2p.Operation.encode({
+      userServer:{inviterCoin:7,inviteeCoin,inviterFeedbackDuration:duration}
     }).finish())
-  },seconds)
+    apply(8)
+    if(changeAt) window.addEventListener('fixture-'+changeAt+'-invite',()=>apply(2),{once:true})
+  },{duration:seconds,changeAt})
 }
 
 test('missing invitation info has one message and no reward claims in every language',async({page})=>{
@@ -531,6 +536,41 @@ test('a change of terms or account invalidates an open invitation confirmation',
   expect(await page.evaluate(()=>localStorage.getItem('test-invite-count'))).toBeNull()
   await other.close()
 })
+
+for(const changeAt of ['before','after'] as const) {
+  test(`invitation terms change ${changeAt} dispatch after confirmation`,async({page})=>{
+    await page.addInitScript(()=>{
+      localStorage.setItem('otakuroom-language','en')
+      localStorage.setItem('test-invite-direct','yes')
+    })
+    await prepare(page,'/account/invitations',true)
+    await start(page)
+    await setRewardRules(page,3600,changeAt)
+    const panel=page.getByRole('region',{name:'Invitation Code'})
+    const code='io2r'+'b'.repeat(26),input=panel.getByRole('textbox')
+    const count=()=>page.evaluate(()=>Number(localStorage.getItem('test-invite-count')))
+    await input.fill(code)
+    await input.press('Enter')
+    await expect(page.getByRole('dialog')).toContainText('8 coins')
+    await confirmExchange(page,code)
+    await expect(panel.locator('details')).toContainText('The invitee gets 2 coins')
+    if(changeAt==='before') {
+      await expect(panel.getByRole('status')).toContainText('The terms changed before the request was sent')
+      expect(await count()).toBe(0)
+      await expect(input).toHaveValue(code)
+      await expect(input).toBeEnabled()
+      await input.press('Enter')
+      await expect(page.getByRole('dialog')).toContainText('2 coins')
+      await page.evaluate(()=>localStorage.setItem('test-invite-wallet','11'))
+      await confirmExchange(page,code)
+    }
+    await expect(panel.getByRole('status').locator('p')).toHaveText([
+      'Redeemed successfully',changeAt==='before'?'Wallet · 11 coins':'Wallet · 17 coins',
+    ])
+    await expect(input).toHaveCount(0)
+    expect(await count()).toBe(1)
+  })
+}
 
 test('invitation UI requires explicit redemption and confirms unknown results without repeating or changing the code',async({page})=>{
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))

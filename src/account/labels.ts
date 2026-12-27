@@ -47,6 +47,7 @@ export const labels = useLabels({
   enterCode: ['输入他人的邀请码', '輸入他人的邀請碼', 'Enter another person’s invitation code', '他の人の招待コードを入力'],
   codeFormat: ['共 30 位，以 io2r 开头，后接 26 位小写英文字母或数字。', '共 30 位，以 io2r 開頭，後接 26 個小寫英文字母或數字。', 'Use 30 characters, starting with io2r followed by 26 lowercase letters or digits.', 'io2r で始まり、半角英小文字または数字 26 文字が続く全 30 文字です。'],
   privateToken: ['输入的内容可能是登录令牌，已清除。请勿分享令牌。', '輸入的內容可能是登入權杖，已清除。請勿分享權杖。', 'This looks like a sign-in token. It was cleared to protect your account.', 'ログイントークンの可能性があるため消去しました。トークンを共有しないでください。'],
+  termsChanged: ['兑换条件已变化，本次请求未发送。请核对后重新确认。', '兌換條件已變更，本次請求未送出。請核對後重新確認。', 'The terms changed before the request was sent. Check the new terms and confirm again.', '交換条件が変更されたため送信しませんでした。内容を確認して、もう一度確定してください。'],
   rulesMissing: ['暂时无法查看奖励详情。', '暫時無法查看獎勵詳情。', 'Reward details are currently unavailable.', '現在、報酬の詳細を確認できません。'],
   codesMissing: ['邀请码暂不可用，请稍后再试。', '邀請碼暫時無法使用，請稍後再試。', 'Invitation codes are unavailable. Please try again later.', '現在、招待コードは利用できません。しばらくしてからもう一度お試しください。'],
   invitee: ['受邀者兑换后可获得 {amount}。', '受邀者兌換後可獲得 {amount}。', 'The invitee gets {amount} when they redeem the code.', '招待された人は交換後に{amount}を受け取れます。'],
