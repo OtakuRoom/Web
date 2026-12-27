@@ -1,4 +1,4 @@
-import type { PublicAlbum, PublicationSource } from './content/publications'
+import type { PublicAlbum, PublicationSource, PublicScene } from './content/publications'
 
 export const categories = [0, 1, 2, 3, 4, 5, 6] as const
 export type Category = typeof categories[number]
@@ -122,4 +122,16 @@ export function albumRank(album: PublicAlbum, order: 'rating' | 'popular', sourc
   const size = tier(sizeBytes / 1048576,[20,50,100,200,500,2000,5000,10000,20000,50000],[.3,.4,.5,.7,.9,1,.9,.8,.7,.6,.5])
   const count = tier(sceneNum,[0,2,5,10,20,50,200,2000,5000],[0,.2,.3,.4,.5,.7,.9,1,.9,.7])
   return (weight / sceneNum) * size * count * (.5 * age(firstPublishedTimestamp) + .5 * age(publishedTimestamp)) * sourceFactor
+}
+
+/** Publishers sometimes repeat a generated number instead of a bookmark. */
+export function sceneTitle(scene: PublicScene, index: number) {
+  const title = scene.bookmark?.trim() ?? ''
+  const ordinal = title.normalize('NFKC').match(/^(?:scene|场景|場景|シーン|#)?\s*0*(\d+)$/i)
+  return ordinal && Number(ordinal[1]) === index + 1 ? '' : title
+}
+
+export function sceneEntryTitle(album: string, scene: PublicScene, index: number, label: string) {
+  const bookmark = sceneTitle(scene,index)
+  return album + ' · ' + (bookmark && bookmark !== album ? bookmark : label + ' ' + (index + 1))
 }

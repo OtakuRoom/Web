@@ -10,6 +10,10 @@ describe('native reading navigation', () => {
     expect(presentation('tileTop', 'right')).toBe('cascade')
     expect(rightToLeft('tileRight', 'auto')).toBe(true)
     expect(rightToLeft('tileRight', 'left')).toBe(false)
+    expect(rightToLeft('tileRight', 'single')).toBe(true)
+    expect(rightToLeft('tileRight', 'cascade')).toBe(true)
+    expect(rightToLeft('tileLeft', 'single')).toBe(false)
+    expect(rightToLeft('tileLeft', 'right')).toBe(true)
   })
   it('moves actions before scenes and does not pass album bounds', () => {
     expect(moveAction(0, 2, 1, 1, 3)).toEqual({action: 1})

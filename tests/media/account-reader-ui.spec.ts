@@ -1024,6 +1024,141 @@ const sequentialScenes = fixtureModule.replace('loadAlbum=async()=>({source,albu
       ...scenes[0],identity:'p'+i,ipfsHash:'page-'+i,bookmark:'Frame '+i
     }))})`)
 
+for (const layout of ['text','attachment']) test(`page keys scroll a long ${layout} without buying another scene`, async ({page}) => {
+  const fixture=sequentialScenes.replace("layout:'stack',actions:[{id:'one',media:await image()}]",
+    `layout:'${layout}',actions:[{id:'one',media:new Blob(['Long paragraph.\\n'.repeat(180)],{type:'text/plain'})}]`)
+  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  if (layout==='text') await page.setViewportSize({width:390,height:844})
+  await page.goto('/album/view/fixture/scene/p3')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  const stage=page.locator('.reader-stage')
+  await expect(stage.locator('.reader-text')).toBeVisible()
+  await page.locator('.scene-reader').focus()
+  await page.keyboard.press('PageDown')
+  await expect(page).toHaveURL(/\/scene\/p3$/)
+  const fraction=await stage.evaluate(el=>el.scrollTop/el.clientHeight)
+  expect(fraction).toBeGreaterThan(.8)
+  expect(fraction).toBeLessThan(1)
+  await page.keyboard.press('PageUp')
+  await page.keyboard.press('PageUp')
+  expect(await stage.evaluate(el=>el.scrollTop)).toBe(0)
+  await stage.evaluate(el=>el.scrollTop=el.scrollHeight)
+  await page.keyboard.down('PageDown')
+  await page.keyboard.down('PageDown')
+  await page.keyboard.up('PageDown')
+  await expect(page).toHaveURL(/\/scene\/p3$/)
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+})
+
+test('portrait pages fit the reading area, keep RTL in single mode and scroll inside long views', async ({page}) => {
+  const fixture=sequentialScenes.replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}",`
+    const art=new OffscreenCanvas(600,1600)
+    art.getContext('2d').fillRect(0,0,600,1600)
+    const media=await art.convertToBlob()
+    return {layout:'tileRight',actions:[{id:'one',media},{id:'two',media}]}`)
+  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture/scene/p3')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  const direction=page.getByLabel('Reading direction')
+  const stage=page.locator('.reader-stage')
+  const reader=page.locator('.scene-reader')
+  await direction.selectOption('single')
+  await expect(stage.locator('img')).toHaveCount(1)
+  await stage.locator('img').evaluate((image:HTMLImageElement)=>image.decode())
+  for (const [width,height] of [[390,844],[320,568],[844,390]]) {
+    await page.setViewportSize({width,height})
+    expect(await stage.evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1)
+  }
+  await reader.press('ArrowLeft')
+  await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
+  // Simulate a browser without container sizing. A vertical pan ending
+  // diagonally at the last page must not become a paid RTL swipe.
+  const image=stage.locator('img')
+  await image.evaluate((el:HTMLImageElement)=>{el.style.maxHeight='none'})
+  await stage.scrollIntoViewIfNeeded()
+  const box=(await stage.boundingBox())!, x=box.x+box.width/4, y=box.y+box.height*.7
+  const cdp=await page.context().newCDPSession(page)
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-35}]})
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+120,y:y-55}]})
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  await cdp.detach()
+  expect(await stage.evaluate(el=>el.scrollTop)).toBeGreaterThan(0)
+  await image.evaluate((el:HTMLImageElement)=>el.style.removeProperty('max-height'))
+  await page.getByRole('button',{name:'Zoom in'}).click()
+  await stage.evaluate(el=>el.scrollTop=0)
+  await reader.press('PageDown')
+  expect(await stage.evaluate(el=>el.scrollTop)).toBeGreaterThan(0)
+  await direction.selectOption('cascade')
+  await stage.evaluate(el=>el.scrollTop=el.scrollHeight)
+  await reader.press('PageDown')
+  await expect(page).toHaveURL(/\/scene\/p3$/)
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+  await direction.selectOption('single')
+  await page.getByRole('button',{name:'Next scene'}).click()
+  await expect(page).toHaveURL(/\/scene\/p4$/)
+  await expect(direction).toHaveValue('single')
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('2')
+})
+
+test('shortcuts and swipes cannot purchase from an unreadable page but explicit navigation remains available',async({page})=>{
+  const fixture=sequentialScenes.replace("actions:[{id:'one',media:await image()}]",
+    "actions:[scene.identity==='p3'?{id:'one',problem:'read'}:{id:'one',media:await image()}]")
+  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/album/view/fixture/scene/p3')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  await expect(page.locator('.reader-message')).toBeVisible()
+  for(const key of ['PageDown','ArrowRight','PageUp','ArrowLeft']){
+    await page.locator('.scene-reader').press(key)
+    await expect(page).toHaveURL(/scene\/p3$/,{timeout:1200})
+  }
+  const stage=await page.locator('.reader-stage').boundingBox()
+  const cdp=await page.context().newCDPSession(page)
+  const y=stage!.y+50
+  for(const [start,end] of [[280,90],[90,280]]){
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:start,y}]})
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:end,y}]})
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await expect(page).toHaveURL(/scene\/p3$/)
+  }
+  await cdp.detach()
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+  await page.getByRole('button',{name:'Next scene'}).click()
+  await expect(page.locator('.reader-stage img')).toBeVisible()
+  await expect(page).toHaveURL(/scene\/p4$/)
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('2')
+})
+
+test('a swipe started while recovering a page cannot turn into a purchase when the image arrives', async ({page})=>{
+  const fixture=sequentialScenes.replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}",`
+    if(scene.identity==='p3' && intent!=='reload') return {layout:'stack',actions:[{id:'one',problem:'read'}]}
+    if(intent==='reload') await new Promise(resolve=>window.finishRead=resolve)
+    return {layout:'stack',actions:[{id:'one',media:await image()}]}`)
+  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/album/view/fixture/scene/p3')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  await page.getByRole('button',{name:'Reload content'}).click()
+  await page.waitForFunction(()=>Reflect.has(window,'finishRead'))
+  const cdp=await page.context().newCDPSession(page)
+  const y=(await page.locator('.reader-stage').boundingBox())!.y+50
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:285,y}]})
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:86,y}]})
+  await page.evaluate(()=>Reflect.get(window,'finishRead')())
+  await expect(page.locator('.reader-stage img')).toBeVisible()
+  await page.waitForFunction(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1:')))
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  await cdp.detach()
+  await page.waitForTimeout(300)
+  await expect(page).toHaveURL(/scene\/p3$/,{timeout:1000})
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+})
+
 test('a held navigation key cannot spend its way through successive scenes', async ({page}) => {
   await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:sequentialScenes}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))

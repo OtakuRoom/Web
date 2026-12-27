@@ -2,11 +2,11 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { accountRevision, accountSession, accountState } from './account/browser'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { lastAlbumQueries, lastSceneFilters, visit, type CardPosition, type SourceGroup } from './browse-position'
-import type { ReadingPosition } from './reader-state'
+import { albumDirections, lastAlbumQueries, lastSceneFilters, visit, type CardPosition, type SourceGroup } from './browse-position'
+import type { ReadingDirection, ReadingPosition } from './reader-state'
 import { t, locale } from './i18n'
 import { accountLink, t as accountLabels } from './account-ui'
-import { clearHistory, favorites, history, remember, toggleFavorite, lastReadFor, forgetLastRead } from './library'
+import { clearHistory, favorites, history, remember, toggleFavorite, lastReadFor, lastReadForAlbum, forgetLastRead } from './library'
 import { nativeShare, parseSceneHint, parseShare, type PublicShareTarget } from './share'
 import { catalogAllowsStoredPath } from './content/source-policy'
 import { retryRead } from './network/read-retry'
@@ -22,7 +22,7 @@ import AlbumFilters from './AlbumFilters.vue'
 import AlbumGrid from './AlbumGrid.vue'
 import SceneReader from './SceneReader.vue'
 import PublicationActions from './PublicationActions.vue'
-import { emptyAlbumQuery, filterAlbums, filterScenes, type AlbumQuery } from './album-query'
+import { emptyAlbumQuery, filterAlbums, filterScenes, sceneEntryTitle, sceneTitle, type AlbumQuery } from './album-query'
 import { loadAlbum, loadSource, loadSourceIcon, loadSceneThumbnail, previewSourceNames, loadSourceNames, sourceCatalogRevision, currentPolicy, isProductionReading, isPublicMetadataOnly, canReadScenes, type AlbumView, type SourceView, type PublicScene } from './browse-content'
 
 const route = useRoute()
@@ -66,6 +66,13 @@ const sceneKind = ref<number | null>(null)
 function albumFilterKey(view: AlbumView) {
   return JSON.stringify([view.source.sourceName, view.album.ipfsHash])
 }
+function rememberDirection(direction: ReadingDirection) {
+  if (!albumView.value) return
+  const key = albumFilterKey(albumView.value)
+  albumDirections.delete(key)
+  if (direction !== 'auto') albumDirections.set(key, direction)
+  if (albumDirections.size > 24) albumDirections.delete(albumDirections.keys().next().value!)
+}
 const homeFilter = ref('')
 const sourceGroup = ref<SourceGroup>('all')
 const sourceGroups = computed(() => ({
@@ -104,7 +111,8 @@ const outsideSite = computed(() => !!fixed &&
 // An App share selects a card. It never initiates a read or implies a purchase.
 const sceneHint = computed(() => route.name === 'album' && path.value ? parseSceneHint(route.query.scene) : undefined)
 const linkedScene = computed(() => sceneHint.value && albumView.value?.scenes.find(scene => scene.identity === sceneHint.value))
-const native = computed(() => outsideSite.value || (sceneHint.value && !linkedScene.value) ? undefined : nativeShare(route.fullPath))
+const native = computed(() => outsideSite.value || (sceneHint.value && !linkedScene.value) ||
+  (route.name === 'scene' && currentSceneIndex.value < 0) ? undefined : nativeShare(route.fullPath))
 const download = computed(() => 'https://www.otakuroom.net/' + locale.value + '/')
 const libraryPath = computed(() => {
   if (!path.value || !albumView.value) return path.value
@@ -119,16 +127,17 @@ function canShowLocalPath(value: string): boolean {
 }
 const siteItems = computed(() => (route.name === 'favorites' ? favorites.value : history.value)
   .filter(item => canShowLocalPath(item.path)))
-const currentLastRead = computed(() => accountState.value.status === 'signed-in' ? lastReadFor(accountState.value.userId) : undefined)
 const continuation = computed(() => {
-  const entry = currentLastRead.value
-  return readerEnabled && entry && catalogAllowsStoredPath(entry.path, previewSourceNames()) ? entry : undefined
+  const account = accountState.value
+  return readerEnabled && account.status === 'signed-in'
+    ? lastReadFor(account.userId, path => catalogAllowsStoredPath(path, previewSourceNames())) : undefined
 })
 const matchesTitle = (title: string) => title.toLocaleLowerCase().includes(filter.value.trim().toLocaleLowerCase())
 const historyResume = computed(() => route.name === 'history' && continuation.value && matchesTitle(continuation.value.title)
   ? continuation.value : undefined)
 const localItems = computed(() => siteItems.value.filter(item => item.path !== historyResume.value?.path && matchesTitle(item.title)))
-const hasHistory = computed(() => fixed ? siteItems.value.length || continuation.value : history.value.length || currentLastRead.value)
+const hasHistory = computed(() => fixed ? siteItems.value.length || continuation.value :
+  history.value.length || (accountState.value.status === 'signed-in' && lastReadFor(accountState.value.userId)))
 function clearLocalHistory() {
   // A fixed deployment cannot delete another catalog's hidden entries.
   // Search text affects display only.
@@ -191,7 +200,7 @@ function favorite() {
   if (!libraryPath.value) return
   const title = sourceView.value?.source.name || albumView.value?.album.name || String(route.params.name ?? route.params.cid ?? '')
   const scene = route.name === 'scene' ? albumView.value?.scenes[currentSceneIndex.value] : undefined
-  toggleFavorite({ path: libraryPath.value, title: scene ? title + ' · ' + (scene.bookmark || t.value.scene + ' ' + (currentSceneIndex.value + 1)) : title })
+  toggleFavorite({ path: libraryPath.value, title: scene ? sceneEntryTitle(title, scene, currentSceneIndex.value, t.value.scene) : title })
 }
 function albumLink(cid: string, source: string) {
   return { name: 'album', params: { cid }, query: { source } }
@@ -266,13 +275,19 @@ watch([filteredAlbums, pendingSources], ([entries,pending]) => {
   if (entries.length && !document.hidden &&
       (catalogPointers.size || searchView.value?.contains(document.activeElement))) protectResults()
 }, {flush:'sync'})
+// Only first-frame progress can locate a card on a fresh album visit.
+const albumResume = computed(() => {
+  const view = albumView.value
+  const account = accountState.value
+  if (!readerEnabled || route.name !== 'album' || sceneHint.value || !view || account.status !== 'signed-in' ||
+      !previewSourceNames().includes(view.source.sourceName)) return
+  const entry = lastReadForAlbum(account.userId, view.source.sourceName, view.album.ipfsHash)
+  if (!entry) return
+  const id = router.resolve(entry.path).params.sceneIdentity
+  return view.scenes.find(scene => scene.identity === id)
+})
 const sceneKinds = computed(() => [...new Set(albumView.value?.scenes.map(scene => scene.kind) ?? [])].sort())
 const filteredScenes = computed(() => filterScenes(albumView.value?.scenes ?? [], filter.value, sceneKind.value))
-function sceneTitle(scene: PublicScene, index: number) {
-  const title = scene.bookmark?.trim() ?? ''
-  const ordinal = title.normalize('NFKC').match(/^(?:scene|场景|場景|シーン|#)?\s*0*(\d+)$/i)
-  return ordinal && Number(ordinal[1]) === index + 1 ? '' : title
-}
 function sceneLabel(scene: PublicScene, index: number) {
   return [t.value.scene + ' ' + (index + 1), sceneTitle(scene, index),
     scene.kind ? t.value.sceneKinds[scene.kind] : ''].filter(Boolean).join(' · ')
@@ -352,21 +367,28 @@ onBeforeRouteLeave((to, from) => {
 
 // Restore when the selected card arrives, even if another source is still
 // loading. Do not pull a user back after they have started another interaction.
-function restoreCard(position: CardPosition | undefined, signal: AbortSignal) {
-  if (!position) return
-  const {href,top} = position
+function scenePosition(identity: string, top = Math.max(90, innerHeight / 4)): CardPosition {
+  return { href: router.resolve(sceneLink(identity)).href, top }
+}
+function restoreCard(position: CardPosition | undefined, signal: AbortSignal, useProgress = false) {
+  if (!position && !useProgress) return
+  const revision = accountRevision.value
   const listener = new AbortController()
   const done = () => { listener.abort(); stop() }
-  const stop = watch([homeSources,albumView,sourceView,loading], () => {
-    const link = galleryLink(href)
+  const stop = watch([homeSources,albumView,sourceView,loading,albumResume,accountState], () => {
+    const resume = useProgress && albumResume.value
+    const selected = position ?? (resume ? scenePosition(resume.identity) : undefined)
+    if (!selected && ['idle','connecting'].includes(accountState.value.status)) return
+    const link = selected && galleryLink(selected.href)
     if (!link && loading.value) return
     requestAnimationFrame(() => {
       if (signal.aborted || listener.signal.aborted) return
       done()
       const card = link?.closest(rowSelector)
-      if (!card || !link?.isConnected || window.scrollY > 1 || document.activeElement !== document.body) return
+      if (!selected || !card || !link?.isConnected || revision !== accountRevision.value ||
+          window.scrollY > 1 || document.activeElement !== document.body) return
       // A partially visible first card should return at the same offset.
-      const target = Math.min(Math.max(110 - card.getBoundingClientRect().height,top),innerHeight - 110)
+      const target = Math.min(Math.max(110 - card.getBoundingClientRect().height,selected.top),innerHeight - 110)
       window.scrollBy(0,card.getBoundingClientRect().top - target)
       link.focus({preventScroll:true})
       protectCatalog()
@@ -380,6 +402,7 @@ function restoreCard(position: CardPosition | undefined, signal: AbortSignal) {
 
 watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], async ([current], previous, onCleanup) => {
   const from = previous?.[0] && current !== previous[0] ? router.resolve(previous[0]) : undefined
+  const previousAlbum = from?.name === 'scene' && albumView.value ? albumFilterKey(albumView.value) : undefined
   if (from) rememberGallery(from.fullPath, from.name, current)
   // Keep this position through a failed directory read, but never carry it
   // to a different history entry or account.
@@ -439,23 +462,27 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
       if (controller.signal.aborted) return
       albumView.value = result
       if (linkedScene.value) {
-        restoreCard({href:router.resolve(sceneLink(linkedScene.value.identity)).href,top:Math.max(90,innerHeight / 4)},signal)
+        restoreCard(scenePosition(linkedScene.value.identity),signal)
       } else if (route.name === 'album' && current !== previous?.[0]) {
-        const remembered = lastSceneFilters.get(albumFilterKey(result))
+        const key = albumFilterKey(result)
+        const remembered = lastSceneFilters.get(key)
         if (remembered) {
           filter.value = remembered.query
           sceneKind.value = remembered.kind
-          if (remembered.card) {
-            // Returning through the reader adds a verified source hint to
-            // previously unqualified links. Resolve the original selection too.
-            const original = router.resolve(remembered.card.href).params.sceneIdentity
-            const wanted = from?.name === 'scene' ? from.params.sceneIdentity : original
-            const id = filteredScenes.value.some(({scene}) => scene.identity === wanted) ? wanted : original
-            restoreCard({...remembered.card, href:router.resolve(sceneLink(String(id))).href},signal)
-          }
         }
+        // From a reader, restore its current scene when it still matches this
+        // album and filter. Otherwise keep the card that opened the reader.
+        const previousId = previousAlbum === key ? from?.params.sceneIdentity : undefined
+        const original = remembered?.card && router.resolve(remembered.card.href).params.sceneIdentity
+        const visible = (id: string | string[] | undefined) => id && filteredScenes.value.find(({scene}) => scene.identity === id)
+        const card = visible(previousId) || visible(original)
+        if (!sceneHint.value) restoreCard(card ? scenePosition(card.scene.identity, remembered?.card?.top) : undefined,signal,!remembered)
       }
-      remember({ path: libraryPath.value ?? path.value, title: result.album.name })
+      const index = currentSceneIndex.value
+      if (route.name !== 'scene' || index >= 0) {
+        const title = index < 0 ? result.album.name : sceneEntryTitle(result.album.name, result.scenes[index], index, t.value.scene)
+        remember({ path: libraryPath.value ?? path.value, title })
+      }
       // Only a fresh explicit navigation from a scene control can consume coins.
       // Direct URLs, reload and browser history show the manual read action.
       if (route.name === 'scene' && readerEnabled) {
@@ -575,7 +602,12 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
     <input v-model="filter" :placeholder="t.search" :aria-label="t.search" class="list-filter" />
     <div v-if="!localItems.length && !historyResume" class="empty-state" role="status"><p>{{ filter ? t.noResults : t.noItems }}</p></div>
     <ul v-if="localItems.length" class="saved-list">
-      <li v-for="item in localItems" :key="item.path"><RouterLink :to="item.path">{{ item.title }} <span aria-hidden="true">›</span></RouterLink></li>
+      <li v-for="item in localItems" :key="item.path">
+        <RouterLink :to="item.path">
+          <span><small v-if="route.name === 'history' && item.path.includes('/album/')">{{ item.path.includes('/scene/') ? t.scene : t.categoryLabels[0] }}</small>{{ item.title }}</span>
+          <span aria-hidden="true">›</span>
+        </RouterLink>
+      </li>
     </ul>
   </section>
 
@@ -638,7 +670,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
               <template v-else>{{ t.sceneKinds[scene.kind] }}</template>
             </span>
           </CardArtwork>
-          <RouterLink :to="sceneLink(scene.identity)" class="gallery-link" :aria-current="linkedScene === scene ? 'location' : undefined" :aria-label="sceneLabel(scene, index)" @click.capture="markRead(scene.identity,$event)">
+          <RouterLink :to="sceneLink(scene.identity)" class="gallery-link" :aria-current="(linkedScene || albumResume) === scene ? 'location' : undefined" :aria-label="sceneLabel(scene, index)" @click.capture="markRead(scene.identity,$event)">
             <div v-if="sceneTitle(scene,index)" class="card-meta"><strong :title="scene.bookmark">{{ sceneTitle(scene,index) }}</strong></div>
           </RouterLink>
         </li>
@@ -648,6 +680,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
 
     <template v-else-if="albumView">
       <SceneReader ref="reader" :position="initialPosition" v-if="sceneContent && currentSceneIndex >= 0 && accountState.status==='signed-in'"
+        :initial-direction="albumDirections.get(albumFilterKey(albumView))" @direction="rememberDirection"
         :client-link="native || download" :reloading="readState === 'loading'" :actions="sceneContent.actions" :layout="sceneContent.layout" :scene-index="currentSceneIndex" :scene-count="albumView.scenes.length"
         :title="albumView.scenes[currentSceneIndex]?.bookmark || albumView.album.name" :initial-action="initialAction" :resume-slides="resumeSlides"
         @ready="contentReady" @reload="readCurrentScene" @navigate-scene="navigateScene" @back="backToAlbum" @assets-unavailable="handleAssetsUnavailable">

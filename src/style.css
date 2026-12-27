@@ -167,6 +167,7 @@ main:has(> :is(.home-view, .search-view, .album-view, .source-view)) { width: mi
 .bookmark[aria-pressed="true"] svg { color: var(--accent); fill: currentColor; }
 .list-filter { width: min(235px, 45vw); padding: .54rem .7rem; font-size: .86rem; }
 .saved-list { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: .6rem; }
+.saved-list small { display: block; font-size: .8rem; color: var(--muted); margin-bottom:.25rem; }
 .saved-list a { padding: 1rem; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); display: flex; justify-content: space-between; overflow-wrap: anywhere; }
 .scene-actions { justify-content: flex-end; margin-bottom: .5rem; }
 .scene-actions > button, .scene-actions > .button { min-height: 44px; padding: .45rem .65rem; }

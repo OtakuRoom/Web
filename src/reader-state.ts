@@ -30,7 +30,7 @@ export function presentation(layout: SceneLayout, direction: ReadingDirection): 
 }
 
 export function rightToLeft(layout: SceneLayout, direction: ReadingDirection): boolean {
-  return direction === "right" || (direction === "auto" && layout === "tileRight")
+  return direction === "right" || (direction !== "left" && layout === "tileRight")
 }
 
 /** Keep an explicit scene boundary distinct from an in-scene action selection. */

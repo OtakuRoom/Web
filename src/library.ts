@@ -4,6 +4,7 @@ import { parseShare } from './share'
 export interface LibraryEntry { path: string; title: string }
 const lastReadPrefix = 'otakuroom-last-read-v1:'
 const lastReadKey = (userId: string) => lastReadPrefix + JSON.stringify(userId)
+const albumLimit = 24
 
 function validLastRead(value: unknown): value is LibraryEntry {
   const entry = value as Partial<LibraryEntry> | null
@@ -12,12 +13,24 @@ function validLastRead(value: unknown): value is LibraryEntry {
   return !!path && path === entry.path && path.includes('/scene/') && new URL(path, 'https://app.otakuroom.net').searchParams.has('source')
 }
 
-function readLastRead(key: string): LibraryEntry | undefined {
-  const raw = localStorage.getItem(key)
+// Progress paths come from verified publications with a canonical CID and source.
+// Drop only the scene identity, preserving both parts of the album's identity.
+function albumKey(path: string) {
+  return path.replace(/\/scene\/[^/?]+\?source=/, '?source=')
+}
+
+function readPositions(raw: string | null): LibraryEntry[] {
   try {
-    const value: unknown = JSON.parse(raw ?? 'null')
-    return validLastRead(value) ? { path: value.path, title: value.title } : undefined
-  } catch { return undefined }
+    const value = JSON.parse(raw ?? 'null')
+    const previous: unknown[] = Array.isArray(value?.previous) ? value.previous.slice(0, albumLimit-1) : []
+    const albums = new Map<string, LibraryEntry>()
+    for (const entry of [value, ...previous]) {
+      if (!validLastRead(entry)) continue
+      const album = albumKey(entry.path)
+      if (!albums.has(album)) albums.set(album, {path:entry.path, title:entry.title})
+    }
+    return [...albums.values()]
+  } catch { return [] }
 }
 
 function read(key: string, fallback: LibraryEntry[] = []): LibraryEntry[] {
@@ -36,40 +49,61 @@ function save(key: string, entries: LibraryEntry[]) {
 
 export const favorites = ref<LibraryEntry[]>([])
 export const history = ref<LibraryEntry[]>([])
-const lastReads = shallowReactive(new Map<string, LibraryEntry | undefined>())
+const lastReads = shallowReactive(new Map<string, {raw:string|null; entries:LibraryEntry[]}>())
 
-function refreshLastRead(key: string) {
-  try { lastReads.set(key, readLastRead(key)) } catch { /* Keep the in-memory position without storage. */ }
+function positions(key: string, refresh = false): LibraryEntry[] {
+  const cached = lastReads.get(key)
+  if (!cached || refresh) {
+    // Re-read before edits in case a storage event from another tab is late.
+    // An unchanged disk value must not undo in-memory progress after a quota error.
+    try {
+      const raw = localStorage.getItem(key)
+      if (raw !== cached?.raw) {
+        const entries = readPositions(raw)
+        lastReads.set(key, {raw,entries})
+        return entries
+      }
+    } catch { /* Storage unavailable. */ }
+  }
+  return cached?.entries ?? []
 }
 
-export function lastReadFor(userId: string): LibraryEntry | undefined {
+function savePositions(key: string, entries: LibraryEntry[]) {
+  // Keep the original single-entry format readable by older clients.
+  const [first, ...previous] = entries
+  let raw = first ? JSON.stringify(previous.length ? {...first,previous} : first) : null
+  try {
+    if (raw === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, raw)
+  } catch { raw = lastReads.get(key)?.raw ?? null }
+  lastReads.set(key, {raw,entries})
+}
+
+export function lastReadFor(userId: string, inScope?: (path:string) => boolean): LibraryEntry | undefined {
   if (!userId) return undefined
-  const key = lastReadKey(userId)
-  if (!lastReads.has(key)) refreshLastRead(key)
-  const entry = lastReads.get(key)
-  return entry && { path: entry.path, title: entry.title }
+  const entry = positions(lastReadKey(userId)).find(item => !inScope || inScope(item.path))
+  return entry && {...entry}
+}
+
+export function lastReadForAlbum(userId: string, source: string, cid: string): LibraryEntry | undefined {
+  return lastReadFor(userId, path => albumKey(path) === '/album/view/' + cid + '?source=' + source)
 }
 
 export function rememberLastRead(userId: string, entry: LibraryEntry) {
   if (!userId || !validLastRead(entry)) return
   const key = lastReadKey(userId)
-  const value = { path: entry.path, title: entry.title }
-  lastReads.set(key, value)
-  // A separate key for each account keeps other tabs' positions out of this write.
-  try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* Browsing still works without storage. */ }
+  const album = albumKey(entry.path)
+  const previous = positions(key, true).filter(item => albumKey(item.path) !== album)
+  savePositions(key, [{ path: entry.path, title: entry.title }, ...previous].slice(0, albumLimit))
 }
 
 export function forgetLastRead(userId: string, inScope?: (path: string) => boolean) {
   if (!userId) return
   const key = lastReadKey(userId)
-  if (inScope) {
-    // Another tab may have changed the saved source since the page rendered.
-    refreshLastRead(key)
-    const entry = lastReads.get(key)
-    if (!entry || !inScope(entry.path)) return
-  }
-  lastReads.set(key, undefined)
-  try { localStorage.removeItem(key) } catch { /* Clear the in-memory position even without storage. */ }
+  if (!inScope) return savePositions(key, [])
+  const entries = positions(key, true)
+  const remaining = entries.filter(item => !inScope(item.path))
+  if (remaining.length !== entries.length) savePositions(key, remaining)
 }
 
 // Defer saved content and cross-tab updates until the site's scope is known.
@@ -81,7 +115,7 @@ export function restoreLibrary(signal: AbortSignal) {
     if (event.key === null || event.key === 'otakuroom-history') history.value = read('otakuroom-history')
     if (event.key === null || event.key === 'otakuroom-favorites') favorites.value = read('otakuroom-favorites')
     if (event.key === null) lastReads.clear()
-    else if (event.key.startsWith(lastReadPrefix)) refreshLastRead(event.key)
+    else if (event.key.startsWith(lastReadPrefix)) positions(event.key, true)
   }, {signal})
 }
 

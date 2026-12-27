@@ -6,6 +6,8 @@ import { initializeConfiguredAccount, loadSceneContent, previewSourceNames, type
 import { catalogAllowsStoredPath } from './content/source-policy'
 import { frameInView, onReadingPause, readingPaused } from './reader-state'
 import { rememberLastRead } from './library'
+import { sceneEntryTitle } from './album-query'
+import { t } from './i18n'
 import { isTransientRead } from './network/read-retry'
 import { NativeAssetUnavailableError, UnavailableAttachmentError, UnsupportedMediaError, CorruptMediaError, DecodeMediaError } from './media/native-assets'
 
@@ -134,8 +136,8 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
     // Failure to clear the marker must not trigger another purchase.
     void accountSession.confirmDisplayed(item).catch(() => {})
     if (catalogAllowsStoredPath(path, previewSourceNames())) {
-      const label = view.scenes[sceneIndex.value].bookmark
-      rememberLastRead(user.value, {path, title:view.album.name + (label ? ' · ' + label : '')})
+      const index = sceneIndex.value
+      rememberLastRead(user.value, {path, title:sceneEntryTitle(view.album.name, view.scenes[index], index, t.value.scene)})
     }
   })
 

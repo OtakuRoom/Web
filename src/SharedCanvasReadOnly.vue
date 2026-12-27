@@ -19,7 +19,7 @@ const ratio = computed(() => {
 })
 const hostStyle = computed(() => ({
   aspectRatio: String(ratio.value),
-  maxWidth: props.cascade ? '100%' : `min(100%, calc(70vh * ${props.zoom * ratio.value}))`,
+  maxWidth: props.cascade ? '100%' : `min(100%, calc(100cqh * ${props.zoom * ratio.value}))`,
 }))
 
 // Renderer receives only pre-decoded, already authorized local texture bytes.

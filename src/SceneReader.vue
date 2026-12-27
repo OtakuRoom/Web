@@ -11,6 +11,7 @@ const props = defineProps<{
   sceneCount: number
   title: string
   position?: ReadingPosition
+  initialDirection?: ReadingDirection
   initialAction?: "first" | "last"
   resumeSlides?: boolean
   reloading?: boolean
@@ -18,7 +19,11 @@ const props = defineProps<{
 }>()
 // Authorized native builds can mount the shared renderer. Public directory builds
 // never import its WebGL runtime.
-const emit = defineEmits<{ navigateScene: [offset: -1 | 1, initialAction?: "first" | "last", automatic?: boolean]; reload: [id: string]; back: []; assetsUnavailable: []; ready: [frame?: Element] }>()
+const emit = defineEmits<{
+  navigateScene: [offset: -1 | 1, initialAction?: "first" | "last", automatic?: boolean]
+  direction: [value: ReadingDirection]
+  reload: [id: string]; back: []; assetsUnavailable: []; ready: [frame?: Element]
+}>()
 const SharedCanvasReadOnly = import.meta.env.VITE_NATIVE_CODEC_TEST === 'true' || import.meta.env.VITE_NATIVE_CODEC_PRODUCTION === 'true'
   ? defineAsyncComponent<Component>(() => import('./SharedCanvasReadOnly.vue').then(module=>module.default).catch(() => {
     emit('assetsUnavailable')
@@ -29,7 +34,9 @@ const life = new AbortController()
 const root = ref<HTMLElement>()
 const stage = ref<HTMLElement>()
 const thumbnails = ref<HTMLElement>()
-const direction = ref<ReadingDirection>(props.position?.direction ?? "auto")
+const isTiled = computed(() => props.layout === "tileLeft" || props.layout === "tileRight")
+const direction = ref<ReadingDirection>(isTiled.value ? props.position?.direction ?? props.initialDirection ?? "auto" : "auto")
+watch(direction, choice => emit("direction", choice))
 function capturePosition(): ReadingPosition {
   const player = stage.value?.querySelector('video')
   return {
@@ -66,7 +73,6 @@ function toggleFolder(key: string) {
 }
 const errors = ref(new Map<string, MediaProblem>())
 const mode = computed(() => presentation(props.layout, direction.value))
-const isTiled = computed(() => props.layout === "tileLeft" || props.layout === "tileRight")
 const rtl = computed(() => rightToLeft(props.layout, direction.value))
 const isImageLayout = computed(() => ["stack", "tileLeft", "tileRight", "tileTop"].includes(props.layout))
 const maxZoom = computed(() => mode.value === "single" ? 3 : 4)
@@ -262,11 +268,22 @@ function navigateScene(offset: -1 | 1, boundary?: "first" | "last", automatic = 
     emit("navigateScene", offset, boundary, automatic)
   }
 }
+// A gesture on a loading or failed page is not consent to buy the next scene.
+// Keep the explicit scene buttons available for skipping a broken asset.
+function readableFrame() {
+  const current = displayed.value[focus.value]
+  return current && !problemFor(current) && readyMedia.has(current.id) && frameInView(observed) ? observed : undefined
+}
+function turnScene(offset: -1 | 1, boundary?: "first" | "last", automatic = false) {
+  const frame = readableFrame()
+  if (!frame || (swipeStart && swipeStart.frame !== frame)) return stopSlides()
+  navigateScene(offset, boundary, automatic)
+}
 function step(offset: -1 | 1, automatic = false) {
   const next = moveAction(focus.value, props.actions.length, offset, props.sceneIndex, props.sceneCount)
   if (!next) return stopSlides()
   if ("action" in next) void select(next.action, automatic)
-  else navigateScene(next.scene, next.scene === -1 ? "last" : "first", automatic)
+  else turnScene(next.scene, next.scene === -1 ? "last" : "first", automatic)
 }
 function stepPage(offset: -1 | 1) { void select(focus.value + offset) }
 function setZoom(value: number, point?: { x: number; y: number }) {
@@ -331,6 +348,18 @@ function keydown(event: KeyboardEvent) {
   const key = event.key
   if (key !== "Escape" && (options.value?.open || (event.target as Element | null)?.closest(".reader-options"))) return
   if (key !== "Escape" && (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLVideoElement)) return
+  // Page keys scroll a document even at its edges. Reaching the bottom
+  // must not turn the next keystroke into a paid scene transition.
+  const viewport = stage.value
+  if ((key === "PageUp" || key === "PageDown") && viewport &&
+      (props.layout === "text" || entries.value.some(action => action.kind === "text") ||
+       mode.value === "cascade" || zoom.value > 1 || viewport.scrollHeight > viewport.clientHeight + 1)) {
+    event.preventDefault()
+    stopSlides()
+    viewport.scrollTop += (key === "PageDown" ? .88 : -.88) * viewport.clientHeight
+    reveal()
+    return
+  }
   // Focus follows a newly mounted scene. A held key from the previous
   // scene is not another request to unlock a page.
   if (event.repeat && ['PageUp','PageDown','ArrowLeft','ArrowRight','Enter','f','F'].includes(key)) {
@@ -340,8 +369,8 @@ function keydown(event: KeyboardEvent) {
   if (key === "Escape" && full.value) void toggleFull()
   else if (key === "ArrowRight" && props.layout !== "attachment") (paged.value ? stepPage : step)(rtl.value ? -1 : 1)
   else if (key === "ArrowLeft" && props.layout !== "attachment") (paged.value ? stepPage : step)(rtl.value ? 1 : -1)
-  else if (key === "PageUp") navigateScene(-1)
-  else if (key === "PageDown") navigateScene(1)
+  else if (key === "PageUp") turnScene(-1)
+  else if (key === "PageDown") turnScene(1)
   else if (key === "+" || key === "=") setZoom(zoom.value + .25)
   else if (key === "-") setZoom(zoom.value - .25)
   else if (key.toLowerCase() === "f") void toggleFull()
@@ -349,7 +378,7 @@ function keydown(event: KeyboardEvent) {
   event.preventDefault(); reveal()
 }
 const pointers = new Map<number, { x: number; y: number }>()
-let swipeStart: { x: number; y: number } | undefined
+let swipeStart: { x: number; y: number; frame?: Element } | undefined
 let pinchDistance = 0
 let pinched = false
 function distance() { const [a, b] = [...pointers.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0 }
@@ -357,8 +386,11 @@ function pointerDown(event: PointerEvent) {
   if (!isImageLayout.value || mode.value === "cascade" || event.button !== 0 || (event.target as Element).closest("button,input,select,video,a[href]")) return
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   stage.value?.setPointerCapture(event.pointerId)
-  if (pointers.size === 1) { swipeStart = { x: event.clientX, y: event.clientY }; pinched = false }
-  else { pinchDistance = distance(); pinched = true }
+  if (pointers.size === 1) {
+    stopSlides()
+    swipeStart = { x: event.clientX, y: event.clientY, frame: readableFrame() }
+    pinched = false
+  } else { pinchDistance = distance(); pinched = true }
 }
 function pointerMove(event: PointerEvent) {
   const previous = pointers.get(event.pointerId)
@@ -371,8 +403,13 @@ function pointerMove(event: PointerEvent) {
       setZoom(zoom.value * current / pinchDistance, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
     }
     pinchDistance = current
-  } else if (zoom.value > 1 && stage.value) {
+  } else if (stage.value && zoom.value > 1) {
     stage.value.scrollLeft -= event.clientX - previous.x
+    stage.value.scrollTop -= event.clientY - previous.y
+  } else if (stage.value && stage.value.scrollHeight > stage.value.clientHeight + 1) {
+    // Lock a vertical gesture to the scrollable page, including at 100%.
+    if (swipeStart && Math.abs(event.clientY - swipeStart.y) <= Math.max(6, Math.abs(event.clientX - swipeStart.x))) return
+    swipeStart = undefined
     stage.value.scrollTop -= event.clientY - previous.y
   }
 }
@@ -538,7 +575,7 @@ onUnmounted(() => {
 .reader-actions-view.document { align-items: flex-start; }
 .reader-actions-view.document .reader-action { place-items: start center; }
 .reader-action { flex: 0 1 auto; min-width: 0; width: 100%; display: grid; place-items: center; }
-.reader-action img { display: block; width: 100%; height: auto; max-height: calc(70vh * var(--zoom, 1)); object-fit: contain; user-select: none; }
+.reader-action img { display: block; width: 100%; height: auto; max-height: calc(100cqh * var(--zoom, 1)); object-fit: contain; user-select: none; }
 .reader-actions-view.cascade .reader-action img { max-height: none; width: 100%; }
 .reader-text { text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.8; width: min(100%, 75ch); padding: 1.25rem; margin: 0; }
 .reader-rich { text-align: left; overflow-wrap: anywhere; width: min(100%, 75ch); padding: 1.25rem; line-height: 1.75; }

@@ -136,6 +136,13 @@ On a small screen these pages are also reachable from the reader’s **More**
 menu. Back returns to the same tab’s reader, paused, when the account, source
 and scene still match. It can reuse an existing grant but cannot buy one.
 
+After a scene first becomes visible, this browser remembers the location for
+up to 24 albums per account, keyed by source and album. An incoming App share
+can select a different card explicitly. Neither selection starts a purchase.
+Clear history to remove saved positions in the current site scope. On long
+pages, Page Up and Page Down scroll inside the reader. Explicit layout choices
+carry to compatible scenes in the same album for this tab and account.
+
 A purchase receipt and a visible page are separate events. On a read
 failure, choose **Reload content** in the original tab. The key is held in
 memory for this account, source and scene version. Repairing one page keeps
@@ -190,6 +197,11 @@ live advertisements.
 在 `/account` 可查看余额和最近一笔消费。登录与安全页 `/account/security` 可按需显示
 恢复登录 ID、换号或退出，推荐码和礼物各有独立页面。小屏阅读可从“更多”进入账户和礼物。
 同一标签页返回时，若账户、来源与场景仍匹配，可凭已有授权恢复原位置，视频保持暂停。
+
+看到正文后，本浏览器会按账户和来源保留最近 24 本相册的阅读位置。
+分享链接指定的场景优先，定位卡片不会自动购买。清除历史时会清除当前站点范围内的进度。
+长文使用 Page Up 和 Page Down 在正文内滚动。当前标签页内，同一账户打开同一相册
+的后续兼容场景时会沿用手动选择的阅读布局。
 
 收到购买回执和看到正文是两件事。加载失败时，请在原标签页点“重新加载内容”。
 单页可单独重试，保留其他页面、页码和缩放。正文不可见、加载失败，或在等待下一付费场景时
