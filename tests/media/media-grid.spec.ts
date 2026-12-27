@@ -169,6 +169,34 @@ test('phone album covers below the fold use natural proportions on the first vis
   checkColumns(after)
 })
 
+test('album grids use the intended column count on phones, tablets and wide desktops',async({page})=>{
+  const body=fixtureModule.replace('loadSource=async()=>({source,albums:[album]})','loadSource=async()=>({source,albums:covers})')+
+    `const covers=Array.from({length:18},(_,i)=>({...album,identity:'item-'+i,ipfsHash:'frame-'+i,name:'Cover '+i}))`
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/search')
+  const grid=page.locator('.album-grid')
+  await expect(grid.locator('li')).toHaveCount(18)
+  for(const [width,height,min,max] of [[320,740,2,2],[390,844,2,2],[620,800,2,2],[621,800,2,2],
+    [768,1024,3,3],[844,390,3,3],[1024,768,4,4],[1280,800,5,5],[1440,900,5,6],[1920,1080,5,6],[2560,1440,5,6]]){
+    await page.setViewportSize({width,height})
+    const layout=await measure(page,'ul.album-grid')
+    const xs:number[]=[]
+    for(const card of layout.cards) if(!xs.some(x=>Math.abs(x-card.x)<1)) xs.push(card.x)
+    expect(xs.length,`columns at ${width}x${height}`).toBeGreaterThanOrEqual(min)
+    expect(xs.length,`columns at ${width}x${height}`).toBeLessThanOrEqual(max)
+    expect(layout.width).toBeLessThanOrEqual(1360)
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    expect(layout.cards.map(card=>card.id)).toEqual(Array.from({length:18},(_,i)=>i))
+  }
+  await page.setViewportSize({width:844,height:390})
+  const last=grid.locator('.gallery-link').last()
+  await last.focus();await expect(last).toBeInViewport()
+  await last.tap()
+  await expect(page).toHaveURL(/\/album\/view\/frame-17/)
+  expect(await page.evaluate(()=>Number(localStorage.getItem('test-purchases')??0))).toBe(0)
+})
+
 test('scene cards reserve both columns before staggered image decoding and keep document order', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 1900 })
   await openScenes(page)

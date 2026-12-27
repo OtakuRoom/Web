@@ -82,7 +82,11 @@ p { color: var(--muted); line-height: 1.65; }
 .section-count { font-weight: 500; color: #c1b5c8; font-size: .9rem; margin-left: .45rem; }
 .gallery-grid { display: grid; gap: 1rem; list-style: none; margin: 0; padding: 0; }
 .source-grid { grid-template-columns: repeat(auto-fill,minmax(185px,1fr)); }
-.album-grid { grid-template-columns: repeat(auto-fit,minmax(200px,260px)); }
+.album-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+@media (min-width:768px) { .album-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (min-width:1024px) { .album-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
+@media (min-width:1280px) { .album-grid { grid-template-columns: repeat(5,minmax(0,1fr)); } }
+@media (min-width:1600px) { .album-grid { grid-template-columns: repeat(6,minmax(0,1fr)); } }
 .scene-grid { grid-template-columns: repeat(auto-fill,minmax(185px,1fr)); }
 .gallery-card {
   position: relative; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
