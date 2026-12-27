@@ -3,7 +3,7 @@ import { p2p, user } from '../../src/content/schema/user.static.js'
 import { encode } from '@ipld/dag-cbor'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
-import { shallowRef } from 'vue'
+import { effectScope, nextTick, shallowRef } from 'vue'
 
 const first = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
 const second = 'k51qzi5uqu5diawzktwy3wpi6urg11uya4ykceva88yde9j44fzcalo4nspjga'
@@ -382,7 +382,7 @@ describe('verified multi-manifest sources', () => {
       previous?.sourceName === name ? previous : summary(name))
     const entry = Object.freeze({ipfsHash:album})
     const readAlbums = vi.fn(async (_source: unknown, hash: string) => hash === 'a' ? [entry] : [{ipfsHash:hash}])
-    const readScenes = vi.fn(async () => [])
+    const readScenes = vi.fn(async (): Promise<{identity:string}[]> => [])
     vi.doMock('../../src/catalog/publications', () => ({
       createPublicationReader: () => ({readSource, readAlbums, readScenes, clearArtwork:vi.fn()}),
     }))
@@ -500,6 +500,142 @@ describe('verified multi-manifest sources', () => {
     await expect(content.loadAlbum(album, first, signal())).rejects.toBe(timeout)
     expect(calls()).toEqual(['a', 'b', 'b', 'b'])
     expect(readScenes).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['source', 'manifest'])('a source-less lookup forgets a rejected %s before continuing', async failure => {
+    const {content, readSource, readAlbums} = await fixture()
+    const {rememberSource, saveDirectory, savedPreview, takeDirectory} = await import('../../src/catalog/snapshots')
+    const views = await Promise.all([first, second].map(name => content.loadSource(name, signal())))
+    for (const view of views) rememberSource(view.source)
+    saveDirectory('/search', views)
+    if (failure === 'source') readSource.mockRejectedValueOnce(Error('Source is restricted.'))
+    else readAlbums.mockRejectedValueOnce(Error('Invalid album publication signature.'))
+    const result = await content.loadAlbum(album, undefined, signal())
+    expect(result.source.sourceName).toBe(second)
+    expect(savedPreview(first, '/source/view/' + first)).toBeUndefined()
+    expect(savedPreview(second, '/source/view/' + second)).toEqual({source: views[1].source})
+    vi.stubGlobal('navigator', { onLine: false })
+    expect([...takeDirectory('/search')!.keys()]).toEqual([second])
+  })
+
+  it.each(['rejected', 'timeout', 'cancelled'])('binds a source-less scene directory %s to its matched publisher', async verdict => {
+    const {content, readScenes} = await fixture()
+    const {rememberSource, saveDirectory, savedPreview, takeDirectory} = await import('../../src/catalog/snapshots')
+    const views = await Promise.all([first, second].map(name => content.loadSource(name, signal())))
+    for (const view of views) rememberSource(view.source)
+    saveDirectory('/search', views)
+    const active = new AbortController()
+    readScenes.mockImplementation(async () => {
+      if (verdict === 'cancelled') active.abort()
+      throw verdict === 'timeout' ? timeout : Error('Duplicate scene identity.')
+    })
+    await expect(content.loadAlbum(album, undefined, active.signal)).rejects.toBeDefined()
+    expect(readScenes).toHaveBeenCalledTimes(verdict === 'timeout' ? 2 : 1)
+    const keep = verdict !== 'rejected'
+    expect(!!savedPreview(first, '/source/view/' + first)).toBe(keep)
+    expect(savedPreview(second, '/source/view/' + second)).toEqual({source: views[1].source})
+    vi.stubGlobal('navigator', { onLine: false })
+    expect([...takeDirectory('/search')!.keys()]).toEqual(keep ? [first, second] : [second])
+  })
+
+  it('a newly signed head invalidates old pages even if every new manifest times out', async () => {
+    const {content, readSource, readAlbums, manifests} = await fixture()
+    const {rememberSource, saveDirectory, savedPreview, takeDirectory} = await import('../../src/catalog/snapshots')
+    const previous = await content.loadSource(first, signal())
+    const link = '/source/view/' + first
+    rememberSource(previous.source)
+    readSource.mockResolvedValueOnce({sourceName:first, signedPath:'next', manifests:manifests.slice(0,1)})
+    readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+    await expect(content.loadSource(first, signal(), previous)).rejects.toBe(timeout)
+    rememberSource(previous.source)
+    saveDirectory('/search', [previous])
+    expect(savedPreview(first, link)).toBeUndefined()
+    vi.stubGlobal('navigator', { onLine: false })
+    expect(takeDirectory('/search')?.size ?? 0).toBe(0)
+    const verified = await content.loadSource(first, signal())
+    rememberSource(verified.source)
+    expect(savedPreview(first, link)).toEqual({source: verified.source})
+  })
+
+  it.each(['bad link', 'missing album', 'bad scene', 'bad scene without source'])('isolates the cause of a %s on offline Back', async failure => {
+    const {content, readSource, readAlbums, readScenes, entry} = await fixture()
+    const {rememberSource, saveDirectory, savedPreview, takeDirectory} = await import('../../src/catalog/snapshots')
+    const {useAlbum} = await import('../../src/workshop/albumDetails')
+    const views = await Promise.all([first, second].map(name => content.loadSource(name, signal())))
+    for (const view of views) rememberSource(view.source)
+    saveDirectory('/search', views)
+    readSource.mockClear()
+    const published = { ...entry, sourceName: first }
+    if (failure === 'missing album') readAlbums.mockResolvedValueOnce([])
+    else readAlbums.mockResolvedValueOnce([published])
+    readScenes.mockResolvedValueOnce([{ identity: 'scene 1' }])
+    const keep = !failure.startsWith('bad scene')
+    const invalid = failure === 'bad link'
+    const path = '/album/view/' + (invalid ? 'x' : album) + (failure.endsWith('without source') ? '' : '?source=' + first)
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('navigator', { onLine: true })
+    const scope = effectScope()
+    try {
+      const state = scope.run(() => useAlbum(() => path))!
+      await vi.waitFor(() => expect(state.phase.value).toBe(keep ? 'failed' : 'blocked'))
+      expect(state.current.value).toBeUndefined()
+      expect(readSource).toHaveBeenCalledTimes(invalid ? 0 : 1)
+      expect(!!savedPreview(first, '/source/view/' + first)).toBe(keep)
+      expect(savedPreview(second, '/source/view/' + second)).toEqual({source: views[1].source})
+      vi.stubGlobal('navigator', { onLine: false })
+      expect([...takeDirectory('/search')!.keys()]).toEqual(keep ? [first, second] : [second])
+    } finally { scope.stop() }
+  })
+
+  it.each(['Back', 'catalog update'])('the mounted page retries its matched publisher on %s', async cause => {
+    const {readSource, readAlbums, readScenes, publish} = await fixture()
+    const {useAlbum} = await import('../../src/workshop/albumDetails')
+    readSource.mockRejectedValueOnce(Error('First publisher unavailable.'))
+    readAlbums.mockImplementation(async source => [{ ipfsHash: album, sourceName: (source as { sourceName: string }).sourceName }])
+    readScenes.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+    const bare = '/album/view/' + album
+    const url = shallowRef(bare)
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('navigator', { onLine: true })
+    const scope = effectScope()
+    try {
+      const state = scope.run(() => useAlbum(() => url.value))!
+      const publisher = () => state.current.value?.view.source.sourceName
+      await vi.waitFor(() => expect(state.phase.value).toBe('failed'), { timeout: 2500 })
+      expect(readSource.mock.calls.map(([name]) => name)).toEqual([first, second])
+      if (cause === 'Back') {
+        url.value = bare + '?source=' + first
+        await vi.waitFor(() => expect(publisher()).toBe(first))
+        url.value = bare
+      } else {
+        const third = 'k51qzi5uqu5djmvw342g8ezr66r0tj24jydr1dm4eml4k98o28y4nlhrfgnw9j'
+        publish(policy({ official:[first], great:[second, third] }))
+      }
+      await vi.waitFor(() => expect(publisher()).toBe(second))
+      expect(readSource.mock.calls.at(-1)?.[0]).toBe(second)
+      const count = readSource.mock.calls.length
+      url.value = bare + '?source=' + second
+      await nextTick()
+      url.value = bare
+      await nextTick()
+      expect(publisher()).toBe(second)
+      expect(readSource).toHaveBeenCalledTimes(count)
+      publish(policy({ official:[first] }))
+      await vi.waitFor(() => expect(state.current.value).toBeUndefined())
+      expect(readSource).toHaveBeenCalledTimes(count)
+    } finally { scope.stop() }
+  })
+
+  it('an unhinted retry keeps the matched publisher if an earlier source recovers', async () => {
+    const {content, readSource, readScenes} = await fixture()
+    readSource.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+    readScenes.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
+    await expect(content.loadAlbum(album, undefined, signal())).rejects.toBe(timeout)
+    expect((await content.loadAlbum(album, undefined, signal())).source.sourceName).toBe(second)
+    expect(readSource.mock.calls.map(([name]) => name)).toEqual([first, first, second, second])
+    // An explicit link is independent and cannot change the unhinted retry.
+    expect((await content.loadAlbum(album, first, signal())).source.sourceName).toBe(first)
+    expect((await content.loadAlbum(album, undefined, signal())).source.sourceName).toBe(second)
   })
 
   it.each([1, 3])('a known page owns a source-less link on timeout (%i manifests)', async count => {
@@ -694,15 +830,23 @@ describe('verified multi-manifest sources', () => {
     readAlbums.mockResolvedValueOnce([otherPublisher])
     expect(await check()).toBe(false)
     readAlbums.mockResolvedValueOnce([current]).mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
-    expect(await check()).toBe(false)
+    await expect(check()).rejects.toBe(timeout)
     expect(readScenes).not.toHaveBeenCalled()
     expect(favorites.value).toEqual([before])
   })
 
   it('does not treat a missing page as evidence the target is absent', async () => {
     const {content, readAlbums, calls, readSource, manifests, entry} = await fixture()
+    const {readPublication, saveDirectory, takeDirectory} = await import('../../src/catalog/snapshots')
+    const previous = await content.loadSource(first, signal())
+    readAlbums.mockClear()
+    saveDirectory('/search', [previous])
     readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout)
-    await expect(content.loadAlbum(album, first, signal())).rejects.toThrow('Could not check all')
+    const active = signal()
+    await expect(readPublication(first, () => content.loadAlbum(album, first, active), active)).rejects.toBe(timeout)
+    vi.stubGlobal('navigator', { onLine: false })
+    expect(takeDirectory('/search')?.get(first)).toBe(previous)
+    vi.unstubAllGlobals()
     expect(calls()).toEqual(['a', 'a', 'b', 'c'])
     const later = {...entry, identity:'later'}
     readAlbums.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout).mockResolvedValueOnce([later])
@@ -713,7 +857,7 @@ describe('verified multi-manifest sources', () => {
     expect(calls().slice(7)).toEqual(['a'])
     readSource.mockResolvedValueOnce({sourceName:first, signedPath:'v2', manifests:manifests.slice(0,1)})
     readAlbums.mockRejectedValue(timeout)
-    await expect(content.loadAlbum(album, first, signal())).rejects.toThrow('Could not check all')
+    await expect(content.loadAlbum(album, first, signal())).rejects.toBe(timeout)
   })
 
   it('rejects the whole view on a permanent error, cancellation or change of permissions', async () => {

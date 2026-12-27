@@ -14,7 +14,7 @@ import WatchlistActions from './WatchlistActions.vue'
 import './records.css'
 
 const { query, needle, list, online } = useRecordView()
-const { entries, groups, checking, checked, done, updates, incomplete, check, stop } = useEditionCheck()
+const { entries, groups, checking, checked, done, total, updates, incomplete, check, stop, invalidate } = useEditionCheck(online)
 const onlyNew = ref(false)
 const tools = ref<InstanceType<typeof RecordTools>>()
 const actions = ref<InstanceType<typeof WatchlistActions>>()
@@ -25,7 +25,6 @@ const rows = computed(() => entries.value.flatMap(entry => {
   return [{ entry, offer }]
 }))
 watch(updates, offers => { if (!offers.size) onlyNew.value = false }, { flush: 'sync' })
-watch(waiting, suspended => { if (suspended) stop() }, { flush: 'sync' })
 
 let index = 0
 function remove(before: FavoriteEntry, at: number) {
@@ -55,14 +54,14 @@ async function focusRow(edit: FavoriteEdit) {
         <Icon name="refresh" :size="18" />{{ labels.check }}
       </button>
     </RecordTools>
-    <div v-if="waiting || favoritesUnavailable || checking || checked" class="row status" role="status">
+    <div v-if="waiting || favoritesUnavailable || checking || checked || updates.size || incomplete.size" class="row status" role="status">
       <RecordAccess v-if="waiting" :online="online" />
       <template v-else-if="favoritesUnavailable">
         <span>{{ labels.unavailable }}</span><button class="button" @click="refreshFavorites()">{{ t.retry }}</button>
       </template>
       <template v-else-if="checking">
         <span class="spinner" />
-        <span>{{ labels.checking }} {{ done.toLocaleString(languageTag) }} / {{ groups.size.toLocaleString(languageTag) }}</span>
+        <span>{{ labels.checking }} {{ done.toLocaleString(languageTag) }} / {{ total.toLocaleString(languageTag) }}</span>
       </template>
       <template v-else>
         <button v-if="updates.size" class="button" :class="{ tonal: onlyNew }" :aria-pressed="onlyNew" @click="onlyNew = !onlyNew">
@@ -72,7 +71,7 @@ async function focusRow(edit: FavoriteEdit) {
           <span>{{ labels.partial }}</span>
           <button class="button" :disabled="!online || actions?.busy" @click="check(true)">{{ labels.retryCheck }}</button>
         </template>
-        <span v-else-if="!updates.size">{{ labels.current }}</span>
+        <span v-else-if="checked && !updates.size">{{ labels.current }}</span>
       </template>
     </div>
     <div v-if="!rows.length && !waiting && !favoritesUnavailable" class="empty-state">
@@ -88,13 +87,13 @@ async function focusRow(edit: FavoriteEdit) {
             <Icon name="starFill" :size="20" />
           </button>
         </RecordLink>
-        <button v-if="offer" class="button tonal update" aria-haspopup="dialog" :disabled="!online || actions?.busy || waiting"
+        <button v-if="offer" class="button tonal update" aria-haspopup="dialog" :disabled="checking || !online || actions?.busy || waiting"
                 :aria-label="labels.newer + ' · ' + entry.title" @click="offerUpdate(entry, offer, at)">
           {{ labels.newer }}
         </button>
       </li>
     </ul>
-    <WatchlistActions ref="actions" @changed="focusRow" />
+    <WatchlistActions ref="actions" :offer="path => checking ? undefined : updates.get(path)" @changed="focusRow" @invalid="invalidate" />
   </section>
 </template>
 

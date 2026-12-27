@@ -147,6 +147,51 @@ for (const interaction of ['scroll', 'focus', 'touch', 'search', 'sort', 'early-
   })
 }
 
+for (const change of ['verification failure', 'new signed path']) {
+  test('a ' + change + ' does not accept a different late source', async ({ page }) => {
+    const stable = Array.from({ length: 24 }, (_, i) => 'Volume ' + i)
+    // Exercise asynchronous filtering too, without changing the visible grid.
+    const extra = change === 'new signed path' ? Array<string>(520).fill('000') : []
+    const body = await catalogModule([
+      { name: 'Late', albums: ['Volume late'] },
+      { name: 'Stable', albums: [...stable, ...extra] },
+      { name: 'Changing', albums: ['Volume provisional', 'Volume replacement'] },
+    ], `
+      if (label === 'Late') await new Promise(resolve => window.finishLate = resolve)
+      if (label !== 'Changing') return view
+      progress({ ...view, albums: [view.albums[0]], partial: true })
+      await new Promise(resolve => window.finishManifest = resolve)
+      if ('${change}' === 'verification failure') throw Error('Synthetic manifest verification failure')
+      return { source: { ...view.source, signedPath: '/ipfs/${fixtureCid('new edition')}' }, albums: [view.albums[1]] }
+    `)
+    await serveCatalog(page, body)
+    await page.setViewportSize(phone)
+    await page.goto('/search?q=Volume')
+    const links = cards(page)
+    const update = page.getByRole('button', { name: 'Update list' })
+    await expect(links).toHaveText([...stable, 'Volume provisional'])
+    const anchor = links.filter({ hasText: 'Volume 12' })
+    await anchor.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    await anchor.focus()
+    const position = await anchor.boundingBox()
+    const scroll = await page.evaluate(() => scrollY)
+    expect(scroll).toBeGreaterThan(0)
+    await release(page, 'finishLate')
+    await expect(update).toBeVisible()
+    await release(page, 'finishManifest')
+    await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
+    const remaining = change === 'new signed path' ? [...stable, 'Volume replacement'] : stable
+    await expect(links).toHaveText(remaining)
+    await expect(anchor).toBeFocused()
+    expect(await anchor.boundingBox()).toEqual(position)
+    expect(await page.evaluate(() => scrollY)).toBe(scroll)
+    await update.click()
+    await expect(links).toHaveText(['Volume late', ...remaining])
+    await expect(update).toHaveCount(0)
+    expect(await purchases(page)).toBe(0)
+  })
+}
+
 test('a late matching source fills an empty active search without requiring acceptance', async ({ page }) => {
   const title = 'Quartz zzzzzzzzzzzzzzz'
   const body = await catalogModule([{ name: 'fast', albums: ['Alpha'] }, { name: 'slow', albums: [title] }], `

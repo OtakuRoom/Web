@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
+import type { SourceView } from '../app/runtime'
 import type { PublicationSource } from '../catalog/publications'
-import { locale, t } from '../locales'
+import { t } from '../locales'
 import Icon from '../ui/Icon.vue'
 import Sheet from '../ui/Sheet.vue'
+import { sourceFilters } from './categoryFilters'
 import { activeFilters, type GalleryQuery } from './gallery'
 import { gallery } from './galleryLabels'
 import { categoryOptions } from './labels'
-import { parseSourceFilter } from './presets'
-import { albumRank, emptyAlbumQuery, type AlbumEntry, type AlbumQuery, type TagMode } from './query'
-import { albumTagOptions } from './tags'
+import { albumRank, emptyAlbumQuery, type AlbumEntry, type AlbumQuery } from './query'
+import AlbumCriteria, { validRange } from './AlbumCriteria.vue'
 
 const props = defineProps<{
+  publisher?: SourceView
   sources: readonly PublicationSource[]
   entries: readonly AlbumEntry[]
   allSources?: boolean
@@ -25,9 +27,7 @@ const open = ref(false)
 const trigger = ref<HTMLButtonElement>()
 const search = ref<HTMLInputElement>()
 const draft = ref<GalleryQuery>(emptyAlbumQuery())
-const selectedTag = ref('')
-const mode = ref<TagMode>('required')
-const modes = ['required', 'any', 'excluded'] as const
+const criteriaKey = ref(0)
 const sorts = ['relevance', 'published', 'rating', 'popular'] as const
 const canSort = computed(() => {
   const now = Date.now() / 1000
@@ -38,17 +38,8 @@ const canSort = computed(() => {
     relevance: true,
   }
 })
-const valid = computed(() => {
-  const { minScenes: min, maxScenes: max } = draft.value
-  return [min, max].every(n => n === 0 || n === null || String(n).trim() === '' || (Number.isSafeInteger(n) && n >= 0)) &&
-    (!max || max >= min)
-})
-const tags = computed(() => albumTagOptions(props.entries, locale.value, props.allSources))
-const presets = computed(() => props.allSources ? [] : props.sources.flatMap(source => (source.filters ?? []).flatMap(item => {
-  const query = parseSourceFilter(item.code, source)
-  if (!query || query.sources.some(name => name !== source.sourceName)) return []
-  return [{ ...item, query }]
-})))
+const valid = computed(() => validRange(draft.value))
+const presets = computed(() => props.publisher ? sourceFilters(props.publisher) : [])
 const active = computed(() => activeFilters(model.value, props.categoryPage))
 const summary = computed(() => {
   const { scope, sort } = model.value
@@ -61,7 +52,6 @@ const suggestionList = ref<HTMLElement>()
 const composing = ref(false)
 const searchText = ref(model.value.name)
 const listId = useId()
-const rangeId = useId()
 const suggestions = computed(() => {
   const name = model.value.name.trim().toLowerCase()
   if (!suggested.value || composing.value || !name) return []
@@ -114,17 +104,11 @@ function edit(query: GalleryQuery) {
   draft.value = {
     ...query, sources: [...query.sources], required: [...query.required], any: [...query.any], excluded: [...query.excluded],
   }
-  selectedTag.value = ''
-  mode.value = 'required'
-}
-function assign(tag: string, target?: TagMode) {
-  for (const group of modes) draft.value[group] = draft.value[group].filter(value => value !== tag)
-  if (target && tag) draft.value[target].push(tag)
-  selectedTag.value = ''
+  criteriaKey.value++
 }
 function apply() {
   if (!valid.value) return
-  model.value = { ...draft.value, minScenes: draft.value.minScenes || 0, maxScenes: draft.value.maxScenes || 0 }
+  model.value = { ...draft.value, preset: model.value.preset, minScenes: draft.value.minScenes || 0, maxScenes: draft.value.maxScenes || 0 }
   open.value = false
   emit('commit')
 }
@@ -155,6 +139,7 @@ function apply() {
     <button v-if="results && results.length > 1" class="icon-button shuffle" type="button"
             :title="gallery.random" :aria-label="gallery.random" @click="emit('random')"><Icon name="random" :size="21" /></button>
     <span v-else-if="results" class="shuffle-placeholder" aria-hidden="true" />
+    <slot />
     <button ref="trigger" type="button" class="filter-trigger icon-button" :class="{ active }" aria-haspopup="dialog"
             :title="gallery.advanced" :aria-label="gallery.advanced" :aria-expanded="open" @click="edit(model); open = true">
       <Icon name="filter" :size="21" /><b v-if="active">{{ active }}</b>
@@ -162,7 +147,7 @@ function apply() {
   </div>
   <div v-if="summary" class="filter-summary row">
     <span class="ellipsis">{{ summary }}</span>
-    <button v-if="!results || results.length || (!active && !model.name.trim())" class="button" type="button"
+    <button v-if="!results || results.length || (!active && !model.name.trim() && !model.preset)" class="button" type="button"
             @click="emit('reset')">{{ gallery.clear }}<Icon name="close" :size="16" /></button>
   </div>
   <Sheet v-if="open" :title="gallery.advanced" class="filters-dialog" :anchor="trigger" wide @close="open = false">
@@ -191,49 +176,8 @@ function apply() {
                   :aria-pressed="draft.category === item.id" @click="draft.category = item.id">{{ item.name }}</button>
         </div>
       </fieldset>
-      <fieldset v-if="allSources && sources.length > 1">
-        <legend>{{ gallery.source }}</legend>
-        <div class="source-options">
-          <label v-for="source of sources" :key="source.sourceName" class="row">
-            <input v-model="draft.sources" type="checkbox" :value="source.sourceName">
-            {{ source.name || source.sourceName }}
-          </label>
-        </div>
-      </fieldset>
-      <fieldset v-if="tags.size">
-        <legend>{{ gallery.tag }}</legend>
-        <div class="chips">
-          <template v-for="group of modes" :key="group">
-            <button v-for="id of draft[group]" :key="id" type="button" class="choice tagged" @click="assign(id)">
-              {{ gallery[group] }} · {{ tags.get(id) ?? id.split('/').at(-1) }}<Icon name="close" :size="15" />
-            </button>
-          </template>
-        </div>
-        <select v-model="selectedTag" class="field" :aria-label="gallery.tag">
-          <option value="">{{ t.select }}</option>
-          <option v-for="[id, name] of tags" :key="id" :value="id">{{ name }}</option>
-        </select>
-        <div class="row assign">
-          <select v-model="mode" class="field" :aria-label="gallery.addTag">
-            <option v-for="key in modes" :key="key" :value="key">{{ gallery[key] }}</option>
-          </select>
-          <button type="button" class="button tonal" :disabled="!selectedTag" @click="assign(selectedTag, mode)">{{ gallery.addTag }}</button>
-        </div>
-      </fieldset>
-      <div class="limits">
-        <label>{{ gallery.minRating }}
-          <select v-model.number="draft.minRating" class="field">
-            <option v-for="n in 5" :key="n" :value="n">{{ n === 1 ? gallery.unlimited : '★ ' + n + '+' }}</option>
-          </select>
-        </label>
-        <div class="range" @keydown.enter.prevent="apply">
-          <label>{{ gallery.minScenes }}<input v-model.number="draft.minScenes" class="field" type="number" inputmode="numeric" min="0"
-                :aria-invalid="!valid" :aria-describedby="valid ? undefined : rangeId"></label>
-          <label>{{ gallery.maxScenes }}<input v-model.number="draft.maxScenes" class="field" type="number" inputmode="numeric" min="0"
-                :aria-invalid="!valid" :aria-describedby="valid ? undefined : rangeId"></label>
-        </div>
-      </div>
-      <p v-if="!valid" :id="rangeId" class="danger" role="alert">{{ gallery.range }}</p>
+      <AlbumCriteria :key="criteriaKey" v-model="draft" :sources="sources" :entries="entries"
+                     :all-sources="allSources" @apply="apply" />
     </div>
     <template #actions>
       <button class="button" type="button" @click="edit({ ...emptyAlbumQuery(), category: categoryPage ? model.category : null })">{{ gallery.reset }}</button>
@@ -292,18 +236,9 @@ fieldset, legend { min-width: 0; padding: 0; margin: 0; border: 0 }
 legend { margin-bottom: 6px; font-weight: 600 }
 .chips { display: flex; flex-wrap: wrap; gap: 5px }
 .choice { min-height: 44px; min-width: 44px; padding: 6px 12px; border-radius: 14px; border: 1px solid var(--line); font-size: 14px }
-.choice[aria-pressed=true], .tagged { background: var(--tonal); color: var(--on-tonal); border-color: var(--tonal); font-weight: 600 }
-.source-options { max-height: 176px; overflow: auto }
-.source-options label { min-height: 44px }
-.source-options input { width: 18px; height: 18px; flex: none }
+.choice[aria-pressed=true] { background: var(--tonal); color: var(--on-tonal); border-color: var(--tonal); font-weight: 600 }
 .chips:not(:empty) { margin-bottom: 6px }
-.assign { margin-top: 8px }
-.assign .button { flex: none }
-.limits, .range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end }
-.limits { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) }
-label .field { margin-top: 6px }
 @media (max-width: 540px) {
-  .limits { grid-template-columns: minmax(0, 1fr) }
   .catalog-search { gap: 1px }
   .input { padding: 0 10px }
 }

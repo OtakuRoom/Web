@@ -253,7 +253,7 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
     // still needs confirmation for this edition, including paid attachments.
     if (!session.reported && !props.visits) {
       const { album } = session.view
-      rememberLastRead(user.value, albumEntry(album, session.scene), album)
+      rememberLastRead(user.value, albumEntry(album, session.scene, session.view.source.signedPath), album)
     }
     session.reported = true
     session.attachmentShown = attachment

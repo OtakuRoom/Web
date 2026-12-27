@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { emptyAlbumQuery, filterAlbums, filterScenes, sourceTag, systemTag, titleScore, type AlbumEntry } from '../../src/workshop/query'
+import { emptyAlbumQuery, filterAlbums, filterAlbumsAsync, filterScenes, rankedShelf, sourceTag, systemTag, titleScore, type AlbumEntry } from '../../src/workshop/query'
 import { parseSourceFilter } from '../../src/workshop/presets'
 import type { PublicationSource, PublicAlbum } from '../../src/catalog/publications'
 
@@ -22,6 +22,20 @@ const entries = [
 ]
 const names = (rows: AlbumEntry[]) => rows.map(({album}) => album.name)
 describe('public catalog filtering', () => {
+  it('keeps the preview identical to the first twelve full shelf results, including ties and missing ranks', () => {
+    const list = Array.from({ length: 310 }, (_, i) => entry('Item ' + i, {
+      publishedTimestamp: i % 10 ? 100 + i % 8 : undefined, firstPublishedTimestamp: 99, weight: i % 13,
+      sizeBytes: 40000, ratingNum: 24, rating: 1 + i % 5,
+    }, { ...source, sourceName: String(i % 3) }))
+    for (const key of ['popular', 'rating', 'published'] as const) {
+      for (const rank of [true, false]) {
+        const full = rankedShelf(list, key, rank)
+        expect(full.length).toBeGreaterThan(12)
+        expect(rankedShelf(list, key, rank, true)).toEqual(full.slice(0, 12))
+      }
+    }
+  })
+
   it('matches Unicode titles case-insensitively, ranks exact and typo matches, and never returns restricted entries', () => {
     expect(titleScore('ＷＡＬＬＰＡＰＥＲ','Wallpaper')).toBe(100)
     expect(titleScore('Wallpaer','Wallpaper')).toBeGreaterThan(80)
@@ -57,5 +71,78 @@ describe('public catalog filtering', () => {
     expect(filterScenes(scenes,'',2).map(row=>row.index)).toEqual([1])
     expect(filterScenes(scenes,'attachment',null).map(row=>row.index)).toEqual([2])
     expect(filterScenes(scenes,'1',0).map(row=>row.index)).toEqual([0])
+  })
+})
+
+describe('category, preset and manual album filters', () => {
+  it('requires an independent match in each any group while keeping category and source constraints', () => {
+    const query = { ...emptyAlbumQuery(), category: 0 as const, any: [systemTag(200), systemTag(201)], minScenes: 10 }
+    const preset = { ...emptyAlbumQuery(), any: [systemTag(1000), systemTag(1001)], maxScenes: 12,
+      sources: [source.sourceName], excluded: [sourceTag(source.sourceName, '/g/Artist')] }
+    const both = { systemTagIds: [0, 201, 1000] }
+    const rows = [
+      entry('Both', both), entry('Manual only', { systemTagIds: [0, 200] }),
+      entry('Preset only', { systemTagIds: [0, 1001] }), entry('Wrong category', { systemTagIds: [2, 201, 1001] }),
+      entry('Wrong source', both, { ...source, sourceName: 'second' }),
+      entry('Too short', { ...both, sceneNum: 9 }), entry('Too long', { ...both, sceneNum: 13 }),
+      entry('Excluded', { ...both, customTagKeys: ['/g/Artist'] }), entry('Restricted', { systemTagIds: [0, 100, 201, 1000] }),
+    ]
+    expect(names(filterAlbums(rows, query, preset))).toEqual(['Both'])
+    expect(filterAlbums(rows, { ...query, sources: ['second'] }, preset)).toEqual([])
+    expect(filterAlbums(rows, query, { ...preset, minRating: 2 })).toEqual([])
+  })
+
+  it('applies both title thresholds, using the last nonempty term and current sort for ordering', () => {
+    const query = { ...emptyAlbumQuery(), name: 'ＡＢＣＤ' }
+    const preset = { ...emptyAlbumQuery(), name: 'abxy', sort: 'published' as const }
+    const rows = ['ABXY', 'XXXY', 'ABCY', 'CDDD', 'ABCD'].map((name, i) => entry(name, { publishedTimestamp: 10 - i }))
+    expect(names(filterAlbums(rows, query, preset))).toEqual(['ABCD', 'ABCY', 'ABXY'])
+    expect(names(filterAlbums(rows, { ...query, sort: 'published' }, preset))).toEqual(['ABXY', 'ABCY', 'ABCD'])
+    expect(names(filterAlbums(rows, { ...query, name: '  ' }, preset))).toEqual(['ABXY', 'ABCY', 'XXXY', 'ABCD'])
+    const threshold = { ...query, name: 'a'.repeat(20) }
+    const boundary = [entry('aaa' + 'b'.repeat(17), {}), entry('aa' + 'b'.repeat(18), {})]
+    expect(filterAlbums(boundary, threshold, threshold)).toEqual([boundary[0]])
+  })
+
+  it('keeps stable ties and identical results across slices with every toolbar sort', async () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => entry('Atlas ' + i, {
+      systemTagIds: [0, i % 2 ? 201 : 200], rating: 3 + i % 3, ratingNum: 22, weight: i % 7,
+      publishedTimestamp: 1 + i % 9, firstPublishedTimestamp: 1, sizeBytes: 1024,
+    }))
+    const preset = { ...emptyAlbumQuery(), name: 'Atlas', required: [systemTag(201)] }
+    for (const sort of ['relevance', 'published', 'rating', 'popular'] as const) {
+      const query = { ...emptyAlbumQuery(), name: 'ATLAS', sort }
+      const expected = filterAlbums(rows, query, preset)
+      const actual = await filterAlbumsAsync(rows, query, new AbortController().signal, preset)
+      expect(actual.length).toBe(2500)
+      expect(actual.every((row, i) => row === expected[i])).toBe(true)
+      if (sort === 'relevance') expect(actual.every((row, i) => row === rows[i * 2 + 1])).toBe(true)
+    }
+  })
+
+  it('snapshots editable criteria and propagates a late data error', async () => {
+    const signal = new AbortController().signal
+    const rows = Array<AlbumEntry>(5000).fill(entries[0])
+    const query = { ...emptyAlbumQuery(), name: 'Wall' }
+    const preset = { ...emptyAlbumQuery(), any: [systemTag(201)] }
+    const pending = filterAlbumsAsync(rows, query, signal, preset)
+    query.name = 'xyz'
+    preset.any[0] = systemTag(200)
+    expect(await pending).toHaveLength(rows.length)
+    const failure = Error('Invalid title')
+    const broken = { ...entries[0].album, get name(): string { throw failure } }
+    rows.push({ source, album: broken })
+    await expect(filterAlbumsAsync(rows, query, signal)).rejects.toBe(failure)
+  })
+
+  it('yields to cancellation, propagates its reason and never returns partial results', async () => {
+    const controller = new AbortController()
+    const reason = Error('Search replaced')
+    const rows = Array<AlbumEntry>(20_000).fill(entries[0])
+    const query = emptyAlbumQuery()
+    const pending = filterAlbumsAsync(rows, query, controller.signal)
+    controller.abort(reason)
+    await expect(pending).rejects.toBe(reason)
+    await expect(filterAlbumsAsync([], query, controller.signal)).rejects.toBe(reason)
   })
 })

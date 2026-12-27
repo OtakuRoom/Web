@@ -33,6 +33,13 @@ function synchronize(event?: StorageEvent) {
   } catch { show([]) }
 }
 
+// A queued import may run before the browser delivers another tab's storage
+// event. Refresh both the commit check and the offers in the open editor.
+export function refreshSubscriptions() {
+  synchronize()
+  return saved.value
+}
+
 export function configureSite(config: SiteConfig) {
   const sources = config.sources && parseSourceList(config.sources)
   globalThis.window?.removeEventListener('storage', synchronize)

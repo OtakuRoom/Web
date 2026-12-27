@@ -1,6 +1,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { accountRevision } from '../account/browser'
 import { currentPolicy, loadSourceNames, pendingPolicy, sourceCatalogRevision } from '../app/runtime'
+import type { PublicationSource } from '../catalog/publications'
+import { currentPublication, readPublication } from '../catalog/snapshots'
 import { abortScope, waitFor } from '../network/abort-scope'
 import { isTransientRead, retryRead } from '../network/read-retry'
 
@@ -19,7 +21,7 @@ interface Options<T> {
 }
 
 /** Catalog pages keep verified rows while other sources or missing manifests recover. */
-export function useDirectory<T>(options: Options<T>) {
+export function useDirectory<T extends PublicationSource | { source: PublicationSource }>(options: Options<T>) {
   const rows = shallowRef<ReadonlyMap<string, Row<T>>>(new Map())
   const available = shallowRef<readonly string[]>([])
   const loading = ref(true)
@@ -28,7 +30,13 @@ export function useDirectory<T>(options: Options<T>) {
   const slow = ref(false)
   const failed = ref(false)
   const names = computed(() => options.select(available.value))
-  const list = computed(() => names.value.map(name => rows.value.get(name) ?? { name, loading: true } as Row<T>))
+  function retained(name: string): Row<T> | undefined {
+    const row = rows.value.get(name)
+    const data = row?.data
+    if (!data || currentPublication('source' in data ? data.source : data)) return row
+    return { name, loading: row.loading, failed: !row.loading }
+  }
+  const list = computed(() => names.value.map(name => retained(name) ?? { name, loading: true } as Row<T>))
   const partial = computed(() => list.value.some(row => row.failed || row.data && options.partial?.(row.data)))
   const lifetime = new AbortController()
   let attempt: AbortController | undefined
@@ -37,6 +45,12 @@ export function useDirectory<T>(options: Options<T>) {
 
   function set(row: Row<T>) {
     rows.value = new Map(rows.value).set(row.name, row)
+  }
+
+  // Independent verification may invalidate one publication while the
+  // directory is still loading. A late page from that attempt must stay out.
+  function withdraw(name: string, data: T) {
+    if (rows.value.get(name)?.data === data) set({ name, failed: true })
   }
 
   async function refresh(mode: 'retry' | 'all' | 'membership' = 'retry', only?: string) {
@@ -67,7 +81,7 @@ export function useDirectory<T>(options: Options<T>) {
       const pending: Row<T>[] = []
       const next = new Map<string, Row<T>>()
       for (const name of names.value) {
-        const previous = rows.value.get(name)
+        const previous = retained(name)
         const data = previous?.data
         if (data && !previous?.loading && (mode === 'membership' || only && name !== only ||
             mode === 'retry' && !previous?.failed && !options.partial?.(data))) {
@@ -85,19 +99,21 @@ export function useDirectory<T>(options: Options<T>) {
           const { name, data } = pending[cursor++]
           const read = abortScope(90_000, signal)
           let latest = data
-          function progress(value: T) {
-            if (read.signal.aborted) return
-            latest = value
-            set({ name, data: value, loading: true })
-          }
           try {
-            const result = await waitFor(options.load(name, read.signal, data, progress), read.signal)
+            const result = await readPublication(name, report => options.load(name, read.signal, data, value => {
+              if (read.signal.aborted || !rows.value.get(name)?.loading) return
+              report('source' in value ? value.source : value)
+              latest = value
+              set({ name, data: value, loading: true })
+            }), read.signal)
             signal.throwIfAborted()
-            set({ name, data: result })
+            if (rows.value.get(name)?.loading) set({ name, data: result })
           } catch (error) {
             // A rejected signature or ownership check invalidates provisional
             // results. A timeout can retain independently verified pages.
-            if (!signal.aborted) set({ name, data: isTransientRead(error) ? latest : undefined, failed: true })
+            if (!signal.aborted && rows.value.get(name)?.loading) {
+              set({ name, data: isTransientRead(error) ? latest : undefined, failed: true })
+            }
           } finally { read.dispose() }
         }
       }
@@ -170,5 +186,5 @@ export function useDirectory<T>(options: Options<T>) {
     lifetime.abort()
     attempt?.abort()
   })
-  return { list, names, available, loading, waiting, failed, partial, slow, offline, refresh }
+  return { list, names, available, loading, waiting, failed, partial, slow, offline, refresh, withdraw }
 }

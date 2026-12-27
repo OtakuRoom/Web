@@ -10,7 +10,7 @@ import WatchlistActions from './WatchlistActions.vue'
 
 type Actions = InstanceType<typeof WatchlistActions>
 const props = defineProps<{ entry: FavoriteEntry; signedPath: string; compact?: boolean; shared?: Actions }>()
-const emit = defineEmits<{ select: [trigger: HTMLButtonElement] }>()
+const emit = defineEmits<{ select: [trigger: HTMLButtonElement]; invalid: [signedPath: string] }>()
 const local = ref<Actions>()
 const actions = computed(() => props.shared ?? local.value)
 const trigger = ref<HTMLButtonElement>()
@@ -47,7 +47,8 @@ async function restoreFocus() {
     <Icon :name="choice.action === 'conflict' ? 'alert' : choice.action === 'remove' ? 'starFill' : 'star'" :size="compact ? 23 : 20" />
     <span v-if="!compact">{{ label }}</span>
   </button>
-  <WatchlistActions v-if="!shared && choice.action !== 'conflict'" :key="binding" ref="local" @changed="restoreFocus" />
+  <WatchlistActions v-if="!shared && choice.action !== 'conflict'" :key="binding" ref="local"
+                    @changed="restoreFocus" @invalid="(_, path) => emit('invalid', path)" />
 </template>
 
 <style scoped>

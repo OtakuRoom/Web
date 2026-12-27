@@ -1,17 +1,19 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 import type { LocationQuery } from 'vue-router'
-import { accountRevision } from '../account/browser'
 import { albumPath, historyAlbumKey } from '../app/links'
-import { currentPolicy, loadSource, previewSourceNames, sourceCatalogRevision, type SourceView } from '../app/runtime'
+import { loadSource, pendingPolicy, previewSourceNames, type SourceView } from '../app/runtime'
+import { saveDirectory, takeDirectory } from '../catalog/snapshots'
 import type { PublicationSource, PublicAlbum } from '../catalog/publications'
-import { favorites, history as visits, type LibraryEntry } from '../records/storage'
+import { favoriteSource, galleryWatchlist } from '../records/edition'
+import { favoritesUnavailable, history as visits, type FavoriteEntry } from '../records/storage'
+import { categoryState, criteriaAvailable, galleryScope, useCategoryFilters } from './categoryFilters'
 import { useDirectory } from './directory'
-import { albumRank, categories, emptyAlbumQuery, filterAlbums, type AlbumEntry, type AlbumQuery, type Category } from './query'
+import { rankedShelf, categories, emptyAlbumQuery, filterAlbums, filterAlbumsAsync, type AlbumEntry, type AlbumQuery, type Category, type CategoryKey } from './query'
 
 export const pageSize = 60
 export const shelfKeys = ['relevance', 'watchlist', 'history', 'popular', 'rating', 'published'] as const
 export type Shelf = typeof shelfKeys[number]
-export type GalleryQuery = AlbumQuery & { scope?: 'watchlist' | 'history' }
+export type GalleryQuery = AlbumQuery & { scope?: 'watchlist' | 'history'; preset?: string; invalidCriteria?: boolean }
 export const pathFor = ({ album, source }: AlbumEntry) => albumPath(album.ipfsHash, source.sourceName)
 
 export function activeFilters(query: GalleryQuery, categoryPage = false) {
@@ -20,12 +22,17 @@ export function activeFilters(query: GalleryQuery, categoryPage = false) {
     Number(query.minRating > 1) + Number(!!query.minScenes || !!query.maxScenes)
 }
 
-export function initialQuery(route: LocationQuery, category?: Category | null, search = false): GalleryQuery {
+export function initialQuery(route: LocationQuery, category?: Category | null, search = false, key?: CategoryKey): GalleryQuery {
   const model: GalleryQuery = emptyAlbumQuery()
-  const saved = window.history.state?.gallery
+  const state = window.history.state
+  // A reload may keep the same history entry while a deployment changes sources.
+  const entry = (state?.galleryScope ?? '') === galleryScope.value ? state?.gallery : undefined
+  const saved = entry ?? (key && !route.q && !route.tag ? categoryState(key) : undefined)
   if (saved && typeof saved === 'object') {
     const valid = (n: number) => Number.isSafeInteger(n) && n >= 0
-    if (typeof saved.name === 'string') model.name = saved.name.slice(0, 160)
+    if (typeof saved.name === 'string') model.name = saved.name.slice(0, 8192)
+    if (saved.invalidCriteria) model.invalidCriteria = true
+    if (key && typeof saved.preset === 'string' && saved.preset) model.preset = saved.preset
     if (search && (saved.scope === 'watchlist' || saved.scope === 'history')) model.scope = saved.scope
     if (categories.includes(saved.category)) model.category = saved.category
     if (['relevance', 'published', 'rating', 'popular'].includes(saved.sort)) model.sort = saved.sort
@@ -33,9 +40,14 @@ export function initialQuery(route: LocationQuery, category?: Category | null, s
     if (valid(saved.maxScenes)) model.maxScenes = saved.maxScenes
     if (Number.isFinite(saved.minRating) && saved.minRating >= 1 && saved.minRating <= 5) model.minRating = saved.minRating
     for (const key of ['sources', 'required', 'any', 'excluded'] as const) {
-      if (Array.isArray(saved[key])) {
-        model[key] = saved[key].slice(0, 128).filter((value: unknown) => typeof value === 'string' && value.length <= 512)
-      }
+      // A published filter may legitimately exclude more than 128 tags.
+      // Either restore every term or keep the search closed until reset.
+      const values = saved[key]
+      if (values === undefined) continue
+      if (Array.isArray(values) && values.length <= 8192 &&
+          values.every(value => typeof value === 'string' && value.length > 0 && value.length <= 512)) {
+        model[key] = [...values]
+      } else model.invalidCriteria = true
     }
   } else {
     if (typeof route.q === 'string') model.name = route.q.slice(0, 160)
@@ -48,49 +60,31 @@ export function initialQuery(route: LocationQuery, category?: Category | null, s
   return model
 }
 
-function albumPaths(records: LibraryEntry[]) {
-  return new Set(records.map(record => historyAlbumKey(record.path)).filter(path => path !== undefined))
-}
-const watchlistPaths = computed(() => albumPaths(favorites.value))
-const historyPaths = computed(() => albumPaths(visits.value))
+const historyPaths = computed(() => new Set(visits.value.map(row => historyAlbumKey(row.path)).filter(path => path !== undefined)))
 
 // A shelf is a constraint, even before its first matching manifest arrives.
 // Keep the order of the records unless the reader chooses a different sort.
-export function shelfAlbums(key: Shelf, matches: AlbumEntry[], query: AlbumQuery) {
+function shelfAlbums(key: Shelf, matches: AlbumEntry[], query: AlbumQuery, preview: boolean, saved?: Set<string>) {
   if (key === 'relevance') return query.name.trim() ? matches : []
   if (key === 'watchlist' || key === 'history') {
-    const paths = key === 'watchlist' ? watchlistPaths.value : historyPaths.value
-    if (!paths.size) return []
+    const paths = key === 'watchlist' ? saved : historyPaths.value
+    if (!paths?.size) return []
     if (query.sort !== 'relevance' || query.name.trim()) return matches.filter(item => paths.has(pathFor(item)))
     const byPath = new Map(matches.map(item => [pathFor(item), item]))
     return [...paths].map(path => byPath.get(path)).filter(item => item !== undefined)
   }
 
-  const now = Date.now() / 1000
-  const index = new Map<string, number>()
-  for (const { source } of matches) if (!index.has(source.sourceName)) index.set(source.sourceName, index.size)
-  const ranked = matches.flatMap(entry => {
-    const score = key === 'published' ? entry.album.publishedTimestamp :
-      albumRank(entry.album, key, index.get(entry.source.sourceName)!, now)
-    return score === undefined ? [] : [{ entry, score }]
-  })
-  if (query.sort === 'relevance') ranked.sort((a, b) => b.score - a.score)
-  return ranked.map(row => row.entry)
+  return rankedShelf(matches, key, query.sort === 'relevance', preview)
 }
 
-// Keep one list, in this tab and in memory, to support an offline Back. A fresh
-// online visit always resolves the signed source and verifies its manifests.
-let recent: { path: string; rows: Map<string, SourceView> } | undefined
-watch([sourceCatalogRevision, accountRevision], () => { recent = undefined }, { flush: 'sync' })
-watch(currentPolicy, (next, previous) => { if (previous && !next) recent = undefined }, { flush: 'sync' })
-
-export function useGallery(path: string, scoped: string | undefined, initial: GalleryQuery, selected: Ref<Shelf | undefined>) {
+export function useGallery(path: string, scoped: string | undefined, initial: GalleryQuery, selected: Ref<Shelf | undefined>,
+    category?: CategoryKey) {
   const query = ref(initial)
   const directory = useDirectory<SourceView>({
     select: names => scoped === undefined ? names : names.includes(scoped) ? [scoped] : [],
     load: loadSource,
     partial: view => view.partial,
-    offlineRows: recent?.path === path ? recent.rows : undefined,
+    offlineRows: takeDirectory(path),
   })
   const shown = shallowRef<SourceView[]>([])
   const available = computed(() => directory.list.value.flatMap(row => row.data ? [row.data] : []))
@@ -105,6 +99,14 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
       item.signer === album.signer && item.version === album.version
   }
 
+  function invalidate(before: FavoriteEntry, signedPath: string) {
+    const name = favoriteSource(before)
+    if (!name) return
+    const row = available.value.find(view => view.source.sourceName === name)
+    if (row?.source.signedPath !== signedPath) return
+    directory.withdraw(name, row)
+  }
+
   const entries = computed(() => {
     const result: AlbumEntry[] = []
     for (const { source, albums } of shown.value) {
@@ -117,26 +119,102 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
     }
     return result
   })
-  const matches = computed(() => filterAlbums(entries.value, query.value))
+  const presets = useCategoryFilters(category, shown, query)
+  const missingCriteria = computed(() => !!query.value.invalidCriteria || !criteriaAvailable(query.value, shown.value))
+  const filter = computed(() => missingCriteria.value ? null : presets.active.value)
+  // Publish the query and its rows together. A pending keystroke should never
+  // sort the previous results into a new shelf or change the meaning of a scope.
+  const settled = shallowRef({ matches: [] as AlbumEntry[], criteria: initial, views: shown.value })
+  const applied = computed(() => settled.value.criteria)
+  const filtering = ref(false)
+  const searchFailed = ref(false)
+  const attempt = ref(0)
+  function retrySearch() { attempt.value++ }
+
+  watch([entries, query, filter, attempt], ([rows, criteria, preset], _, cleanup) => {
+    const views = shown.value
+    const publish = (matches: AlbumEntry[]) => { settled.value = { matches, criteria, views } }
+    if (preset === null || rows.length <= 512) {
+      publish(preset === null ? [] : filterAlbums(rows, criteria, preset))
+      filtering.value = false
+      searchFailed.value = false
+      return
+    }
+
+    const task = new AbortController()
+    cleanup(() => task.abort())
+    filtering.value = true
+    searchFailed.value = false
+    // Retire revoked matches immediately without unmounting a focused card
+    // from an unchanged directory while its next search is running.
+    const visible = new Set(views)
+    const previous = settled.value
+    const retired = new Set(previous.views.filter(view => !visible.has(view)).map(view => view.source))
+    if (retired.size) {
+      settled.value = { views, criteria: previous.criteria, matches: previous.matches.filter(row => !retired.has(row.source)) }
+    }
+    void filterAlbumsAsync(rows, criteria, task.signal, preset).then(result => {
+      if (!task.signal.aborted) publish(result)
+    }).catch(() => {
+      if (!task.signal.aborted) {
+        publish([])
+        searchFailed.value = true
+      }
+    }).finally(() => { if (!task.signal.aborted) filtering.value = false })
+  }, { immediate: true, flush: 'sync' })
+  // Retained and provisional rows can still be read, but cannot prove a
+  // current publisher definition or a unique replacement edition.
+  const verified = computed(() => {
+    if (pendingPolicy.value || directory.failed.value || directory.offline.value) return []
+    const visible = new Set(shown.value)
+    const allowed = new Set(previewSourceNames())
+    return directory.list.value.flatMap(({ data, failed, loading, name }) =>
+      data?.source.signedPath && data.source.sourceName === name && !data.partial && visible.has(data) &&
+        !failed && !loading && allowed.has(name) ? [data] : [])
+  })
+  // Resolve before applying the search. A duplicate could be hidden by a filter.
+  const watchlist = computed(() => favoritesUnavailable.value
+    ? { paths: new Set<string>(), updates: new Set<string>() } : galleryWatchlist(shown.value, verified.value))
+  const updates = computed(() => watchlist.value.updates)
+  function shelf(key: Shelf, preview = false) {
+    const { criteria, matches } = settled.value
+    return shelfAlbums(key, matches, criteria, preview, key === 'watchlist' ? watchlist.value.paths : undefined)
+  }
   const results = computed(() => {
-    const key = selected.value ?? query.value.scope
-    return key ? shelfAlbums(key, matches.value, query.value) : matches.value
+    const key = selected.value ?? applied.value.scope
+    return key ? shelf(key) : settled.value.matches
   })
   const sources = computed(() => shown.value.map(row => row.source))
-  const deferred = computed(() => available.value.length !== shown.value.length ||
-    available.value.some((row, n) => row !== shown.value[n]))
+  const differs = (rows: SourceView[]) => rows.length !== shown.value.length || rows.some((row, n) => row !== shown.value[n])
+  const deferred = computed(() => differs(available.value))
   const life = new AbortController()
   let interacted = false
+  const replacing = new Set<string>()
   function interact() { interacted = true }
-  function accept() { shown.value = available.value }
+  function accept() {
+    for (const row of available.value) replacing.delete(row.source.sourceName)
+    shown.value = available.value
+  }
 
-  watch([available, () => results.value.length === 0], ([next, empty]) => {
-    // Before a user starts browsing, let sources settle into their signed order.
-    // Never freeze a revocation or require acceptance of the first matching row.
-    if (!interacted || empty ||
-        shown.value.some(row => !next.some(item => item.source.sourceName === row.source.sourceName &&
-          item.source.signedPath === row.source.signedPath))) accept()
+  const empty = computed(() => !filtering.value && !searchFailed.value && results.value.length === 0)
+  watch([directory.list, empty], ([rows, noMatches]) => {
+    if (!interacted || noMatches) return accept()
+    // A signed path can retire a visible publisher before its new view
+    // arrives. Replace only that publisher, never unrelated late arrivals.
+    const displayed = new Map(shown.value.map(view => [view.source.sourceName, view]))
+    const next: SourceView[] = []
+    for (const { name, data, loading } of rows) {
+      const before = displayed.get(name)
+      if (!data) {
+        if (!loading) replacing.delete(name)
+        else if (before) replacing.add(name)
+      } else if (replacing.delete(name) || before && before.source.signedPath !== data.source.signedPath) {
+        next.push(data)
+      } else if (before) next.push(before)
+    }
+    if (differs(next)) shown.value = next
   }, { flush: 'sync' })
+  watch(directory.loading, loading => { if (!loading) replacing.clear() })
 
   onMounted(() => {
     window.addEventListener('scroll', interact, { passive: true, signal: life.signal })
@@ -146,8 +224,9 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
     const permitted = previewSourceNames()
     if (entries.value.length && entries.value.length <= 4000 &&
         shown.value.every(row => permitted.includes(row.source.sourceName))) {
-      recent = { path, rows: new Map(shown.value.map(row => [row.source.sourceName, row])) }
+      saveDirectory(path, shown.value)
     }
   })
-  return { ...directory, shown, sources, currentPublication, query, entries, results, deferred, accept, interact }
+  return { ...directory, shown, sources, verified, currentPublication, invalidate, query, entries, results, deferred, accept, interact,
+    ...presets, missingCriteria, applied, shelf, updates, filtering, searchFailed, retrySearch }
 }

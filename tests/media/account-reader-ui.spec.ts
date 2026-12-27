@@ -1102,7 +1102,11 @@ test('RTL reader recovery links allow pointer and keyboard activation without tr
         if((event.target as Element)?.closest('.reader-message a[href]')){counts.links++;event.preventDefault()}
       },true)
       for(const control of el.querySelectorAll('.reader-message a[href], .reader-message button')){
-        const content=document.createElement('span');content.textContent=control.textContent;control.replaceChildren(content)
+        // Keep the live retry icon in place so Vue can swap it for a spinner.
+        const label=control.lastChild!
+        const content=document.createElement('span')
+        label.replaceWith(content)
+        content.append(label)
       }
     })
     const counts=()=>page.evaluate(()=>Reflect.get(window,'recoveryGestures'))
@@ -1122,6 +1126,7 @@ test('RTL reader recovery links allow pointer and keyboard activation without tr
     await expect(page).toHaveURL(scenePath('one'))
     expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
     expect(await counts()).toEqual({links:3,captures:0})
+    expect(await page.pageErrors()).toEqual([])
   }finally{await context.close()}
 })
 
@@ -1184,7 +1189,20 @@ test('a slideshow stops on an unsupported page without skipping it or unlocking 
 test('a verified frame waits for the same catalog to return before saving progress', async ({page}) => {
   const temporary = fixtureModule
     .replace('export const pendingPolicy={__v_isRef:true,value:false}', "export const pendingPolicy=(await import('/node_modules/.vite/deps/vue.js')).ref(false)")
-    .replace('return {layout:', "pendingPolicy.value=true;window.restoreCatalog=()=>{pendingPolicy.value=false};return {layout:")
+    .replace('export const currentPolicy={__v_isRef:true,value:undefined}', `
+      const policy = { official: [name], great: [] }
+      export const currentPolicy = (await import('/node_modules/.vite/deps/vue.js')).ref(policy)
+      window.reads = 0
+    `)
+    .replace('loadAlbum=async()=>({source,album,scenes})', `loadAlbum=async()=>{
+      if (window.reads++) throw new DOMException('Directory is offline','TimeoutError')
+      return {source,album,scenes}
+    }`)
+    .replace('return {layout:', `
+      pendingPolicy.value=true
+      currentPolicy.value=undefined
+      window.restoreCatalog=()=>{currentPolicy.value=policy;pendingPolicy.value=false}
+      return {layout:`)
   await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:temporary}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.goto(scenePath())
@@ -1196,6 +1214,7 @@ test('a verified frame waits for the same catalog to return before saving progre
   await page.evaluate(()=>Reflect.get(window,'restoreCatalog')())
   await expect(page.locator('.reader-stage img')).toBeInViewport()
   await expect.poll(progress).toBe(1)
+  expect(await page.evaluate(()=>Reflect.get(window,'reads'))).toBe(1)
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
 

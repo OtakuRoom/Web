@@ -42,7 +42,7 @@ const albumLink = computed(() => albumPath(props.view.album.ipfsHash, props.view
 const backLabel = computed(() => props.visits ? t.value.history : labels.value.backToAlbum)
 const position = computed(() => positionKey(props.view, props.scene, accountRevision.value, sourceCatalogRevision.value))
 const account = computed(() => accountState.value.status === 'signed-in' ? accountState.value : undefined)
-const favorite = computed(() => albumEntry(props.view.album, props.scene))
+const favorite = computed(() => albumEntry(props.view.album, props.scene, props.view.source.signedPath))
 const share = computed<PublicShareTarget>(() => ({
   kind: 'scene', albumCid: props.view.album.ipfsHash, sourceName: props.view.source.sourceName,
   sceneIdentity: props.scene.identity,

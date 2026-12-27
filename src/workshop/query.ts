@@ -32,42 +32,34 @@ export const sourceTag = (source: string, id: string) => 'source:' + source + ':
 
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ')
 
-/** Bound fuzzy matching independently of the length of a publisher's title. */
 export function titleScore(query: string, title: string) {
-  const term = normalize(query)
-  if (!term) return 100
-  const name = normalize(title)
-  if (name === term) return 100
-  if (name.includes(term)) return 95
-  if (!name) return 0
-  if (term.includes(name)) return 90
-  const left = [...term.slice(0, 160)]
-  const right = [...name.slice(0, 240)]
-  const length = Math.max(left.length, right.length)
-  if (!left.some(c => right.includes(c)) || Math.min(left.length, right.length) < .15 * length) return 0
-  const costs = Uint16Array.from({ length: right.length + 1 }, (_, i) => i)
-  for (let i = 0; i < left.length; i++) {
-    let prior = costs[0]++
-    for (let j = 1; j < costs.length; j++) {
-      const saved = costs[j]
-      costs[j] = Math.min(costs[j - 1] + 1, saved + 1, prior + Number(left[i] !== right[j - 1]))
-      prior = saved
-    }
-  }
-  return 100 * (length - costs[right.length]) / length
+  return titleMatcher(normalize(query))(normalize(title))
 }
 
-function passes({ album, source }: AlbumEntry, query: AlbumQuery) {
-  if (source.tagIds.includes(100) || album.systemTagIds.includes(100)) return false
-  if (query.sources.length && !query.sources.includes(source.sourceName)) return false
-  if (query.category !== null && !album.systemTagIds.includes(query.category)) return false
-  if (album.sceneNum < query.minScenes || query.maxScenes > 0 && album.sceneNum > query.maxScenes) return false
-  if ((album.rating ?? 1) < query.minRating) return false
-  if (!query.required.length && !query.any.length && !query.excluded.length) return true
-  const tags = new Set(album.systemTagIds.map(systemTag))
-  for (const id of album.customTagKeys) tags.add(sourceTag(source.sourceName, id))
-  const has = (key: string) => tags.has(key)
-  return query.required.every(has) && (!query.any.length || query.any.some(has)) && !query.excluded.some(has)
+/** Reuse the bounded edit-distance row for every title in this search. */
+function titleMatcher(term: string) {
+  const titleLimit = 240
+  const left = [...term.slice(0, 160)].map(c => c.codePointAt(0))
+  const costs = new Uint16Array(titleLimit + 1)
+  return (name: string) => {
+    if (!term || name === term) return 100
+    if (name.includes(term)) return 95
+    if (!name) return 0
+    if (term.includes(name)) return 90
+    const right = [...name.slice(0, titleLimit)].map(c => c.codePointAt(0))
+    const length = Math.max(left.length, right.length)
+    if (Math.min(left.length, right.length) < .15 * length || !left.some(c => right.includes(c))) return 0
+    for (let j = 0; j <= right.length; j++) costs[j] = j
+    for (let i = 0; i < left.length; i++) {
+      let prior = costs[0]++
+      for (let j = 1; j <= right.length; j++) {
+        const saved = costs[j]
+        costs[j] = Math.min(costs[j - 1] + 1, saved + 1, prior + Number(left[i] !== right[j - 1]))
+        prior = saved
+      }
+    }
+    return 100 * (length - costs[right.length]) / length
+  }
 }
 
 function factor(value: number, bounds: number[], factors: number[]) {
@@ -99,21 +91,125 @@ export function albumRank(item: PublicAlbum, sort: 'rating' | 'popular', sourceI
   return weight / sceneNum * size * volume * source * (release + update) / 2
 }
 
-export function filterAlbums(entries: readonly AlbumEntry[], query: AlbumQuery): AlbumEntry[] {
+/** The preview needs only twelve cards. Keep equal scores in publication order. */
+export function rankedShelf(entries: readonly AlbumEntry[], key: 'rating' | 'popular' | 'published',
+    rank: boolean, preview = false) {
+  const now = Date.now() / 1000
+  const index = new Map<string, number>()
+  const rows: { entry: AlbumEntry; score: number }[] = []
+  for (const entry of entries) {
+    const name = entry.source.sourceName
+    if (!index.has(name)) index.set(name, index.size)
+    const score = key === 'published' ? entry.album.publishedTimestamp : albumRank(entry.album, key, index.get(name)!, now)
+    if (score === undefined) continue
+    if (!preview) rows.push({ entry, score })
+    else {
+      if (rows.length === 12 && (!rank || score <= rows[11].score)) continue
+      let i = rows.length
+      while (rank && i > 0 && rows[i - 1].score < score) i--
+      rows.splice(i, 0, { entry, score })
+      if (rows.length > 12) rows.pop()
+    }
+  }
+  if (rank && !preview) rows.sort((a, b) => b.score - a.score)
+  return rows.map(row => row.entry)
+}
+
+function albumSearch(query: AlbumQuery, preset?: AlbumQuery) {
+  // Snapshot mutable controls before yielding. Each layer keeps its own ANY group.
+  const layers = (preset ? [preset, query] : [query]).map(layer => ({
+    ...layer, sources: new Set(layer.sources), required: [...layer.required],
+    any: [...layer.any], excluded: [...layer.excluded],
+  }))
+  const tagged = layers.filter(layer => layer.required.length || layer.any.length || layer.excluded.length)
+  const terms = [...new Set(layers.map(layer => normalize(layer.name)).filter(Boolean))].map(titleMatcher)
+  const sort = query.sort
   const now = Date.now() / 1000
   const order = new Map<string, number>()
-  const results: { entry: AlbumEntry; score: number; rank: number }[] = []
-  for (const entry of entries) {
+  const matches: AlbumEntry[] = []
+  const ranked: { entry: AlbumEntry; score: number; rank: number }[] = []
+
+  function add(entry: AlbumEntry) {
     const { album, source } = entry
-    if (!order.has(source.sourceName)) order.set(source.sourceName, order.size)
-    if (!passes(entry, query)) continue
-    const score = query.name ? titleScore(query.name, album.name) : 100
-    if (score < 15) continue
-    const rank = query.sort === 'relevance' ? score : query.sort === 'published' ? album.publishedTimestamp
-      : albumRank(album, query.sort, order.get(source.sourceName)!, now)
-    results.push({ entry, score, rank: rank ?? -1 })
+    if (sort === 'rating' || sort === 'popular') {
+      if (!order.has(source.sourceName)) order.set(source.sourceName, order.size)
+    }
+    if (source.tagIds.includes(100) || album.systemTagIds.includes(100)) return
+    for (const layer of layers) {
+      if (layer.sources.size && !layer.sources.has(source.sourceName)) return
+      if (layer.category !== null && !album.systemTagIds.includes(layer.category)) return
+      if (album.sceneNum < layer.minScenes || layer.maxScenes > 0 && album.sceneNum > layer.maxScenes) return
+      if ((album.rating ?? 1) < layer.minRating) return
+    }
+    if (tagged.length) {
+      const tags = new Set(album.systemTagIds.map(systemTag))
+      for (const id of album.customTagKeys) tags.add(sourceTag(source.sourceName, id))
+      const has = (key: string) => tags.has(key)
+      for (const layer of tagged) {
+        if (!layer.required.every(has) || layer.any.length && !layer.any.some(has) || layer.excluded.some(has)) return
+      }
+    }
+    if (!terms.length && sort === 'relevance') {
+      matches.push(entry)
+      return
+    }
+    let score = 100
+    if (terms.length) {
+      const title = normalize(album.name)
+      // Each term must qualify. The last nonempty term determines relevance.
+      for (const match of terms) {
+        score = match(title)
+        if (score < 15) return
+      }
+    }
+    const rank = sort === 'relevance' ? score : sort === 'published' ? album.publishedTimestamp
+      : albumRank(album, sort, order.get(source.sourceName)!, now)
+    ranked.push({ entry, score, rank: rank ?? -1 })
   }
-  return results.sort((a, b) => b.rank - a.rank || b.score - a.score).map(result => result.entry)
+
+  function finish() {
+    if (!ranked.length) return matches
+    return ranked.sort((a, b) => b.rank - a.rank || b.score - a.score).map(result => result.entry)
+  }
+  return { add, finish }
+}
+
+export function filterAlbums(entries: readonly AlbumEntry[], query: AlbumQuery, preset?: AlbumQuery): AlbumEntry[] {
+  const search = albumSearch(query, preset)
+  for (const entry of entries) search.add(entry)
+  return search.finish()
+}
+
+// A posted task lets input run between batches without a timer delay per batch.
+function yieldToInput() {
+  return new Promise<void>(resolve => {
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = () => {
+      port1.close()
+      port2.close()
+      resolve()
+    }
+    port2.postMessage(null)
+  })
+}
+
+/** Yields between batches and rejects with the abort reason instead of returning partial matches. */
+export async function filterAlbumsAsync(entries: readonly AlbumEntry[], query: AlbumQuery, signal: AbortSignal,
+  preset?: AlbumQuery): Promise<AlbumEntry[]> {
+  signal.throwIfAborted()
+  const search = albumSearch(query, preset)
+  let index = 0
+  while (index < entries.length) {
+    const deadline = performance.now() + 6
+    const limit = Math.min(entries.length, index + 4096)
+    do {
+      const end = Math.min(limit, index + 32)
+      while (index < end) search.add(entries[index++])
+    } while (index < limit && performance.now() < deadline)
+    if (index < entries.length) await yieldToInput()
+    signal.throwIfAborted()
+  }
+  return search.finish()
 }
 
 export function filterScenes<T extends Pick<PublicScene, 'kind' | 'bookmark'>>(scenes: readonly T[], input: string, kind: number | null) {

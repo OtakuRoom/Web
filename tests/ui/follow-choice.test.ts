@@ -2,12 +2,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { loadSource, loadSourceNames } from '../../src/app/runtime'
-import { rememberArtwork, rememberSource } from '../../src/records/artwork'
+import { rememberArtwork, rememberSource } from '../../src/catalog/snapshots'
 import { followChoice, previousEdition } from '../../src/records/edition'
 import { favorites, type FavoriteEntry } from '../../src/records/storage'
 
 vi.mock('../../src/app/runtime', () => ({ loadSource: vi.fn(), loadSourceNames: vi.fn() }))
-vi.mock('../../src/records/artwork', () => ({ rememberArtwork: vi.fn(), rememberSource: vi.fn() }))
+vi.mock('../../src/catalog/snapshots', () => ({ rememberArtwork: vi.fn(), rememberSource: vi.fn() }))
 
 const source = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
 const other = 'k51qzi5uqu5diawzktwy3wpi6urg11uya4ykceva88yde9j44fzcalo4nspjga'

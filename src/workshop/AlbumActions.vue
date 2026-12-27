@@ -20,6 +20,7 @@ const props = defineProps<{
   items: AlbumEntry[]
   current: (source: PublicationSource, album?: PublicAlbum) => boolean
 }>()
+const emit = defineEmits<{ invalid: [before: FavoriteEntry, signedPath: string] }>()
 const words = useLabels({
   share: ['生成分享链接', '生成分享連結', 'Generate Share Link', '共有リンクを生成'],
   add: ['添加到关注列表', '新增到關注清單', 'Add to watchlist', 'ウォッチリストに追加'],
@@ -135,7 +136,8 @@ async function afterEdit(edit: FavoriteEdit) {
       </button>
     </div>
   </Sheet>
-  <WatchlistActions ref="actions" :current="current" announce-add @undoing="focusOrigin" @changed="afterEdit" />
+  <WatchlistActions ref="actions" :current="current" announce-add
+                    @undoing="focusOrigin" @changed="afterEdit" @invalid="(row, path) => emit('invalid', row, path)" />
 </template>
 
 <style scoped>
