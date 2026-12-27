@@ -215,7 +215,7 @@ p { color: var(--muted); line-height: 1.65; }
   .directory-view:has(.scene-reader) > .scene-actions,
   .directory-view:has(.scene-reader) > .mode-banner { flex-shrink: 0; }
 }
-@media (max-height: 480px) {
+@media (max-height: 480px), (max-width: 360px) and (max-height: 620px) {
   /* The actual loaded reader is a focused view on short screens. Back restores
      the full shell; account and payment controls stay visible before a read. */
   #app:has(.scene-reader) { padding-bottom: 0; grid-template: "main" minmax(0, 1fr) / minmax(0, 1fr); }

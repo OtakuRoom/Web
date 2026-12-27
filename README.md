@@ -121,21 +121,33 @@ you publish. It does not have to be on the official list.
 
 ### Reading recovery and gifts / 恢复阅读与礼物
 
-A successful receipt keeps the reading key in memory for this account,
-source and scene version. Reloading a failed frame in the original tab uses
-that access. If only one page fails, retrying it keeps the other pages,
-zoom and position. A failed slide stops automatic advancement, even after a
-successful retry. If the tab closes before the first usable frame, the browser
-retains a non-secret marker to prevent a new debit. It cannot recover the
-lost key from a balance check. An uncertain purchase is never resubmitted.
+A purchase receipt and a visible page are separate events. On a read
+failure, choose **Reload content** in the original tab. The key is held in
+memory for this account, source and scene version. Repairing one page keeps
+the others, the selected page and zoom. A failed slide stays paused after a
+successful retry.
+
+Before the first visible frame, the browser keeps a non-secret record that
+blocks a second purchase in the same browser profile on the same origin.
+Refreshing, closing the tab or switching accounts loses the in-memory key.
+A balance check cannot recover it or settle a missing receipt. The current
+server has no purchase lookup or idempotent retry, so the site never repeats
+an uncertain purchase. Clearing site data or using another profile, device
+or origin removes this local protection. Once a frame has been shown, future
+visits follow the normal server purchase rules.
+
 The gift panel currently shows a clearly labeled sample. It makes no ad
 request and grants no coins. Invitation redemption remains separate.
 
-已确认授权后读取失败，请在原标签页重新加载内容。单页失败可单独重试，其他
-页面、缩放和阅读位置保持不变。幻灯片遇到失败时停止，重试成功后由读者
-手动恢复播放。尚未展示就关闭页面时，浏览器只保留防重购标记，不保存解密
-密钥。核对余额不能恢复密钥，也不会重放回执未知的购买。礼物面板现阶段仅展示示例广告，不请求真实广告或发放金币，
-推荐码兑换独立处理。
+收到购买回执和看到正文是两件事。加载失败时，请在原标签页点“重新加载内容”。
+单页可单独重试，保留其他页面、页码和缩放。幻灯片遇到失败时暂停，恢复后由读者继续播放。
+
+在首次显示正文前，同一浏览器配置下的同一站点会保留防重购标记。刷新、关闭标签页或
+切换账户都会丢失内存中的阅读密钥。现有服务端没有购买查单或幂等重试接口，核对余额
+无法恢复授权或确认单笔消费。网页不会重发结果未知的购买。清除站点数据、更换浏览器配置、
+设备或站点后，原有本地标记无法提供保护。正文显示后再次访问仍按正常服务端规则处理。
+
+礼物面板现阶段仅展示示例广告，不请求真实广告或发放金币。推荐码兑换独立处理。
 
 ## Source catalog / 来源目录
 

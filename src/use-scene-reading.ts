@@ -47,6 +47,7 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
   const user = computed(() => accountState.value.status === 'signed-in' ? accountState.value.userId : undefined)
   let active: AbortController | undefined
   let held: ReturnType<typeof reserve> | undefined
+  let acknowledged = false
   const frameReady = ref(false)
   const resumeSlides = ref(false)
   const foreground = ref(false)
@@ -79,6 +80,7 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
     active = undefined
     held = undefined
     content.value = undefined
+    acknowledged = false
     frameReady.value = false
     resumeSlides.value = false
     state.value = unavailable ? 'assets' : 'new'
@@ -92,7 +94,7 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
     unavailable = true
     stop()
   }
-  function ready() { frameReady.value = true }
+  function ready(visible: boolean) { if (!acknowledged) frameReady.value = visible }
   // An identical signed catalog can temporarily disappear during revalidation.
   // Retain this frame until policy and visibility allow acknowledging it.
   watchEffect(() => {
@@ -105,6 +107,7 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
       query: {source:item.sourceAddress},
     }).fullPath
     if (!previewSourceNames().includes(item.sourceAddress)) return
+    acknowledged = true
     frameReady.value = false
     // Failure to clear the marker must not trigger another purchase.
     void accountSession.confirmDisplayed(item).catch(() => {})

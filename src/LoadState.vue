@@ -6,8 +6,11 @@ const props = defineProps<{ kind: 'source' | 'album' | 'scene' | 'reader' | 'pro
 const slow = ref(false)
 const timer = setTimeout(() => { slow.value = true }, 6000)
 onBeforeUnmount(() => clearTimeout(timer))
-const message = computed(() => props.offline ? t.value.offline : slow.value ? t.value.stillLoading :
-  props.kind === 'reader' ? t.value.loadingContent : t.value.loading)
+const message = computed(() => {
+  if (props.offline) return t.value.offline
+  if (props.kind === 'reader') return slow.value ? t.value.readingSlow : t.value.loadingContent
+  return slow.value ? t.value.stillLoading : t.value.loading
+})
 </script>
 
 <template>

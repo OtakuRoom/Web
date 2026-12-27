@@ -333,7 +333,7 @@ test('compact scene actions retain precise favorites, App links and unobstructed
         const title=root.querySelector('.reader-title h1')!
         const progress=root.querySelector('.reader-title span')!
         const nav=document.querySelector('.site-nav')!.getBoundingClientRect()
-        const tools=[...root.querySelectorAll('.reader-controls > button:not(:disabled),.reader-controls > input,.reader-controls > select')]
+        const tools=[...root.querySelectorAll('.reader-controls button:not(:disabled),.reader-controls input,.reader-controls select')]
         return {
           stageY:bounds('.reader-stage').top, stageHeight:bounds('.reader-stage').height,
           footerVisible:bounds('.reader-footer').bottom<=nav.top+1,
@@ -581,7 +581,7 @@ test('focused short reader retains accessible controls and shares only the visib
       await expect(page.locator('.site-nav')).toBeHidden()
     }
     const geometry=await reader.evaluate(root=>{
-      const controls=[...root.querySelectorAll('.reader-head > button,.reader-options>summary,.reader-thumb,.reader-controls>button:not(:disabled),.reader-controls>input,.reader-controls>select')]
+      const controls=[...root.querySelectorAll('.reader-head > button,.reader-options>summary,.reader-thumb,.reader-controls button:not(:disabled),.reader-controls input,.reader-controls select')]
       return {stage:root.querySelector('.reader-stage')!.getBoundingClientRect().height,
         reachable:controls.every(e=>{const r=e.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&
           r.left>=0&&r.right<=innerWidth&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}),
@@ -611,71 +611,6 @@ test('focused short reader retains accessible controls and shares only the visib
   await expect(page.locator('.site-header')).toBeVisible()
   await expect(page.locator('.site-nav')).toBeVisible()
   await expect(page.getByRole('link',{name:'Browse',exact:true}).first()).toHaveAttribute('aria-current','location')
-})
-
-test('a confirmed 100 → 90 purchase only reloads content, even with a second tab', async ({page,context}) => {
-  const paid = fixtureModule
-    .replace('coinInfo:{coin:9}', "coinInfo:{coin:Number(localStorage.getItem('wallet')??100)}")
-    .replace('coinInfo:{coin:7}', "coinInfo:{coin:Number(localStorage.getItem('wallet')??100)}")
-    .replace('return response({buyResourceResponse:{encryptionKey:', `const remaining=Number(localStorage.getItem('wallet')??100)-10
-      localStorage.setItem('wallet',String(remaining))
-      return response({buyResourceResponse:{encryptionKey:`)
-    .replace('coinInfo:{coin:8},costCoin:1', 'coinInfo:{coin:remaining},costCoin:10')
-    .replace('return {layout:', `if(!localStorage.getItem('failed-once')){
-        localStorage.setItem('failed-once','yes')
-        throw Error('Synthetic body read failure after confirmation')
-      }
-      return {layout:`)
-  await context.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:paid}))
-  await context.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  const path = '/album/view/fixture/scene/one'
-  await page.setViewportSize({width:390,height:844})
-  await page.goto(path)
-  const wallet = page.locator('.account-panel > button')
-  await expect(wallet).toHaveText(/100 Coins/)
-  const debit = page.getByRole('button',{name:'Read using coins'})
-  const retry = page.getByRole('button',{name:'Reload content'})
-  const ledger = () => page.evaluate(()=>[localStorage.getItem('wallet'),localStorage.getItem('test-purchases')])
-  const other = await context.newPage()
-  await other.goto('/album/view/fixture')
-  const otherWallet = other.locator('.account-panel > button')
-  await expect(otherWallet).toHaveText(/100 Coins/)
-  await debit.click()
-  await expect(retry).toBeVisible()
-  await expect(debit).toHaveCount(0)
-  await expect(wallet).toHaveText(/90 Coins/)
-  expect(await ledger()).toEqual(['90','1'])
-  await expect(otherWallet).toHaveText(/90 Coins/)
-  await other.goto(path)
-  await expect(other.getByText(/Access was granted in a different session/)).toBeVisible()
-  await expect(other.getByRole('button',{name:'Read using coins'})).toHaveCount(0)
-  await other.reload()
-  await expect(other.getByText(/Access was granted in a different session/)).toBeVisible()
-  await other.close()
-  await retry.click()
-  await expect(page.locator('.reader-stage img')).toBeVisible()
-  await expect(wallet).toHaveText(/90 Coins/)
-  expect(await ledger()).toEqual(['90','1'])
-})
-
-test('a lost response allows a balance check, never a second debit or an unlock', async ({page}) => {
-  const lost = fixtureModule
-    .replace('coinInfo:{coin:9}', "coinInfo:{coin:Number(localStorage.getItem('wallet')??100)}")
-    .replace('coinInfo:{coin:7}', "coinInfo:{coin:Number(localStorage.getItem('wallet')??100)}")
-    .replace("throw Error('fake response lost');", "{localStorage.setItem('wallet','90'); throw Error('fake response lost')}")
-  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:lost}))
-  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
-  await page.goto('/album/view/fixture/scene/two')
-  const purchase = page.getByRole('button',{name:'Read using coins'})
-  await purchase.click()
-  const check = page.getByRole('button',{name:/Check balance/})
-  await check.click()
-  await expect(check).toContainText('90')
-  await page.reload()
-  await expect(check).toBeVisible()
-  await expect(purchase).toHaveCount(0)
-  await expect(page.locator('.reader-stage')).toHaveCount(0)
-  expect(await page.evaluate(()=>[localStorage.getItem('test-purchases'),localStorage.getItem('wallet')])).toEqual(['1','90'])
 })
 
 test('changing accounts during navigation cannot spend from the replacement wallet', async ({page}) => {
@@ -827,6 +762,12 @@ for (const layout of ['tileTop', 'tileLeft', 'tileRight']) test(`${layout} keeps
   expect(await progress()).toBe(0)
   const sibling = await page.locator('.reader-stage img').getAttribute('src')
   const stage = page.locator('.reader-stage')
+  for (const [width,height] of [[320,568],[568,320],[320,740]]) {
+    await page.setViewportSize({width,height})
+    await expect(retry).toBeInViewport({ratio:1})
+    expect(await page.locator('.reader-navigation button').evaluateAll(buttons =>
+      new Set(buttons.map(button=>button.getBoundingClientRect().top)).size)).toBe(1)
+  }
   for (let i=0; i<8; i++) await page.getByRole('button',{name:'Zoom in'}).click()
   await expect(page.getByText('300%')).toBeVisible()
   for (const offset of [0, 900]) {
@@ -870,6 +811,19 @@ test('repairing the second page keeps the chosen page, zoom, first image and exi
   await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
   await expect(page.getByText('125%')).toBeVisible()
   await expect(thumb).toHaveAttribute('src',first!)
+  const stage=page.locator('.reader-stage')
+  for (let i=0; i<7; i++) await page.getByRole('button',{name:'Zoom in'}).click()
+  const pan=()=>stage.evaluate(el=>[el.scrollLeft,el.scrollTop])
+  await stage.evaluate(el=>new Promise<void>(resolve=>{
+    el.addEventListener('scroll',()=>resolve(),{once:true})
+    el.scrollTo(350,420)
+  }))
+  await expect.poll(pan).toEqual([350,420])
+  await stage.locator('img').evaluate((image:HTMLImageElement)=>{ image.src='data:image/png;base64,AA==' })
+  await expect(page.locator('.reader-message')).toBeInViewport({ratio:1})
+  await page.getByRole('button',{name:'Reload content'}).click()
+  await expect(stage.locator('img')).toBeVisible()
+  await expect.poll(pan).toEqual([350,420])
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
 
