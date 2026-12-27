@@ -352,7 +352,10 @@ button.random-album { display: inline-flex; align-items: center; gap: .4rem; pad
 .reader-options-panel .favorite-notice span { flex: 1 0 100%; }
 .catalog-new-results small { display: block; margin-top: .25rem; color: var(--muted); }
 .catalog-new-results button { min-height: 44px; max-width: 62%; white-space: normal; }
-.catalog-warning.floating + .album-grid { margin-bottom: 7rem; }
+.album-more { display: block; min-height: 44px; margin: 1rem auto 0; }
+/* Keep the same scroll room as the floating progress indicator becomes an update notice. */
+:is(.loading-progress, .catalog-warning.floating) + .album-grid:last-child,
+:is(.loading-progress, .catalog-warning.floating) + .album-grid + .album-more { margin-bottom: 7rem; }
 @media(max-width:620px) {
   .catalog-warning.floating { width: calc(100% - 2rem); left: 50%; bottom: calc(var(--bottom-nav-height) + .75rem); }
   .catalog-warning { padding: .5rem .8rem; font-size: .82rem; }

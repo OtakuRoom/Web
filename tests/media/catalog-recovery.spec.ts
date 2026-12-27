@@ -285,6 +285,68 @@ test('returning to a long album restores the same card, focus and scroll positio
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
 
+test('large search results find unmounted albums and resume a deep card before a slow source',async({page})=>{
+  const body=fixtureModule.replace('loadSourceNames=async()=>[name]', 'loadSourceNames=async()=>["slow",name]')
+    .replace('loadAlbumCover=image','loadAlbumCover=async()=>undefined')
+    .replace('loadSource=async()=>({source,albums:[album]})',`loadSource=async address=>{
+      if(address==='slow')await new Promise(resolve=>window.unblock=resolve)
+      return {source:{...source,sourceName:address},albums:Array.from({length:address==='slow'?1:340},(_,i)=>({
+        ...album,ipfsHash:address+i,sourceName:address,name:i===306?'漫步星河':'精选集 '+i
+      }))}
+    }`)
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','cn'))
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/')
+  await page.locator('.site-nav a[href="/search"]').click()
+  const cards=page.locator('.album-grid .gallery-link')
+  const count=page.locator('.search-view h1 .section-count')
+  const search=page.getByRole('searchbox',{name:'搜索相册'})
+  const link=cards.filter({hasText:'漫步星河'})
+  await expect(count).toHaveText('340')
+  expect(await cards.count()).toBeLessThan(100)
+  await expect(link).toHaveCount(0)
+  await search.fill('漫步星河')
+  await expect(count).toHaveText('1')
+  await expect(link).toBeVisible()
+  await search.fill('无匹配记录')
+  await expect(count).toHaveText('0')
+  await search.clear()
+  await expect(count).toHaveText('340')
+  const firstBatch=await cards.count()
+  expect(firstBatch).toBeLessThan(100)
+  // An anchor at the end of the initial batch still needs rows below it.
+  await page.evaluate(()=>scrollTo(0,document.documentElement.scrollHeight))
+  await expect(cards.nth(firstBatch)).toBeAttached()
+  const edge=cards.nth(firstBatch-1)
+  const edgeTop=()=>edge.evaluate(el=>el.closest('li')!.getBoundingClientRect().top)
+  await page.evaluate(y=>scrollBy(0,y-110),await edgeTop())
+  const original=await edgeTop()
+  await edge.click()
+  await expect(page.locator('.scene-grid a').first()).toBeVisible()
+  await page.goBack()
+  await expect(edge).toBeFocused()
+  expect(Math.abs(await edgeTop()-original)).toBeLessThanOrEqual(2)
+  while (!await link.count()) {
+    const shown=await cards.count()
+    await page.evaluate(()=>scrollTo(0,document.documentElement.scrollHeight))
+    await expect.poll(()=>cards.count()).toBeGreaterThan(shown)
+  }
+  await link.evaluate(el=>el.scrollIntoView({block:'center'}))
+  const top=()=>link.evaluate(el=>el.closest('li')!.getBoundingClientRect().top)
+  const before=await top()
+  await link.click()
+  await expect(page.locator('.scene-grid a').first()).toBeVisible()
+  await page.goBack()
+  await expect(link).toBeFocused()
+  expect(Math.abs(await top()-before)).toBeLessThanOrEqual(2)
+  await page.evaluate(()=>Reflect.get(window,'unblock')())
+  await expect(page.locator('.catalog-new-results')).toBeVisible()
+  await expect(link).toBeFocused()
+  expect(Math.abs(await top()-before)).toBeLessThanOrEqual(2)
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
+})
+
 test('return to the selected search result before the slow source finishes',async({page})=>{
   const body=fixtureModule.replace('loadSourceNames=async()=>[name]', 'loadSourceNames=async()=>["slow",name]')
     .replace('loadSource=async()=>({source,albums:[album]})',`loadSource=async address=>{

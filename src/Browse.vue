@@ -63,7 +63,10 @@ async function showNewResults() {
     searchView.value?.focus({preventScroll:true})
   }
 }
+const albumBatch = 36
+const albumLimit = ref(albumBatch)
 function applySearch(query: AlbumQuery) {
+  albumLimit.value = albumBatch
   // Changing filters is an explicit request for a new ordered result list.
   if (pendingSources.value) acceptResults()
   albumQuery.value = query
@@ -376,13 +379,24 @@ function restoreCard(position: CardPosition | undefined, signal: AbortSignal, us
   const revision = accountRevision.value
   const listener = new AbortController()
   const done = () => { listener.abort(); stop() }
-  const stop = watch([homeSources,albumView,sourceView,loading,albumResume,accountState], () => {
+  const album = position && listingAlbums.value ? router.resolve(position.href) : undefined
+  const stop = watch([homeSources,albumView,sourceView,loading,albumResume,accountState,albumLimit], (_, __, cleanup) => {
     const resume = useProgress && albumResume.value
     const selected = position ?? (resume ? scenePosition(resume.identity) : undefined)
     if (!selected && ['idle','connecting'].includes(accountState.value.status)) return
     const link = selected && galleryLink(selected.href)
+    // Back can land beyond the first batch. Include the original book and
+    // the following rows before measuring its position, even with a late source.
+    if (album?.name === 'album' && filteredAlbums.value.length > albumLimit.value) {
+      const index = filteredAlbums.value.findIndex(entry =>
+        entry.album.ipfsHash === album.params.cid && entry.source.sourceName === album.query.source)
+      if (index + albumBatch > albumLimit.value) {
+        albumLimit.value = index + albumBatch
+        return
+      }
+    }
     if (!link && loading.value) return
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       if (signal.aborted || listener.signal.aborted) return
       done()
       const card = link?.closest<HTMLElement>(rowSelector)
@@ -399,6 +413,7 @@ function restoreCard(position: CardPosition | undefined, signal: AbortSignal, us
       focusTarget.focus({preventScroll:true})
       protectCatalog()
     })
+    cleanup(() => cancelAnimationFrame(frame))
   }, {flush:'post', immediate:true})
   signal.addEventListener('abort',done,{once:true})
   for (const event of ['pointerdown','keydown','wheel']) {
@@ -425,6 +440,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
   initialPosition.value = undefined
   if (current !== previous?.[0]) {
     clearCatalogPointers()
+    albumLimit.value = albumBatch
     const saved = lastAlbumQueries.get(current)
     sourceGroup.value = saved?.group ?? 'all'
     homeFilter.value = saved?.search ?? ''
@@ -630,6 +646,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
     <CatalogStatus :pending="pendingSources" :has-items="!!filteredAlbums.length" :warning="catalogWarning"
       :loading="loading" :offline="offline" @update="showNewResults" @retry="reload++" />
     <AlbumGrid v-if="filteredAlbums.length || (!loading && !failed && !failedSources)" :entries="filteredAlbums"
+      :limit="albumLimit" @more="albumLimit += albumBatch"
       :empty-text="albumEntries.length || sourceGroup !== 'all' ? t.noResults : t.noItems" :show-source="!single" />
   </section>
 
@@ -679,6 +696,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
       <CatalogStatus :pending="pendingSources" :has-items="!!filteredAlbums.length" :warning="catalogWarning"
         :loading="loading" :offline="offline" @update="showNewResults" @retry="reload++" />
       <AlbumGrid v-if="filteredAlbums.length || (!loading && !failedSources)" :entries="filteredAlbums"
+        :limit="albumLimit" @more="albumLimit += albumBatch"
         :empty-text="albumEntries.length ? t.noResults : t.noItems" />
     </template>
 
