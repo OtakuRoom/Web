@@ -125,6 +125,24 @@ describe('public publication metadata',()=>{
     expect(reader.createNativeSceneAccess(scene).sceneIpfsHash).toBe(sceneCid);
   });
 
+  it('distinguishes transport failures from absent or malformed optional images', async () => {
+    const {network,sourceName,manifestCid}=await fixture();
+    const reader=new PublicationReader(network);
+    const source=await reader.readSource(sourceName);
+    const [album]=await reader.readAlbums(source,manifestCid);
+    const [scene]=await reader.readScenes(album);
+    const absent=Object.assign(new Error('missing'),{name:'NotFoundError'});
+    const timeout=new DOMException('offline','TimeoutError');
+    network.readFile.mockRejectedValueOnce(absent).mockRejectedValueOnce(absent);
+    await expect(reader.readAlbumCover(album)).resolves.toBeUndefined();
+    network.readFile.mockRejectedValueOnce(timeout).mockRejectedValueOnce(absent);
+    await expect(reader.readAlbumCover(album)).rejects.toBe(timeout);
+    network.readFileRange.mockRejectedValueOnce(timeout).mockRejectedValueOnce(absent).mockResolvedValueOnce(new Uint8Array([1]));
+    await expect(reader.readSceneThumbnail(scene)).rejects.toBe(timeout);
+    await expect(reader.readSceneThumbnail(scene)).resolves.toBeUndefined();
+    await expect(reader.readSceneThumbnail(scene)).resolves.toBeUndefined();
+  });
+
   it('loads verified public source/album images and only the public scene thumbnail lazily',async()=>{
     const {network,sourceName,manifestCid,albumCid,icon,crop,cover,sceneCid}=await fixture();
     const reader=new PublicationReader(network);

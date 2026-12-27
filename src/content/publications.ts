@@ -9,6 +9,13 @@ const albumsType = album.AlbumMetaList;
 const albumExtendType = album.AlbumExtendList;
 const scenesType = album.SceneMetaList;
 const maxMetadataBytes = 8 * 1024 * 1024;
+// Missing or oversized optional files will not improve on a second read.
+// Surface other transport failures to the individual card's recovery UI.
+function retryableArtwork(error: unknown) {
+  return !(error instanceof RangeError || (error instanceof Error &&
+    ['NotFoundError', 'NotAFileError', 'NoContentError'].includes(error.name)));
+}
+
 const maxThumbnailBytes = 2 * 1024 * 1024;
 const restrictedTagId = 100;
 const recognizedTagIds = new Set([0,1,2,3,4,5,6,restrictedTagId,200,201,1000,1001]);
@@ -302,6 +309,7 @@ export class PublicationReader {
   async readAlbumCover(album: PublicAlbum, signal?: AbortSignal): Promise<Blob | undefined> {
     if (!this.verifiedAlbums.has(album)) throw new Error('Album must be verified before reading its cover.');
     this.requireSource(album.sourceName);
+    let failure: unknown;
     for (const name of ['crop_thumbnail', 'thumbnail']) {
       signal?.throwIfAborted();
       try {
@@ -311,12 +319,14 @@ export class PublicationReader {
         signal?.throwIfAborted();
         const image = publicImage(bytes);
         if (image) return image;
-      } catch {
+      } catch (error) {
         signal?.throwIfAborted();
+        if (retryableArtwork(error)) failure = error;
       } finally {
         this.requireSource(album.sourceName);
       }
     }
+    if (failure) throw failure;
     return undefined;
   }
 
@@ -409,18 +419,25 @@ export class PublicationReader {
     if (!network.readFileRange) return undefined;
     const range = network.readFileRange.bind(network);
     const path = `/ipfs/${scene.ipfsHash}/sharing_box.hive`;
+    let failure: unknown;
     try {
-      const bytes = await readThumbnailFrame((offset, length) => {
+      const bytes = await readThumbnailFrame(async (offset, length) => {
         signal?.throwIfAborted();
         this.requireSource(sourceName);
-        return range(path, {offset, length, signal});
+        try {
+          return await range(path, {offset, length, signal});
+        } catch (error) {
+          if (retryableArtwork(error)) failure = error;
+          throw error;
+        }
       });
       signal?.throwIfAborted();
       const image = publicImage(bytes);
       return image?.type === 'image/gif' ? undefined : image;
     } catch {
       signal?.throwIfAborted();
-      return undefined;
+      if (failure) throw failure;
+      return undefined; // Missing or malformed optional thumbnail.
     } finally {
       this.requireSource(sourceName);
     }

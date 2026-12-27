@@ -6,12 +6,24 @@ export type AccountReceipt = Wallet & {userId:string; signInId:string}
 export type InvitationReceipt = Wallet & {invitation:InvitationInfo}
 export type InvitationResult = 'redeemed'|'already-bound'|'invalid'|'unavailable'|'unknown-outcome'
 export type PurchaseRequest = {kind: 'scene' | 'attachment'; sourceAddress: string; packet: string; sceneIdentity: string; sceneIpfsHash: string}
+export type ReadingTarget = Omit<PurchaseRequest, 'packet' | 'kind'>
+export type ReadIntent = 'open' | 'reload' | 'attachment'
+export type ReadAccess = 'new' | 'authorized' | 'pending' | 'interrupted'
+export class MissingAuthorization extends Error {
+  constructor(readonly kind: PurchaseRequest['kind']) { super('Reading authorization is unavailable.') }
+}
+function purchaseTarget(userId: string, item: ReadingTarget, kind: PurchaseRequest['kind']) {
+  return JSON.stringify([userId, item.sourceAddress, item.sceneIdentity, item.sceneIpfsHash, kind])
+}
 export type PurchaseReceipt = {key: string; coin: number; costCoin: number}
 /** A synchronous authorization guard refused before any purchase bytes were sent. */
 export class PurchaseBlockedBeforeSend extends Error {
   constructor() { super('The current publication policy refused this purchase.') }
 }
 export type AccountErrorCode = 'unavailable' | 'invalid-receipt' | 'unknown-outcome' | 'not-signed-in' | 'not-enough-coin' | 'not-enough-voucher' | 'daily-limit' | number
+export class PurchaseDenied extends Error {
+  constructor(readonly code: AccountErrorCode) { super('Purchase denied.') }
+}
 const knownCodes = new Set<unknown>(['unavailable','invalid-receipt','unknown-outcome','not-signed-in','not-enough-coin','not-enough-voucher','daily-limit'])
 function errorCode(error: unknown): AccountErrorCode {
   const code = error instanceof Error ? (error as Error & {code?: unknown}).code : undefined
@@ -35,6 +47,7 @@ type PendingInvitation = {code:string; attempt:string}
 type Record = { installationId: string; phase: 'new' | 'creating' | 'saved' | 'signed-out'; creationPeerId?: string; account?: SavedAccount }
 export const accountStorageKey = 'otakuroom-account-v1'
 const pendingPurchasesKey = 'otakuroom-pending-purchases-v1'
+const undisplayedKey = (userId: string) => 'otakuroom-undisplayed-grants-v1:' + userId
 const pendingInvitationsKey = 'otakuroom-pending-invitations-v1'
 export const validSignInId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9]{32}$/.test(value)
 
@@ -48,6 +61,7 @@ interface Options {
   newInstallationId: () => string
   adapter: () => AccountAdapter | undefined
   onState: (state: AccountState) => void
+  onWalletChange?: () => void
 }
 
 /** Recover uncertain creation only through the exact persisted authenticated peer. */
@@ -56,7 +70,7 @@ export class AccountSession {
   private activeAdapter?: AccountAdapter
   private activeIdentity?: SavedAccount
   private generation=0
-  private readonly purchased = new Map<string,string>()
+  private readonly purchased = new Map<string, { key: string; displayed: boolean }>()
   private invitationPermit?:{userId:string;attempt:string}
 
   constructor(private readonly options: Options) {}
@@ -219,8 +233,8 @@ export class AccountSession {
     return {adapter:this.activeAdapter,identity:this.activeIdentity,state:this.state,installationId:record.installationId}
   }
 
-  private async pendingPurchases(): Promise<string[]> {
-    const raw=await this.options.storage.getItem(pendingPurchasesKey)
+  private async purchaseMarkers(key = pendingPurchasesKey): Promise<string[]> {
+    const raw=await this.options.storage.getItem(key)
     if (raw===null) return []
     const value:unknown=JSON.parse(raw)
     if (!Array.isArray(value) || value.length>512 || value.some(x=>typeof x!=='string' || x.length>1024)) {
@@ -309,6 +323,16 @@ export class AccountSession {
     await this.options.exclusive(()=>this.refreshCurrentBalance(signal,true))
   }
 
+  // A notification from a peer tab is never proof of payment. Only the
+  // signed-in server session may supply the new balance or invitation state.
+  invalidateWallet() {
+    if (this.state.status === 'signed-in') this.publish({...this.state, coin:undefined, lastCost:undefined})
+  }
+
+  async syncWallet() {
+    await this.options.exclusive(() => this.refreshCurrentBalance())
+  }
+
   async redeemInvitation(expectedUserId:string,code:string,signal?:AbortSignal):Promise<InvitationResult> {
     if (!validInvitationCode(code)) return 'invalid'
     return this.options.exclusive(async()=>{
@@ -373,6 +397,8 @@ export class AccountSession {
         }
         this.publish({...state,...wallet,coin:undefined,invitationUncertain:true})
         return 'unknown-outcome'
+      } finally {
+        this.options.onWalletChange?.()
       }
     })
   }
@@ -410,13 +436,46 @@ export class AccountSession {
     })
   }
 
-  authorizer(check?: (request: PurchaseRequest) => void) {
-    if (!this.activeAdapter || !this.activeIdentity || this.state.status!=='signed-in') throw new Error('Account is not signed in.')
-    const generation=this.generation
-    return (request:PurchaseRequest,signal?:AbortSignal)=>this.purchase(request,signal,generation,check)
+  // A normal marker means "request sent, result unknown". A received marker
+  // survives until the first usable frame. Neither contains credentials or keys.
+  readingAccess(item: ReadingTarget): Promise<ReadAccess> {
+    return this.options.exclusive(async () => {
+      const {identity} = await this.session()
+      const [pending, granted] = await this.persistent(() => Promise.all([this.purchaseMarkers(), this.purchaseMarkers(undisplayedKey(identity.userId))]))
+      const scene = purchaseTarget(identity.userId, item, 'scene')
+      const attachment = purchaseTarget(identity.userId, item, 'attachment')
+      const missing = [scene, attachment].filter(key => !this.purchased.has(key))
+      // A lost attachment reply takes precedence over a confirmed scene grant.
+      if (missing.some(key => pending.includes(key) && !granted.includes(key))) return 'pending'
+      if (missing.some(key => granted.includes(key))) return 'interrupted'
+      return this.purchased.has(scene) ? 'authorized' : 'new'
+    })
   }
 
-  purchase(request:PurchaseRequest,signal?:AbortSignal,expectedGeneration=this.generation,check?: (request: PurchaseRequest) => void):Promise<string> {
+  confirmDisplayed(item: ReadingTarget) {
+    const generation = this.generation
+    return this.options.exclusive(async () => {
+      if (generation !== this.generation) return
+      const {identity} = await this.session()
+      const targets = [purchaseTarget(identity.userId, item, 'scene'), purchaseTarget(identity.userId, item, 'attachment')]
+        .filter(key => this.purchased.get(key)?.displayed === false)
+      if (!targets.length) return
+      for (const key of [pendingPurchasesKey, undisplayedKey(identity.userId)]) {
+        const current = await this.purchaseMarkers(key)
+        const rest = current.filter(value => !targets.includes(value))
+        if (current.length !== rest.length) await this.options.storage.setItem(key, JSON.stringify(rest))
+      }
+      for (const key of targets) this.purchased.get(key)!.displayed = true
+    })
+  }
+
+  authorizer(check?: (request: PurchaseRequest) => void, intent: ReadIntent = 'open') {
+    if (!this.activeAdapter || !this.activeIdentity || this.state.status!=='signed-in') throw new Error('Account is not signed in.')
+    const generation=this.generation
+    return (request:PurchaseRequest,signal?:AbortSignal)=>this.purchase(request,signal,generation,check,intent)
+  }
+
+  purchase(request:PurchaseRequest,signal?:AbortSignal,expectedGeneration=this.generation,check?: (request: PurchaseRequest) => void,intent: ReadIntent = 'open'):Promise<string> {
     return this.options.exclusive(async()=>{
       if (expectedGeneration!==this.generation) throw new Error('Account changed before authorization.')
       const current=await this.session()
@@ -426,16 +485,19 @@ export class AccountSession {
       })
       guard?.()
       signal?.throwIfAborted()
-      const target=JSON.stringify([identity.userId,request.sourceAddress,request.sceneIdentity,request.sceneIpfsHash,request.kind])
+      const target=purchaseTarget(identity.userId, request, request.kind)
       if (target.length>1024) throw new Error('Invalid purchase target.')
       const cached=this.purchased.get(target)
-      if (cached) return cached
-      const pending=await this.persistent(()=>this.pendingPurchases())
+      if (cached) return cached.key
+      const [pending, granted] = await this.persistent(() => Promise.all([this.purchaseMarkers(), this.purchaseMarkers(undisplayedKey(identity.userId))]))
       if (pending.includes(target)) {
         this.publish({...state,issue:'unknown-outcome'})
         throw new Error('Previous purchase outcome is unknown.')
       }
-      if (pending.length>=512) throw new Error('Pending purchase limit reached.')
+      if (granted.includes(target) || intent === 'reload' || (intent === 'attachment' && request.kind !== 'attachment')) {
+        throw new MissingAuthorization(request.kind)
+      }
+      if (pending.length>=512 || granted.length>=512) throw new Error('Pending purchase limit reached.')
       let wallet:Wallet
       try {
         wallet=await this.currentWallet(current,signal)
@@ -467,12 +529,21 @@ export class AccountSession {
         const denied=code===13000 || code===10004 || code==='not-enough-coin' || code==='not-enough-voucher' || code==='daily-limit'
         if (denied) { try { await this.clearPending(target,pending) } catch { /* Fail closed if durable cleanup fails. */ } }
         this.publish({status:'signed-in',userId:identity.userId,...(denied ? await this.invitationWallet(identity.userId,wallet) : {}),issue:code})
-        throw new Error(denied?'Purchase denied.':'Purchase outcome is unknown.')
+        if (denied) throw new PurchaseDenied(code)
+        this.options.onWalletChange?.()
+        throw new Error('Purchase outcome is unknown.')
       }
-      try { await this.clearPending(target,pending) } catch { /* Preserve the durable marker on failed storage cleanup. */ }
+      this.options.onWalletChange?.()
+      try {
+        await this.options.storage.setItem(undisplayedKey(identity.userId), JSON.stringify([...granted, target]))
+        await this.clearPending(target, pending)
+      } catch { /* Keep the original marker. This tab can still display the authorized result. */ }
       // In-memory only, scoped to this authenticated account and scene version.
-      if (this.purchased.size>=64) this.purchased.delete(this.purchased.keys().next().value!)
-      this.purchased.set(target,receipt.key)
+      if (this.purchased.size >= 64) {
+        const oldest = [...this.purchased].find(([, grant]) => grant.displayed)
+        if (oldest) this.purchased.delete(oldest[0])
+      }
+      this.purchased.set(target, { key:receipt.key, displayed:false })
       this.publish({status:'signed-in',userId:identity.userId,...await this.invitationWallet(identity.userId,wallet),coin:receipt.coin,lastCost:receipt.costCoin})
       // A user can navigate away before the response. Record the real charge,
       // but never give the previous reader keys after its cancellation.

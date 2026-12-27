@@ -76,3 +76,19 @@ export function attachmentRows(actions: readonly ReaderAction[], expanded: Reado
   visit(root, 0)
   return rows
 }
+
+/** Leaving a reader cancels consent to future charges, including during a route change. */
+export function readingPaused() {
+  return document.hidden || !navigator.onLine || !!document.querySelector('dialog[open], .account-popover')
+}
+
+export function onReadingPause(pause: () => void, signal: AbortSignal) {
+  const checkOverlay = (event: Event) => {
+    if ((event.target as Element | null)?.closest('dialog[open], .site-tools')) pause()
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause() }, {signal})
+  document.addEventListener('focusin', checkOverlay, {signal})
+  document.addEventListener('click', checkOverlay, {capture:true,signal})
+  window.addEventListener('pagehide', pause, {signal})
+  window.addEventListener('offline', pause, {signal})
+}

@@ -488,3 +488,52 @@ it('only clears this unwired purchase marker when the source is revoked during d
     expect(JSON.parse(raw.get(key)!)).toEqual([previous])
   }
 })
+
+it('limits recovery to this account, source, version and kind while keeping keys in memory', async () => {
+  const {make,adapter,raw} = fixture()
+  const a = adapter()
+  const {session} = make(a)
+  await session.start()
+  const item = {sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid'}
+  const scene = {...item,kind:'scene' as const,packet:'scene-packet'}
+  const file = {...item,kind:'attachment' as const,packet:'file-packet'}
+  await session.purchase(scene)
+  const retry = session.authorizer(undefined,'reload')
+  expect(await session.readingAccess(item)).toBe('authorized')
+  expect(await retry(scene)).toBe('0123456789abcdef')
+  for (const request of [file,{...scene,sceneIpfsHash:'v2'},{...scene,sourceAddress:'other'}]) {
+    await expect(retry(request)).rejects.toThrow('authorization is unavailable')
+  }
+  const other = make(a).session
+  await other.start()
+  expect(await other.readingAccess(item)).toBe('interrupted')
+  await expect(other.purchase(scene)).rejects.toThrow('authorization is unavailable')
+  expect(a.purchase).toHaveBeenCalledTimes(1)
+  await session.authorizer(undefined,'attachment')(file)
+  await retry(file)
+  expect(a.purchase).toHaveBeenCalledTimes(2)
+  await session.confirmDisplayed(item)
+  expect(await other.readingAccess(item)).toBe('new')
+  expect([...raw.values()].join()).not.toMatch(/scene-packet|file-packet|0123456789abcdef/)
+  await session.signOut()
+  await expect(retry(scene)).rejects.toThrow('Account changed')
+})
+
+it('keeps a missing attachment receipt separate from a successful scene charge', async () => {
+  const {make,adapter} = fixture()
+  const a = adapter()
+  const {session} = make(a)
+  await session.start()
+  const item = {sourceAddress:'source',sceneIdentity:'one',sceneIpfsHash:'cid'}
+  const attachment = {...item,kind:'attachment' as const,packet:'file'}
+  await session.purchase({...item,kind:'scene',packet:'scene'})
+  a.purchase.mockRejectedValueOnce(Object.assign(new Error('lost reply'),{code:'unknown-outcome'}))
+  await expect(session.purchase(attachment)).rejects.toThrow('unknown')
+  expect(await session.readingAccess(item)).toBe('pending')
+  const afterReload = make(a).session
+  await afterReload.start()
+  await afterReload.refreshBalance()
+  expect(await afterReload.readingAccess(item)).toBe('pending')
+  await expect(afterReload.purchase(attachment)).rejects.toThrow('unknown')
+  expect(a.purchase).toHaveBeenCalledTimes(2)
+})

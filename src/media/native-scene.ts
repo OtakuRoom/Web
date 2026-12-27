@@ -1,6 +1,6 @@
 // Only explicit native reading builds use this adapter.
 import { CID } from 'multiformats/cid'
-import { NativeAssetUnavailableError, nativeAssetUrl, waitForNativeAsset } from './native-assets'
+import { UnsupportedMediaError, NativeAssetUnavailableError, nativeAssetUrl, waitForNativeAsset } from './native-assets'
 import type { CanvasConfig } from '@otakuroom/canvas-renderer'
 import type { NativeFrameReference } from './native-frame'
 import type { NetworkClient } from '../network/client'
@@ -101,7 +101,7 @@ function imageBlob(bytes: Uint8Array): Blob {
     : match(0,[82,73,70,70]) && match(8,[87,69,66,80]) ? 'image/webp'
     : match(0,[71,73,70,56,55,97]) || match(0,[71,73,70,56,57,97]) ? 'image/gif'
     : undefined
-  if (!type) throw new Error('Native action image format is unsupported.')
+  if (!type) throw new UnsupportedMediaError('Native action image format is unsupported.')
   return new Blob([new Uint8Array(bytes).buffer], {type})
 }
 
@@ -225,7 +225,7 @@ export async function loadNativeScene(options: {
         if (matches.length!==1) throw new Error('Native video is not uniquely present in its attachment directory.')
         const [file] = matches
         const media = await readAttachment(file)
-        if (!media.type.startsWith('video/')) throw new Error('Native video format is unsupported.')
+        if (!media.type.startsWith('video/')) throw new UnsupportedMediaError('Native video format is unsupported.')
         actions.push({id:action.id,media,label:file.path.at(-1),path:file.path})
       } else {
         actions.push(await decodeAction(action,imageReader))
@@ -278,7 +278,7 @@ function rejectBuiltinTexture(image:DecodedImage):never {
       image.bytes!==undefined || image.frame!==undefined) {
     throw new Error('Unknown native built-in texture.')
   }
-  throw new Error('Native built-in texture is unavailable in Web.')
+  throw new UnsupportedMediaError('Native built-in texture is unavailable in Web.')
 }
 
 type PreparedImageReader=(image:DecodedImage)=>Promise<Blob>
@@ -365,9 +365,10 @@ async function compositeFaces(media:Blob,faces:DecodedFace[],width:number,height
 async function decodeAction(action:DecodedAction,read:PreparedImageReader):Promise<NativeReaderAction> {
   if (typeof action.id!=='string') throw new Error('Invalid native action.')
   if (action.mime) {
-    if (!['text/plain','text/markdown','text/html'].includes(action.mime)||typeof action.bytes!=='string'||action.frame) {
-      throw new Error('Unsupported native text format.')
+    if (!['text/plain','text/markdown','text/html'].includes(action.mime)) {
+      throw new UnsupportedMediaError('Unsupported native text format.')
     }
+    if (typeof action.bytes !== 'string' || action.frame) throw new Error('Invalid native text data.')
     const bytes=base64Bytes(action.bytes)
     new TextDecoder('utf-8',{fatal:true}).decode(bytes)
     return {id:action.id,media:new Blob([new Uint8Array(bytes).buffer],{type:action.mime})}
