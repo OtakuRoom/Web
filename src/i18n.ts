@@ -2,6 +2,7 @@ import { computed, ref, watch } from 'vue'
 
 const messages = {
   en: {
+    readingCostNotice: "Opening a scene or attachment may use coins.",
     offline: "You’re offline. Check your connection.",
     stillLoading: "Still loading. You can go back at any time.",
     applyFilters: "Apply",
@@ -61,6 +62,7 @@ const messages = {
     search: 'Filter this list', fullscreen: 'Full screen', exitFullscreen: 'Exit full screen', read: 'Read',
   },
   cn: {
+    readingCostNotice: "打开场景或附件可能消耗金币。",
     offline: "当前已离线，请检查网络。",
     stillLoading: "加载时间较长，随时可以返回。",
     applyFilters: "应用",
@@ -120,6 +122,7 @@ const messages = {
     search: '筛选列表', fullscreen: '全屏', exitFullscreen: '退出全屏', read: '阅读',
   },
   tw: {
+    readingCostNotice: "開啟場景或附件可能消耗金幣。",
     offline: "目前已離線，請檢查網路。",
     stillLoading: "載入時間較長，隨時可以返回。",
     applyFilters: "套用",
@@ -179,6 +182,7 @@ const messages = {
     search: '篩選列表', fullscreen: '全螢幕', exitFullscreen: '離開全螢幕', read: '閱讀',
   },
   ja: {
+    readingCostNotice: "シーンや添付ファイルを開くとコインを消費する場合があります。",
     offline: "オフラインです。接続を確認してください。",
     stillLoading: "読み込みに時間がかかっています。いつでも戻れます。",
     applyFilters: "適用",

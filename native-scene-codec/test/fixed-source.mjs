@@ -9,6 +9,12 @@ import { p2p, user } from '../../src/content/schema/user.static.js'
 // browser still runs the built account, catalog, publication and reader code.
 const offlineClient = `
 export class NetworkClient {
+  constructor() {
+    if (location.pathname==='/history' && !sessionStorage.getItem('adapter-attempt')) {
+      sessionStorage.setItem('adapter-attempt','failed')
+      throw Error('Synthetic adapter startup failure')
+    }
+  }
   observeOperation(update) { this.update = update }
   async readOperation() {
     const bytes = Uint8Array.from(await fixtureRead('operation'))
@@ -94,6 +100,13 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
     ]))
   },{scene,sourceName,outside})
   await page.goto(base+'/history')
+  const accountButton=page.locator('.account-panel > button')
+  await accountButton.click()
+  const panel=page.locator('.account-panel [role=dialog]')
+  await panel.getByRole('button',{name:'Retry',exact:true}).click({timeout:6000})
+  await page.waitForFunction(()=>document.querySelector('.account-label')?.textContent.includes('7 Coins'),undefined,{timeout:6000})
+  assert.equal(purchases,0)
+  await page.reload()
   await page.getByRole('link',{name:'Allowed history'}).waitFor()
   assert.equal(await page.getByText('Foreign history').count(),0)
   await page.goto(base+scene+outside)

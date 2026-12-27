@@ -121,7 +121,10 @@ function getNetwork() {
   }).catch(error=>{ network=undefined; throw error })
 }
 let initializingAccount:Promise<void>|undefined
-export function initializeConfiguredAccount() {
+export function initializeConfiguredAccount(retry = false) {
+  // An explicit retry must retry loading a missing adapter as well as signing in.
+  // Normal navigation always shares the initial attempt.
+  if (retry && ['error', 'creation-uncertain'].includes(accountState.value.status)) initializingAccount = undefined
   return initializingAccount ??= (async()=>{
     if (accountConfigured) {
       try {

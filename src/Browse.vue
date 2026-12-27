@@ -130,18 +130,21 @@ function sceneLink(sceneIdentity: string) {
 }
 // A fast transition can put the next paid control under the second click
 // of a double click. The DOM node may be new, so event.detail can reset.
-let lastPress: {time: number; x: number; y: number; path: string} | undefined
+let lastPress: {time: number; x: number; y: number; path: string; reader: boolean} | undefined
 function preventRepeatPress(event: MouseEvent) {
   if (!event.detail || !(event.target instanceof Element) ||
       !event.target.closest('.scene-grid .gallery-link, .reader-controls button, .reader-pagination a, .reader-access button')) return
   const prior = lastPress
   const {timeStamp:time, clientX:x, clientY:y} = event
-  if (prior && prior.path !== route.fullPath && time - prior.time < 400 && Math.hypot(x - prior.x, y - prior.y) < 16) {
+  const reader = !!sceneContent.value
+  if (prior && (prior.path !== route.fullPath || prior.reader !== reader) &&
+      time - prior.time < 400 && Math.hypot(x - prior.x, y - prior.y) < 16) {
+    prior.time = time
     event.preventDefault()
     event.stopPropagation()
     return
   }
-  lastPress = {time, x, y, path:route.fullPath}
+  lastPress = {time, x, y, path:route.fullPath, reader}
 }
 function markRead(sceneIdentity:string, event?:MouseEvent, action: 'first' | 'last' = 'first', automatic = false) {
   if (event && (event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.defaultPrevented)) return
@@ -471,7 +474,8 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
         <button class="chip" type="button" :aria-pressed="sceneKind === null" @click="sceneKind = null">{{ t.all }}</button>
         <button v-for="kind in sceneKinds" :key="kind" type="button" class="chip" :aria-pressed="sceneKind === kind" @click="sceneKind = kind">{{ t.sceneKinds[kind] }}</button>
       </div>
-      <MediaGrid v-if="filteredScenes.length" class="gallery-grid scene-grid">
+      <p v-if="readerEnabled && filteredScenes.length" id="reading-cost" class="reading-cost">{{ t.readingCostNotice }}</p>
+      <MediaGrid v-if="filteredScenes.length" class="gallery-grid scene-grid" :aria-describedby="readerEnabled ? 'reading-cost' : undefined">
         <li v-for="{ scene,index } in filteredScenes" :key="scene.identity" class="gallery-card">
           <CardArtwork :key="scene.ipfsHash" kind="scene" :label="sceneTitle(scene, index) || sceneLabel(scene, index)"
             :style="{ '--art-ratio': scene.thumbnailSize ? Math.max(.4, Math.min(2.3, scene.thumbnailSize.width / scene.thumbnailSize.height)) : '4 / 3' }"

@@ -5,6 +5,7 @@ import { locale, t as common } from './i18n'
 import InvitationPanel from './InvitationPanel.vue'
 import { accountRevision, accountSession, accountState } from './account/browser'
 import { validSignInId } from './account/session'
+import { initializeConfiguredAccount } from './browse-content'
 
 const labels = {
   en: { userId: 'User ID', recovery: 'Recovery sign-in ID', showRecovery: 'Show login ID', hideRecovery: 'Hide login ID', copyRecovery: 'Copy login ID', recoveryUnavailable: 'Login ID unavailable.', copied: 'Copied.', copyFailed: 'Could not copy. Select the displayed ID to copy it manually.', account: 'Account', coin: 'Coins', balanceUnknown: 'Balance unavailable', lastCost: 'Last purchase', refresh: 'Refresh balance', serviceError: 'Server error', uncertainPurchase: 'A purchase result is unknown; it will not be repeated.', lowBalance: 'Not enough coins.', switch: 'Sign in with an existing ID', id: 'Sign-in ID', submit: 'Sign in', signOut: 'Sign out', cancel: 'Cancel', retry: 'Retry', connecting: 'Signing in…', signedOut: 'Not signed in', unavailable: 'Account service unavailable. No new account was created.', uncertain: 'Account creation is unconfirmed. Recovery is only possible with the same authenticated device.' },
@@ -221,7 +222,7 @@ async function signIn() {
 async function retry() {
   if (busy.value) return
   pending.value = true
-  try { await accountSession.start() } finally { pending.value = false }
+  try { await initializeConfiguredAccount(true) } finally { pending.value = false }
 }
 async function refreshBalance(signal?:AbortSignal) {
   if (busy.value) return
