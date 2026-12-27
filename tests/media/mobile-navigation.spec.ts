@@ -291,7 +291,20 @@ test.describe('quick taps across routes', () => {
     const catalog = await prepareCatalog(page, { locale: 'en' })
     await page.goto('/search')
     await expect(page.locator('.album-grid a')).toHaveCount(60)
-    const x = 100, y = 420
+    // The top-right corner is now the album menu. Exercise both targets
+    // at this height, then keep the same tap point through the route change.
+    const first = await page.locator('.album-grid a').first().boundingBox()
+    const x = Math.round(first!.x + first!.width / 2), y = 420
+    const menuX = Math.round(first!.x + first!.width - 20)
+    const more = await page.evaluate(([x, y]) =>
+      document.elementFromPoint(x, y)?.closest('button')?.classList.contains('album-more'), [menuX, y])
+    expect(more).toBe(true)
+    await page.touchscreen.tap(menuX, y)
+    await expect(page.locator('dialog.album-actions')).toBeVisible()
+    await expect(page).toHaveURL('/search')
+    expect(await purchases(page)).toBe(0)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     const tap = () => page.touchscreen.tap(x, y)
     const target = () => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('a')?.getAttribute('href'), [x, y])
     const album = await target()

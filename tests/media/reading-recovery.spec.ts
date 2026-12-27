@@ -2,6 +2,8 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { albumPath, fixtureModule, readerLanguage, scenePath, startSlides } from './reader-actions'
 
 const path = scenePath()
+const keepScene = 'Don’t refresh or close this tab or switch accounts.'
+const sceneUnlocked = 'The scene is unlocked.'
 const buy = (page: Page) => page.getByRole('button', {name:'Read using coins'})
 const balance = (page: Page) => page.locator('.reader-balance:visible,.account-enter:visible .balance')
 async function switchAccount(page: Page, id: string) {
@@ -23,6 +25,21 @@ async function expectCollapsed(page: Page) {
   await expect.poll(() => stage.evaluate(el => el.clientHeight)).toBeLessThan(64)
 }
 const interrupted = (page: Page) => page.getByText(/Access was granted in a different session/)
+
+async function checkInterrupted(page: Page) {
+  const note = interrupted(page)
+  await expect(note).toContainText('This tab can’t recover the key')
+  await expect(note).toContainText('original tab if it stayed open without a refresh or account switch and access is still valid')
+  await expect(note).not.toContainText('Continue in the original tab')
+  const check = page.getByRole('button', { name: /Check balance/ })
+  await expect(check).toHaveAccessibleDescription('Checking your balance can’t verify an individual charge.')
+  await check.click()
+  await expect(check).toBeEnabled()
+  await expect(check).toContainText('90')
+  await expect(note).toBeVisible()
+  await expect(page.getByRole('button', { name: /Read using coins|Reload content/ })).toHaveCount(0)
+  await expect(page.locator('.reader-stage')).toHaveCount(0)
+}
 
 // This ledger outlives tabs and reloads. Sending a request, charging the wallet
 // and presenting a readable image are three separate observations.
@@ -108,6 +125,9 @@ async function setup(context: BrowserContext, mode: 'fail'|'hold'|'delay'|'lost'
       "export const sourceCatalogRevision=(await import('/node_modules/.vite/deps/vue.js')).ref(0);window.revokeSource=()=>sourceCatalogRevision.value++;export const previewSourceNames=()=>sourceCatalogRevision.value?[]:[name],loadSourceNames=async()=>previewSourceNames()")
     .replace('loadAlbum=async()=>({source,album,scenes})',"loadAlbum=async()=>{if(sourceCatalogRevision.value)throw Error('Source revoked');return {source,album,scenes}}")
     .replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}", `const guard=()=>{if(sourceCatalogRevision.value)throw Error('Source revoked');beforeSend?.()};
+      window.sceneStillUnlocked=async()=>!!await accountSession.authorizer(undefined,'reload')({
+        kind:'scene',sourceAddress:name,packet:btoa(scene.identity),sceneIdentity:scene.identity,sceneIpfsHash:scene.ipfsHash,edition:readingEdition(album,scene)
+      });
       await accountSession.authorizer(guard,intent)({kind:'attachment',sourceAddress:name,packet:btoa('video'),sceneIdentity:scene.identity,sceneIpfsHash:scene.ipfsHash,edition:readingEdition(album,scene)},signal);
       if(sourceCatalogRevision.value)throw Error('Source revoked');signal.throwIfAborted();await window.wireEvent('reads');
       return {layout:'video',actions:[{id:'clip',media:await(await fetch('/tests/media/fixtures/colors-vp9.mp4')).blob()}]}`)
@@ -134,8 +154,7 @@ test('a confirmed 100 → 90 purchase only reloads content, even with a second t
   expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
   await expect(balance(other)).toHaveText('90')
   await other.goto(path)
-  await expect(interrupted(other)).toBeVisible()
-  await expect(buy(other)).toHaveCount(0)
+  await checkInterrupted(other)
   await other.reload()
   await expect(interrupted(other)).toBeVisible()
   await other.close()
@@ -153,18 +172,47 @@ for (const leave of ['reload','close']) test(leave+' before the first frame bloc
   await page.waitForFunction(()=>!!Reflect.get(window,'deliver'))
   await expect(balance(page)).toHaveText('90')
   await page.clock.fastForward(6200)
-  await expect(page.getByText(/Keep this tab open/)).toBeVisible()
+  await expect(page.getByText(/Don’t refresh or close this tab or switch accounts/)).toBeVisible()
   if (leave==='close') {
     await page.close()
     page = await context.newPage()
     await page.goto(path)
   } else await page.reload()
-  await expect(interrupted(page)).toBeVisible()
-  await page.getByRole('button',{name:/Check balance/}).click()
-  await expect(interrupted(page)).toBeVisible()
-  await expect(buy(page)).toHaveCount(0)
-  await expect(page.locator('.reader-stage')).toHaveCount(0)
+  await checkInterrupted(page)
   expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
+})
+
+for (const leave of ['close', 'reload', 'switch back']) test('failed first frame explains lost access after ' + leave, async ({page,context}) => {
+  const { counts } = await setup(context, 'fail')
+  await page.goto(path)
+  await buy(page).click()
+  await expect(page.getByRole('button', { name: 'Reload content' })).toBeVisible()
+  expect(counts).toEqual({ requests: 1, debits: 1, balance: 90, frames: 0 })
+  if (leave === 'close') {
+    await page.close()
+    page = await context.newPage()
+    await page.goto(path)
+  } else if (leave === 'reload') {
+    await page.reload()
+  } else {
+    await switchAccount(page, 'z'.repeat(32))
+    await expect(balance(page)).toHaveText('200')
+    await backToReader(page)
+    await expect(buy(page)).toBeVisible()
+    await expect(interrupted(page)).toHaveCount(0)
+    await switchAccount(page, 'x'.repeat(32))
+    await expect(balance(page)).toHaveText('90')
+    await backToReader(page)
+  }
+  await checkInterrupted(page)
+  await page.locator('.reader-balance').click()
+  const message = page.locator('.account-wallet .receipts')
+  await expect(message).toContainText('Authorized items with display unconfirmed (1)')
+  await expect(message).toContainText('original tab if it stayed open without a refresh or account switch and access is still valid')
+  await expect(message).toContainText('Access can’t be restored in a new tab')
+  await expect(message).toContainText('Refreshing the balance can’t verify individual charges')
+  await expect(message).not.toContainText(/0123456789abcdef|test-user|k51qzi/)
+  expect(counts).toEqual({ requests: 1, debits: 1, balance: 90, frames: 0 })
 })
 
 for (const mode of ['lost','no-charge'] as const) test('missing receipt, '+mode+' allows only a balance check',async({page,context})=>{
@@ -172,6 +220,9 @@ for (const mode of ['lost','no-charge'] as const) test('missing receipt, '+mode+
   await page.goto(path)
   await buy(page).click()
   const check = page.getByRole('button',{name:/Check balance/})
+  await expect(check).toHaveAccessibleDescription('Checking your balance can’t verify an individual charge.')
+  await expect(page.getByText(keepScene)).toHaveCount(0)
+  await expect(page.getByText(sceneUnlocked)).toHaveCount(0)
   await check.click()
   await expect(check).toContainText(mode==='lost'?'90':'100')
   await page.reload()
@@ -239,6 +290,10 @@ for (const [transition,legacy] of [['leave',false],['switch-account',false],['re
   await page.waitForFunction(()=>!!Reflect.get(window,'releaseDrain'))
   expect(wire.receipts).toBe(0)
   expect(counts.balance).toBe(80)
+  if(transition==='disconnect'){
+    await expect(page.getByText(keepScene)).toBeVisible()
+    await expect(page.locator('.reader-access')).not.toContainText('without another charge')
+  }
   if(transition==='switch-account'){
     await switchAccount(page,'z'.repeat(32))
   } else if(transition==='revoke-source') await page.evaluate(()=>Reflect.get(window,'revokeSource')())
@@ -252,6 +307,18 @@ for (const [transition,legacy] of [['leave',false],['switch-account',false],['re
     const check=page.getByRole('button',{name:/Check balance/})
     await expect(check).toBeVisible({timeout:8000});await check.click()
     await expect(check).toContainText('80')
+    await expect(page.getByText(sceneUnlocked)).toBeVisible()
+    await expect(page.getByText('The attachment purchase could not be confirmed.')).toBeVisible()
+    await expect(page.getByText(keepScene)).toBeVisible()
+    await expect(page.locator('.reader-access')).not.toContainText('without another charge')
+    await expect(page.getByRole('button',{name:/Read using coins|Play using coins|Reload content/})).toHaveCount(0)
+    const other=await context.newPage()
+    await other.goto(path)
+    await expect(other.getByRole('button',{name:/Check balance/})).toBeVisible()
+    await expect(other.getByText(keepScene)).toHaveCount(0)
+    await expect(other.getByText(sceneUnlocked)).toHaveCount(0)
+    await other.close()
+    expect(await page.evaluate(()=>Reflect.get(window,'sceneStillUnlocked')())).toBe(true)
     expect(wire.receipts).toBe(0)
   }else{
     await expect.poll(()=>wire.receipts,{timeout:8000}).toBe(1)
@@ -263,6 +330,8 @@ for (const [transition,legacy] of [['leave',false],['switch-account',false],['re
       await expect(balance(page)).toHaveText('80')
       await backToReader(page)
       await expect(interrupted(page)).toBeVisible()
+      await expect(page.getByText(keepScene)).toHaveCount(0)
+      await expect(page.getByText(sceneUnlocked)).toHaveCount(0)
     }else await expect(balance(page)).toHaveText('80')
   }
   await expect(page.locator('.reader-stage video')).toHaveCount(0)
@@ -587,7 +656,7 @@ for (const language of ['cn','tw','ja','en']) test('slow loading message fits a 
   await page.waitForFunction(()=>!!Reflect.get(window,'deliver'))
   await page.clock.fastForward(6200)
   const message = page.locator('.loading-reader .load-message')
-  await expect(message).toContainText(/请勿刷新|請勿重新整理|タブを更新|Keep this tab open/)
+  await expect(message).toContainText(/请勿刷新|請勿重新整理|タブを更新|Don’t refresh or close this tab/)
   expect(await message.evaluate(el=>{
     const box = el.getBoundingClientRect()
     return box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth &&
@@ -617,6 +686,8 @@ test('an unreadable attachment found after scene authorization does not offer an
   await page.goto(path)
   await buy(page).click()
   await expect(page.getByText(/No new attachment purchase/)).toBeVisible()
+  await expect(page.getByText(/Don’t refresh or close this tab/)).toBeVisible()
+  await expect(page.locator('.reader-access')).not.toContainText('without another charge')
   await expect(page.locator('.reader-access button')).toHaveCount(0)
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })

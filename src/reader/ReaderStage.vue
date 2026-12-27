@@ -43,7 +43,8 @@ const gestureAvailable = computed(() => !text.value && !video.value && props.zoo
   props.content.layout !== 'attachment' && props.mode !== 'cascade' &&
   (props.mode === 'single' || pages.value.length <= 3) && !props.repairing && !props.blocked)
 const frames = shallowReactive(new Map<number, Element>())
-const errors = shallowReactive(new Set<number>())
+const errors = shallowReactive(new Map<number, { retryable: boolean }>())
+const failure = computed(() => errors.get(props.index))
 const near = shallowReactive(new Set<number>())
 const children = new Map<number, InstanceType<typeof ActionPage>>()
 const playback = new Map<string, NonNullable<ReadingPosition['video']>>()
@@ -82,12 +83,12 @@ function onReady(index: number, node: Element) {
   errors.delete(index)
   frames.set(index, node)
 }
-function failed(index: number) {
+function failed(index: number, retryable: boolean) {
   if (index === props.index && el.value) {
     if (!errors.has(index)) savedPan = lastImagePan ?? { left: el.value.scrollLeft, top: el.value.scrollTop }
     emit('error')
   }
-  errors.add(index)
+  errors.set(index, { retryable })
 }
 function visible() {
   return !props.blocked && !errors.has(props.index) && frameInView(frame.value)
@@ -304,7 +305,7 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(pendingScroll)
   window.removeEventListener('pagehide', snapshot)
 })
-defineExpose({ pause, visible, zoomTo, pageKey, turn, snapshot })
+defineExpose({ pause, visible, failure, zoomTo, pageKey, turn, snapshot })
 </script>
 
 <template>
@@ -317,7 +318,7 @@ defineExpose({ pause, visible, zoomTo, pageKey, turn, snapshot })
                   :item="item" :index="n" :near="Math.abs(n - index) <= 1 || near.has(n)" :zoom="zoom"
                   :app-url="appUrl" :initial="playback.get(item.id)" :initial-ratio="priorRatios?.[n]" :repairing="!!repairing"
                   :blocked="blocked || index !== n" :hide-tools="hideTools"
-                  @ready="onReady(n, $event)" @lost="frames.delete(n)" @error="failed(n)"
+                  @ready="onReady(n, $event)" @lost="frames.delete(n)" @error="failed(n, $event)"
                   @position="playback.set(item.id, $event)" @repair="emit('repair', item)" />
     </div>
   </div>

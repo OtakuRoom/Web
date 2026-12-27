@@ -1,4 +1,4 @@
-import { useLabels } from '../locales'
+import { locale, useLabels } from '../locales'
 
 export const labels = useLabels({
   receiptFailed: ['未能保存已读确认，请保留此标签页。', '未能儲存已讀確認，請保留此分頁。', 'Reading confirmation could not be saved. Keep this tab open.', '閲覧の確認を保存できませんでした。このタブを閉じないでください。'],
@@ -45,6 +45,8 @@ export const labels = useLabels({
   speed: ['播放速度', '播放速度', 'Playback speed', '再生速度'],
   rewind: ['后退5秒', '後退 5 秒', 'Rewind 5 seconds', '5秒戻る'],
   forward: ['前进5秒', '前進 5 秒', 'Forward 5 seconds', '5秒進む'],
+  rewind30: ['后退30秒', '後退 30 秒', 'Rewind 30 seconds', '30秒戻る'],
+  forward30: ['前进30秒', '前進 30 秒', 'Forward 30 seconds', '30秒進む'],
   waiting: ['视频缓冲中…', '影片緩衝中…', 'Buffering video…', '動画の読み込み中…'],
   seeking: ['正在跳转至 {time}…', '正在跳轉至 {time}…', 'Seeking to {time}…', '{time} に移動中…'],
   seekFailed: ['无法加载 {time} 的画面。', '無法載入 {time} 的畫面。', 'Couldn’t load the frame at {time}.', '{time} のフレームを読み込めませんでした。'],
@@ -52,23 +54,54 @@ export const labels = useLabels({
   stalled: ['视频加载超时。', '影片載入逾時。', 'The video is taking too long to load.', '動画の読み込みがタイムアウトしました。'],
   reloadVideo: ['重新加载视频', '重新載入影片', 'Reload video', '動画を再読込'],
   reload: ['重新加载内容', '重新載入內容', 'Reload content', '内容を再読込'],
-  slow: ['读取时间较长，请勿刷新或关闭本页。', '讀取時間較長，請勿重新整理或關閉本頁。', 'This is taking longer than usual. Keep this tab open.', '時間がかかっています。このタブを更新したり閉じたりしないでください。'],
+  slow: ['读取时间较长。', '讀取時間較長。', 'This is taking longer than usual.', '時間がかかっています。'],
   app: ['在御宅室中打开', '在御宅室中開啟', 'Open in OtakuRoom', 'OtakuRoomで開く'],
   read: ['网络读取失败。', '網路讀取失敗。', 'Network read failed.', 'ネットワークの読み込みに失敗しました。'],
   decode: ['此页解码失败。', '此頁解碼失敗。', 'This page could not be decoded.', 'このページをデコードできません。'],
   corrupt: ['内容已损坏。', '內容已損壞。', 'This content is damaged.', 'コンテンツが破損しています。'],
   unsupported: ['当前浏览器不支持此格式。', '目前的瀏覽器不支援此格式。', 'This browser cannot display this format.', 'この形式はブラウザーで表示できません。'],
   blank: ['此页没有可显示的内容。', '此頁沒有可顯示的內容。', 'This page has no displayable content.', 'このページに表示できる内容はありません。'],
-  assets: ['此版本的阅读组件不可用。请在新标签页中打开最新版。', '此版本的閱讀元件無法使用。請在新分頁開啟最新版。', 'The reader for this version is unavailable. Open the latest version in a new tab.', 'このバージョンのリーダーは利用できません。新しいタブで最新版を開いてください。'],
+  assets: ['此版本的阅读组件不可用。新标签页无法恢复当前授权。', '此版本的閱讀元件無法使用。新分頁無法復原目前的授權。', 'The reader for this version is unavailable. A new tab can’t restore access granted here.', 'このバージョンのリーダーは利用できません。新しいタブでは現在の閲覧許可を復元できません。'],
   limit: ['附件超过网页版 32 MiB 的限制。', '附件超過網頁版 32 MiB 的限制。', 'Attachments exceed the 32 MiB web limit.', '添付ファイルが Web 版の上限 32 MiB を超えています。'],
   unavailable: ['此附件无法在网页中读取，未发起附件购买。', '此附件無法在網頁中讀取，未發起附件購買。', 'This attachment cannot be opened here. No new attachment purchase was made.', 'この添付ファイルは Web 版で開けません。追加購入は行っていません。'],
   readerMissing: ['网页版暂不支持阅读此场景。', '網頁版暫不支援閱讀此場景。', 'This scene cannot be read in this web edition.', 'このシーンは Web 版では読めません。'],
   login: ['请先登录账号。', '請先登入帳號。', 'Sign in to read.', 'ログインしてください。'],
   busy: ['此场景已在其他标签页中打开。请返回该页继续。', '此場景已在其他分頁開啟。請返回該頁繼續。', 'This scene is open in another tab. Continue there.', '別のタブで開いています。そのタブに戻ってください。'],
   pending: ['上次购买结果未确认。不会自动再次扣费。', '上次購買結果未確認。不會自動再次扣費。', 'The previous purchase could not be confirmed. It will not be repeated automatically.', '前回の購入結果を確認できません。自動で再購入することはありません。'],
-  interrupted: ['此前已授权，但本页无法恢复密钥。请返回原标签页继续，避免再次消费。', '先前已授權，但本頁無法復原金鑰。請返回原分頁繼續，避免再次消費。', 'Access was granted in a different session. This tab cannot recover the key. Continue in the original tab to avoid paying again.', '別のセッションで購入済みです。鍵を復元できないため、再購入せず元のタブに戻ってください。'],
-  noRefresh: ['内容已授权。请勿刷新或关闭本页，可在这里重新加载，无需再次消费。', '內容已授權。請勿重新整理或關閉本頁，可在這裡重新載入，無需再次消費。', 'Access was granted. Don’t refresh or close this tab. You can reload here without another charge.', '購入済みです。このタブを更新したり閉じたりせず、ここで再読込すれば追加料金はかかりません。'],
+  interrupted: [
+    '此前已授权，但此页无法恢复密钥，不会自动重购。只有原标签页仍开着、未刷新、未切换账号且授权仍有效时，才可能在原页继续阅读。',
+    '先前已授權，但此頁無法復原金鑰，不會自動重新購買。只有原分頁仍開啟、未重新整理、未切換帳號且授權仍有效時，才可能在原分頁繼續閱讀。',
+    'Access was granted in a different session. This tab can’t recover the key or repeat the purchase automatically. Reading may still work in the original tab if it stayed open without a refresh or account switch and access is still valid.',
+    '閲覧は許可されましたが、このタブでは鍵を復元できません。自動で再購入することはありません。元のタブを閉じたり更新したりせず、アカウントを切り替えていなければ、許可が有効な間はそこで読める場合があります。',
+  ],
+  sceneGranted: ['场景已解锁。', '場景已解鎖。', 'The scene is unlocked.', 'シーンは解放済みです。'],
+  attachmentPending: [
+    '附件的购买结果尚未确认，不会自动再次扣费。',
+    '附件的購買結果尚未確認，不會自動再次扣費。',
+    'The attachment purchase could not be confirmed. It will not be repeated automatically.',
+    '添付ファイルの購入結果を確認できません。自動で再購入することはありません。',
+  ],
+  sceneRetry: [
+    '场景授权有效时，可用“{action}”重读场景。需要另购的附件或视频会请你单独确认。',
+    '場景授權有效時，可用「{action}」重讀場景。需要另購的附件或影片會請你另行確認。',
+    'Use “{action}” to retry the unlocked scene while access is valid. A separate attachment or video purchase still needs your confirmation.',
+    '閲覧許可が有効な間は「{action}」でシーンを再読込できます。添付ファイルや動画の購入には別途確認が必要です。',
+  ],
+  granted: ['已获授权。', '已獲授權。', 'Access was granted.', '利用が許可されました。'],
+  noRefresh: [
+    '请勿刷新、关闭此标签页或切换账号。',
+    '請勿重新整理、關閉此分頁或切換帳號。',
+    'Don’t refresh or close this tab or switch accounts.',
+    'このタブを更新したり閉じたり、アカウントを切り替えたりしないでください。',
+  ],
+  retryHere: [
+    '授权有效时，可用“{action}”重试，无需再次消费。',
+    '授權有效時，可用「{action}」重試，無須再次消費。',
+    'While access is valid, use “{action}” to retry without another charge.',
+    '許可が有効な間は「{action}」で追加料金なしに再試行できます。',
+  ],
   check: ['查询余额', '查詢餘額', 'Check balance', '残高を確認'],
+  checkLimit: ['查询余额无法核实单笔消费。', '查詢餘額無法核實單筆消費。', 'Checking your balance can’t verify an individual charge.', '残高を確認しても個別の決済は確認できません。'],
   checkFailure: ['余额刷新失败，请稍后重试。', '餘額更新失敗，請稍後重試。', 'Couldn’t refresh the balance. Please try again later.', '残高を更新できませんでした。後でお試しください。'],
   insufficient: ['金币不足', '金幣不足', 'Not enough coins.', 'コインが不足しています'],
   denied: ['未能购买，请检查账号状态。', '未能購買，請檢查帳號狀態。', 'Purchase declined. Check your account.', '購入できませんでした。アカウントを確認してください。'],
@@ -81,6 +114,20 @@ export const labels = useLabels({
   notice: ['费用由服务器结算，购买前无法预估。授权仅在当前标签页有效。', '費用由伺服器結算，購買前無法預估。授權僅在目前分頁有效。', 'The server sets the cost at purchase. No advance quote is available. Access is valid only in this tab.', '金額は購入時にサーバーが決定します。事前見積もりはできません。購入はこのタブでのみ有効です。'],
   risk: ['本次仅解锁场景，附件或视频可能另行收费。格式和编码需解锁后才能完全确认，部分内容可能无法播放。', '本次僅解鎖場景，附件或影片可能另行收費。格式和編碼需解鎖後才能完全確認，部分內容可能無法播放。', 'This unlocks only the scene. Files or video may cost extra. Some formats and codecs can only be checked after purchase and may not play.', '今回はシーンのみを解放します。添付ファイルや動画は別料金の場合があります。購入後にのみ確認できる形式やコーデックは再生できない場合があります。'],
   mediaRisk: ['实际编码和文件完整性需授权后验证。浏览器可能无法显示部分内容。', '實際編碼和檔案完整性需授權後驗證。瀏覽器可能無法顯示部分內容。', 'File integrity and codecs can only be verified after purchase. Your browser may not display every file.', '実際の形式と破損の有無は購入後に確認できます。一部のファイルは表示できない場合があります。'],
-  videoCharge: ['场景已解锁，视频另计费。请保留本页。', '場景已解鎖，影片另計費。請保留本頁。', 'The scene is unlocked. Video playback is charged separately. Keep this tab open.', 'シーンは解放済みです。動画の再生は別料金です。このタブを開いたままにしてください。'],
-  fileCharge: ['场景已解锁，附件另计费。请保留本页。', '場景已解鎖，附件另計費。請保留本頁。', 'The scene is unlocked. Attachments are charged separately. Keep this tab open.', 'シーンは解放済みです。添付ファイルは別料金です。このタブを開いたままにしてください。'],
+  videoCharge: ['场景已解锁，视频另计费。', '場景已解鎖，影片另計費。', 'The scene is unlocked. Video playback is charged separately.', 'シーンは解放済みです。動画の再生は別料金です。'],
+  fileCharge: ['场景已解锁，附件另计费。', '場景已解鎖，附件另計費。', 'The scene is unlocked. Attachments are charged separately.', 'シーンは解放済みです。添付ファイルは別料金です。'],
 })
+
+/** Only an existing grant can be retried. A separate attachment still needs consent. */
+export function accessNotice(unseen: boolean, action?: 'fileCharge' | 'videoCharge' | 'reload' | 'reloadVideo', sceneOnly = false) {
+  const words = labels.value
+  const parts = []
+  if (action === 'fileCharge' || action === 'videoCharge') parts.push(words[action])
+  else if (unseen) parts.push(sceneOnly ? words.sceneGranted : words.granted)
+  if (unseen) parts.push(words.noRefresh)
+  if (action === 'reload' || action === 'reloadVideo') {
+    const message = action === 'reload' && sceneOnly ? words.sceneRetry : words.retryHere
+    parts.push(message.replace('{action}', words[action]))
+  }
+  return parts.join(locale.value === 'en' ? ' ' : '')
+}

@@ -9,7 +9,9 @@ import Icon from '../ui/Icon.vue'
 import { categoryOptions } from './labels'
 import PublicationLink from './PublicationLink.vue'
 
-const props = defineProps<{ album: PublicAlbum; source: PublicationSource; place?: string }>()
+const props = defineProps<{ album: PublicAlbum; source: PublicationSource; place?: string; actions?: boolean }>()
+defineEmits<{ more: [anchor: HTMLButtonElement] }>()
+const title = computed(() => props.album.name || props.album.ipfsHash)
 const path = computed(() => albumPath(props.album.ipfsHash, props.source.sourceName))
 const type = computed(() => categoryOptions.value.find(option =>
   option.id !== null && props.album.systemTagIds?.includes(option.id)))
@@ -18,16 +20,22 @@ const type = computed(() => categoryOptions.value.find(option =>
 <template>
   <article class="album-tile">
     <Artwork fill :album="album" />
-    <div v-if="type || album.sceneNum" class="badges">
+    <div v-if="type || album.sceneNum" class="badges" :class="{ compact: actions }">
       <span v-if="type" class="ellipsis">{{ type.name }}</span>
       <span v-if="album.sceneNum" class="count" :title="t.scene + ' ' + album.sceneNum">
         <Icon :name="album.systemTagIds?.includes(1001) ? 'video' : album.systemTagIds?.includes(1000) ? 'attachment' : 'image'" :size="13" />{{ album.sceneNum }}
       </span>
     </div>
-    <PublicationLink :to="path" :album="album" :source="source" class="card-meta gallery-link" :aria-label="[album.name || album.ipfsHash, album.sceneNum ? t.scene + ' ' + album.sceneNum : ''].filter(Boolean).join(' · ')" :data-place="(place ?? '') + path"
+    <PublicationLink :to="path" :album="album" :source="source" class="card-meta gallery-link"
+                     :aria-label="[title, album.sceneNum ? t.scene + ' ' + album.sceneNum : ''].filter(Boolean).join(' · ')" :data-place="(place ?? '') + path"
                      @click="rememberArtwork(album)">
-      <strong>{{ album.name || album.ipfsHash }}</strong>
+      <strong>{{ title }}</strong>
     </PublicationLink>
+    <button v-if="actions" type="button" class="album-more" aria-haspopup="dialog"
+            :aria-label="t.more + ' · ' + title" :title="t.more" :data-place="'more-' + (place ?? '') + path"
+            @click="$emit('more', $event.currentTarget as HTMLButtonElement)">
+      <Icon name="more" :size="28" />
+    </button>
   </article>
 </template>
 
@@ -61,6 +69,27 @@ const type = computed(() => categoryOptions.value.find(option =>
   line-height: 17px;
 }
 .count { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 3px; margin-left: auto }
+.badges.compact { right: 44px; flex-wrap: wrap; gap: 2px }
+.compact > span { padding-inline: 3px }
+.compact .count { margin-left: 0; max-width: 100%; white-space: normal; gap: 2px }
+.album-more {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  padding: 5px;
+  align-items: flex-start;
+  justify-content: flex-end;
+  color: #fff;
+}
+.album-more svg { padding: 4px; border-radius: 50%; transform: rotate(90deg); background: #100c19c9 }
+.album-more:is(:hover, :focus-visible) svg { background: #100c19 }
+.album-more:focus-visible { outline: solid 2px transparent; outline-offset: -3px }
+.album-more:focus-visible svg { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #100c19 }
+@media (min-width: 721px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .album-tile:not(:hover, :focus-within) .album-more { opacity: 0; pointer-events: none }
+}
 .card-meta {
   position: absolute;
   inset: 0;
@@ -80,7 +109,11 @@ const type = computed(() => categoryOptions.value.find(option =>
   font-weight: 600;
   text-shadow: 0 1px 3px #000;
 }
-.album-tile:has(.thumbnail-retry) .card-meta { top: auto; min-height: 32%; background: #171221b8 }
+/* Keep the full retry target between the corner controls and the title. */
+.album-tile:has(.thumbnail-retry) .card-meta { top: auto; min-height: min(32%, 52px); padding-block: 3px; background: #171221b8 }
+@container (height < 200px) {
+  .album-tile :deep(.card-artwork:has(.thumbnail-retry) > :is(svg, span)) { position: absolute; clip-path: inset(50%) }
+}
 @media (max-width: 380px) {
   .card-meta { padding: 5px }
   .card-meta strong { font-size: 13px }

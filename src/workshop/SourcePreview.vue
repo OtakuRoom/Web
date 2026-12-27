@@ -42,7 +42,7 @@ onBeforeUnmount(() => lifetime.abort())
     </div>
     <div class="row actions">
       <SourceSubscription :name="source.sourceName" :title="source.name" />
-      <FollowButton :entry="sourceEntry(source)" compact />
+      <FollowButton :entry="sourceEntry(source)" :signed-path="source.signedPath" compact />
       <ShareButton :target="{ kind: 'source', sourceName: source.sourceName }" compact />
     </div>
     <p v-if="source.description" class="description">{{ source.description }}</p>

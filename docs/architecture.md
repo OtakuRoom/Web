@@ -12,10 +12,12 @@ There is no content proxy, local repository, upload or editing endpoint.
 | Open a link | [routes](../src/app/routes.ts), [links](../src/app/links.ts) | Treat the address as a hint. Resolve the exact permitted source and edition. A scene query selects a card. A scene path opens a reader. |
 | Explore or subscribe | [directory](../src/workshop/directory.ts), [subscriptions](../src/catalog/subscriptions.ts) | Lists contain sources. Fetch previews for the selected source. Check the latest policy again while committing a subscription. |
 | Search or browse | [gallery](../src/workshop/gallery.ts), [query](../src/workshop/query.ts) | Results contain albums. Apply source and tag identity before ordering. Preserve what the reader is interacting with while other sources arrive. |
+| Share or follow from a card | [AlbumActions](../src/workshop/AlbumActions.vue), [edition](../src/records/edition.ts), [storage](../src/records/storage.ts) | Use the displayed signed row. Revalidate an edition change only after confirmation and recheck conflicts under the watchlist lock. |
 | Open an album | [albumDetails](../src/workshop/albumDetails.ts), [SceneGrid](../src/workshop/SceneGrid.vue) | A repeated title cannot identify an edition. Locate scenes by their published identity. Never request a purchase on navigation. |
 | Read a scene | [session](../src/reader/session.ts), [access](../src/reader/access.ts), [ledger](../src/account/ledger.ts) | Establish account, policy and reader ownership before sending. Keep scene and attachment consent separate. |
 | Resume or return | [navigation](../src/app/navigation.ts), [records](../src/records/storage.ts), [position](../src/reader/position.ts) | Restore the same card and keyboard focus once the directory settles, or as soon as a card originally selected during loading reappears. An explicit gesture cancels restoration. Only a displayed frame advances reading progress. |
 | Review past scenes | [Scene History](../src/records/sceneHistory.ts), [reader](../src/reader/ReaderPage.vue) | Only an opaque selection key goes into browser history. Recheck access for each visit and preserve normal reading progress. An expired selection returns to the list. |
+| Review a purchase | [WalletRow](../src/account/WalletRow.vue), [ledger](../src/account/ledger.ts) | Read markers under the current account lock. Never send a payment, query the server or infer a balance from a marker. |
 | Manage an account or open Gift | [account session](../src/account/session.ts), [GiftPanel](../src/account/GiftPanel.vue) | Revalidate the current identity. Show only permitted text inventory. Never send a reward request from the gift screen. |
 
 The route names in [routes.ts](../src/app/routes.ts) are shared by direct
@@ -43,7 +45,11 @@ four languages.
 4. The browser keeps the installation and account record in IndexedDB. Other
    tabs receive invalidation notices without identifiers, balances or secrets.
    Web Locks serialize account work. An expired wait cannot start an operation
-   later. An admitted purchase retains its lock until settlement.
+   later. Local wallet and public invitation checks have a separate three-second
+   read deadline after acquisition. Start a public invitation copy under the
+   lock, wait for the system prompt outside it, then verify the owner again.
+   Private sign-in ID copying stays serialized. An admitted purchase retains
+   its lock until settlement.
 5. Before dispatch, the ledger records the user, publisher, scene identity,
    scene CID and charge kind. A proven unsent request can be retried with a
    fresh action. A missing receipt remains unresolved. A confirmed but unseen
@@ -56,9 +62,11 @@ four languages.
    It cannot request another purchase or acknowledge a replacement grant.
 6. Public visits and watchlist entries belong to this browser origin. Reading
    positions are scoped to the account. Revalidate saved paths against the
-   active catalog before display, removal or restoration. The server protocol
-   has no purchase lookup, advance quote or idempotency key. Browser storage
-   cannot reconcile a transaction on another device.
+   active catalog before display, removal or restoration. A gallery action also
+   checks the original signed source path and album identity, signer, CID and
+   version inside the write lock. Search filters cannot revoke a verified row.
+   The server protocol has no purchase lookup, advance quote or idempotency
+   key. Browser storage cannot reconcile a transaction on another device.
 7. A filtered scene review keeps its own bounded set of 24 viewports.
    Do not overwrite or evict normal page, zoom or paused playback positions.
    Replacing the selection, changing accounts or losing catalog access drops
@@ -75,6 +83,11 @@ four languages.
   again on every open. Skip earlier pages only for the same signed path and
   a verified prefix. Recheck the matching page. A timeout while checking a
   known publisher or page must not select another edition with that CID.
+- The watchlist indexes canonical album links and source-scoped identities
+  once per saved list. A different signer, duplicate identity or conflicting
+  version blocks replacement. A confirmed change rereads the complete signed
+  catalog. The storage lock then checks the latest saved list. Keep plain
+  legacy links and scene bookmarks independent.
 - [Artwork](../src/ui/Artwork.vue) limits transfer and decode concurrency,
   retires distant images and releases object URLs. The [public preview cache](../src/catalog/artwork.ts)
   accounts for both the Blob and retained bytes under a shared 8 MiB limit.

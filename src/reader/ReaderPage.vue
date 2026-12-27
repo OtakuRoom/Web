@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { accountRevision, accountState } from '../account/browser'
 import GiftPanel from '../account/GiftPanel.vue'
@@ -16,7 +16,7 @@ import Icon from '../ui/Icon.vue'
 import ShareButton from '../ui/ShareButton.vue'
 import Sheet from '../ui/Sheet.vue'
 import AccessPanel from './AccessPanel.vue'
-import { labels } from './labels'
+import { accessNotice, labels } from './labels'
 import { positionKey, recall } from './position'
 import ReaderList from './ReaderList.vue'
 import ReaderStage from './ReaderStage.vue'
@@ -75,6 +75,13 @@ const item = computed(() => pages.value[index.value])
 const mode = computed(() => presentation(content.value?.layout ?? 'stack', direction.value))
 const rtl = computed(() => rightToLeft(content.value?.layout ?? 'stack', direction.value))
 const video = computed(() => item.value && videoAction(item.value))
+const noteId = useId()
+const recoveryNote = computed(() => {
+  const failure = stage.value?.failure
+  if (!failure || !reader.awaitingDisplay.value) return
+  const action = video.value ? 'reloadVideo' : 'reload'
+  return accessNotice(reader.awaitingDisplay.value, failure.retryable ? action : undefined)
+})
 const files = computed(() => content.value?.layout === 'attachment')
 const canSlide = computed(() => !receiptFailed.value && !!content.value && ['stack', 'tileLeft', 'tileRight'].includes(content.value.layout) &&
   !video.value && mode.value !== 'cascade' && (index.value + 1 < pages.value.length || slideScenes.value > 0))
@@ -314,9 +321,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="root" class="scene-reader" :class="{ full, 'tools-hidden': hideTools, 'overlay-tools': full && content && !receiptFailed && (!video || hideTools) }"
+  <section ref="root" class="scene-reader" :class="{ full, 'tools-hidden': hideTools, 'overlay-tools': full && content && !receiptFailed && !recoveryNote && (!video || hideTools) }"
            tabindex="-1" @pointerup.capture="revealTools" @touchend.capture.passive="revealTools"
-           :aria-label="sceneName" @keydown="keydown" @pointermove="$event.pointerType === 'mouse' && wake()">
+           :aria-label="sceneName" :aria-describedby="recoveryNote ? noteId : undefined" @keydown="keydown" @pointermove="$event.pointerType === 'mouse' && wake()">
     <header class="reader-toolbar" :inert="hideTools">
       <button class="icon-button" :aria-label="backLabel" :title="backLabel" @click="emit('back')"><Icon name="back" /></button>
       <div class="reader-title">
@@ -332,7 +339,7 @@ onBeforeUnmount(() => {
         <Icon :name="account?.coin === undefined ? 'account' : 'coin'" :size="21" />
         <span v-if="account?.coin !== undefined" class="ellipsis" aria-live="polite">{{ account.coin }}</span>
       </RouterLink>
-      <FollowButton :entry="favorite" compact />
+      <FollowButton :entry="favorite" :signed-path="view.source.signedPath" compact />
       <ShareButton :target="share" compact />
       <button v-if="account" class="icon-button gift-enter" :aria-label="t.gifts" :title="t.gifts"
               aria-haspopup="dialog" @click="overlay = 'gift'"><Icon name="gift" :size="22" /></button>
@@ -349,13 +356,15 @@ onBeforeUnmount(() => {
             <span v-if="savingReceipt" class="spinner" />{{ labels.retryReceipt }}
           </button>
         </div>
+        <p v-else-if="recoveryNote" :id="noteId" class="receipt-warning" role="status">{{ recoveryNote }}</p>
         <ReaderStage v-if="content" :key="position" ref="stage" :content="content" :record-key="position" :positions="visits?.positions"
                      :index="index" :direction="direction" :mode="mode" :rtl="rtl" :zoom="zoom"
                      :app-url="appUrl" :blocked="blocked" :hide-tools="hideTools" :repairing="repairing"
                      @select="choose" @zoom="zoom = $event; stopSlides()" @move="gesture" @visible="presented"
                      @error="slideReady = false; stopSlides()" @toggle="tap" @repair="repair" />
         <AccessPanel v-else :key="position" :view="view" :scene="scene" :phase="phase" :online="online"
-                     :notice="notice" :app-url="appUrl" @confirm="reader.confirm" @retry="reader.retry" />
+                     :notice="notice" :awaiting-display="reader.awaitingDisplay.value" :scene-only="reader.sceneOnly.value"
+                     :app-url="appUrl" @confirm="reader.confirm" @retry="reader.retry" />
       </div>
       <p v-if="pendingPolicy" class="reader-policy" role="status"><span class="spinner" /> {{ t.loading }}</p>
       <aside v-if="showList && allowed" class="reader-aside">
@@ -421,7 +430,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-else class="reader-actions">
         <div class="reader-compact-menu">
-          <FollowButton :entry="favorite" />
+          <FollowButton :entry="favorite" :signed-path="view.source.signedPath" />
           <ShareButton :target="share" />
         </div>
         <div v-if="content && !video" class="reader-scale-menu spread">

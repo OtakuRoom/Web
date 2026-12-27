@@ -7,7 +7,7 @@ import { gallery } from './galleryLabels'
 import type { AlbumEntry } from './query'
 
 const props = defineProps<{ name: Shelf; title: string; albums: AlbumEntry[] }>()
-defineEmits<{ all: [] }>()
+defineEmits<{ all: []; more: [item: AlbumEntry, anchor: HTMLButtonElement] }>()
 const strip = ref<HTMLUListElement>()
 const before = ref(false)
 const after = ref(false)
@@ -54,7 +54,8 @@ onBeforeUnmount(() => observer?.disconnect())
     </div>
     <ul ref="strip" class="album-strip" :data-shelf="name" :aria-label="title" @scroll.passive="measure">
       <li v-for="item of albums.slice(0, 12)" :key="pathFor(item)">
-        <AlbumTile :album="item.album" :source="item.source" :place="name" />
+        <AlbumTile :album="item.album" :source="item.source" :place="name" actions
+                   @more="$emit('more', item, $event)" />
       </li>
     </ul>
   </section>

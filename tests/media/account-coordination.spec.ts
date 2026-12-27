@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { accountStorageKey } from '../../src/account/storage'
 import { prepareCatalog } from './app-catalog'
+import { sourceName as outsideSource } from './reader-actions'
 
 // Observe only synthetic method names. The fixture has already debited the
 // wallet when the test withholds a receipt from the real account client.
@@ -200,6 +201,55 @@ test('a grant delivered before an overdue timer cannot sign out the user without
   await page.reload()
   await expect(status).toHaveText('尚未登录')
   expect(methods.slice(-2)).toEqual(['sign_out', 'disconnect'])
+})
+
+test('removing a custom source in another tab narrows the open wallet without a balance request', async ({ page, context }) => {
+  const manager = await context.newPage()
+  const other = await setup(manager)
+  const { catalog, methods } = await setup(page)
+  // These two synthetic publishers are available only through explicit subscriptions.
+  const [removed, retained] = catalog.names.slice(4, 6)
+  await manager.goto('/tests/media/fixtures/red.png')
+  await manager.evaluate(() => localStorage.removeItem('otakuroom-custom-sources-v1'))
+  await manager.goto('/')
+  await expect(manager.locator('.source-grid .source-name')).toHaveCount(1)
+  for (const source of [removed, retained]) {
+    await manager.getByRole('button', { name: '添加来源' }).click()
+    await manager.getByRole('textbox', { name: '来源链接或 IPNS 地址' }).fill(source)
+    await manager.getByRole('dialog').getByRole('button', { name: '添加', exact: true }).click()
+    await expect(manager.locator('[data-place="' + source + '"]')).toBeVisible()
+  }
+
+  const key = 'otakuroom-pending-purchases-v1'
+  const marker = (source: string, user = 'test-user') => JSON.stringify([user, source, 'marker-scene', 'marker-cid', 'scene'])
+  const entries = JSON.stringify([marker(removed), marker(retained), marker(retained, 'other-user'), marker(outsideSource)])
+  await manager.evaluate(async ({ key, entries }) => {
+    const { accountStorage } = await import('/src/account/storage.ts' as string) as typeof import('../../src/account/storage')
+    await accountStorage.setItem(key, entries)
+  }, { key, entries })
+  await manager.getByRole('button', { name: '管理订阅' }).click()
+  await manager.locator('[data-intent="forget-' + removed + '"]').click()
+  const confirm = manager.getByRole('dialog', { name: '取消订阅？' }).getByRole('button', { name: '取消订阅', exact: true })
+  await expect(confirm).toBeEnabled()
+
+  await page.bringToFront()
+  await page.goto('/account')
+  const wallet = page.locator('.account-wallet')
+  await expect(page.locator('.profile')).toContainText('test-user')
+  await expect(wallet).toContainText('本浏览器有 2 笔消费结果待确认')
+  await confirm.click()
+  await expect(confirm).toHaveCount(0)
+  await expect(wallet).toContainText('本浏览器有 1 笔消费结果待确认')
+  await expect(wallet).not.toContainText(/暂时无法读取|other-user|marker-scene|marker-cid|k51qzi/)
+  expect(await page.evaluate(async key => {
+    const { accountStorage } = await import('/src/account/storage.ts' as string) as typeof import('../../src/account/storage')
+    return accountStorage.getItem(key)
+  }, key)).toBe(entries)
+  expect(methods).toEqual(['connect', 'sign_in'])
+  expect(other.methods).toEqual(['connect', 'sign_in'])
+  expect(await purchases(page)).toBe(0)
+  expect([...catalog.outside, ...other.catalog.outside]).toEqual([])
+  await manager.close()
 })
 
 const displayKey = 'otakuroom-undisplayed-grants-v1:test-user'
@@ -434,4 +484,26 @@ test('a pending save permits same-scene slideshow and manual page turns but stop
   await page.clock.fastForward(9_000)
   await expect(page).toHaveURL(reader.catalog.scene)
   expect(await purchases(page)).toBe(1)
+})
+
+test('the local wallet check reports a slow lock and only retries the ledger', async ({ page }) => {
+  await page.clock.install()
+  const { methods, catalog } = await setup(page)
+  await page.goto(catalog.album)
+  await expect(page.locator('.scene-grid li')).toHaveCount(36)
+  await expect(page.locator('.account-enter')).toContainText('128')
+  const release = await blockAccount(page)
+  await page.locator('.account-enter').click()
+  await expect(page.locator('.account-wallet')).toBeVisible()
+  await expect.poll(() => waiting(page)).toBe(1)
+  await page.clock.fastForward(2_000)
+  await expect(page.getByText('正在核对本浏览器的消费状态…')).toBeVisible()
+  await page.clock.fastForward(3_500)
+  await expect(page.getByText('暂时无法读取本浏览器的消费状态。')).toBeVisible()
+  await release()
+  await page.locator('.account-wallet').getByRole('button', { name: '重试' }).click()
+  await expect(page.locator('.account-wallet [role=status]')).toHaveCount(0)
+  expect(methods).toEqual(['connect', 'sign_in'])
+  expect(await purchases(page)).toBe(0)
+  expect(catalog.outside).toEqual([])
 })

@@ -3,6 +3,7 @@ import type { LocationQuery } from 'vue-router'
 import { accountRevision } from '../account/browser'
 import { albumPath, historyAlbumKey } from '../app/links'
 import { currentPolicy, loadSource, previewSourceNames, sourceCatalogRevision, type SourceView } from '../app/runtime'
+import type { PublicationSource, PublicAlbum } from '../catalog/publications'
 import { favorites, history as visits, type LibraryEntry } from '../records/storage'
 import { useDirectory } from './directory'
 import { albumRank, categories, emptyAlbumQuery, filterAlbums, type AlbumEntry, type AlbumQuery, type Category } from './query'
@@ -93,6 +94,17 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
   })
   const shown = shallowRef<SourceView[]>([])
   const available = computed(() => directory.list.value.flatMap(row => row.data ? [row.data] : []))
+  // Check the verified directory directly. Results can be filtered and the
+  // visible grid may defer newly arrived pages while the reader is scrolling.
+  function currentPublication(source: PublicationSource, album?: PublicAlbum) {
+    const row = available.value.find(view => view.source.sourceName === source.sourceName)
+    if (!row || row.source.signedPath !== source.signedPath) return false
+    if (!album) return true
+    const item = row.albums.find(candidate => candidate.ipfsHash === album.ipfsHash)
+    return !!item && item.sourceName === source.sourceName && item.identity === album.identity &&
+      item.signer === album.signer && item.version === album.version
+  }
+
   const entries = computed(() => {
     const result: AlbumEntry[] = []
     for (const { source, albums } of shown.value) {
@@ -137,5 +149,5 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
       recent = { path, rows: new Map(shown.value.map(row => [row.source.sourceName, row])) }
     }
   })
-  return { ...directory, shown, sources, query, entries, results, deferred, accept, interact }
+  return { ...directory, shown, sources, currentPublication, query, entries, results, deferred, accept, interact }
 }

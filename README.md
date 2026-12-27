@@ -159,18 +159,37 @@ you publish. It does not have to be on the official list.
 
 ### Account, reading recovery and gifts / 账户、恢复阅读与礼物
 
-Open `/account` to check the balance and most recent charge. `/account/security`
-shows the private recovery ID only on request, and handles switching and
+Open `/account` to check the balance and most recent charge. Select the
+balance for **Coin Rules**. The wallet distinguishes an unknown purchase
+outcome from a confirmed purchase whose display is still unconfirmed.
+The counts cover this browser, account and permitted sources. An account
+page opened from a specific source only counts that source. A balance
+refresh cannot confirm a particular charge or recover a lost key.
+
+`/account/security` shows the private recovery ID only on request. Use it for switching and
 signing out. If switching fails, enter the new ID again or choose to resume the
 previously saved wallet. Refreshing the page follows the saved login. Use
 `/account/invitations` to check an uncertain binding without submitting a code
 again. A balance refresh never authorizes another submission. Gifts have their
 own page at `/gifts`.
+
+Paste a code or an official invitation link into the invitation field.
+The browser extracts the code locally. Review the current terms and confirm
+before submitting. **Copy invite link** includes only your public invitation
+code. Keep the private sign-in ID out of this field.
+
 On a small screen these pages are also reachable from the reader’s **More**
 menu. Back returns to the same tab’s reader, paused, when the account, source
 and scene still match. It can reuse an existing grant but cannot buy one.
 
-Your **Watchlist** stays in this browser on this site. Adding an item keeps all earlier entries. A failed save leaves the last saved value in place. You can
+Use **More** on a gallery card to generate a share link or change your
+watchlist without entering the album. On a desktop, point to the card
+or Tab from the link to **More**. Sharing includes the album and its
+source, without private search, account or invitation data. **Settings**
+can blur album covers independently of scene thumbnails and reader pages.
+
+Your **Watchlist** stays in this browser on this site. Adding an item keeps
+all earlier entries. A failed save leaves the last saved value in place. You can
 remove a broken link in **Watchlist** and undo the removal. Choose **Check for
 updates** to check saved albums by source. You can stop the check or retry
 incomplete sources. Confirming **Update watchlist** rechecks the signed source,
@@ -248,6 +267,11 @@ the cache on account or catalog invalidation and when leaving the site.
 The cache grants no access. Cached frames can remain usable offline, but
 missing blocks need a connection. There is no persistent offline library.
 
+Swipe horizontally near the center of a video to preview a seek. Release to
+jump. With the reader or a seek button focused, use comma and period to go
+back or forward five seconds. Hold Ctrl for thirty seconds. Native player
+controls retain their own shortcuts.
+
 A stalled seek shows its target time. Reloading after a timeout resumes at
 that position, paused, using the same in-memory authorization. Repeated
 requests for an unavailable range share a bounded retry budget.
@@ -276,9 +300,17 @@ live advertisements.
 恢复登录 ID、换号或退出。邀请码与礼物各有独立页面。小屏阅读可从“更多”进入账户和礼物。
 同一标签页返回时，若账户、来源与场景仍匹配，可凭已有授权恢复原位置，视频保持暂停。
 
+点钱包余额可查看“金币规则”。钱包分开显示消费结果待确认、已授权但尚未确认展示的数量。
+仅统计当前浏览器和账号可访问的来源。从指定来源打开账号页时只统计该来源。
+在邀请页粘贴邀请码或官方邀请链接后，网页在本地提取邀请码。核对当前规则，确认后才会提交。
+“复制邀请链接”仅附带公开的邀请码。请勿在邀请页粘贴私密登录 ID。
+
 换号失败可重新输入登录 ID 或明确返回原账户。刷新仍按已保存的账户登录。
 邀请码绑定结果不明时，可在邀请页核对。刷新余额不会再次提交邀请码。
 部分目录超时仍可浏览已验证的相册。重试时重新核实来源，签名路径未变就只补缺页。
+
+相册卡片的“更多”可生成分享链接或更改关注，无需先打开相册。桌面上可悬停或从相册链接
+按 Tab 到达。分享链接只带相册和来源信息。可在设置中打开“封面毛玻璃”，场景缩略图和正文保持清晰。
 
 关注列表保存在当前浏览器，新增关注不会挤掉早期条目。保存失败会保留原记录。
 失效链接可在关注列表移除或撤销移除。“检查新版”按源核对相册，可随时停止或只重试未完成项。
@@ -316,6 +348,9 @@ MP4、M4V、MOV、WebM 和 MKV 能否播放取决于浏览器、系统和编码�
 播放器按需请求首尾、跳转所需范围，
 单次最多读取 256 KiB，起播无需完整下载。完整观看可能传输整个文件。
 普通附件目录仍有 32 MiB 总量限制，所有目录最多包含 128 个文件。
+
+在视频中部左右滑动可预览跳转位置，松手后才跳转。阅读器或快进快退按钮获得焦点时，
+按英文逗号或句号可后退或前进 5 秒，按住 Ctrl 同时操作可跳转 30 秒。原生播放控件保留自身快捷键。
 
 图片和视频共用标签页内存中的 UnixFS 块缓存，最多 **48 MiB、512 块**，优先淘汰最久未用的块。
 解码画面和浏览器播放缓冲另占内存。换号、目录失效或离开站点时清空缓存。

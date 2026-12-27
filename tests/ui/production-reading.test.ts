@@ -677,7 +677,7 @@ describe('verified multi-manifest sources', () => {
     favorites.value = [{path:before.path,title:before.title}]
     expect(previousEdition(after)).toBeUndefined()
     favorites.value = [before]
-    const check = () => verifyEdition(before,after,signal())
+    const check = () => verifyEdition(before,{after,signedPath:'v1'},signal())
     readAlbums.mockResolvedValueOnce([current])
     expect(await check()).toBe(true)
     readAlbums.mockResolvedValueOnce([current]).mockResolvedValueOnce([{...current,ipfsHash:old}])

@@ -6,6 +6,7 @@ import { accountStorage, accountStorageKey } from './storage'
 
 export const accountState = shallowRef<AccountState>({ status: 'idle' })
 export const accountRevision = shallowRef(0)
+export const receiptRevision = shallowRef(0)
 export const invitationRules = shallowRef<InvitationRules>()
 
 export function observeInvitationRules(body: Uint8Array | 'pending' | undefined) {
@@ -58,7 +59,7 @@ async function exclusive<T>(run: () => Promise<T>, parent?: AbortSignal, lockWai
 }
 
 // Messages are invalidation hints only. Never send an account, credential or balance.
-function notify(event: 'changed' | 'wallet') {
+function notify(event: 'changed' | 'wallet' | 'displayed') {
   try {
     channel?.postMessage(event)
   } catch {
@@ -87,6 +88,10 @@ export const accountSession = new AccountSession({
   },
   onAccountChangeRequested: () => { accountRevision.value++ },
   onWalletChange: () => notify('wallet'),
+  onDisplayChange() {
+    receiptRevision.value++
+    notify('displayed')
+  },
   onState: render,
 })
 
@@ -103,6 +108,7 @@ if (channel) {
   channel.onmessage = ({ data }) => {
     // An idle tab hasn't passed configuration checks. Startup will read the record.
     if (data === 'changed' && accountState.value.status !== 'idle') void accountSession.storageChanged()
+    if (data === 'displayed') receiptRevision.value++
     if (data !== 'wallet' || accountState.value.status !== 'signed-in') return
     accountSession.invalidateWallet()
     stale = true

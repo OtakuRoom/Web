@@ -1,46 +1,16 @@
 <script setup lang="ts">
-import { computed, shallowRef } from 'vue'
 import { useRoute } from 'vue-router'
 import { previewSourceNames } from '../app/runtime'
 import { t } from '../locales'
 import ResumeLink from '../records/ResumeLink.vue'
 import Icon from '../ui/Icon.vue'
 import AccountNotice from './AccountNotice.vue'
-import { accountSession } from './browser'
-import { coins, labels } from './labels'
+import { labels } from './labels'
 import { accountLink } from './links'
-import { onAccountExit, signedIn } from './view'
+import { signedIn } from './view'
+import WalletRow from './WalletRow.vue'
 
 const route = useRoute()
-const request = shallowRef<AbortController>()
-const failed = shallowRef<typeof signedIn.value>()
-const issue = computed(() => {
-  const account = signedIn.value
-  if (!account || request.value) return
-  if (failed.value === account) return labels.value.balanceFailed
-  if (typeof account.issue === 'number') return labels.value.serviceError + ' ' + account.issue
-  if (account.issue === 'unknown-outcome') return labels.value.purchaseUncertain
-  if (account.issue === 'not-enough-coin') return labels.value.lowBalance
-})
-
-onAccountExit(() => {
-  request.value?.abort()
-  request.value = undefined
-  failed.value = undefined
-})
-
-async function refreshBalance() {
-  if (request.value || !signedIn.value) return
-  const operation = new AbortController()
-  request.value = operation
-  failed.value = undefined
-  try {
-    await accountSession.refreshBalance(operation.signal)
-    if (signedIn.value?.coin !== undefined && signedIn.value.issue === undefined) return
-  } catch { /* Lock or storage failure may preclude a wallet update. */ }
-  finally { if (request.value === operation) request.value = undefined }
-  if (!operation.signal.aborted) failed.value = signedIn.value
-}
 </script>
 
 <template>
@@ -66,19 +36,7 @@ async function refreshBalance() {
         <section>
           <h2>{{ t.wallet }}</h2>
           <div class="card">
-            <div class="account-wallet list-row" :aria-busy="!!request">
-              <Icon name="coin" />
-              <div class="balance">
-                <strong aria-live="polite">{{ signedIn.coin === undefined ? labels.balanceMissing : coins(signedIn.coin) }}</strong>
-                <p v-if="signedIn.lastCost !== undefined" class="muted">{{ labels.lastCost }} · {{ coins(signedIn.lastCost) }}</p>
-                <p v-if="issue" role="status" class="danger">{{ issue }}</p>
-              </div>
-              <button type="button" class="icon-button" :disabled="!!request" :aria-label="labels.refreshBalance"
-                      :title="labels.refreshBalance" @click="refreshBalance">
-                <span v-if="request" class="spinner" />
-                <Icon v-else name="refresh" />
-              </button>
-            </div>
+            <WalletRow />
             <RouterLink class="list-row" :to="accountLink(route, '/account/invitations')" data-place="invitations">
               <Icon name="key" />{{ t.invitation }}<Icon class="muted" name="right" />
             </RouterLink>
@@ -105,12 +63,9 @@ h2 { color: var(--primary); margin: 0 0 7px 12px; font-size: .97rem }
 .list-row { padding-inline: 16px }
 .list-row + .list-row { border-top: 1px solid var(--line); border-top-left-radius: 0; border-top-right-radius: 0 }
 a.list-row > :last-child { margin-inline-start: auto }
-.profile, .balance { font-variant-numeric: tabular-nums }
-.profile { gap: 16px; padding-block: 16px }
-.profile > div, .balance { flex: 1; min-width: 0 }
+.profile { gap: 16px; padding-block: 16px; font-variant-numeric: tabular-nums }
+.profile > div { flex: 1; min-width: 0 }
 .avatar { display: grid; place-items: center; flex: none; width: 56px; aspect-ratio: 1; background: var(--tonal); color: var(--on-tonal); border-radius: 50% }
-.account-wallet { padding-block: 8px; padding-inline-end: 8px }
-.balance strong { font-weight: 600; font-size: 1.13rem }
-.balance p, .profile .muted { font-size: .91rem }
+.profile .muted { font-size: .91rem }
 .account-card > :deep(.resume-link) { max-width: none }
 </style>

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { mediaIssue } from '../media/native-assets'
 import { openVideo, prepareVideo } from '../media/video-bridge'
+import { bindVideoSeek, seekClock, type SeekPreview } from './video-seek'
 import Icon from '../ui/Icon.vue'
 import { labels } from './labels'
 import { hasPixels } from './visibility'
@@ -22,7 +23,7 @@ const emit = defineEmits<{
   ready: [video: HTMLVideoElement]
   lost: []
   position: [state: Playback]
-  error: []
+  error: [retryable: boolean]
 }>()
 const player = ref<HTMLVideoElement>()
 const revision = ref(0)
@@ -47,11 +48,21 @@ let hint: ReturnType<typeof setTimeout> | undefined
 let awaiting: 'start' | 'buffer' | 'seek' | undefined
 let previousTime = 0
 let displayed = false
+let seek: ReturnType<typeof bindVideoSeek> | undefined
+const preview = ref<SeekPreview>()
+const canSeek = computed(() => ready.value && !props.blocked && !retrying.value &&
+  (!feedback.value || feedback.value === 'seeking' || feedback.value === 'waiting'))
+let muted = props.initial?.muted
+let volume = props.initial?.volume
 
 function snapshot() {
   const el = player.value
-  if (el && ready.value && Number.isFinite(el.currentTime) && !el.error) elapsed.value = el.currentTime
-  return { time: elapsed.value, rate: rate.value }
+  if (el && events && !events.signal.aborted) {
+    if (ready.value && Number.isFinite(el.currentTime) && !el.error) elapsed.value = el.currentTime
+    muted = el.muted
+    volume = el.volume
+  }
+  return { time: elapsed.value, rate: rate.value, muted, volume }
 }
 
 function clearTimers() {
@@ -61,13 +72,14 @@ function clearTimers() {
 }
 
 function fail(reason: Feedback) {
+  seek?.reset()
   clearTimers()
   awaiting = undefined
   retrying.value = false
   feedback.value = reason
   displayed = false
   emit('lost')
-  emit('error')
+  emit('error', canRetry.value)
 }
 
 function buffering(reason: 'start' | 'buffer' | 'seek') {
@@ -87,6 +99,7 @@ function buffering(reason: 'start' | 'buffer' | 'seek') {
 }
 
 function pause() {
+  seek?.reset()
   player.value?.pause()
   emit('position', snapshot())
 }
@@ -113,6 +126,24 @@ async function attach() {
   events = new AbortController()
   const { signal } = events
   const listen = (name: string, fn: () => void) => el.addEventListener(name, fn, { signal })
+  const item = props.item
+  seek = bindVideoSeek(el, signal, () => player.value === el && item === props.item && canSeek.value,
+    value => { preview.value = value })
+  // Restore sound before the new stream can play. Some devices own their volume.
+  if (volume !== undefined && volume !== el.volume) {
+    try { el.volume = volume } catch { /* System volume only. */ }
+  }
+  if (muted !== undefined) el.muted = muted
+  let lastRate = el.playbackRate
+  // WebKit can unmute on playback at a non-default rate and on speed changes.
+  // Leave explicit native mute/unmute events alone at a steady playback rate.
+  function preserveMute() {
+    if (muted && el && !el.muted) el.muted = true
+  }
+  listen('volumechange', () => {
+    if (el.playbackRate !== lastRate) preserveMute()
+    emit('position', snapshot())
+  })
   let firstMetadata = true
   let resumingStream = false
 
@@ -165,9 +196,12 @@ async function attach() {
     if (time > 0 && Number.isFinite(el.duration)) el.currentTime = Math.min(time, el.duration)
   })
   listen('play', () => {
+    if (el.playbackRate !== 1) preserveMute()
     if (props.blocked || document.hidden || document.querySelector('dialog[open]')) pause()
   })
   listen('ratechange', () => {
+    if (el.playbackRate !== lastRate) preserveMute()
+    lastRate = el.playbackRate
     if (ready.value && el.playbackRate > 0 && Number.isFinite(el.playbackRate)) {
       rate.value = el.playbackRate
       emit('position', snapshot())
@@ -267,11 +301,11 @@ async function reload() {
   await attach()
 }
 
-function nudge(amount: number) {
-  const el = player.value
-  if (ready.value && el && Number.isFinite(el.duration)) {
-    el.currentTime = Math.max(0, Math.min(el.duration, el.currentTime + amount))
-  }
+function nudge(event: MouseEvent, amount: number) {
+  // WebKit does not always focus a clicked button.
+  const button = event.currentTarget as HTMLButtonElement
+  button.focus({ preventScroll: true })
+  seek?.nudge(amount)
 }
 
 function changeSpeed() {
@@ -297,18 +331,26 @@ defineExpose({ pause, snapshot })
       <button v-if="canRetry" class="button tonal" :aria-disabled="retrying" @click="reload">
         {{ labels.reloadVideo }}
       </button>
-      <a v-else-if="permanent && appUrl" class="button tonal" :href="appUrl" target="_blank" rel="noopener noreferrer">
+      <a v-else-if="permanent && appUrl && feedback !== 'assets'" class="button tonal" :href="appUrl" target="_blank" rel="noopener noreferrer">
         {{ labels.app }}
       </a>
     </div>
+    <div v-if="preview && !message" class="video-feedback video-seek" aria-hidden="true">
+      <p><strong>{{ preview.delta > 0 ? '+' : '' }}{{ preview.delta }} s</strong><br>
+        {{ seekClock(preview.time) }} / {{ seekClock(preview.duration) }}</p>
+    </div>
     <div v-show="!hideTools" class="video-extra">
-      <button class="icon-button" :aria-label="labels.rewind" :title="labels.rewind" :disabled="!ready" @click="nudge(-5)">
+      <button class="icon-button" :aria-label="labels.rewind" aria-keyshortcuts=", Control+,"
+              :title="labels.rewind + ' (,) · ' + labels.rewind30 + ' (Ctrl+,)'"
+              :disabled="!canSeek" @click="nudge($event, -5)">
         <Icon name="previous" :size="19" />5
       </button>
       <select v-model.number="rate" :aria-label="labels.speed" :title="labels.speed" @change="changeSpeed">
         <option v-for="choice of rates" :key="choice" :value="choice">{{ choice }}×</option>
       </select>
-      <button class="icon-button" :aria-label="labels.forward" :title="labels.forward" :disabled="!ready" @click="nudge(5)">
+      <button class="icon-button" :aria-label="labels.forward" aria-keyshortcuts=". Control+."
+              :title="labels.forward + ' (.) · ' + labels.forward30 + ' (Ctrl+.)'"
+              :disabled="!canSeek" @click="nudge($event, 5)">
         5<Icon name="next" :size="19" />
       </button>
     </div>
@@ -328,6 +370,9 @@ defineExpose({ pause, snapshot })
   color-scheme: dark;
 }
 video { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.single video, .cascade video { touch-action: pan-y pinch-zoom; }
+.video-seek { font-variant-numeric: tabular-nums; }
+.video-seek strong { font-size: 18px; }
 .video-extra { display: flex; align-items: center; justify-content: center; gap: 20px; min-height: 44px; }
 .video-extra .icon-button { width: 54px; gap: 0; font-variant-numeric: tabular-nums; font-size: 13px; }
 select { padding-inline: 8px; min-height: 44px; border-radius: 8px; background: #2d2933; }

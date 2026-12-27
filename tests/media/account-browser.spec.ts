@@ -505,6 +505,221 @@ test('invitation field rejects self and overlong codes and clears accidental sig
   expect(await page.evaluate(()=>localStorage.getItem('test-invite-count'))).toBe('1')
 })
 
+test('pasting an official invite fills only the code and still requires review', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'en'))
+  await prepare(page, '/account/invitations', true)
+  await start(page)
+  await setRewardRules(page)
+  const input = page.getByRole('textbox')
+  const submit = page.locator('[data-intent="review-invitation"]')
+  const code = 'io2r' + 'b'.repeat(26)
+  // Canonical synthetic IPNS name. It must never become a subscription or part of the draft.
+  const source = 'k2k4r8l1kcrswyjmh3p1u1wn01uhz4yvd7h9d3c1qeabov6izmly3801'
+  const home = 'https://www.otakuroom.net'
+  const link = home + '/download_last?dl=portable&invitation=' + code + '&source=' + source
+  let external = 0
+  const origin = new URL(page.url()).origin
+  page.on('request', request => { if (new URL(request.url()).origin !== origin) external++ })
+  await input.fill('unfinished')
+  expect(await pasteBlocked(input, link)).toBe(true)
+  await expect(input).toHaveValue(code)
+  expect(await pasteBlocked(input, home + '?invitation=' + code)).toBe(true)
+  await expect(input).toHaveValue(code)
+  await expect(submit).toBeEnabled()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('test-invite-count'))).toBeNull()
+  await input.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('code')).toHaveText(code)
+  await expect(dialog).toContainText('8 coins')
+  await setRewardRules(page, 'pending')
+  await expect(dialog).toHaveCount(0)
+  await expect(input).toHaveValue(code)
+  await input.press('Enter')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(input).toHaveValue(code)
+  for (const bad of [
+    link + '&invitation=' + code, link.replace('www.', 'go.'),
+    home + '/?invitation=' + code + '&source=' + 'x'.repeat(32),
+  ]) {
+    expect(await pasteBlocked(input, bad)).toBe(true)
+    await expect(input).toHaveValue('')
+    await expect(submit).toBeDisabled()
+  }
+  const album = 'bafkreib6hy7d4pr6hy7d4pr6hy7d4pr6hy7d4pr6hy7d4pr6hy7d4pr6hy'
+  for (const path of ['album/view/' + album, 'source/view/' + source]) {
+    const regular = 'https://go.otakuroom.net/' + path + '?_invitation=' + code
+    expect(await pasteBlocked(input, regular)).toBe(true)
+    await expect(input).toHaveValue('')
+    await expect(input).toHaveAccessibleDescription(/complete invitation link/)
+    await expect(submit).toBeDisabled()
+    expect(await pasteBlocked(input, regular + '&extra=' + 'x'.repeat(32))).toBe(true)
+    await expect(input).toHaveAccessibleDescription(/sign-in token.*cleared/)
+  }
+  expect(await pasteBlocked(input, home + '/?invitation=' + 'io2r' + 'a'.repeat(26))).toBe(true)
+  await expect(input).toHaveAccessibleDescription(/another person/)
+  await expect(submit).toBeDisabled()
+  expect(await pasteBlocked(input, 'x'.repeat(32))).toBe(true)
+  await expect(input).toHaveAccessibleDescription(/sign-in token.*cleared/)
+  expect(await pasteBlocked(input, code)).toBe(false)
+  await input.fill(link)
+  await expect(input).toHaveValue(code)
+  await expect(page).toHaveURL('/account/invitations')
+  expect(await page.evaluate(key => {
+    const saved = JSON.stringify([localStorage, sessionStorage, history.state])
+    return !saved.includes(key) && !saved.includes('www.otakuroom.net') && !localStorage.getItem('test-invite-count')
+  }, source)).toBe(true)
+  expect(external).toBe(0)
+})
+
+test('copy invite link uses the verified own code only and offers a local fallback', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('otakuroom-language', 'en')
+    let copies = 0
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      async writeText(value: string) {
+        const code = 'io2r' + 'a'.repeat(26)
+        if (++copies > 2) throw Error('Clipboard unavailable')
+        document.documentElement.dataset.correctCopy = String(value === (copies === 1 ? code :
+          'https://www.otakuroom.net/?invitation=' + code)) + '-' + copies
+      },
+    } })
+  })
+  await page.setViewportSize({ width: 320, height: 568 })
+  await prepare(page, '/account/invitations?source=ignored', true)
+  await start(page)
+  const copyLink = page.getByRole('button', { name: 'Copy invite link' })
+  await expect(page.locator('html')).not.toHaveAttribute('data-correct-copy')
+  await page.locator('[data-intent="copy-invitation"]').click()
+  await expect(page.locator('html')).toHaveAttribute('data-correct-copy', 'true-1')
+  await copyLink.click()
+  await expect(page.locator('html')).toHaveAttribute('data-correct-copy', 'true-2')
+  const manual = page.getByRole('textbox', { name: 'Invite Link', exact: true })
+  await expect(manual).toHaveCount(0)
+  await copyLink.press('Enter')
+  await expect(manual).toBeFocused()
+  await expect(manual).not.toBeEditable()
+  await expect(manual).toHaveAccessibleDescription(/copy it manually/)
+  await expect(manual).toHaveValue('https://www.otakuroom.net/?invitation=io2r' + 'a'.repeat(26))
+  expect(await manual.evaluate((field: HTMLTextAreaElement) => {
+    const box = field.getBoundingClientRect()
+    return field.selectionStart === 0 && field.selectionEnd === field.value.length &&
+      field.scrollHeight <= field.clientHeight && field.scrollWidth <= field.clientWidth &&
+      box.top >= document.querySelector('.site-header')!.getBoundingClientRect().bottom &&
+      box.bottom <= document.querySelector('.site-nav')!.getBoundingClientRect().top
+  })).toBe(true)
+  await expect(page.locator('.basics a')).toHaveCount(0)
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    Reflect.deleteProperty(document, 'hidden')
+  })
+  await expect(manual).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('test-invite-count'))).toBeNull()
+})
+
+test('an unverified copy or late clipboard denial after switching account never reveals a link', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('otakuroom-language', 'en')
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText() {
+        document.documentElement.dataset.copyPending = 'yes'
+        return new Promise<void>((_, reject) => {
+          window.addEventListener('finish-copy', () => reject(Error('Clipboard denied')), { once: true })
+        })
+      },
+    } })
+  })
+  await prepare(page, '/account/invitations', true)
+  await start(page)
+  const copyLink = page.getByRole('button', { name: 'Copy invite link' })
+  const manual = page.locator('.basics textarea')
+  await page.evaluate(async () => {
+    const { accountSession } = await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+    const copy = accountSession.copyInvitationCode.bind(accountSession)
+    accountSession.copyInvitationCode = async () => {
+      accountSession.copyInvitationCode = copy
+      throw Error('Cannot verify saved account.')
+    }
+  })
+  await copyLink.click()
+  await expect(copyLink).toBeEnabled()
+  await expect(page.locator('html')).not.toHaveAttribute('data-copy-pending')
+  await expect(page.locator('.basics')).toContainText('Invitation codes are unavailable')
+  await expect(manual).toHaveCount(0)
+  await copyLink.press('Enter')
+  await expect(page.locator('html')).toHaveAttribute('data-copy-pending', 'yes')
+  await page.evaluate(async () => {
+    const { accountState } = await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+    if (accountState.value.status !== 'signed-in') throw Error('Missing fixture')
+    // Preserve the code while switching owners to exercise the account guard.
+    accountState.value = { ...accountState.value, userId: 'another-fixture' }
+    window.dispatchEvent(new Event('finish-copy'))
+  })
+  await expect(copyLink).toBeEnabled()
+  await expect(manual).toHaveCount(0)
+  await expect(page.locator('.basics')).not.toContainText('otakuroom.net')
+})
+
+for (const format of ['link', 'code'] as const) {
+  test(`pending invitation clipboard (${format}) leaves the other tab free to change accounts`, async ({ page, context }) => {
+    await page.addInitScript(kind => {
+      localStorage.setItem('otakuroom-language', 'en')
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText(value: string) {
+          const code = 'io2r' + 'a'.repeat(26)
+          const expected = kind === 'link' ? 'https://www.otakuroom.net/?invitation=' + code : code
+          if (value !== expected) throw Error('Unexpected synthetic invitation')
+          document.documentElement.dataset.copyPending = 'yes'
+          return new Promise<void>((resolve, reject) => {
+            window.addEventListener('finish-copy', () => {
+              if (kind === 'link') reject(Error('Clipboard denied'))
+              else resolve()
+            }, { once: true })
+          })
+        },
+      } })
+    }, format)
+    await prepare(page, '/account/invitations', true)
+    await start(page)
+    const other = await context.newPage()
+    await prepare(other, '/account/security', true)
+    await start(other)
+    await expect(other.locator('.identity')).toContainText('test-user')
+    await page.bringToFront()
+    const copy = page.locator(format === 'link' ? '[data-intent=copy-invitation-link]' : '[data-intent=copy-invitation]')
+    await copy.click()
+    await expect(page.locator('html')).toHaveAttribute('data-copy-pending', 'yes')
+
+    // Keep the original tab visible. Switching focus could mask a pending native prompt.
+    const status = await other.evaluate(async kind => {
+      const { accountSession, accountState } = await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+      if (kind === 'link') await accountSession.signOut()
+      else await accountSession.signIn('z'.repeat(32))
+      return accountState.value
+    }, format)
+    if (format === 'link') expect(status).toEqual({ status: 'signed-out' })
+    else expect(status).toMatchObject({ status: 'signed-in', userId: 'test-second-user' })
+    await expect(page.getByRole('status')).toHaveText('Not signed in')
+
+    // Both synthetic users have the same code. A late rejection must not
+    // reveal a manual link, and success must not be reported to the new user.
+    await page.evaluate(async () => {
+      const { accountSession } = await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+      await accountSession.signIn('z'.repeat(32))
+    })
+    await expect.poll(() => state(page)).toMatchObject({ status: 'signed-in', userId: 'test-second-user' })
+    await expect(copy).toBeEnabled()
+    await page.evaluate(async () => {
+      window.dispatchEvent(new Event('finish-copy'))
+      await new Promise<void>(done => requestAnimationFrame(() => done()))
+    })
+    await expect(page.locator('.basics [aria-live]')).toHaveText('')
+    await expect(page.locator('.basics textarea')).toHaveCount(0)
+    expect(await page.evaluate(() => localStorage.getItem('test-invite-count'))).toBeNull()
+  })
+}
+
 test('a change of terms or account invalidates an open invitation confirmation',async({page,context})=>{
   await context.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await prepare(page,'/account/invitations',true)

@@ -255,6 +255,11 @@ onBeforeUnmount(() => {
 .card-artwork.fill { position: absolute; inset: 0; height: auto }
 .card-artwork:focus-visible { outline-offset: -3px }
 img, .initial { width: 100%; height: 100% }
+:root[data-blur-cover] .card-artwork.album > img {
+  filter: blur(var(--cover-blur));
+  pointer-events: none;
+  -webkit-touch-callout: none;
+}
 .initial {
   display: grid;
   place-items: center;

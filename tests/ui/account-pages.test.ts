@@ -11,7 +11,7 @@ import InvitationPage from '../../src/account/InvitationPage.vue'
 import SecurityPage from '../../src/account/SecurityPage.vue'
 import { accountSession, accountState, invitationRules } from '../../src/account/browser'
 import { labels, rewardText } from '../../src/account/labels'
-import { accountLink, giftSource } from '../../src/account/links'
+import { accountLink, giftSource, walletSources } from '../../src/account/links'
 import { canSignIn } from '../../src/account/view'
 import { catalogSources } from '../../src/catalog/policy'
 import { locale, t } from '../../src/locales'
@@ -76,7 +76,19 @@ describe('account navigation', () => {
       expect(account).toBe('/account?source=')
       expect(giftSource(source, [first])).toBeUndefined()
       expect(giftSource(routes.resolve(account), [first])).toBeUndefined()
+      expect(walletSources(routes.resolve(account), [first, second])).toEqual([])
     }
+  })
+
+  it('shows wallet markers for the configured catalog or the one explicit publication only', () => {
+    const routes = router()
+    const page = routes.resolve('/account')
+    const catalog = [first, second]
+    expect(walletSources(page, catalog)).toBe(catalog)
+    const specific = routes.resolve('/account?source=/ipns/' + second)
+    expect(walletSources(specific, catalog)).toEqual([second])
+    expect(walletSources(specific, [first])).toEqual([])
+    expect(walletSources(page, [])).toEqual([])
   })
 
   it('uses one eligible official source or a matching hint, never a blocked or foreign source', () => {

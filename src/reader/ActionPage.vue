@@ -25,7 +25,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   ready: [element: Element]
   lost: []
-  error: []
+  error: [retryable: boolean]
   repair: []
   position: [value: NonNullable<ReadingPosition['video']>]
 }>()
@@ -36,6 +36,7 @@ const body = ref('')
 const rich = ref(false)
 const uri = ref('')
 const issue = ref<MediaProblem | 'blank'>()
+const retryable = computed(() => issue.value === 'read' || issue.value === 'decode')
 const decoded = ref(false)
 const title = computed(() => props.item.label || labels.value.page.replace('{n}', String(props.index + 1)))
 const shape = ref(props.initialRatio ?? 0)
@@ -59,7 +60,7 @@ function fail(reason: MediaProblem | 'blank') {
   issue.value = reason
   decoded.value = false
   emit('lost')
-  emit('error')
+  emit('error', retryable.value)
 }
 
 function ready(element: Element) {
@@ -147,16 +148,16 @@ defineExpose({ shape, pause: () => player.value?.pause(), snapshot: () => player
   <div class="reader-action" :class="{ failed: issue, distant: !near }" :style="hint" :data-page="index">
     <div v-if="issue && near" class="reader-message">
       <p role="status">{{ labels[issue] }}</p>
-      <button v-if="issue === 'read' || issue === 'decode'" class="button tonal"
+      <button v-if="retryable" class="button tonal"
               :aria-disabled="repairing" @click="!repairing && emit('repair')">
         <span v-if="repairing" class="spinner" /><Icon v-else name="retry" :size="17" />{{ labels.reload }}
       </button>
-      <a v-if="appUrl && issue !== 'read' && issue !== 'decode'" :href="appUrl" tabindex="0" class="button" target="_blank" rel="noopener noreferrer">{{ labels.app }}</a>
+      <a v-else-if="appUrl && issue !== 'assets'" :href="appUrl" tabindex="0" class="button" target="_blank" rel="noopener noreferrer">{{ labels.app }}</a>
     </div>
     <template v-else-if="near">
       <VideoPlayer v-if="videoAction(item)" ref="player" :item="item" :title="title" :app-url="appUrl"
                    :blocked="blocked" :initial="initial" :hide-tools="hideTools"
-                   @ready="ready" @position="emit('position', $event)" @error="emit('error')" @lost="emit('lost')" />
+                   @ready="ready" @position="emit('position', $event)" @error="emit('error', $event)" @lost="emit('lost')" />
       <template v-else>
         <img v-if="uri" :key="uri" :src="uri" :alt="title" decoding="async" draggable="false"
              @load="imageLoaded" @error="fail('decode')">

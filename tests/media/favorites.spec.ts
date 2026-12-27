@@ -133,7 +133,7 @@ function watchlistCatalog(mode = '') {
     export * from '/fixture-account.js'
     const mode=${JSON.stringify(mode)}, versions=${JSON.stringify(editions)}, hashes=${JSON.stringify(hashes)}
     const name='${publisher}'
-    const source={sourceName:name, name:'本机来源', tags:{}, tagIds:[], filters:[], manifests:[]}
+    const source={sourceName:name, signedPath:'/ipfs/'+hashes[0], name:'本机来源', tags:{}, tagIds:[], filters:[], manifests:[]}
     export const previewSourceNames=(group='all')=>group==='all'?[name]:[]
     export const loadSourceNames=async()=>previewSourceNames()
     function album(index) {
@@ -152,11 +152,12 @@ function watchlistCatalog(mode = '') {
       const albums=[album(0),album(reads>1 && mode==='changed'?3:2)]
       if (mode==='signer') albums[1].signer='${otherSigner}'
       if (mode==='ambiguous') albums.push(album(3))
-      return {source,albums,partial:reads===1 && mode==='partial'}
+      const publication=reads>1 && mode==='reissued'?{...source,signedPath:'/ipfs/'+hashes[3]}:source
+      return {source:publication,albums,partial:reads===1 && mode==='partial'}
     }`
 }
 
-for(const mode of ['update','changed','partial','stopped','other tab','storage','signer','ambiguous']){
+for(const mode of ['update','changed','reissued','partial','stopped','other tab','storage','signer','ambiguous']){
   test('checking favorite albums: '+mode,async({page,context})=>{
     await page.setViewportSize(mode==='changed'||mode==='other tab'?{width:1440,height:900}:{width:390,height:844})
     const body=watchlistCatalog(mode)
@@ -233,7 +234,7 @@ for(const mode of ['update','changed','partial','stopped','other tab','storage',
       }
     },key)
     await dialog.getByRole('button',{name:'更新关注'}).click()
-    if(mode==='changed'||mode==='storage'){
+    if(mode==='changed'||mode==='reissued'||mode==='storage'){
       await expect(page.getByText(mode==='storage'?/未能保存关注更改/:/已保留原关注/)).toBeVisible()
       return verify(2)
     }

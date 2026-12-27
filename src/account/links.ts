@@ -27,6 +27,13 @@ export function accountLink(route: Origin, path: AccountPath) {
   return key === undefined ? path : path + '?source=' + key
 }
 
+/** A malformed or excluded source must never widen a wallet view. */
+export function walletSources(route: Origin, candidates: readonly string[]) {
+  const key = hint(route)
+  if (key === undefined) return candidates
+  return key && candidates.includes(key) ? [key] : []
+}
+
 /** Candidates have already passed the signed policy and site configuration. */
 export function giftSource(route: Origin, candidates: readonly string[], readerSource?: string) {
   const key = hint(route, readerSource)

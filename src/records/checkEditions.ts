@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { accountRevision } from '../account/browser'
 import { loadSource, loadSourceNames, sourceCatalogRevision, type SourceView } from '../app/runtime'
 import { abortScope, waitFor } from '../network/abort-scope'
-import { favoriteSource, inspectEdition, previousEdition, rememberArtwork } from './edition'
+import { favoriteSource, inspectEdition, previousEdition, rememberArtwork, type EditionOffer } from './edition'
 import { inScope, waiting } from './scope'
 import { favorites, favoritesUnavailable, type FavoriteEntry } from './storage'
 
@@ -21,7 +21,7 @@ export function useEditionCheck() {
   const checked = ref(false)
   const checking = ref(false)
   const done = ref(0)
-  const updates = shallowRef(new Map<string, FavoriteEntry>())
+  const updates = shallowRef(new Map<string, EditionOffer>())
   const incomplete = shallowRef(new Set<string>())
   const partial = new Map<string, SourceView>()
   let controller: AbortController | undefined
@@ -81,7 +81,7 @@ export function useEditionCheck() {
               if (result === 'current') rememberArtwork(albums[0])
               else if (result !== 'unverified' && previousEdition(result) === row) {
                 rememberArtwork(albums[0])
-                next.set(row.path, result)
+                next.set(row.path, { after: result, signedPath: view.source.signedPath })
               } else complete = false
             }
             if (complete) missing.delete(name)

@@ -12,13 +12,14 @@ import { favorites, history as visits } from '../records/storage'
 import Artwork from '../ui/Artwork.vue'
 import Icon from '../ui/Icon.vue'
 import ShareButton from '../ui/ShareButton.vue'
+import AlbumActions from './AlbumActions.vue'
 import AlbumFilters from './AlbumFilters.vue'
 import AlbumShelf from './AlbumShelf.vue'
 import AlbumTile from './AlbumTile.vue'
 import { activeFilters, initialQuery, pageSize, pathFor, shelfAlbums, shelfKeys, useGallery, type Shelf } from './gallery'
 import { gallery } from './galleryLabels'
 import { categoryOptions, status } from './labels'
-import { emptyAlbumQuery } from './query'
+import { emptyAlbumQuery, type AlbumEntry } from './query'
 import SourceFacts from './SourceFacts.vue'
 import { sourceLabels } from './sourceLabels'
 import SourceSubscription from './SourceSubscription.vue'
@@ -36,7 +37,7 @@ const globalSearch = computed(() => route.name === 'search' && !selected.value)
 const readQuery = () => initialQuery(route.query, category?.id, globalSearch.value)
 const {
   query, sources, names, loading, waiting, failed, slow, offline, partial, shown, refresh, entries, results,
-  deferred, accept, interact,
+  deferred, accept, interact, currentPublication,
 } = useGallery(route.path, invalid ? '' : scoped, readQuery(), selected)
 watch([visits, favorites], preserveListFocus)
 const source = computed(() => scoped ? sources.value[0] : undefined)
@@ -80,6 +81,11 @@ const overview = computed(() => current.value === 1 && shelves.value.length > 0)
 const filtered = computed(() => query.value.name.trim() || activeFilters(query.value, categoryPage))
 const partialAlbums = computed(() => shown.value.some(item => item.partial))
 const gridHead = ref<HTMLElement>()
+const actions = ref<InstanceType<typeof AlbumActions>>()
+
+function showActions(item: AlbumEntry, anchor: HTMLButtonElement) {
+  actions.value?.open(item, anchor)
+}
 
 function snapshot() {
   return { gallery: JSON.parse(JSON.stringify(query.value)) }
@@ -138,7 +144,8 @@ watch(() => route.fullPath, () => {
       </div>
       <div class="row actions">
         <SourceSubscription :name="source.sourceName" :title="source.name" />
-        <FollowButton :entry="entry" compact />
+        <FollowButton v-if="actions?.watchlist" :entry="entry" :signed-path="source.signedPath" compact :shared="actions.watchlist"
+                      @select="actions.selectSource(source, $event)" />
         <ShareButton :target="{ kind: 'source', sourceName: source.sourceName }" compact />
       </div>
       <div v-if="source.description" class="intro">
@@ -173,7 +180,7 @@ watch(() => route.fullPath, () => {
     </div>
     <template v-if="overview">
       <AlbumShelf v-for="row in shelves" :key="row.key" :name="row.key" :title="titles[row.key]"
-                  :albums="row.albums" @all="navigate(row.key)" />
+                  :albums="row.albums" @all="navigate(row.key)" @more="showActions" />
     </template>
     <div v-if="selected || results.length" ref="gridHead" tabindex="-1" class="grid-heading row"
          :class="{ 'sr-only': !selected && !overview && pageCount <= 1 }">
@@ -192,7 +199,7 @@ watch(() => route.fullPath, () => {
     <template v-else>
       <ul class="album-grid">
         <li v-for="item of visible" :key="pathFor(item)" class="gallery-card">
-          <AlbumTile :album="item.album" :source="item.source" />
+          <AlbumTile :album="item.album" :source="item.source" actions @more="showActions(item, $event)" />
         </li>
       </ul>
       <div v-if="pageCount > 1" class="row pagination">
@@ -205,6 +212,7 @@ watch(() => route.fullPath, () => {
         </button>
       </div>
     </template>
+    <AlbumActions :key="route.fullPath" ref="actions" :items="results" :current="currentPublication" />
   </section>
 </template>
 

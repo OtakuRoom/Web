@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { languageTag, t } from '../locales'
 import Icon from '../ui/Icon.vue'
 import { useEditionCheck } from './checkEditions'
+import type { EditionOffer } from './edition'
 import { labels } from './labels'
 import RecordAccess from './RecordAccess.vue'
 import RecordLink from './RecordLink.vue'
@@ -32,9 +33,9 @@ function remove(before: FavoriteEntry, at: number) {
   index = at
   void actions.value?.apply({ before })
 }
-function offerUpdate(before: FavoriteEntry, after: FavoriteEntry, at: number) {
+function offerUpdate(before: FavoriteEntry, offer: EditionOffer, at: number) {
   index = at
-  actions.value?.confirm(before, after)
+  actions.value?.confirm(before, offer)
 }
 async function focusRow(edit: FavoriteEdit) {
   await nextTick()

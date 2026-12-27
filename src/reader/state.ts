@@ -13,7 +13,7 @@ export interface ReadingPosition {
   zoom: number
   direction: ReadingDirection
   spread?: { width: number; ratios: readonly number[] }
-  video?: { time: number; rate: number }
+  video?: { time: number; rate: number; muted?: boolean; volume?: number }
 }
 
 export interface ReaderCanvas {

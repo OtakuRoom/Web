@@ -216,7 +216,7 @@ function backToAlbum() {
           <span>{{ !location?.scene && last !== undefined ? t.resume : labels.open }}</span>
           <span v-if="selected !== undefined">{{ selected + 1 }}</span>
         </button>
-        <FollowButton :entry="entry" compact />
+        <FollowButton :entry="entry" :signed-path="view.source.signedPath" compact />
         <ShareButton :target="{ kind: 'album', sourceName: album.sourceName, albumCid: album.ipfsHash }" compact />
         <button class="icon-button" type="button" :aria-label="labels.detail" :title="labels.detail"
                 aria-haspopup="dialog" @click="details = true"><Icon name="info" :size="21" /></button>

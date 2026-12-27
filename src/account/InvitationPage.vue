@@ -6,6 +6,7 @@ import Sheet from '../ui/Sheet.vue'
 import AccountNotice from './AccountNotice.vue'
 import { accountSession, invitationRules } from './browser'
 import { validInvitationCode, type InvitationResult } from './invitation'
+import { invitationFromLink, invitationLink, mayContainSignInId } from './invitation-link'
 import { coins, labels, rewardText } from './labels'
 import { onAccountExit, signedIn } from './view'
 
@@ -15,14 +16,15 @@ const uncertain = computed(() => !!signedIn.value?.invitationUncertain)
 const retryAllowed = computed(() => !!signedIn.value?.invitationRetryAllowed)
 const rules = computed(() => info.value && invitationRules.value && rewardText(invitationRules.value))
 const code = ref('')
-const warning = ref<'privateToken' | 'codeFormat'>()
+const warning = ref<'privateToken' | 'codeFormat' | 'invalidLink'>()
 const pending = ref<'exchange' | 'check' | 'copy'>()
 const confirmation = ref('')
 const result = ref<InvitationResult>()
-const copyStatus = ref<'copied' | 'copyFailed'>()
+const copyStatus = ref<{ label: 'copied' | 'copyFailed' | 'codesMissing'; link?: string }>()
 const receipt = ref<number>()
 const message = ref<HTMLElement>()
 const field = ref<HTMLInputElement>()
+const manualLink = ref<HTMLTextAreaElement>()
 let operation: AbortController | undefined
 let termsVersion = 0
 
@@ -79,26 +81,33 @@ watch([() => info.value?.bound, uncertain, retryAllowed], () => {
   confirmation.value = ''
 }, { flush: 'sync' })
 
-function edit(event: Event) {
-  const input = event.target as HTMLInputElement
-  result.value = undefined
-  warning.value = undefined
-  if (resemblesToken.test(input.value)) {
-    clearField()
-    warning.value = 'privateToken'
-  } else {
-    code.value = input.value
+// Only accept a complete validated invitation. Never keep a pasted URL as a draft.
+function intercept(value: string) {
+  if (blocked.value || confirmation.value || document.hidden) {
+    if (field.value) field.value.value = code.value
+    return true
   }
+  const extracted = invitationFromLink(value)
+  const secret = !extracted && mayContainSignInId(value)
+  const link = /[:/?&=#%\\]/.test(value)
+  if (!extracted && !secret && !link && !/[\r\n]/.test(value)) return false
+  result.value = undefined
+  code.value = extracted ?? ''
+  if (field.value) field.value.value = code.value
+  warning.value = extracted ? undefined : secret ? 'privateToken' : link ? 'invalidLink' : 'codeFormat'
+  return true
 }
 
-const resemblesToken = /[0-9A-Za-z]{32}/
+function edit(event: Event) {
+  const value = (event.target as HTMLInputElement).value
+  if (intercept(value)) return
+  result.value = undefined
+  warning.value = undefined
+  code.value = value
+}
+
 function paste(event: ClipboardEvent) {
-  const value = event.clipboardData?.getData('text/plain') ?? ''
-  const secret = resemblesToken.test(value)
-  if (!secret && !/[\r\n]/.test(value)) return
-  event.preventDefault()
-  clearField()
-  warning.value = secret ? 'privateToken' : 'codeFormat'
+  if (intercept(event.clipboardData?.getData('text/plain') ?? '')) event.preventDefault()
 }
 
 function review() {
@@ -107,20 +116,36 @@ function review() {
   }
 }
 
-async function copyCode() {
+async function copyCode(format: 'code' | 'link') {
   if (pending.value || !info.value || !signedIn.value || document.hidden) return
   const { signal } = operation = new AbortController()
   pending.value = 'copy'
   copyStatus.value = undefined
+  const owner = signedIn.value.userId
+  const expected = info.value.code
+  const active = () => !signal.aborted && !document.hidden &&
+    signedIn.value?.userId === owner && info.value?.code === expected
+  const origin = document.activeElement
   try {
-    await accountSession.copyInvitationCode(signedIn.value.userId, info.value.code, current => {
-      signal.throwIfAborted()
-      if (current !== info.value?.code || document.hidden) throw Error('Copy cancelled.')
-      return navigator.clipboard.writeText(current)
+    const copied = await accountSession.copyInvitationCode(owner, expected, async current => {
+      if (!active() || current !== expected) throw Error('Copy cancelled.')
+      const text = format === 'link' ? invitationLink(current) : current
+      await navigator.clipboard.writeText(text)
     }, signal)
-    if (!signal.aborted) copyStatus.value = 'copied'
+    if (!active()) return
+    if (!copied && format === 'link') {
+      copyStatus.value = { label: 'copyFailed', link: invitationLink(expected) }
+      await nextTick()
+      if (!active() || !manualLink.value) return
+      if (document.activeElement !== origin && document.activeElement !== document.body) return
+      manualLink.value.focus({ preventScroll: true })
+      manualLink.value.select()
+      manualLink.value.scrollIntoView({ block: 'center', inline: 'nearest' })
+    } else {
+      copyStatus.value = { label: copied ? 'copied' : 'copyFailed' }
+    }
   } catch {
-    if (!signal.aborted) copyStatus.value = 'copyFailed'
+    if (active()) copyStatus.value = { label: 'codesMissing' }
   } finally {
     if (!signal.aborted) pending.value = undefined
   }
@@ -209,10 +234,18 @@ async function submit(action: 'exchange' | 'check') {
           <div class="spread">
             <span>{{ labels.selfCode }}</span>
             <button class="icon-button" type="button" :aria-label="labels.copyCode" :title="labels.copyCode"
-                    :disabled="!!pending" data-intent="copy-invitation" @click="copyCode"><Icon name="copy" :size="21" /></button>
+                    :disabled="!!pending" data-intent="copy-invitation" @click="copyCode('code')"><Icon name="copy" :size="21" /></button>
           </div>
           <code class="invitation-code" dir="ltr">{{ info.code }}</code>
-          <p aria-live="polite">{{ copyStatus ? labels[copyStatus] : '' }}</p>
+          <button class="button" type="button" :disabled="!!pending" data-intent="copy-invitation-link" @click="copyCode('link')">
+            <Icon name="link" :size="20" />{{ labels.copyLink }}
+          </button>
+          <p :id="id + '-copy-note'" aria-live="polite">{{ copyStatus ? labels[copyStatus.label] : '' }}</p>
+          <label v-if="copyStatus?.link" class="stack manual-link">
+            {{ labels.inviteLink }}
+            <textarea ref="manualLink" class="field" rows="4" dir="ltr" readonly :value="copyStatus.link"
+                      :aria-describedby="id + '-copy-note'" autocomplete="off" spellcheck="false" />
+          </label>
         </div>
         <div class="spread"><span>{{ labels.invitedCount }}</span><b>{{ info.invitedCount }}</b></div>
       </div>
@@ -246,5 +279,7 @@ p + p { margin-top: 6px }
 form .button, .exchange > button { justify-self: start }
 input[aria-invalid=true] { border-color: var(--danger) }
 .outcome { padding: 10px; border-radius: 8px; background: var(--soft); scroll-margin-bottom: 74px }
+.manual-link { gap: 4px; margin-top: 8px }
+.manual-link textarea { resize: vertical }
 .invitation-code { display: block; width: fit-content; max-width: 100%; user-select: all; color: var(--primary); overflow-wrap: anywhere; font-size: clamp(.84rem, 4.25vw, 1.1rem) }
 </style>

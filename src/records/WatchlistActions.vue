@@ -6,17 +6,25 @@ import { languageTag, t } from '../locales'
 import { abortScope, waitFor } from '../network/abort-scope'
 import Icon from '../ui/Icon.vue'
 import Sheet from '../ui/Sheet.vue'
-import { favoriteSource, verifyEdition } from './edition'
+import { favoriteSource, verifyEdition, type EditionOffer, type FollowChoice } from './edition'
 import { labels } from './labels'
 import { inScope, waiting } from './scope'
 import { editFavorite, favorites, sameFavorite, type FavoriteEdit, type FavoriteEntry } from './storage'
 
-const emit = defineEmits<{ changed: [edit: FavoriteEdit] }>()
-const confirmation = shallowRef<{ before: FavoriteEntry; after: FavoriteEntry }>()
+const props = defineProps<{ announceAdd?: boolean; current?: () => boolean }>()
+const emit = defineEmits<{ changed: [edit: FavoriteEdit]; undoing: [] }>()
+type Change = FavoriteEdit & { signedPath?: string }
+const confirmation = shallowRef<EditionOffer & { before: FavoriteEntry }>()
 const busy = ref(false)
-type Message = 'conflict' | 'saveFailed' | 'changedEdition' | 'removedFavorite' | 'saved' | 'checking'
-const notice = shallowRef<{ message: Message; retry?: FavoriteEdit; undo?: FavoriteEdit }>()
+type Message = 'conflict' | 'saveFailed' | 'changedEdition' | 'removedFavorite' | 'addedFavorite' | 'saved' | 'checking' | 'saving'
+const notice = shallowRef<{ message: Message; retry?: Change; undo?: Change }>()
 let controller: AbortController | undefined
+
+watch(notice, (current, _, cleanup) => {
+  if (current?.message !== 'addedFavorite') return
+  const timer = window.setTimeout(() => { notice.value = undefined }, 3_000)
+  cleanup(() => window.clearTimeout(timer))
+})
 
 function stop() {
   controller?.abort()
@@ -28,52 +36,69 @@ function stop() {
 // A newer signed head suspends access before the catalog revision can change.
 // Discard the confirmation and abort any edit even if the same sources return.
 watch([accountRevision, () => sourceCatalogRevision.value, waiting], stop, { flush: 'sync' })
+watch(() => props.current?.(), valid => {
+  if (valid === false) stop()
+}, { flush: 'sync' })
 watch(favorites, rows => {
   const item = confirmation.value
   if (item && !rows.some(row => sameFavorite(row, item.before))) confirmation.value = undefined
 })
 onBeforeUnmount(stop)
 
-function confirm(before: FavoriteEntry, after: FavoriteEntry) {
-  if (busy.value || waiting.value) return
-  notice.value = undefined
-  confirmation.value = { before, after }
+function choose(next: FollowChoice, entry: FavoriteEntry, signedPath: string) {
+  if (next.action === 'update') confirm(next.saved, { after: entry, signedPath })
+  else if (next.action === 'remove') void apply({ before: next.saved })
+  else if (next.action === 'add') void apply({ after: entry })
 }
 
-async function apply(edit: FavoriteEdit) {
-  if (busy.value || waiting.value) return
+function confirm(before: FavoriteEntry, offer: EditionOffer) {
+  if (busy.value || waiting.value || props.current?.() === false) return
+  notice.value = undefined
+  confirmation.value = { before, ...offer }
+}
+
+async function apply(edit: Change) {
+  if (busy.value || waiting.value || props.current?.() === false) return
   confirmation.value = undefined
   notice.value = undefined
   const request = new AbortController()
   controller = request
   const { signal, dispose } = abortScope(60_000, request.signal)
-  const { before, after } = edit
+  if (edit.index !== undefined) emit('undoing')
+  const { before, after, signedPath } = edit
   const updating = !!before && !!after
   const index = before ? favorites.value.findIndex(item => sameFavorite(item, before)) : -1
   busy.value = true
+  const delay = !updating ? window.setTimeout(() => {
+    if (!request.signal.aborted) notice.value = { message: 'saving' }
+  }, 350) : undefined
   try {
     if (updating) {
       notice.value = { message: 'checking' }
-      const ok = await waitFor(verifyEdition(before, after, signal), signal)
+      const ok = signedPath && await waitFor(verifyEdition(before, { after, signedPath }, signal), signal)
       if (request.signal.aborted) return
       if (!ok) {
         notice.value = { message: 'changedEdition' }
         return
       }
     }
-    const result = await editFavorite(edit, path => !waiting.value && inScope(path), signal)
+    const result = await editFavorite(edit, path =>
+      !waiting.value && inScope(path) && props.current?.() !== false, signal)
     if (request.signal.aborted) return
+    notice.value = undefined
     if (result === 'storage') notice.value = { message: 'saveFailed', retry: edit }
     else if (result === 'conflict') notice.value = { message: 'conflict' }
     else {
       if (result === 'saved' && before && !after) {
         notice.value = { message: 'removedFavorite', undo: { after: before, index } }
-      } else notice.value = updating ? { message: 'saved' } : undefined
+      } else if (updating) notice.value = { message: 'saved' }
+      else if (props.announceAdd && after) notice.value = { message: 'addedFavorite' }
       emit('changed', edit)
     }
   } catch {
     if (!request.signal.aborted) notice.value = { message: 'changedEdition', retry: edit }
   } finally {
+    window.clearTimeout(delay)
     dispose()
     if (request === controller) {
       controller = undefined
@@ -81,7 +106,7 @@ async function apply(edit: FavoriteEdit) {
     }
   }
 }
-defineExpose({ apply, confirm, busy })
+defineExpose({ apply, confirm, choose, busy })
 </script>
 
 <template>
@@ -112,7 +137,7 @@ defineExpose({ apply, confirm, busy })
       <span>{{ labels[notice.message] }}</span>
       <button v-if="notice.retry || notice.undo" class="button" :disabled="waiting || busy"
               @click="apply((notice.retry || notice.undo)!)">{{ notice.retry ? t.retry : labels.undo }}</button>
-      <button class="icon-button" :aria-label="busy ? labels.stop : t.close" @click="stop">
+      <button v-if="notice.message !== 'addedFavorite'" class="icon-button" :aria-label="busy ? labels.stop : t.close" @click="stop">
         <Icon :name="busy ? 'stop' : 'close'" :size="20" />
       </button>
     </div>

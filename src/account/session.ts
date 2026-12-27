@@ -1,3 +1,4 @@
+import { abortScope, waitFor } from '../network/abort-scope'
 import { InvitationLedger, validInvitationCode, type InvitationInfo, type InvitationResult } from './invitation'
 import {
   MissingAuthorization, PurchaseBlockedBeforeSend, ReadingLedger,
@@ -66,6 +67,7 @@ interface Options {
   onState: (state: AccountState) => void
   onAccountChangeRequested?: () => void
   onWalletChange?: () => void
+  onDisplayChange?: () => void
 }
 
 type Login = SavedAccount & { installationId: string; adapter: AccountAdapter }
@@ -328,14 +330,50 @@ export class AccountSession {
     }, signal)
   }
 
-  copyInvitationCode(user: string, expected: string, copy: (code: string) => Promise<void>, signal?: AbortSignal) {
+  /** Bound local reads after lock acquisition. Never time out a committed write this way. */
+  private readLocked<T>(user: string, signal: AbortSignal | undefined, read: () => Promise<T>) {
     const generation = this.generation
     return this.options.exclusive(async () => {
-      await this.identity(user, generation, signal)
-      if (this.state.status !== 'signed-in' || this.state.invitation?.code !== expected ||
-          !validInvitationCode(expected)) throw Error('Account changed before copying.')
-      await copy(expected)
+      const scope = abortScope(3_000, signal)
+      const check = () => {
+        scope.signal.throwIfAborted()
+        if (!this.login || this.state.status !== 'signed-in' || this.login.userId !== user ||
+            this.generation !== generation) throw Error('Account changed.')
+        return this.login
+      }
+      try {
+        const login = check()
+        const record = await waitFor(readAccount(this.options.storage), scope.signal)
+        if (check() !== login || !matches(login, record)) throw Error('Account changed.')
+        const value = await waitFor(read(), scope.signal)
+        check()
+        return value
+      } finally { scope.dispose() }
     }, signal)
+  }
+
+  async copyInvitationCode(user: string, expected: string, copy: (code: string) => Promise<void>, signal?: AbortSignal) {
+    const generation = this.generation
+    const check = () => {
+      if (generation !== this.generation || this.state.status !== 'signed-in' ||
+          this.state.invitation?.code !== expected || !validInvitationCode(expected)) {
+        throw Error('Account changed before copying.')
+      }
+    }
+    // Only the public invitation may wait for the system prompt outside the lock.
+    const { completion } = await this.readLocked(user, signal, async () => {
+      check()
+      return { completion: copy(expected).then(() => true, () => false) }
+    })
+    const prompt = abortScope(10_000, signal)
+    try {
+      const copied = await waitFor(completion, prompt.signal).catch(() => false)
+      // Revalidate the owner even if this tab missed a cross-tab invalidation.
+      return this.readLocked(user, signal, async () => {
+        check()
+        return copied
+      })
+    } finally { prompt.dispose() }
   }
 
   private async wallet(login: Login, signal?: AbortSignal): Promise<Wallet> {
@@ -485,6 +523,21 @@ export class AccountSession {
     this.ledger.revoke(sourceAddress)
   }
 
+  /** A read-only summary must neither reconnect nor change the active account. */
+  readingReview(user: string, sources: readonly string[], signal: AbortSignal) {
+    const available = new Set(sources)
+    const version = this.ledger.version
+    const check = () => {
+      if (version !== this.ledger.version) throw Error('Reading scope changed.')
+    }
+    return this.readLocked(user, signal, async () => {
+      check()
+      const counts = await this.ledger.review(user, available)
+      check()
+      return counts
+    })
+  }
+
   readingAccess(item: ReadingTarget): Promise<ReadAccess> {
     const target = { ...item }
     return this.options.exclusive(async () => {
@@ -492,6 +545,16 @@ export class AccountSession {
       const entries = await this.persisted(() => this.ledger.entries(userId))
       return this.ledger.access(entries, target)
     })
+  }
+
+  /** Neither proof of a scene grant nor a balance can establish that an attachment was purchased. */
+  readingGrants(item: ReadingTarget) {
+    if (this.state.status !== 'signed-in' || !this.login) return
+    const { userId } = this.login
+    return {
+      scene: this.ledger.status(userId, item, 'scene'),
+      attachment: this.ledger.status(userId, item, 'attachment'),
+    }
   }
 
   /** Capture only the grants that produced this frame. A manual retry must
@@ -514,6 +577,7 @@ export class AccountSession {
         await this.identity(userId, generation)
         await this.ledger.displayed(userId, visible)
       }
+      this.options.onDisplayChange?.()
     }, undefined, displayLockWaitMs)
   }
 

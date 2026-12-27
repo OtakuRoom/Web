@@ -104,6 +104,27 @@ export class ReadingLedger {
     return { user, pending, undisplayed }
   }
 
+  /** Markers describe local recovery, never the amount or outcome of a debit. */
+  async review(user: string, sources: ReadonlySet<string>) {
+    const { pending, undisplayed } = await this.entries(user)
+    const received = new Set(undisplayed)
+    // A prior displayed edition may share the same v1 marker with a later debit.
+    for (const grant of this.keys.values()) if (!grant.displayed) received.add(grant.id)
+    let unknown = 0
+    let unseen = 0
+    for (const id of new Set([...pending, ...undisplayed])) {
+      const fields: unknown = JSON.parse(id)
+      if (!Array.isArray(fields) || fields.length !== 5 || fields.some(field => typeof field !== 'string' || !field) ||
+          !['scene', 'attachment'].includes(fields[4]) || JSON.stringify(fields) !== id) {
+        throw Error('Invalid purchase marker.')
+      }
+      if (fields[0] !== user || !sources.has(fields[1])) continue
+      if (received.has(id)) unseen++
+      else unknown++
+    }
+    return { unknown, unseen }
+  }
+
   access({ user, pending, undisplayed }: Entries, item: ReadingTarget): ReadAccess {
     const scene = target(user, item, 'scene')
     const missing = [scene, target(user, item, 'attachment')].filter(id => !this.keys.has(slot(id, item)))
@@ -157,6 +178,12 @@ export class ReadingLedger {
     if (this.keys.size <= maxDisplayedKeys) return
     const displayed = [...this.keys].filter(([, grant]) => grant.displayed)
     for (const [id] of displayed.slice(0, -maxDisplayedKeys)) this.keys.delete(id)
+  }
+
+  /** UI evidence only. A usable key still requires the exact purchase packet. */
+  status(user: string, item: ReadingTarget, kind: PurchaseRequest['kind']) {
+    const grant = this.keys.get(slot(target(user, item, kind), item))
+    return grant && (grant.displayed ? 'displayed' : 'unseen')
   }
 
   /** A frame can only prove delivery of keys this tab held at that instant. */

@@ -1,4 +1,4 @@
-import { ref, shallowReactive, shallowRef } from 'vue'
+import { computed, ref, shallowReactive, shallowRef } from 'vue'
 import { albumPath, historyAlbumKey, parseShare, sourceHintOf } from '../app/links'
 import { editStorage } from '../app/storageLock'
 import type { PublicAlbum } from '../catalog/publications'
@@ -245,11 +245,51 @@ export function clearHistory(allowed?: Scope): boolean {
   } catch { return false }
 }
 
+const albumLink = /^\/album\/view\/[^/?]+\?source=[^&]+$/
+
 export function albumSource({ path, album }: FavoriteEntry) {
   if (!album || typeof album.signer !== 'string' || !album.signer.trim() ||
       typeof album.identity !== 'string' || !album.identity.trim() ||
       !Number.isSafeInteger(album.version) || album.version <= 0) return
-  if (/^\/album\/view\/[^/?]+\?source=[^&]+$/.test(path)) return sourceHintOf(path)
+  if (albumLink.test(path)) return sourceHintOf(path)
+}
+
+// An album and its scene bookmarks are separate entries. A legacy CIDv0
+// spelling still names the same album. Its signer must be checked separately.
+export function favoriteAlbumKey(path: string) {
+  if (albumLink.test(path)) return historyAlbumKey(path)
+}
+
+function seriesKey(entry: FavoriteEntry) {
+  const id = entry.album?.identity
+  if (typeof id !== 'string' || !id || !albumLink.test(entry.path)) return
+  const source = sourceHintOf(entry.path)
+  if (source) return JSON.stringify([source, id])
+}
+
+// Build once per immutable list. Checking every new edition against every
+// saved CID can otherwise block the main thread for seconds. Null marks an
+// ambiguous key and must never be treated as an absent favorite.
+const favoriteIndex = computed(() => {
+  const links = new Map<string, FavoriteEntry | null>()
+  const series = new Map<string, FavoriteEntry | null>()
+  for (const row of favorites.value) {
+    const key = favoriteAlbumKey(row.path) ?? row.path
+    links.set(key, links.has(key) ? null : row)
+    const id = seriesKey(row)
+    if (id) series.set(id, series.has(id) ? null : row)
+  }
+  return { links, series }
+})
+
+export function matchingFavorite(entry: FavoriteEntry) {
+  const { links, series } = favoriteIndex.value
+  const linked = links.get(favoriteAlbumKey(entry.path) ?? entry.path)
+  const id = seriesKey(entry)
+  const related = id ? series.get(id) : undefined
+  if (linked === null || related === null || (linked && related && linked !== related)) return null
+  if (related && !linked && links.get(favoriteAlbumKey(related.path) ?? related.path) !== related) return null
+  return linked ?? related
 }
 
 export function sameFavoriteAlbum(left: FavoriteEntry, right: FavoriteEntry): boolean {
@@ -284,12 +324,16 @@ function changeFavorite({ before, after, index = 0 }: FavoriteEdit, allowed?: Sc
   const saved = before && rows.find(entry => entry.path === before.path)
   if (before && saved && !sameFavorite(before, saved)) return 'conflict'
   if (after) {
-    const duplicate = rows.find(entry => entry.path === after.path)
-    if (duplicate) return !saved && sameFavorite(duplicate, after) ? 'unchanged' : 'conflict'
-    if (rows.some(entry => entry !== saved && sameFavoriteAlbum(entry, after))) return 'conflict'
+    // Revalidate the entire intended edit under the lock. A tab may have
+    // inserted a different link for the same album while this one waited.
+    const match = matchingFavorite(after)
+    if (match === null) return 'conflict'
+    if (match && match !== saved) return !saved && sameFavorite(match, after) ? 'unchanged' : 'conflict'
     if (before) {
       if (!saved?.album || !after.album || !sameFavoriteAlbum(saved, after) ||
           after.album.version <= saved.album.version) return 'conflict'
+      const key = favoriteAlbumKey(saved.path)
+      if (key && key === favoriteAlbumKey(after.path)) return 'conflict'
       raw[raw.indexOf(saved)] = { ...saved, ...after, album: { ...saved.album, ...after.album } }
     } else {
       const place = rows[index]
@@ -298,7 +342,7 @@ function changeFavorite({ before, after, index = 0 }: FavoriteEdit, allowed?: Sc
   } else if (saved) {
     raw.splice(raw.indexOf(saved), 1)
   } else {
-    return before && rows.some(entry => sameFavoriteAlbum(entry, before)) ? 'conflict' : 'unchanged'
+    return before && matchingFavorite(before) !== undefined ? 'conflict' : 'unchanged'
   }
   localStorage.setItem(watchlist, JSON.stringify(raw))
   favorites.value = raw.filter(isSaved)

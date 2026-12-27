@@ -164,6 +164,14 @@ test('foreground expiry recovers the same wallet; a rejected purchase waits for 
   expect(await count('test-purchases')).toBe(1)
 })
 
+async function expectMissingReader(page: Page) {
+  const reader = page.locator('.scene-reader')
+  await expect(reader).toContainText('The reader for this version is unavailable.')
+  await expect(reader).toContainText('A new tab can’t restore access granted here.')
+  await expect(reader).toContainText('Don’t refresh or close this tab or switch accounts.')
+  await expect(reader.locator('.reader-access, .reader-message').getByRole('link')).toHaveCount(0)
+}
+
 test('missing pinned reader resources are not reloaded or repurchased by the old page',async({page})=>{
   const missing=fixtureModule.replace(
     "import {accountSession,installAccountAdapter}",
@@ -179,13 +187,13 @@ test('missing pinned reader resources are not reloaded or repurchased by the old
   })
   await page.goto(scenePath())
   await page.getByRole('button',{name:'Read using coins'}).click()
-  await expect(page.getByText('The reader for this version is unavailable.',{exact:false})).toBeVisible()
+  await expectMissingReader(page)
   await expect(page.getByRole('button',{name:'Read using coins'})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'Reload content'})).toHaveCount(0)
   await page.getByRole('button',{name:'Next scene'}).press('Enter')
   await expect(page.getByTestId('confirm-scene')).toBeVisible()
   await page.getByRole('button',{name:'Previous scene'}).press('Enter')
-  await expect(page.getByText('The reader for this version is unavailable.',{exact:false})).toBeVisible()
+  await expectMissingReader(page)
   expect(await page.evaluate(()=>[localStorage.getItem('test-purchases'),localStorage.getItem('test-page-loads')])).toEqual(['1','1'])
 })
 
@@ -202,7 +210,7 @@ test('missing lazy canvas after authorization stops the old reader instead of re
   })
   await page.goto(scenePath())
   await page.getByRole('button',{name:'Read using coins'}).click()
-  await expect(page.getByText('The reader for this version is unavailable.',{exact:false})).toBeVisible()
+  await expectMissingReader(page)
   await expect(page.getByRole('button',{name:'Read using coins'})).toHaveCount(0)
   expect(await page.evaluate(()=>[localStorage.getItem('test-purchases'),localStorage.getItem('test-page-loads')])).toEqual(['1','1'])
 })
@@ -927,6 +935,43 @@ test('zooming a panoramic page keeps its center visible and a wheel gesture pres
   const after = (await image.boundingBox())!
   expect((target-after.x)/after.width).toBeCloseTo((target-before.x)/before.width,2)
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+})
+
+test('an unseen image keeps its original tab guidance only until the first visible frame', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const body = fixtureModule.replace("media:await image()", `media:localStorage.getItem('bad-image')
+    ? new Blob(['bad'], {type:'image/png'}) : await image()`)
+  await page.route('**/src/app/runtime.ts*', route => route.fulfill({ contentType: 'text/javascript', body }))
+  await page.addInitScript(() => {
+    localStorage.setItem('otakuroom-language', 'en')
+    localStorage.setItem('bad-image', '1')
+  })
+  await page.goto(scenePath())
+  await confirmScene(page, 0)
+  const note = page.locator('.receipt-warning[role=status]')
+  const retry = page.getByRole('button', { name: 'Reload content' })
+  const reopen = async () => {
+    await page.getByRole('button', { name: 'Back to album' }).click()
+    await page.locator('a[href*="/scene/one"]').click()
+    await expect(page.locator('.reader-message')).toContainText('This page could not be decoded.')
+  }
+  await expect(page.locator('.reader-message')).toContainText('This page could not be decoded.')
+  await expect(page.locator('.reader-access')).toHaveCount(0)
+  await expect(note).toContainText('Don’t refresh or close this tab or switch accounts.')
+  await reopen()
+  await expect(page.locator('.scene-reader')).toHaveAccessibleDescription(/Reload content.*without another charge/)
+  const shown = () => page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith('otakuroom-last-read-v1:')))
+  expect(await shown()).toBe(false)
+  await page.evaluate(() => localStorage.removeItem('bad-image'))
+  await retry.press('Enter')
+  await expect(page.locator('.reader-stage img')).toHaveJSProperty('naturalWidth', 16)
+  await expect.poll(shown).toBe(true)
+  await expect(note).toHaveCount(0)
+  await page.evaluate(() => localStorage.setItem('bad-image', '1'))
+  await reopen()
+  await expect(retry).toBeVisible()
+  await expect(note).toHaveCount(0)
+  expect(await purchases(page)).toBe(1)
 })
 
 for (const layout of ['tileTop', 'tileLeft', 'tileRight']) test(`${layout} keeps a zoomed retry visible and reuses the grant`, async ({page}) => {

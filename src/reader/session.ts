@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { accountRevision, accountSession, accountState } from '../account/browser'
+import { accountRevision, accountSession, accountState, receiptRevision } from '../account/browser'
 import { MissingAuthorization, PurchaseDenied, type ReadingTarget } from '../account/session'
 import {
   canReadScenes, loadSceneContent, pendingPolicy, previewSourceNames, sourceCatalogRevision,
@@ -61,14 +61,26 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
   const allowed = computed(() => !pendingPolicy.value && previewSourceNames().includes(props.view.album.sourceName))
   let asleep = false
   const activation = ref(0)
-  let current: Session | undefined
+  const current = shallowRef<Session>()
   let intent = 0
+
+  // A receipt can arrive before the reader finishes loading. A display
+  // confirmation can also finish after this same tab has reopened the scene.
+  const grants = computed(() => {
+    void receiptRevision.value
+    if (current.value && allowed.value && accountState.value.status === 'signed-in') {
+      return accountSession.readingGrants(current.value.target)
+    }
+  })
+  const sceneOnly = computed(() => !!grants.value?.scene && !grants.value.attachment)
+  const awaitingDisplay = computed(() => !savingReceipt.value && !receiptFailed.value &&
+    (grants.value?.scene === 'unseen' || grants.value?.attachment === 'unseen'))
 
   function cancelConsent() { intent++ }
   function stop() {
     cancelConsent()
-    current?.controller.abort()
-    current = undefined
+    current.value?.controller.abort()
+    current.value = undefined
     confirmation = undefined
     receiptFailed.value = savingReceipt.value = false
     content.value = undefined
@@ -77,7 +89,7 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
   }
 
   function active(session: Session) {
-    return session === current && !session.controller.signal.aborted &&
+    return session === current.value && !session.controller.signal.aborted &&
       session.scene === props.scene && session.view === props.view && !!user.value
   }
 
@@ -100,7 +112,7 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
       phase.value = ['idle', 'connecting'].includes(accountState.value.status) ? 'loading' : 'login'
       return
     }
-    const session = current = makeSession(props)
+    const session = current.value = makeSession(props)
     phase.value = 'loading'
     try {
       const result = await access(session)
@@ -137,7 +149,11 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
     const problem = mediaIssue(error)
     if (problem !== 'read' && problem !== 'decode') { phase.value = problem; return }
     notice.value = problem
-    phase.value = grant === 'authorized' ? 'reload' : request === 'scene' ? 'scene' : 'interrupted'
+    // A failure before the attachment debit (for example a balance check)
+    // leaves only a scene grant. Require fresh consent for the separate cost.
+    if (grant === 'authorized' && request === 'attachment' && !accountSession.readingGrants(session.target)?.attachment) {
+      phase.value = 'attachment'
+    } else phase.value = grant === 'authorized' ? 'reload' : request === 'scene' ? 'scene' : 'interrupted'
   }
 
   async function load(session: Session, request: Purchase | 'reload', automatic = false) {
@@ -174,17 +190,17 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
   }
 
   function confirm(kind: Purchase) {
-    if (phase.value !== kind || !current || !allowed.value || readingPaused()) return
-    void load(current, kind)
+    if (phase.value !== kind || !current.value || !allowed.value || readingPaused()) return
+    void load(current.value, kind)
   }
 
   function retry() {
-    if (phase.value === 'reload' && current) return void load(current, 'reload')
+    if (phase.value === 'reload' && current.value) return void load(current.value, 'reload')
     if (phase.value === 'busy' || phase.value === 'retry') void inspect()
   }
 
   async function repair(item: ReaderAction) {
-    const session = current
+    const session = current.value
     const original = content.value
     if (!session || !original?.actions.includes(item) || repairing.value || !allowed.value) return
     repairing.value = item.id
@@ -224,7 +240,7 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
   }
 
   function visible(item: ReaderAction, frame: Element) {
-    const session = current
+    const session = current.value
     const scene = content.value
     if (!session || !active(session) || !allowed.value || !user.value ||
         !scene?.actions.includes(item) || !frameInView(frame)) return
@@ -252,7 +268,7 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
     () => accountState.value.status, user, activation], inspect, { immediate: true })
   watch(pendingPolicy, pending => {
     if (pending) cancelConsent()
-    else if (!current && !asleep) activation.value++
+    else if (!current.value && !asleep) activation.value++
   })
   const life = new AbortController()
   window.addEventListener('pagehide', () => {
@@ -270,6 +286,6 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
   onScopeDispose(() => { life.abort(); stop() })
   return {
     phase, content, notice, allowed, repairing, confirm, retry, repair, visible, cancelConsent,
-    receiptFailed, savingReceipt, retryReceipt,
+    receiptFailed, savingReceipt, retryReceipt, awaitingDisplay, sceneOnly,
   }
 }

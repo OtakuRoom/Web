@@ -6,6 +6,7 @@ import { CID } from 'multiformats/cid'
 import { album } from '../../src/content/schema/scene-access.static.js'
 import { prepareCatalog } from './app-catalog'
 import { confirmScene, fixtureCid } from './reader-actions'
+import { swipeReader } from './reader-touch'
 
 const formats = [
   ['mp4', 'libvpx-vp9', 'video/mp4'],
@@ -16,14 +17,14 @@ const formats = [
   ['mkv', 'ffv1', 'video/x-matroska'], // Valid lossless file, commonly no native decoder.
 ] as const
 
-async function generate(name: string, codec: string) {
+async function generate(name: string, codec: string, duration = 8) {
   const path = test.info().outputPath(name)
   const encoder = codec === 'libx264' ? ['-preset', 'ultrafast', '-profile:v', 'baseline']
     : codec === 'libvpx-vp9' ? ['-deadline', 'realtime', '-cpu-used', '8', '-b:v', '1M'] : []
-  // A red marker turns blue halfway through. A stale frame cannot satisfy the seek.
+  // A red marker turns blue at four seconds. A stale frame cannot satisfy the seek.
   await promisify(execFile)('ffmpeg', [
     '-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=12',
-    '-t', '8', '-an', '-vf', "drawbox=0:0:64:64:red:t=fill,drawbox=0:0:64:64:blue:t=fill:enable='gte(t,4)'",
+    '-t', String(duration), '-an', '-vf', "drawbox=0:0:64:64:red:t=fill,drawbox=0:0:64:64:blue:t=fill:enable='gte(t,4)'",
     '-threads', '2', '-g', '12', '-c:v', codec, ...encoder, path,
   ])
   return readFile(path)
@@ -110,6 +111,90 @@ async function directDecoderError(page: Page, bytes: Buffer, mime: string) {
     } finally { URL.revokeObjectURL(url) }
   }, { encoded: bytes.toString('base64'), type: mime })
 }
+
+test.describe('video seek controls', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('seeks with keyboard or swipe without charging again', async ({ page, browserName }) => {
+    const name = 'seek.mp4'
+    const { reads, outside } = await enter(page, name, await generate(name, 'libvpx-vp9', 40))
+    await page.getByTestId('confirm-attachment').press('Enter')
+    const video = page.locator('.reader-video video')
+    const time = () => video.evaluate((v: HTMLVideoElement) => v.seeking || v.readyState < 2 ? -1 : v.currentTime)
+    await expect.poll(time).toBe(0)
+    await expect(video).toHaveJSProperty('controls', true)
+    expect(await debits(page)).toEqual([1, 1])
+
+    // Only Chromium exposes actual touch sequences through Playwright.
+    if (browserName === 'chromium') {
+      // The worker may finish an in-flight preload after the video reports NETWORK_IDLE.
+      await expect(video).toHaveJSProperty('networkState', 1)
+      let initialReads = 0
+      await expect.poll(() => {
+        const previous = initialReads
+        initialReads = reads.length
+        return initialReads > 0 && previous === initialReads
+      }, { intervals: [250] }).toBe(true)
+      const seeks = await video.evaluateHandle((v: HTMLVideoElement) => {
+        const events: number[] = []
+        v.addEventListener('seeking', () => events.push(v.currentTime))
+        return events
+      })
+      const box = (await video.boundingBox())!
+      const x = box.x + box.width / 4, y = box.y + box.height * .36
+      const hint = page.locator('.video-seek')
+      for (const finish of ['touchCancel', 'touchEnd'] as const) {
+        await swipeReader(page, browserName, [
+          { x, y }, { x: x + box.width / 6, y }, { x: x + box.width / 3, y },
+        ], async () => {
+          await expect(hint).toContainText('+30 s')
+          expect(await time()).toBe(0)
+          expect(await seeks.jsonValue()).toEqual([])
+          expect(reads).toHaveLength(initialReads)
+        }, finish)
+        await expect(hint).toHaveCount(0)
+      }
+      await expect.poll(time).toBeCloseTo(30, 1)
+      expect(await seeks.jsonValue()).toEqual([30])
+      expect(reads.length).toBeGreaterThan(initialReads)
+      await page.locator('.scene-reader').press('Control+,')
+      await expect.poll(time).toBe(0)
+    }
+
+    await page.locator('.scene-reader').focus()
+    for (const [key, target] of [['.', 5], ['Control+.', 35], ['Control+,', 5], [',', 0]] as const) {
+      await page.keyboard.press(key)
+      await expect.poll(time).toBeCloseTo(target, 1)
+    }
+    await page.locator('.video-extra select').press('.')
+    await video.press('.')
+    await page.locator('.scene-reader').dispatchEvent('keydown', { key: '.', isComposing: true })
+    expect(await time()).toBe(0)
+
+    const forward = page.getByRole('button', { name: 'Forward 5 seconds' })
+    await expect(forward).toHaveAttribute('aria-keyshortcuts', '. Control+.')
+    await expect(forward).toHaveAttribute('title', /Forward 30 seconds .*Ctrl\+\./)
+    const hint = page.locator('.video-seek')
+    await video.evaluate((v: HTMLVideoElement) => { v.currentTime = 2 })
+    await expect.poll(time).toBeCloseTo(2, 1)
+    await forward.click()
+    await expect(forward).toBeFocused()
+    await page.keyboard.press('.')
+    await expect(hint).toContainText('+10 s')
+    await expect.poll(time).toBeCloseTo(12, 1)
+
+    // A native seek ends the previous run of button/keyboard steps.
+    await video.evaluate((v: HTMLVideoElement) => { v.currentTime = 20 })
+    await expect(hint).toHaveCount(0)
+    await expect.poll(time).toBeCloseTo(20, 1)
+    await page.keyboard.press(',')
+    await expect(hint).toContainText('-5 s')
+    await expect.poll(time).toBeCloseTo(15, 1)
+    await expect(video).toHaveJSProperty('paused', true)
+    expect(await debits(page)).toEqual([1, 1])
+    expect(outside).toEqual([])
+  })
+})
 
 for (const [ext, codec, mime] of formats) {
   test(`${ext} / ${codec} checks playback with one explicit attachment debit`, async ({ page }) => {

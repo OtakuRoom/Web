@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { CID } from 'multiformats/cid'
+import { sha256 } from 'multiformats/hashes/sha2'
 
 const key = 'otakuroom-favorites'
 const source = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
@@ -105,4 +107,58 @@ it('only updates a verified album candidate in place and never reverts another t
   expect(await tab.editFavorite({before})).toBe('conflict')
   expect(await tab.editFavorite({after:before})).toBe('conflict')
   expect(list()).toEqual([entry('new'),{...after,note:'keep'},entry('old')])
+})
+
+const [oldCid, newCid] = await Promise.all([1, 2].map(async n =>
+  CID.createV1(0x70, await sha256.digest(Uint8Array.of(n)))))
+const prior = { ...entry(oldCid.toString()), album: edition(2).album }
+const current = { ...entry(newCid.toString()), album: edition(3).album }
+const alias = entry(newCid.toV0().toString())
+
+it.each([
+  ['a plain link to the same CID', alias],
+  ['a CID alias with a different signer', { ...alias, album: edition(3, source, 'another').album }],
+  ['a different CID with the same identity and another signer', { ...prior, album: edition(2, source, 'another').album }],
+])('rejects a stale add when another tab saves %s before the lock opens', async (_, contender) => {
+  const { values, write, list } = storage()
+  const tab = await import('../../src/records/storage')
+  tab.refreshFavorites()
+  vi.stubGlobal('navigator', { locks: { request: async (_key: string, _options: LockOptions, edit: () => unknown) => {
+    values.set(key, JSON.stringify([contender]))
+    return edit()
+  } } })
+  expect(await tab.editFavorite({ after: current })).toBe('conflict')
+  expect(write).not.toHaveBeenCalled()
+  expect(list()).toEqual([contender])
+})
+
+it.each([
+  ['an occupied target CID', [prior, alias], current],
+  ['an unchanged CID under a new spelling', [prior], { ...entry(oldCid.toV0().toString()), album: current.album }],
+  ['an older version', [prior], { ...current, album: edition(1).album }],
+  ['an equal version', [prior], { ...current, album: edition(2).album }],
+] as const)('rejects an upgrade to %s', async (_, rows, after) => {
+  const { write, list } = storage([...rows])
+  const tab = await import('../../src/records/storage')
+  expect(await tab.editFavorite({ before: prior, after })).toBe('conflict')
+  expect(write).not.toHaveBeenCalled()
+  expect(list()).toEqual(rows)
+})
+
+it('keeps other sources and scene bookmarks independent when removing and undoing a plain link', async () => {
+  const independent = [
+    { ...current, path: current.path.replace(source, other) },
+    { path: '/source/view/' + source, title: source },
+    { ...alias, path: alias.path.replace('?', '/scene/one?') },
+    { path: current.path + '&scene=two', title: current.title },
+  ]
+  const { list } = storage([alias, ...independent])
+  const tab = await import('../../src/records/storage')
+  expect(await tab.editFavorite({ before: alias })).toBe('saved')
+  expect(await tab.editFavorite({ after: alias, index: 0 })).toBe('saved')
+  expect(await tab.editFavorite({ after: alias, index: 0 })).toBe('unchanged')
+  expect(list()).toEqual([alias, ...independent])
+  expect(await tab.editFavorite({ before: alias })).toBe('saved')
+  expect(await tab.editFavorite({ after: current })).toBe('saved')
+  expect(list()).toEqual([current, ...independent])
 })

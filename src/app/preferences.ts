@@ -1,9 +1,14 @@
-import { computed, ref, watchEffect } from 'vue'
+import { computed, ref, shallowRef, watchEffect, watchSyncEffect } from 'vue'
 import { useLabels } from '../locales'
 
 export const appearance = useLabels({
   language: ['语言', '語言', 'Language', '言語'],
   theme: ['外观', '外觀', 'Appearance', '外観'],
+  content: ['内容与封面', '內容與封面', 'Content and Covers', 'コンテンツとカバー'],
+  coverDisplay: ['封面显示', '封面顯示', 'Cover Display', 'カバー表示'],
+  blurCover: ['封面毛玻璃', '封面毛玻璃', 'Cover blur', 'カバーのぼかし'],
+  blurStrength: ['毛玻璃强度', '毛玻璃強度', 'Blur strength', 'ぼかし強度'],
+  coverUnsaved: ['无法保存封面设置，刷新后可能失效。', '無法儲存封面設定，重新整理後可能失效。', 'Cover settings could not be saved and may reset on reload.', 'カバー設定を保存できません。再読み込みすると設定が戻る場合があります。'],
   light: ['浅色', '淺色', 'Light', 'ライト'],
   dark: ['深色', '深色', 'Dark', 'ダーク'],
   system: ['跟随系统', '跟隨系統', 'System', 'システムに合わせる'],
@@ -27,6 +32,58 @@ function preference<T extends string>(key: string, allowed: readonly T[], initia
   })
   return choice
 }
+
+// Apply the switch and retained strength as one value, including on a restored page.
+const coverKey = 'otakuroom-cover-blur'
+const cover = shallowRef({ enabled: false, strength: 6 })
+export const coverUnsaved = ref(false)
+
+function syncCover(event?: StorageEvent) {
+  if (coverUnsaved.value || (event?.key != null && event.key !== coverKey)) return
+  try {
+    if (event?.storageArea && event.storageArea !== localStorage) return
+    // Events can arrive out of order. Missing or corrupt data must not clear an active blur.
+    const saved = JSON.parse(localStorage.getItem(coverKey) ?? 'null')
+    if (typeof saved?.enabled !== 'boolean') return
+    const { enabled, strength } = saved
+    if (Number.isInteger(strength) && strength >= 0 && strength <= 20 && strength % 2 === 0) {
+      cover.value = { enabled, strength }
+    } else if (enabled) {
+      cover.value = { enabled, strength: Math.max(6, cover.value.strength) }
+    }
+  } catch { /* Keep this tab's current choice if storage cannot be read. */ }
+}
+
+// Only a local edit writes. Receiving a storage event must never echo it.
+function setCover(enabled: boolean, strength: number) {
+  if (enabled === cover.value.enabled && strength === cover.value.strength) return
+  cover.value = { enabled, strength }
+  try {
+    localStorage.setItem(coverKey, JSON.stringify(cover.value))
+    coverUnsaved.value = false
+  } catch {
+    coverUnsaved.value = true
+  }
+}
+
+export const blurCover = computed({
+  get: () => cover.value.enabled,
+  set: enabled => setCover(enabled, cover.value.strength),
+})
+export const blurStrength = computed({
+  get: () => cover.value.strength,
+  set: strength => setCover(cover.value.enabled, strength),
+})
+
+syncCover()
+window.addEventListener('storage', syncCover)
+window.addEventListener('pageshow', event => { if (event.persisted) syncCover() })
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncCover() })
+watchSyncEffect(() => {
+  const strength = cover.value.enabled ? cover.value.strength : 0
+  document.documentElement.style.setProperty('--cover-blur', strength + 'px')
+  document.documentElement.toggleAttribute('data-blur-cover', strength > 0)
+})
 
 export const themes = ['system', 'light', 'dark'] as const
 export const theme = preference('otakuroom-theme', themes, 'system')
