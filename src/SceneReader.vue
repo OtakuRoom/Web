@@ -121,6 +121,12 @@ watch(() => props.sceneIndex, () => {
 }, { immediate: true })
 watch(mode, () => { stopSlides(); zoom.value = 1; if (mode.value === "cascade") void select(focus.value) })
 const entries = computed(() => mode.value === "single" ? displayed.value.slice(focus.value, focus.value + 1) : displayed.value)
+// Keep the user's magnification for the repaired page, never for its recovery prompt.
+const viewZoom = computed(() => {
+  const page = entries.value[0]
+  if (mode.value === 'single' && page && (errors.value.has(page.id) || page.kind === 'unsupported')) return 1
+  return zoom.value
+})
 const canPrevious = computed(() => moveAction(focus.value, props.actions.length, -1, props.sceneIndex, props.sceneCount) !== undefined)
 const canNext = computed(() => moveAction(focus.value, props.actions.length, 1, props.sceneIndex, props.sceneCount) !== undefined)
 const playButton = ref<HTMLButtonElement>()
@@ -332,7 +338,7 @@ onUnmounted(() => {
         </button>
       </aside>
     <div ref="stage" class="reader-stage" :class="{ 'video-stage': entries.some(action => action.kind === 'video'), interactive: isImageLayout && mode !== 'cascade', cascade: mode === 'cascade' }" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerEnd" @pointercancel="pointerEnd" @wheel="onWheel" @scroll="followScroll">
-      <div class="reader-actions-view" :class="[mode, { rtl, document: entries.some(action => action.kind === 'text') }]" :style="{ width: `${zoom * 100}%`, minHeight: mode === 'cascade' ? undefined : `${zoom * 100}%`, '--zoom': zoom }">
+      <div class="reader-actions-view" :class="[mode, { rtl, document: entries.some(action => action.kind === 'text') }]" :style="{ width: `${viewZoom * 100}%`, minHeight: mode === 'cascade' ? undefined : `${viewZoom * 100}%`, '--zoom': viewZoom }">
         <article v-for="(action, localIndex) in entries" :key="action.id" class="reader-action" :data-reader-action="mode === 'single' ? focus : localIndex">
           <div v-if="errors.has(action.id)" class="reader-message" role="status">
             <p>{{ t.authorizedLoadFailed }}</p>
@@ -412,7 +418,7 @@ onUnmounted(() => {
 .attachment-list strong { display: block; font-size: .85rem; margin: .35rem .4rem .55rem; }
 .attachment-row { display: flex; align-items: start; gap: .45rem; width: 100%; padding: .45rem; border: 1px solid transparent; background: transparent; color: inherit; text-align: start; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
 .attachment-row[aria-current="true"] { background: #342a3c; border-color: #9d7795; border-radius: 5px; }
-.reader-stage { background: #0c0a10; flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; position: relative; }
+.reader-stage { container-type: inline-size; background: #0c0a10; flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; position: relative; }
 .reader-stage.interactive { touch-action: none; }
 .reader-actions-view { display: flex; margin: 0 auto; justify-content: center; align-items: center; }
 .reader-actions-view.multiply { gap: 2px; }
@@ -430,7 +436,12 @@ onUnmounted(() => {
 .reader-rich :deep(table) { border-collapse: collapse; max-width: 100%; }
 .reader-rich :deep(th), .reader-rich :deep(td) { padding: .4rem; border: 1px solid #554b5c; }
 .reader-rich :deep(blockquote) { border-inline-start: 3px solid #a485b0; margin-inline: 0; padding-inline: 1rem; color: #c6b6d1; }
-.reader-message { color: #baafc4; padding: 2rem; text-align: center; }
+.reader-message {
+  position: sticky; inset-inline-start: 0; justify-self: start;
+  width: min(100%, 100cqw); min-width: 0; padding: clamp(.6rem, 5cqw, 2rem);
+  color: #baafc4; text-align: center; overflow-wrap: anywhere; text-wrap: balance;
+}
+.reader-message .reader-button { margin-top: .8rem; max-width: 100%; }
 .reader-thumbnails { display: flex; gap: .5rem; overflow-x: auto; margin-bottom: .5rem; }
 .reader-thumb { position: relative; display: grid; place-items: center; flex: 0 0 66px; height: 46px; border: 1px solid #554b5c; border-radius: 5px; background: #2d2633; color: inherit; cursor: pointer; padding: 0; overflow: hidden; }
 .reader-thumb[aria-pressed="true"] { border: 2px solid #e1a9ed; }

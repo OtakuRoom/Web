@@ -775,6 +775,7 @@ test('a background transition before an attachment cannot reuse scene consent', 
 })
 
 test('an off-screen image cannot acknowledge a failed first page, and recovery uses the grant', async ({page}) => {
+  await page.setViewportSize({width:320,height:740})
   const partial = fixtureModule.replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}",`
     const invalid=new Blob(['bad'],{type:'image/png'})
     return {layout:'tileTop',actions:[{id:'one',media:intent==='reload'?await image():invalid},{id:'two',media:await image()}]}`)
@@ -788,6 +789,12 @@ test('an off-screen image cannot acknowledge a failed first page, and recovery u
   const progress=()=>page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('otakuroom-last-read-v1')).length)
   expect(await progress()).toBe(0)
   const sibling = await page.locator('.reader-stage img').getAttribute('src')
+  const stage = page.locator('.reader-stage')
+  for (let i=0; i<4; i++) await page.getByRole('button',{name:'Zoom in'}).click()
+  for (const offset of [0, 500]) {
+    await stage.evaluate((el, left) => { el.scrollLeft = left }, offset)
+    await expect(page.locator('.reader-message')).toBeInViewport({ratio:1})
+  }
   await retry.press('Enter')
   await expect(page.locator('.scene-reader')).toBeFocused()
   await expect(page.locator('.reader-thumb img').first()).toBeVisible()
@@ -798,6 +805,7 @@ test('an off-screen image cannot acknowledge a failed first page, and recovery u
 })
 
 test('repairing the second page keeps the chosen page, zoom, first image and existing grant',async({page})=>{
+  await page.setViewportSize({width:390,height:844})
   const partial = fixtureModule.replace('scene,signal,intent,beforeSend)', 'scene,signal,intent,beforeSend,retryId)')
     .replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}",`
       if (intent === 'reload') {
@@ -813,6 +821,8 @@ test('repairing the second page keeps the chosen page, zoom, first image and exi
   const first=await thumb.getAttribute('src')
   await page.locator('.reader-thumb').nth(1).click()
   await page.getByRole('button',{name:'Zoom in'}).click()
+  await expect(page.locator('.reader-message')).toBeInViewport({ratio:1})
+  expect(await page.locator('.reader-stage').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0)
   await page.getByRole('button',{name:'Reload content'}).click()
   await expect(page.locator('.reader-stage img')).toBeVisible()
   await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
