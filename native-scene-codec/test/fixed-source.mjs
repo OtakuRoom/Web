@@ -122,6 +122,12 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   await read.click()
   const image=page.locator('.reader-stage img')
   await image.waitFor()
+  // Verify the built stylesheet was applied, not just a decoded offscreen pixel.
+  assert.equal(await page.locator('.reader-stage').evaluate(el=>getComputedStyle(el).overflow),'auto')
+  assert.ok(await image.evaluate(img=>{
+    const rect=img.getBoundingClientRect()
+    return document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)===img
+  }),'the rendered page must be visible in the reader')
   const pixel=await image.evaluate(async img=>{
     await img.decode()
     const c=new OffscreenCanvas(1,1).getContext('2d')

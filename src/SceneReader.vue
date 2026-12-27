@@ -61,7 +61,9 @@ let observed: Element | undefined
 // With threshold 0 alone, touching a clipped edge counts as intersecting.
 // Recheck also when resizing the stage without moving the page off screen.
 const visibility = new IntersectionObserver(updateVisibility, { threshold: [0, 1e-7] })
-const stageSize = new ResizeObserver(updateVisibility)
+// Pausing removes the notice and changes stage height. Defer that write
+// beyond the resize observation phase to avoid a notification loop.
+const stageSize = new ResizeObserver(() => requestAnimationFrame(updateVisibility))
 function updateVisibility() {
   if (!observed) return
   const visible = frameInView(observed)
@@ -120,13 +122,14 @@ const slideBlocked = computed(() => {
   const page = displayed.value[focus.value]
   return !page || page.kind === 'unsupported' || page.kind === 'video' || errors.value.size > 0
 })
+const canNext = computed(() => moveAction(focus.value, props.actions.length, 1, props.sceneIndex, props.sceneCount) !== undefined)
 watch(() => props.sceneIndex, () => {
   lastPan = undefined
   expandedFolders.value = props.layout === "attachment" ? attachmentParentKeys(props.actions[0]) : new Set()
   stopSlides()
   focus.value = props.initialAction === "last" ? Math.max(0, props.actions.length - 1) : 0
   zoom.value = 1
-  if (props.resumeSlides && isImageLayout.value && mode.value !== "cascade" && !slideBlocked.value && !readingPaused()) {
+  if (props.resumeSlides && canNext.value && isImageLayout.value && mode.value !== "cascade" && !slideBlocked.value && !readingPaused()) {
     playingSlides.value = true
   }
   if (stage.value) { stage.value.scrollLeft = 0; stage.value.scrollTop = 0 }
@@ -140,7 +143,6 @@ const viewZoom = computed(() => {
   return zoom.value
 })
 const canPrevious = computed(() => moveAction(focus.value, props.actions.length, -1, props.sceneIndex, props.sceneCount) !== undefined)
-const canNext = computed(() => moveAction(focus.value, props.actions.length, 1, props.sceneIndex, props.sceneCount) !== undefined)
 const playButton = ref<HTMLButtonElement>()
 const disableSlides = computed(() => (!playingSlides.value && !canNext.value) || slideBlocked.value)
 watch(disableSlides, disabled => {

@@ -34,9 +34,14 @@ function reserve(item: ReadingTarget, controller: AbortController, automatic: bo
   onReadingPause(pause, signal)
   // Between scenes there is no stage to observe. If the window changes size
   // during this gap, pause autoplay before sending a new purchase.
+  const width = innerWidth, height = innerHeight
   if (automatic) window.addEventListener('resize', pause, {signal, once:true})
   const available = reserveScene(item, signal).catch(() => undefined)
-  const canSend = () => !cancelled && !signal.aborted && !readingPaused()
+  function canSend() {
+    // The directory can arrive before the browser dispatches resize.
+    if (automatic && (width !== innerWidth || height !== innerHeight)) pause()
+    return !cancelled && !signal.aborted && !readingPaused()
+  }
   return {controller, available, canSend}
 }
 

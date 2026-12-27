@@ -262,12 +262,17 @@ for (const mode of ['normal','next'] as const) test('collapsing the reader stops
     await page.clock.runFor(4500)
     await page.waitForFunction(()=>!!Reflect.get(window,'releaseAlbum'))
   }
+  if (mode === 'next') {
+    // Hold resize notifications until after the directory arrives. The final
+    // purchase guard must check the actual dimensions even in the same frame.
+    await page.evaluate(()=>window.addEventListener('resize',e=>e.stopImmediatePropagation(),{capture:true}))
+  }
   await page.setViewportSize({width:667,height:119})
-  await page.clock.runFor(4500)
   if (mode === 'next') {
     await page.evaluate(()=>Reflect.get(window,'releaseAlbum')())
     await expect(buy(page)).toBeVisible()
   } else {
+    await page.clock.runFor(4500)
     await expect(page.locator('.reader-stage')).toHaveCSS('height','0px')
     await expect(page).toHaveURL(/\/scene\/one$/)
     await expect(play).toHaveAttribute('aria-pressed','false')
