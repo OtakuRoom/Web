@@ -5,6 +5,63 @@ import { fixtureModule } from './reader-fixture'
 const sample = "await (await fetch('/tests/media/fixtures/colors-vp9.mp4')).blob()"
 const corrupt = "new Blob(['invalid video'], { type: 'video/mp4' })"
 const purchases = (page: Page) => page.evaluate(() => localStorage.getItem('test-purchases'))
+const paidVideo = fixtureModule
+  .replace("identity:'one',bookmark:'Scene one',ipfsHash:'scene-one',version:1,kind:0", "identity:'one',bookmark:'Video',ipfsHash:'scene-one',version:1,kind:2")
+  .replace("const n=Number(localStorage.getItem('test-purchases')??0);", "count(method);const n=Number(localStorage.getItem('test-purchases')??0);")
+  .replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}", `await accountSession.authorizer(beforeSend,intent)({kind:'attachment',sourceAddress:name,packet:btoa('video'),sceneIdentity:scene.identity,sceneIpfsHash:scene.ipfsHash},signal);
+    localStorage.setItem('test-video-reads',String(Number(localStorage.getItem('test-video-reads')??0)+1));
+    if(localStorage.getItem('test-fail-video')==='yes'){localStorage.removeItem('test-fail-video');throw new Error('Synthetic attachment read failed')}
+    return {layout:'video',actions:[{id:'clip',media:${sample}}]}`)
+const videoLedger = (page: Page) => page.evaluate(()=>['buy_scene','buy_attachment','test-video-reads'].map(key=>Number(localStorage.getItem(key)??0)))
+
+for (const touch of [false,true]) test('a fast reading tap cannot also purchase video playback: '+(touch?'touch':'mouse'), async ({browser}) => {
+  const context=await browser.newContext({hasTouch:touch,viewport:{width:1024,height:800}})
+  try {
+    const page=await context.newPage()
+    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:paidVideo}))
+    await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+    await page.goto('/album/view/fixture/scene/one')
+    const read=page.getByRole('button',{name:'Read using coins'})
+    await expect(read).toBeVisible()
+    await page.clock.install()
+    await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)))
+    const before=(await read.boundingBox())!
+    const x=before.x+before.width/2,y=before.y+before.height-2
+    const click=(x:number,y:number)=>touch?page.touchscreen.tap(x,y):page.mouse.click(x,y)
+    await click(x,y)
+    const play=page.getByRole('button',{name:'Play using coins'})
+    await expect(play).toBeVisible()
+    const after=(await play.boundingBox())!
+    const nextY=Math.max(y,after.y+2)
+    expect(nextY).toBeLessThan(after.y+after.height)
+    expect(Math.abs(nextY-y)).toBeLessThan(16)
+    await page.clock.fastForward(150)
+    await click(x,nextY)
+    await play.or(page.locator('.reader-stage video')).first().waitFor()
+    expect(await videoLedger(page)).toEqual([1,0,0])
+    await expect(play).toBeVisible()
+    await page.clock.fastForward(450)
+    await play.click()
+    await expect(page.locator('.reader-video video')).toHaveJSProperty('videoWidth',32)
+    expect(await videoLedger(page)).toEqual([1,1,1])
+  } finally { await context.close() }
+})
+
+test('a failed authorized video read can reload its attachment without another purchase', async ({page}) => {
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:paidVideo}))
+  await page.addInitScript(()=>{localStorage.setItem('otakuroom-language','en');localStorage.setItem('test-fail-video','yes')})
+  await page.goto('/album/view/fixture/scene/one')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  const play=page.getByRole('button',{name:'Play using coins'})
+  await expect(play).toBeVisible()
+  await play.focus();await play.press('Enter')
+  const reload=page.getByRole('button',{name:'Reload content'})
+  await expect(reload).toBeVisible()
+  expect(await videoLedger(page)).toEqual([1,1,1])
+  await reload.focus();await reload.press('Enter')
+  await expect(page.locator('.reader-video video')).toHaveJSProperty('videoWidth',32)
+  expect(await videoLedger(page)).toEqual([1,1,2])
+})
 
 test('slideshow enters a video scene without buying its attachment until Play is clicked', async ({page}) => {
   const fixture=fixtureModule

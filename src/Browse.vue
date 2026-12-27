@@ -138,21 +138,23 @@ function sceneLink(sceneIdentity: string) {
 }
 // A fast transition can put the next paid control under the second click
 // of a double click. The DOM node may be new, so event.detail can reset.
-let lastPress: {time: number; x: number; y: number; path: string; reader: boolean} | undefined
+let lastPress: {time: number; x: number; y: number; path: string; reader: boolean; accessAction?: string} | undefined
 function preventRepeatPress(event: MouseEvent) {
   if (!event.detail || !(event.target instanceof Element) ||
       !event.target.closest('.scene-grid .gallery-link, .reader-controls button, .reader-pagination a, .reader-access button')) return
   const prior = lastPress
   const {timeStamp:time, clientX:x, clientY:y} = event
   const reader = !!sceneContent.value
-  if (prior && (prior.path !== route.fullPath || prior.reader !== reader) &&
+  // A scene and a video attachment are separate paid actions even on the same route.
+  const accessAction = event.target.closest('.reader-access button') ? readState.value : undefined
+  if (prior && (prior.path !== route.fullPath || prior.reader !== reader || prior.accessAction !== accessAction) &&
       time - prior.time < 400 && Math.hypot(x - prior.x, y - prior.y) < 16) {
     prior.time = time
     event.preventDefault()
     event.stopPropagation()
     return
   }
-  lastPress = {time, x, y, path:route.fullPath, reader}
+  lastPress = {time, x, y, path:route.fullPath, reader, accessAction}
 }
 function markRead(sceneIdentity:string, event?:MouseEvent, action: 'first' | 'last' = 'first', automatic = false) {
   if (event && (event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.defaultPrevented)) return
