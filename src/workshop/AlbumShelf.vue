@@ -7,7 +7,13 @@ import { pathFor, type Shelf } from './gallery'
 import { gallery } from './galleryLabels'
 import type { AlbumEntry } from './query'
 
-const props = defineProps<{ name: Shelf; title: string; albums: AlbumEntry[]; updates?: Set<string> }>()
+const props = defineProps<{
+  name: Shelf
+  title: string
+  albums: AlbumEntry[]
+  updates?: Set<string>
+  canAct: (item: AlbumEntry) => boolean
+}>()
 defineEmits<{ all: []; more: [item: AlbumEntry, anchor: HTMLButtonElement] }>()
 const strip = ref<HTMLUListElement>()
 const before = ref(false)
@@ -70,7 +76,7 @@ onBeforeUnmount(() => observer?.disconnect())
     </div>
     <ul ref="strip" class="album-strip" :data-shelf="name" :aria-label="title" @scroll.passive="measure">
       <li v-for="item of albums.slice(0, 12)" :key="pathFor(item)">
-        <AlbumTile :album="item.album" :source="item.source" :place="name" actions :newer="updates?.has(pathFor(item))"
+        <AlbumTile :album="item.album" :source="item.source" :place="name" :actions="canAct(item)" :newer="updates?.has(pathFor(item))"
                    @more="$emit('more', item, $event)" />
       </li>
     </ul>

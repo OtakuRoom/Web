@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
 import type { SceneContent } from '../app/runtime'
+import type { ViewportHint } from '../records/storage'
 import ActionPage from './ActionPage.vue'
-import { anchoredOffset, keep, recall, type Viewports } from './position'
+import { anchoredOffset, keep, keepSound, type StartingPosition, type Viewports } from './position'
+import { centerPoint, followImage, followPage, observeViewport, restoreViewport, revealImage, viewportAt } from './viewport'
 import { videoAction } from './session'
+import { paintedBox } from './visibility'
 import { frameInView, visualMedia, type ReaderAction, type ReaderPresentation, type ReadingDirection, type ReadingPosition } from './state'
 
 const props = defineProps<{
@@ -15,6 +18,9 @@ const props = defineProps<{
   rtl: boolean
   recordKey: string
   positions?: Viewports
+  initial?: StartingPosition
+  track: boolean
+  visitToken?: string
   appUrl?: string
   blocked: boolean
   hideTools: boolean
@@ -24,7 +30,8 @@ const emit = defineEmits<{
   select: [index: number]
   zoom: [value: number]
   move: [step: 1 | -1]
-  visible: [item: ReaderAction, element: Element]
+  visible: [item: ReaderAction, element: Element, hint?: ViewportHint]
+  progress: [item: ReaderAction, element: Element, hint: ViewportHint]
   repair: [item: ReaderAction]
   toggle: []
   error: []
@@ -55,12 +62,21 @@ const width = computed(() => {
   const panels = props.mode === 'multiply' ? Math.max(pages.value.length / 3, 1) : 1
   return text.value ? '100%' : (panels * presentedZoom.value * 100) + '%'
 })
-let restore = recall(key, positions)
-const priorRatios = restore?.spread?.ratios
+let restore = props.initial
+const priorRatios = restore && 'spread' in restore ? restore.spread?.ratios : undefined
+let checkpoint: (() => void) | undefined
+let alignment: ReturnType<typeof followPage> | undefined
+function releaseAnchor() {
+  alignment?.stop()
+  alignment = undefined
+  if (restore && 'x' in restore) restore = undefined
+}
 if (restore?.video) playback.set(restore.action, restore.video)
 let observer: IntersectionObserver | undefined
 let gesture: { id: number; x: number; y: number; page: number; frame: Element; start: number } | undefined
 let pendingScroll = 0
+let spreadLeft = 0
+let spreadX = .5
 let moving = false
 let savedPan: { left: number; top: number } | undefined
 let lastImagePan: typeof savedPan
@@ -79,6 +95,14 @@ function observePages() {
   for (const node of el.value.querySelectorAll('.reader-action')) observer.observe(node)
 }
 
+// Two neighbors can trade height or width in one frame without resizing
+// the selected picture or its container. Follow the reader's chosen point.
+function layoutChanged() {
+  if (props.mode === 'single') return
+  if (alignment) alignment.align()
+  else if (props.mode === 'multiply' && el.value?.scrollLeft === spreadLeft) scrollToPage(true, spreadX)
+}
+
 function onReady(index: number, node: Element) {
   errors.delete(index)
   frames.set(index, node)
@@ -93,6 +117,17 @@ function failed(index: number, retryable: boolean) {
 function visible() {
   return !props.blocked && !errors.has(props.index) && frameInView(frame.value)
 }
+
+watch([frame, () => props.mode], async ([node, mode], _, cleanup) => {
+  const stage = el.value
+  if (!stage || mode === 'cascade' || !(node instanceof HTMLImageElement || node instanceof HTMLCanvasElement)) return
+  // A neighbor can already be decoded when the selection changes. Sample
+  // after scrollToPage, before even a very quick turn of the device.
+  await nextTick()
+  if (stage.isConnected && node === frame.value && mode === props.mode) {
+    cleanup(followImage(stage, node, () => { spreadLeft = stage.scrollLeft }))
+  }
+}, { flush: 'post' })
 
 // A frame may arrive before paint, behind another surface, or outside the
 // viewport. Observe only while waiting for this specific frame to be usable.
@@ -110,25 +145,53 @@ watch([frame, () => props.blocked, () => props.index], async ([node, blocked, in
     mutation.disconnect()
     size.disconnect()
   }
-  cleanup(stop)
-  if ((restore && current.value.id === restore.action) || savedPan) {
-    const pan = savedPan ?? restore!
+  const sampling = new AbortController()
+  cleanup(() => {
+    stop()
+    sampling.abort()
+    checkpoint = undefined
+  })
+  const target = restore?.action === current.value.id ? restore : undefined
+  if (target && 'x' in target) {
+    alignment ??= restoreViewport(stage, node, target)
+    restore = savedPan = undefined
+  } else if (savedPan && props.mode === 'multiply') {
+    // A failed cell and its neighbors can all change width during Retry.
+    // Restore the chosen page in the new spread, never the old column offset.
+    stage.scrollTop = savedPan.top
+    savedPan = restore = undefined
+    scrollToPage(true)
+  } else if (target || savedPan) {
+    const pan = savedPan ?? target!
     moving = true
-    const width = !savedPan && restore?.spread?.width
+    const width = !savedPan && target?.spread?.width
     const scale = width ? stage.clientWidth / width : 1
     stage.scrollTo(pan.left * scale, pan.top * scale)
+    if (props.mode === 'cascade') scrollToPage(true)
     savedPan = restore = undefined
     await nextTick()
     moving = false
     if (signal.aborted) return
   }
+  // A first decode at normal scale must stay where it was rendered.
+  // Check for empty margins inherited from a magnified page.
+  if (props.mode !== 'cascade' && props.zoom > 1) revealImage(stage, node)
+  if (props.mode === 'multiply') spreadLeft = stage.scrollLeft
   function schedule() {
     if (signal.aborted || ticket) return
     ticket = requestAnimationFrame(() => {
       ticket = 0
       if (signal.aborted || frame.value !== node || index !== props.index || !visible()) return
       stop()
-      emit('visible', current.value, node!)
+      alignment?.displayed()
+      const sample = () => viewportAt(stage!, node!, current.value.id, props.direction, props.zoom)
+      emit('visible', current.value, node!, props.track ? sample() : undefined)
+      if (!props.track) return
+      checkpoint = observeViewport(stage!, node!, () => {
+        if (props.blocked || frame.value !== node || index !== props.index || errors.has(index)) return
+        const point = sample()
+        if (point) emit('progress', current.value, node!, point)
+      }, sampling.signal)
     })
   }
   // Decoding or seeking may replace a blank video frame without a DOM change.
@@ -149,13 +212,19 @@ watch([frame, () => props.blocked, () => props.index], async ([node, blocked, in
 
 function pause() {
   gesture = undefined
+  checkpoint?.()
   children.get(props.index)?.pause()
 }
 function snapshot() {
+  if (props.track) checkpoint?.()
   const stage = el.value
   const action = current.value?.id
   if (!stage || !action) return
   const video = children.get(props.index)?.snapshot() ?? playback.get(action)
+  if (props.track) {
+    if (props.visitToken) keepSound(key, props.visitToken, action, video)
+    return
+  }
   // Preserve placeholder geometry above a distant page without keeping decoded images.
   const spread = props.mode === 'single' ? undefined : {
     width: stage.clientWidth,
@@ -167,17 +236,26 @@ function snapshot() {
   }, positions)
 }
 
-function scrollToPage() {
+function scrollToPage(keepPoint = false, x = .5) {
   const stage = el.value
   if (!stage) return
   if (props.mode === 'single') { stage.scrollTo(0, 0); return }
   const page = stage.querySelector<HTMLElement>('[data-page="' + props.index + '"]')
   if (!page) return
-  const box = page.getBoundingClientRect()
+  if (props.mode === 'cascade') {
+    alignment?.stop()
+    const hint = restore && 'x' in restore ? restore : undefined
+    alignment = followPage(stage, page, keepPoint ? 'current' : hint)
+    return
+  }
+  spreadX = x
+  const box = paintedBox(frame.value ?? page)
   const clip = stage.getBoundingClientRect()
-  const left = box.left - clip.left - (clip.width - box.width) / 2
+  const left = box.left + box.width * x - clip.left - clip.width / 2
   const top = box.top - clip.top - Math.max(0, (clip.height - box.height) / 2)
-  stage.scrollBy(left, top)
+  // A no-op scrollBy during a native wheel animation can cancel its inertia.
+  if (Math.abs(left) >= 1 || (!keepPoint && Math.abs(top) >= 1)) stage.scrollBy(left, keepPoint ? 0 : top)
+  spreadLeft = stage.scrollLeft
 }
 
 function onScroll() {
@@ -187,16 +265,28 @@ function onScroll() {
   if (el.value && image instanceof HTMLImageElement && image.naturalWidth && !errors.has(props.index)) {
     lastImagePan = { left: el.value.scrollLeft, top: el.value.scrollTop }
   }
+  if (alignment && !alignment.scrolled()) {
+    if (el.value) spreadLeft = el.value.scrollLeft
+    return
+  }
   if (moving || props.mode === 'single' || pendingScroll || props.blocked) return
   pendingScroll = requestAnimationFrame(() => {
     pendingScroll = 0
     const stage = el.value
     if (!stage || moving || props.blocked) return
+    // At either end the selected page cannot be centered. Only a new
+    // horizontal pan should let its neighbor take over the page number.
+    if (props.mode === 'multiply') {
+      if (stage.scrollLeft === spreadLeft) return
+      releaseAnchor()
+      spreadLeft = stage.scrollLeft
+    }
     const box = stage.getBoundingClientRect()
     const center = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
     const page = center?.closest<HTMLElement>('[data-page]')
     if (!page || !stage.contains(page)) return
     const index = Number(page.dataset.page)
+    if (props.mode === 'multiply') spreadX = centerPoint(stage, frames.get(index) ?? page)?.x ?? .5
     if (props.index !== index && (props.mode === 'cascade' || stage.scrollWidth > stage.clientWidth + 1)) {
       moving = true
       emit('select', index)
@@ -206,13 +296,22 @@ function onScroll() {
 }
 
 watch(() => props.index, () => {
+  releaseAnchor()
   gesture = restore = savedPan = lastImagePan = undefined
-  if (!moving) scrollToPage()
+  if (!moving || props.mode === 'cascade') scrollToPage(moving)
   if (errors.has(props.index)) emit('error')
 }, { flush: 'post' })
-watch(() => props.mode, () => {
-  observePages()
-  scrollToPage()
+watch([() => props.zoom, () => props.direction], async ([zoom], [priorZoom]) => {
+  if (zoom !== priorZoom) releaseAnchor()
+  await nextTick()
+  if (props.mode === 'cascade' && !alignment) scrollToPage(true)
+  checkpoint?.()
+}, { flush: 'post' })
+watch([() => props.mode, () => props.rtl], ([mode], [previous]) => {
+  if (mode === previous && mode !== 'multiply') return
+  releaseAnchor()
+  if (mode !== previous) observePages()
+  scrollToPage(mode === previous)
 }, { flush: 'post' })
 
 async function zoomTo(value: number, event?: WheelEvent) {
@@ -221,7 +320,7 @@ async function zoomTo(value: number, event?: WheelEvent) {
   const zoom = Math.min(4, Math.max(1, value))
   if (zoom === props.zoom) return
   const node = frame.value
-  const before = node?.getBoundingClientRect()
+  const before = node && paintedBox(node)
   const clip = stage.getBoundingClientRect()
   const x = event?.clientX ?? clip.left + clip.width / 2
   const y = event?.clientY ?? clip.top + clip.height / 2
@@ -231,9 +330,18 @@ async function zoomTo(value: number, event?: WheelEvent) {
   await nextTick()
   if (errors.has(props.index)) scrollToPage()
   else if (node?.isConnected && before) {
-    const after = node.getBoundingClientRect()
-    stage.scrollBy(anchoredOffset(x, before.left, before.width, after.left, after.width),
-      anchoredOffset(y, before.top, before.height, after.top, after.height))
+    const after = paintedBox(node)
+    // The center of a two-page spread can lie in the gutter. In that
+    // case zoom into the selected image, not a point in its margins.
+    const left = props.mode === 'multiply' && (x < before.left || x > before.left + before.width)
+      ? after.left + after.width / 2 - clip.left - clip.width / 2
+      : anchoredOffset(x, before.left, before.width, after.left, after.width)
+    stage.scrollBy(left, anchoredOffset(y, before.top, before.height, after.top, after.height))
+    if (props.mode !== 'cascade' && zoom > 1) revealImage(stage, node)
+  }
+  if (props.mode === 'multiply') {
+    spreadLeft = stage.scrollLeft
+    spreadX = node ? centerPoint(stage, node)?.x ?? .5 : .5
   }
   moving = false
 }
@@ -257,8 +365,9 @@ function pageKey(step: 1 | -1) {
   const stage = el.value
   if (!stage || video.value) return
   const distance = step > 0 ? stage.scrollHeight - stage.clientHeight - stage.scrollTop : stage.scrollTop
-  if (distance > 1) stage.scrollBy(0, step * stage.clientHeight * .9)
-  else turn(step)
+  if (distance <= 1) return turn(step)
+  if (props.mode !== 'cascade') releaseAnchor()
+  stage.scrollBy(0, step * stage.clientHeight * .9)
 }
 
 function pointerDown(event: PointerEvent) {
@@ -296,16 +405,17 @@ function tap(event: MouseEvent) {
 
 onMounted(() => {
   observePages()
-  if (!restore) scrollToPage()
+  if (!restore || 'x' in restore) scrollToPage()
   window.addEventListener('pagehide', snapshot)
 })
 onBeforeUnmount(() => {
+  releaseAnchor()
   snapshot()
   observer?.disconnect()
   cancelAnimationFrame(pendingScroll)
   window.removeEventListener('pagehide', snapshot)
 })
-defineExpose({ pause, visible, failure, zoomTo, pageKey, turn, snapshot })
+defineExpose({ pause, visible, failure, zoomTo, pageKey, turn, snapshot, scrollToPage })
 </script>
 
 <template>
@@ -314,11 +424,11 @@ defineExpose({ pause, visible, failure, zoomTo, pageKey, turn, snapshot })
        @wheel="wheel" @click="tap">
     <div class="reader-actions-view" :class="[mode, { rtl }]" :style="{ width, '--zoom': presentedZoom }">
       <ActionPage v-for="{ item, index: n } in rows" :key="item.id"
-                  :ref="value => { if (value) children.set(n, value as InstanceType<typeof ActionPage>); else children.delete(n) }"
+                  :ref="value => { if (value) children.set(n, value as InstanceType<typeof ActionPage>); else { children.delete(n); frames.delete(n) } }"
                   :item="item" :index="n" :near="Math.abs(n - index) <= 1 || near.has(n)" :zoom="zoom"
                   :app-url="appUrl" :initial="playback.get(item.id)" :initial-ratio="priorRatios?.[n]" :repairing="!!repairing"
                   :blocked="blocked || index !== n" :hide-tools="hideTools"
-                  @ready="onReady(n, $event)" @lost="frames.delete(n)" @error="failed(n, $event)"
+                  @layout="layoutChanged" @ready="onReady(n, $event)" @lost="frames.delete(n)" @error="failed(n, $event)"
                   @position="playback.set(item.id, $event)" @repair="emit('repair', item)" />
     </div>
   </div>

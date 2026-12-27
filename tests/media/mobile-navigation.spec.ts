@@ -315,6 +315,15 @@ test.describe('quick taps across routes', () => {
     const scene = await target()
     expect(scene).toContain('/scene/')
     await tap()
+    // A fast directory shows the scene within the accidental tap guard.
+    // A slow one may already have advanced to consent. Neither may pay.
+    await page.waitForTimeout(450)
+    expect(await purchases(page)).toBe(0)
+    if (new URL(page.url()).pathname === album!.split('?')[0]) {
+      await expect(page).toHaveURL(album!)
+      expect(await target()).toBe(scene)
+      await tap()
+    }
     await expect(page).toHaveURL(scene!)
     await expect(page.getByTestId('confirm-scene')).toBeEnabled()
     expect(await purchases(page)).toBe(0)

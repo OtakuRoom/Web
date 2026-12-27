@@ -183,14 +183,17 @@ for(const mode of ['update','changed','reissued','partial','stopped','other tab'
     }
     await expect(check).toBeVisible()
     await verify(0)
-    await check.click()
     if(mode==='stopped'){
+      await check.press('Enter')
       await page.waitForFunction(()=>Reflect.has(window,'releaseRead'))
-      await page.getByRole('button',{name:'停止'}).click()
+      await expect(page.getByRole('button',{name:'停止'})).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(check).toBeFocused()
       await page.evaluate(()=>{Reflect.get(window,'releaseRead')();return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))})
       await expect(newer).toHaveCount(0)
       return verify(1)
     }
+    await check.click()
     if(mode==='signer' || mode==='ambiguous'){
       await expect(page.getByText('部分版本未能确认')).toBeVisible()
       await expect(newer).toHaveCount(0)
@@ -238,6 +241,14 @@ for(const mode of ['update','changed','reissued','partial','stopped','other tab'
     await dialog.getByRole('button',{name:'更新关注'}).click()
     if(mode==='changed'||mode==='reissued'||mode==='storage'){
       await expect(page.getByText(mode==='storage'?/未能保存关注更改/:/已保留原关注/)).toBeVisible()
+      if (mode === 'storage') {
+        const notice = page.locator('.favorite-notice')
+        await expect(notice.getByRole('button', { name: '重试' })).toBeFocused()
+        await page.keyboard.press('Tab')
+        await expect(notice.getByRole('button', { name: '关闭' })).toBeFocused()
+        await page.keyboard.press('Enter')
+        await expect(newer).toBeFocused()
+      }
       return verify(2)
     }
     await expect(page.locator('.saved-list a')).toHaveText(['春','秋','本机来源'])
@@ -245,6 +256,72 @@ for(const mode of ['update','changed','reissued','partial','stopped','other tab'
     await verify(2,[editions[0],editions[2],saved[2]])
   })
 }
+
+test('edition checks and queued retries keep keyboard focus without stealing it from search', async ({ page }) => {
+  const body = watchlistCatalog() + `
+    const read = loadSource
+    loadSource = async (...args) => {
+      const view = await read(...args)
+      if (window.catalogReads === 2) await new Promise(resolve => window.resumeCheck = resolve)
+      if (window.catalogReads === 3) throw new DOMException('Timed out', 'TimeoutError')
+      return view
+    }`
+  await page.route('**/src/app/runtime.ts*', route => route.fulfill({ contentType: 'text/javascript', body }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(({ key, saved }) => localStorage.setItem(key, JSON.stringify(saved)), { key, saved })
+  await page.goto('/favorites')
+  await page.locator('.language select').selectOption('cn')
+  const check = page.getByRole('button', { name: '检查新版' })
+  const offer = page.locator('.saved-list').getByRole('button', { name: /^有新版/ })
+  const notice = page.locator('.favorite-notice')
+  const stop = notice.getByRole('button', { name: '停止' })
+  const search = page.getByRole('searchbox')
+  const update = async () => {
+    await offer.press('Enter')
+    await page.getByRole('dialog').getByRole('button', { name: '更新关注' }).press('Enter')
+  }
+  await check.press('Enter')
+  await expect(offer).toBeVisible()
+  await expect(check).toBeFocused()
+  await update()
+  await page.waitForFunction(() => Reflect.has(window, 'resumeCheck'))
+  await expect(stop).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(offer).toBeFocused()
+  await page.evaluate(() => Reflect.get(window, 'resumeCheck')())
+  await update()
+  await expect(notice.getByRole('button', { name: '重试' })).toBeFocused()
+
+  async function holdLock() {
+    await page.evaluate(key => new Promise<void>(held => {
+      void navigator.locks.request(key, () => new Promise<void>(release => {
+        Reflect.set(window, 'releaseSave', release)
+        held()
+      }))
+    }), key)
+  }
+  const release = () => page.evaluate(key => {
+    Reflect.get(window, 'releaseSave')()
+    return navigator.locks.request(key, () => JSON.parse(localStorage.getItem(key)!))
+  }, key)
+  await holdLock()
+  await page.keyboard.press('Enter')
+  await expect(notice).toContainText('正在保存关注更改')
+  await expect(stop).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(offer).toBeFocused()
+  expect(await release()).toEqual(saved)
+  await expect(notice).toHaveCount(0)
+
+  await holdLock()
+  await update()
+  await expect(notice).toContainText('正在保存关注更改')
+  await search.focus()
+  expect(await release()).toEqual([editions[0], editions[2], saved[2]])
+  await expect(notice).toContainText('已更新关注')
+  await expect(search).toBeFocused()
+  expect(await purchases(page)).toBe(0)
+})
 
 for (const mode of ['two', 'two-reissued']) test('preserving other checked editions: ' + mode, async ({ page }) => {
   await page.route('**/src/app/runtime.ts*', route => route.fulfill({

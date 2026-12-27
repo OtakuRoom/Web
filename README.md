@@ -214,11 +214,24 @@ An **Update available** label in a gallery opens the new edition’s details.
 Viewing the details leaves the saved link intact. No charge, reading grant
 or saved position moves to another edition.
 
+In a multi-scene album, **Bookmark** lists publisher labels and your last
+read scene when available. Pick a label to focus its card, even in a long
+album with repeated titles. If a filter hides that scene, the list tells you
+that jumping will clear the filter. Open the card separately to read it.
+
 After a scene first becomes visible, this browser remembers the location for
 up to 24 albums per account, keyed by source and album. An incoming App share
 can select a different card explicitly. Neither selection starts a purchase.
 On touch screens and with a mouse, a second tap on an album cannot immediately
 activate a paid scene that just appeared under it.
+
+For a signed edition, the browser also saves the current page, layout,
+zoom and relative position. A video can resume paused at the last recorded
+time and speed. Reopening a page still requires access to the same account,
+publication and scene version. Check any new charge before confirming.
+Only the latest scene in each album survives a reload. This tab can also
+remember earlier scenes until the album’s reading record changes elsewhere.
+The saved position contains no media, authorization keys or volume settings.
 
 **History** separates albums and scenes. Source visits saved by older versions
 appear in their own section. Until source permissions are verified, saved
@@ -333,8 +346,15 @@ live advertisements.
 选择“更新关注”时会再次核对完整来源目录、发布者签名、相册身份和指定版本，仅替换已确认的条目。
 旧记录缺少身份信息时保持独立，阅读授权和进度不会转移。
 
+在多场景相册中，“书签”按原顺序列出发布者标注的场景，并在有记录时显示最近阅读的场景。
+选择书签只定位到对应卡片。若目标被筛选条件隐藏，列表会提前提示定位时将清除筛选。
+
 看到正文后，本浏览器会按账户和来源保留最近 24 本相册的阅读位置。
 分享链接指定的场景优先，定位卡片不会自动购买。快速连点相册时，会拦截原位置刚出现的付费场景。
+对已核验签名的版本，浏览器还会保存页码、阅读布局、缩放和页内位置。视频可按上次记录的时间和倍速暂停。
+再次打开时，需要同一账户取得对应发布路径和场景版本的授权。如需再次付费，请先核对提示。
+刷新后每本相册仅保留最近一个场景的位置。当前标签页还可恢复之前的场景，其他标签页更新这本相册的阅读记录后会失效。
+阅读位置中不保存媒体、密钥或音量。
 
 “历史记录”分开显示相册和场景。旧版保留的来源访问记录单独列出。
 未能核对来源权限时会隐藏相应标题和链接。浏览器最多保存 100 条访问记录，优先保留各相册最近一次访问。

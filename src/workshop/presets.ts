@@ -91,7 +91,7 @@ export type PresetChange =
   | { kind: 'delete'; id: string }
   | { kind: 'apply'; category: CategoryKey; ids: string[]; copies?: SavedPreset[] }
 export type PresetRead = PresetBook | 'invalid' | 'storage'
-export type PresetResult = PresetRead | 'limit' | 'conflict' | 'aborted'
+export type PresetResult = PresetRead | 'limit' | 'conflict' | 'aborted' | 'timeout'
 
 type Fixed = readonly string[] | undefined
 type CheckSource = (name: string) => boolean
@@ -312,6 +312,8 @@ export async function savePresets(fixed: Fixed, expected: PresetBook, change: Pr
       if (after !== before) localStorage.setItem(scope.key, after)
       return JSON.parse(after)
     })
-  } catch { return parent?.aborted ? 'aborted' : 'storage' }
-  finally { dispose() }
+  } catch {
+    if (parent?.aborted) return 'aborted'
+    return signal.aborted ? 'timeout' : 'storage'
+  } finally { dispose() }
 }

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { albumCid, confirmScene, fixtureCid, fixtureModule, readerLanguage, scenePath, startSlides } from './reader-actions'
+import { CID } from 'multiformats/cid'
+import { base36 } from 'multiformats/bases/base36'
+import { albumCid, confirmScene, fixtureCid, fixtureModule, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
 
 // The checked-in two-second VP9 clip was generated with ffmpeg and has no audio.
 const sample = "await (await fetch('/tests/media/fixtures/colors-vp9.mp4')).blob()"
@@ -516,6 +518,9 @@ test('actual playback progress clears waiting without a second playing event', a
 test('an unresolved video retry holds keyboard focus and rejects a repeat until timeout', async ({page})=>{
   const video=await openVideo(page)
   await expect(video).toHaveJSProperty('videoWidth',32)
+  // Dimensions can arrive with metadata. Let the first frame finish loading
+  // before injecting a stall, otherwise a real canplay clears the synthetic wait.
+  await expect(video).toHaveJSProperty('readyState',4)
   await page.clock.install()
   await video.dispatchEvent('waiting')
   await page.clock.fastForward(15_100)
@@ -878,19 +883,22 @@ for (const [width,height,route] of [[844,390,'account'],[320,568,'gifts']] as co
   })
 }
 
-test('reviewing a scene preserves normal paused video time, speed and authorization', async ({ page }) => {
-  await videoPage(page, streamed)
+const videoSnapshot = (video: Locator) => video.evaluate((v: HTMLVideoElement) => {
+  const ctx = document.createElement('canvas').getContext('2d')!
+  if (!v.seeking && v.readyState >= 2) ctx.drawImage(v, 0, 0)
+  const [red, , blue] = ctx.getImageData(10, 10, 1, 1).data
+  return { time: v.currentTime, rate: v.playbackRate, paused: v.paused, seeking: v.seeking,
+    muted: v.muted, volume: v.volume,
+    frame: red - blue > 160 ? 'red' : blue - red > 160 ? 'blue' : 'missing' }
+})
+
+for (const signed of [false, true]) test('reviewing a scene preserves normal paused video time, speed and authorization' +
+  (signed ? ' for a signed publication' : ''), async ({ page }) => {
+  await videoPage(page, signed ? publishedClip : streamed)
   const originalDocument = await page.evaluateHandle(() => document)
   await page.getByRole('button', { name: 'Play using coins' }).press('Enter')
   const video = page.locator('.reader-video video')
-  const snapshot = () => video.evaluate((v: HTMLVideoElement) => {
-    const ctx = document.createElement('canvas').getContext('2d')!
-    if (!v.seeking && v.readyState >= 2) ctx.drawImage(v, 0, 0)
-    const [red, , blue] = ctx.getImageData(10, 10, 1, 1).data
-    return { time: v.currentTime, rate: v.playbackRate, paused: v.paused, seeking: v.seeking,
-      muted: v.muted, volume: v.volume,
-      frame: red - blue > 160 ? 'red' : blue - red > 160 ? 'blue' : 'missing' }
-  })
+  const snapshot = () => videoSnapshot(video)
   async function pauseAt(time: number, rate: number) {
     await expect(video).toHaveJSProperty('videoWidth', 32)
     await page.locator('.video-extra select').selectOption(String(rate))
@@ -915,6 +923,10 @@ test('reviewing a scene preserves normal paused video time, speed and authorizat
   await page.locator('.saved-list a').first().click()
   await expect(page).toHaveURL(scenePath('one'))
   await expect(page.locator('.scene-position')).toContainText('History')
+  if (signed) {
+    await expect.poll(snapshot).toMatchObject({ frame: 'red', time: 0, paused: true, muted: false, volume: 1 })
+    expect((await videoBookmark(page)).viewport.hint.video).toEqual({ time: expect.closeTo(normal.time, 2), rate: normal.rate })
+  }
   await video.evaluate((v: HTMLVideoElement) => { v.volume = .625; v.muted = false })
   await pauseAt(1.25, .75)
   expect((await snapshot()).time).toBeGreaterThan(normal.time)
@@ -928,4 +940,140 @@ test('reviewing a scene preserves normal paused video time, speed and authorizat
   await expect.poll(snapshot).toEqual({ ...normal, time: expect.closeTo(normal.time, 2) })
   expect(await originalDocument.evaluate(doc => doc === document)).toBe(true)
   expect(await videoLedger(page)).toEqual([1, 1, 3])
+})
+
+// The fixture represents an already verified publication. Only an explicit
+// scene request followed by a separate attachment request may open this clip.
+const videoSigner = CID.parse(sourceName, base36).toString()
+const publishedClip = streamed.replace('const album={', `const album={signer:'${videoSigner}',`)
+const videoBookmark = (page: Page) => page.evaluate(() =>
+  JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"test-user"') ?? '{}'))
+
+async function bookmarkBlueFrame(page: Page) {
+  await videoPage(page, publishedClip)
+  await page.getByRole('button', { name: 'Play using coins' }).press('Enter')
+  const video = page.locator('.reader-video video')
+  await expect(video).toHaveJSProperty('videoWidth', 32)
+  await video.evaluate((v: HTMLVideoElement) => { v.muted = true; v.volume = .375; v.currentTime = 1.25 })
+  await page.locator('.video-extra select').selectOption('1.5')
+  await expect.poll(() => videoSnapshot(video)).toMatchObject({ frame: 'blue', paused: true, rate: 1.5 })
+  await expect.poll(() => page.evaluate(async () => {
+    const { accountStorage } = await import('/src/account/storage.ts' as string) as typeof import('../../src/account/storage')
+    return accountStorage.getItem('otakuroom-undisplayed-grants-v1:test-user')
+  })).toBe('[]')
+  await expect.poll(() => videoBookmark(page)).toMatchObject({
+    path: scenePath(), edition: { identity: 'fixture', version: 1, signer: videoSigner },
+    viewport: {
+      signedPath: '/ipfs/' + fixtureCid('reader-source'), sceneCID: fixtureCid('reader-one'), sceneVersion: 1, kind: 2,
+      hint: { action: 'clip', video: { time: expect.closeTo(1.25, 2), rate: 1.5 } },
+    },
+  })
+  return video
+}
+
+test('Undo restores a signed video bookmark without reusing the cleared visit’s sound', async ({ page }) => {
+  const video = await bookmarkBlueFrame(page)
+  const saved = await videoBookmark(page)
+  await page.locator('.reader-options').click()
+  await page.getByRole('dialog').getByRole('link', { name: 'History', exact: true }).click()
+  await page.locator('[data-intent=clear-history]').click()
+  await page.locator('[data-intent=confirm-history]').click()
+  await expect.poll(() => videoBookmark(page)).toEqual({})
+  await page.locator('[data-intent=undo-history]').click()
+  await expect(page.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+  const restored = await videoBookmark(page)
+  expect(restored.viewport.token).not.toBe(saved.viewport.token)
+  expect(restored.viewport.hint.video).toEqual({ time: expect.closeTo(1.25, 2), rate: 1.5 })
+  await page.locator('.resume-link a').click()
+  await expect.poll(() => videoSnapshot(video)).toEqual({
+    frame: 'blue', time: expect.closeTo(1.25, 2), rate: 1.5, paused: true, seeking: false, muted: false, volume: 1,
+  })
+  expect(await videoLedger(page)).toEqual([1, 1, 2])
+})
+
+const refreshVideoEntry = (page: Page) => Promise.all([page.waitForEvent('load'), page.evaluate(() => location.reload())])
+
+// With an active service worker, WebKit can load the real runtime without visiting page.route.
+// Map just the fixture JS before module loading so the video still uses the site worker.
+async function preloadRuntime(page: Page, body: string) {
+  await page.addInitScript((source: string) => {
+    const script = document.createElement('script')
+    script.type = 'importmap'
+    const js = source.replaceAll("from '/src/", "from '" + location.origin + "/src/")
+    const runtime = URL.createObjectURL(new Blob([js], {type: 'text/javascript'}))
+    script.textContent = JSON.stringify({ imports: { '/src/app/runtime.ts': runtime } })
+    const observer = new MutationObserver(() => {
+      if (!document.head) return
+      observer.disconnect()
+      document.head.prepend(script)
+    })
+    observer.observe(document, { childList: true, subtree: true })
+  }, body)
+}
+
+async function reloadClip(page: Page, body = publishedClip) {
+  const saved = await videoBookmark(page)
+  if (page.context().browser()?.browserType().name() === 'webkit') await preloadRuntime(page, body)
+  else await page.route('**/src/app/runtime.ts*', route => route.fulfill({ contentType: 'text/javascript', body }))
+  await refreshVideoEntry(page)
+  await expect(page.getByTestId('confirm-scene')).toBeEnabled()
+  await expect(page.locator('video')).toHaveCount(0)
+  expect(await videoLedger(page)).toEqual([1, 1, 1])
+  await confirmScene(page, 2)
+  const play = page.getByRole('button', { name: 'Play using coins' })
+  await expect(play).toBeEnabled()
+  await expect(page.locator('video')).toHaveCount(0)
+  expect(await videoLedger(page)).toEqual([2, 1, 1])
+  expect(await videoBookmark(page)).toEqual(saved)
+  await play.press('Enter')
+}
+
+test('a video bookmark survives a failed seek and restores paused only after both new grants', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const video = await bookmarkBlueFrame(page)
+  const saved = await videoBookmark(page)
+  await page.clock.install()
+  await video.evaluate((v: HTMLVideoElement) => {
+    Object.defineProperty(v, 'seeking', { value: true })
+    Object.defineProperty(v, 'currentTime', { value: .25 })
+    v.dispatchEvent(new Event('seeking'))
+    v.dispatchEvent(new Event('timeupdate'))
+  })
+  await page.clock.fastForward(15_100)
+  await expect(page.locator('.reader-video [role=status]')).toHaveText('Couldn’t load the frame at 0:00.')
+  expect(await videoBookmark(page)).toEqual(saved)
+  await page.addInitScript(() => document.addEventListener('play', () => sessionStorage.setItem('auto-play', 'yes'), true))
+  await reloadClip(page)
+  await expect.poll(() => videoSnapshot(video)).toEqual({
+    frame: 'blue', time: expect.closeTo(1.25, 2), rate: 1.5, paused: true, seeking: false, muted: false, volume: 1,
+  })
+  await expect(page.locator('.video-extra select')).toHaveValue('1.5')
+  expect(await page.evaluate(() => sessionStorage.getItem('auto-play'))).toBeNull()
+  expect(await videoLedger(page)).toEqual([2, 2, 2])
+})
+
+test('a video bookmark cannot cross a scene version change at the same URL', async ({ page }) => {
+  const video = await bookmarkBlueFrame(page)
+  await reloadClip(page, publishedClip.replace('version:1,kind:2', 'version:2,kind:2'))
+  await expect.poll(async () => (await videoBookmark(page)).viewport?.sceneVersion).toBe(2)
+  await expect.poll(() => videoSnapshot(video)).toMatchObject({ frame: 'red', time: 0, rate: 1, paused: true })
+  expect(await videoLedger(page)).toEqual([2, 2, 2])
+})
+
+test('a video bookmark cannot retry a missing attachment receipt after refresh', async ({ page }) => {
+  await bookmarkBlueFrame(page)
+  const saved = await videoBookmark(page)
+  await reloadClip(page, publishedClip.replace('count(method);', `count(method);
+    if(method==='buy_attachment') throw Error('Synthetic receipt lost');`))
+  await expect(page.locator('.access-body')).toContainText('The attachment purchase could not be confirmed')
+  await refreshVideoEntry(page)
+  const panel = page.locator('.access-body')
+  await expect(panel).toContainText('The previous purchase could not be confirmed')
+  const balance = panel.getByRole('button', { name: /Check balance/ })
+  await balance.click()
+  await expect(balance).toBeEnabled()
+  await expect(panel.getByRole('button')).toHaveCount(1)
+  await expect(page.locator('video')).toHaveCount(0)
+  expect(await videoBookmark(page)).toEqual(saved)
+  expect(await videoLedger(page)).toEqual([2, 2, 1])
 })

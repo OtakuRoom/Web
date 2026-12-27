@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { sourceHintOf } from '../app/links'
 import { goBack, openPage, preserveListFocus } from '../app/navigation'
 import UnavailablePage from '../app/UnavailablePage.vue'
@@ -43,7 +43,7 @@ const globalSearch = computed(() => route.name === 'search' && !selected.value)
 const readQuery = () => initialQuery(route.query, category?.id, globalSearch.value, category?.key)
 const {
   query, sources, names, loading, waiting, failed, slow, offline, partial, shown, verified, refresh, entries, results,
-  deferred, accept, interact, currentPublication, invalidate, applied, shelf, updates, filtering, searchFailed, retrySearch,
+  deferred, accept, interact, canAct, currentPublication, invalidate, applied, shelf, updates, filtering, searchFailed, retrySearch,
   enabled, active, missingCriteria, book, read: readFilters, update: updateFilters,
 } = useGallery(route.path, invalid ? '' : scoped, readQuery(), selected, category?.key)
 const emptyRelevance = computed(() => selected.value === 'relevance' && !query.value.name.trim())
@@ -94,7 +94,9 @@ const shelves = computed(() => {
   })
 })
 const pageCount = computed(() => Math.ceil(results.value.length / pageSize))
-const current = computed(() => Math.min(Math.max(1, Math.floor(Number(route.query.page)) || 1), Math.max(1, pageCount.value)))
+const requested = computed(() => Math.max(1, Math.floor(Number(route.query.page)) || 1))
+const relocating = ref<number>()
+const current = computed(() => Math.min(relocating.value ?? requested.value, Math.max(1, pageCount.value)))
 const visible = computed(() => results.value.slice((current.value - 1) * pageSize, current.value * pageSize))
 const overview = computed(() => current.value === 1 && shelves.value.length > 0)
 const shelfUpdates = computed(() => {
@@ -168,6 +170,53 @@ function navigate(section?: Shelf, to?: number) {
   })
 }
 
+// A pending lazy route must win over any background correction to this URL.
+let leaving = false
+onBeforeRouteLeave(() => { leaving = true })
+onBeforeUnmount(router.afterEach(() => { leaving = false }))
+onBeforeUnmount(router.onError(() => { leaving = false }))
+
+// Retire the rejected rows immediately. Pick the new slice before Vue patches
+// the keyed grid so the surviving link or More button never gets unmounted.
+watch([shown, visible, query, router.currentRoute], ([views, , model, to], [before, cards, prior, from]) => {
+  if (leaving || !page.value || to !== from || model !== prior || views === before) return
+  const withdrawn = before.some(row => {
+    const next = views.find(view => view.source.sourceName === row.source.sourceName)
+    return !next || next.source.signedPath !== row.source.signedPath ||
+      (next.conflictingIdentities?.size ?? 0) > (row.conflictingIdentities?.size ?? 0)
+  })
+  if (!withdrawn) return
+  const focus = document.activeElement
+  const focused = focus?.closest<HTMLElement>('.album-grid .gallery-card')
+  if (!focused && (!scrollY || !focus?.matches('body, #main, .search-view, .grid-heading'))) return
+  const nodes = [...page.value.querySelectorAll<HTMLElement>('.album-grid .gallery-card')]
+  const edge = document.querySelector('.site-header')?.getBoundingClientRect().bottom ?? 0
+  const index = focused ? nodes.indexOf(focused) : nodes.findIndex((node, i) => {
+    const top = node.getBoundingClientRect().top
+    return top >= edge && top < innerHeight && views.some(view => view.source === cards[i]?.source)
+  })
+  const item = cards[index]
+  if (!item) return
+  const position = results.value.findIndex(row => row.source === item.source && row.album === item.album)
+  if (position < 0) return
+
+  if (focused) void preserveListFocus()
+  else {
+    const node = nodes[index]
+    const top = node.getBoundingClientRect().top
+    void nextTick(() => {
+      if (node.isConnected && document.activeElement === focus) window.scrollBy(0, node.getBoundingClientRect().top - top)
+    })
+  }
+  const target = Math.floor(position / pageSize) + 1
+  if (target === requested.value) return
+  relocating.value = target
+  const params = { ...to.query, page: target > 1 ? target : undefined }
+  void router.replace({ path: to.path, query: params, hash: to.hash, state: snapshot() }).finally(() => {
+    if (relocating.value === target) relocating.value = undefined
+  })
+})
+
 // Clearing relevance can leave two entries with the same URL but different searches.
 watch(router.currentRoute, (to, from) => {
   if (to.path === from.path) query.value = readQuery()
@@ -232,7 +281,7 @@ watch(router.currentRoute, (to, from) => {
     <template v-if="overview">
       <AlbumShelf v-for="row in shelves" :key="row.key" :name="row.key" :title="titles[row.key]"
                   :albums="row.albums" :updates="row.key === 'watchlist' ? updates : undefined"
-                  @all="navigate(row.key)" @more="showActions" />
+                  :can-act="canAct" @all="navigate(row.key)" @more="showActions" />
     </template>
     <div v-if="selected || results.length" ref="gridHead" tabindex="-1" class="grid-heading row"
          :class="{ 'sr-only': !selected && !overview && pageCount <= 1 }">
@@ -260,7 +309,7 @@ watch(router.currentRoute, (to, from) => {
     <template v-else>
       <ul class="album-grid">
         <li v-for="item of visible" :key="pathFor(item)" class="gallery-card">
-          <AlbumTile :album="item.album" :source="item.source" actions
+          <AlbumTile :album="item.album" :source="item.source" :actions="canAct(item)"
                      :newer="updates.has(pathFor(item)) && !shelfUpdates.has(pathFor(item))"
                      @more="showActions(item, $event)" />
         </li>

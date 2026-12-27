@@ -77,6 +77,21 @@ function shelfAlbums(key: Shelf, matches: AlbumEntry[], query: AlbumQuery, previ
   return rankedShelf(matches, key, query.sort === 'relevance', preview)
 }
 
+// Extra pages can wait for an explicit refresh, but a conflicting entry at
+// the same immutable path must stop counting as a saved match straight away.
+// Keep the visible albums and carry that evidence into offline Back.
+function retainVisible(before: SourceView, latest: SourceView): SourceView {
+  const conflicts = latest.conflictingIdentities
+  if (before !== latest && conflicts?.size) {
+    for (const id of conflicts) {
+      if (!before.conflictingIdentities?.has(id)) {
+        return { ...before, conflictingIdentities: new Set([...(before.conflictingIdentities ?? []), ...conflicts]) }
+      }
+    }
+  }
+  return before
+}
+
 export function useGallery(path: string, scoped: string | undefined, initial: GalleryQuery, selected: Ref<Shelf | undefined>,
     category?: CategoryKey) {
   const query = ref(initial)
@@ -88,12 +103,19 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
   })
   const shown = shallowRef<SourceView[]>([])
   const available = computed(() => directory.list.value.flatMap(row => row.data ? [row.data] : []))
+  // A late manifest may invalidate an identity while an earlier search is
+  // still on screen. Keep those cards readable, but retire their actions.
+  const conflicts = computed(() => new Map(shown.value.map(row => [row.source, row.conflictingIdentities])))
+  function canAct({ source, album }: AlbumEntry) {
+    return !conflicts.value.get(source)?.has(album.identity)
+  }
   // Check the verified directory directly. Results can be filtered and the
   // visible grid may defer newly arrived pages while the reader is scrolling.
   function currentPublication(source: PublicationSource, album?: PublicAlbum) {
     const row = available.value.find(view => view.source.sourceName === source.sourceName)
     if (!row || row.source.signedPath !== source.signedPath) return false
     if (!album) return true
+    if (row.conflictingIdentities?.has(album.identity) || !canAct({ source, album })) return false
     const item = row.albums.find(candidate => candidate.ipfsHash === album.ipfsHash)
     return !!item && item.sourceName === source.sourceName && item.identity === album.identity &&
       item.signer === album.signer && item.version === album.version
@@ -147,9 +169,9 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
     searchFailed.value = false
     // Retire revoked matches immediately without unmounting a focused card
     // from an unchanged directory while its next search is running.
-    const visible = new Set(views)
+    const visible = new Map(views.map(view => [view.source, view.albums]))
     const previous = settled.value
-    const retired = new Set(previous.views.filter(view => !visible.has(view)).map(view => view.source))
+    const retired = new Set(previous.views.filter(view => visible.get(view.source) !== view.albums).map(view => view.source))
     if (retired.size) {
       settled.value = { views, criteria: previous.criteria, matches: previous.matches.filter(row => !retired.has(row.source)) }
     }
@@ -210,7 +232,7 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
         else if (before) replacing.add(name)
       } else if (replacing.delete(name) || before && before.source.signedPath !== data.source.signedPath) {
         next.push(data)
-      } else if (before) next.push(before)
+      } else if (before) next.push(retainVisible(before, data))
     }
     if (differs(next)) shown.value = next
   }, { flush: 'sync' })
@@ -227,6 +249,6 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
       saveDirectory(path, shown.value)
     }
   })
-  return { ...directory, shown, sources, verified, currentPublication, invalidate, query, entries, results, deferred, accept, interact,
+  return { ...directory, shown, sources, verified, canAct, currentPublication, invalidate, query, entries, results, deferred, accept, interact,
     ...presets, missingCriteria, applied, shelf, updates, filtering, searchFailed, retrySearch }
 }

@@ -7,11 +7,13 @@ import {
 } from '../app/runtime'
 import { readingEdition } from '../catalog/identity'
 import { supportedSceneKind } from '../catalog/metadata'
+import { currentPath } from '../catalog/snapshots'
 import { CorruptMediaError, mediaIssue, UnavailableAttachmentError } from '../media/native-assets'
 import { abortScope, waitFor } from '../network/abort-scope'
 import { albumEntry } from '../records/edition'
 import type { SceneHistory } from '../records/sceneHistory'
-import { rememberLastRead } from '../records/storage'
+import { beginLastRead, readViewportVisit, rememberLastRead, type ViewportHint } from '../records/storage'
+import { viewportBinding } from './position'
 import { frameInView, readingPaused, visualMedia, type ReaderAction } from './state'
 
 export type Purchase = 'scene' | 'attachment'
@@ -37,7 +39,21 @@ function reserve(target: ReadingTarget, signal: AbortSignal) {
   })
 }
 
-function makeSession({ view, scene }: Publication) {
+function openProgress(owner: string, view: AlbumView, scene: PublicScene, signal: AbortSignal) {
+  const { album, source } = view
+  const { sourceName: name, signedPath } = source
+  const revision = accountRevision.value
+  const catalog = sourceCatalogRevision.value
+  const entry = albumEntry(album, scene, signedPath)
+  // A final sample can outlive the component, but not its principal or
+  // publication. An IPNS head can move without a catalog revision.
+  const current = () => accountRevision.value === revision && sourceCatalogRevision.value === catalog &&
+    accountState.value.status === 'signed-in' && accountState.value.userId === owner &&
+    !pendingPolicy.value && previewSourceNames().includes(name) && currentPath(name, signedPath)
+  return { owner, entry, binding: viewportBinding(view, scene), current, unchanged: beginLastRead(owner, entry.path, signal) }
+}
+
+function makeSession({ view, scene, visits }: Publication, owner: string) {
   const controller = new AbortController()
   const target: ReadingTarget = {
     sourceAddress: view.album.sourceName,
@@ -45,7 +61,8 @@ function makeSession({ view, scene }: Publication) {
     sceneIpfsHash: scene.ipfsHash,
     edition: readingEdition(view.album, scene),
   }
-  return { controller, target, scene, view, reserved: false, reported: false, attachmentShown: false }
+  const progress = visits ? undefined : openProgress(owner, view, scene, controller.signal)
+  return { controller, target, scene, view, progress, reserved: false, reported: false, attachmentShown: false }
 }
 type Session = ReturnType<typeof makeSession>
 
@@ -56,6 +73,8 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
   const repairing = ref<string>()
   const receiptFailed = ref(false)
   const savingReceipt = ref(false)
+  let checkpoint: ReturnType<typeof rememberLastRead>
+  const visitToken = ref<string>()
   let confirmation: (() => Promise<void>) | undefined
   const user = computed(() => accountState.value.status === 'signed-in' ? accountState.value.userId : undefined)
   const allowed = computed(() => !pendingPolicy.value && previewSourceNames().includes(props.view.album.sourceName))
@@ -81,6 +100,8 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
     cancelConsent()
     current.value?.controller.abort()
     current.value = undefined
+    checkpoint = undefined
+    visitToken.value = undefined
     confirmation = undefined
     receiptFailed.value = savingReceipt.value = false
     content.value = undefined
@@ -112,7 +133,7 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
       phase.value = ['idle', 'connecting'].includes(accountState.value.status) ? 'loading' : 'login'
       return
     }
-    const session = current.value = makeSession(props)
+    const session = current.value = makeSession(props, user.value)
     phase.value = 'loading'
     try {
       const result = await access(session)
@@ -239,22 +260,48 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
     if (confirmation && receiptFailed.value && !savingReceipt.value && allowed.value) void saveReceipt(confirmation)
   }
 
-  function visible(item: ReaderAction, frame: Element) {
-    const session = current.value
+  function presentedScene(session: Session, item: ReaderAction, frame: Element) {
     const scene = content.value
-    if (!session || !active(session) || !allowed.value || !user.value ||
-        !scene?.actions.includes(item) || !frameInView(frame)) return
-    // A poster or an unrelated still in a video scene is never delivery of the clip.
+    if (!active(session) || !allowed.value || !scene?.actions.includes(item) || item.problem) return
+    // A still in a video scene cannot confirm delivery or replace a displayed clip's position.
     if ((scene.layout === 'video' || session.scene.kind === 2) && !videoAction(item)) return
+    if (frameInView(frame)) return scene
+  }
+
+  function savedViewport() {
+    const session = current.value
+    const visit = session?.progress
+    if (!session || !active(session) || !content.value || session.reported || !visit?.current()) return
+    return readViewportVisit(visit.owner, visit.entry.path, session.view.album, visit.binding, visit.unchanged)
+  }
+
+  // Position callbacks only patch the admitted visit. They never present a
+  // receipt, start a read or create a record for a hidden or failed page.
+  function progress(item: ReaderAction, frame: Element, hint: ViewportHint) {
+    const session = current.value
+    if (checkpoint && session?.reported && item.id === hint.action && presentedScene(session, item, frame)) {
+      checkpoint.update(hint)
+    }
+  }
+
+  function visible(item: ReaderAction, frame: Element, hint?: ViewportHint) {
+    const session = current.value
+    if (!session || !user.value) return
+    const scene = presentedScene(session, item, frame)
+    if (!scene) return
     const attachment = scene.layout === 'attachment' || videoAction(item)
+    if (!session.reported && !props.visits && session.progress) {
+      const { owner, entry, binding, current, unchanged } = session.progress
+      checkpoint = rememberLastRead(owner, entry, session.view.album, {
+        binding, current, unchanged, hint: hint?.action === item.id ? hint : undefined,
+      })
+      visitToken.value = checkpoint?.token
+    } else if (hint && hint.action === item.id) checkpoint?.update(hint)
+
+    // Reading history leaves normal progress alone. Delivery still needs
+    // confirmation for this exact edition, including paid attachments.
     if (session.reported && (!attachment || session.attachmentShown)) return
     const kind = attachment ? undefined : 'scene'
-    // Browsing history leaves the normal reading position intact. Delivery
-    // still needs confirmation for this edition, including paid attachments.
-    if (!session.reported && !props.visits) {
-      const { album } = session.view
-      rememberLastRead(user.value, albumEntry(album, session.scene, session.view.source.signedPath), album)
-    }
     session.reported = true
     session.attachmentShown = attachment
     void saveReceipt(accountSession.displayConfirmation(session.target, kind))
@@ -285,7 +332,7 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
   }, { signal: life.signal })
   onScopeDispose(() => { life.abort(); stop() })
   return {
-    phase, content, notice, allowed, repairing, confirm, retry, repair, visible, cancelConsent,
+    phase, content, notice, allowed, repairing, confirm, retry, repair, visible, progress, cancelConsent, visitToken, savedViewport,
     receiptFailed, savingReceipt, retryReceipt, awaitingDisplay, sceneOnly,
   }
 }

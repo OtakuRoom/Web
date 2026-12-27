@@ -328,6 +328,144 @@ test('same-CID conflicts stay out of watchlist search offline and during a parti
   expect(await saved(page)).toEqual(entries)
 })
 
+test('a late conflict at the same signed path retires a saved match without accepting unrelated arrivals', async ({page, context}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const albums = ['雨夜', '落雪', '晚风'].map(name => ({ name, ...firstEdition(sourceName, name).album }))
+  const entries = albums.map(({ name, ...album }) => ({
+    title: name, path: pathFor(sourceName, sourceName + '/' + name), album,
+  }))
+  const body = await catalogModule([{ name: '山城', albums }], `
+    progress({ ...view, albums: view.albums.slice(0, 2), partial: true })
+    await new Promise(resolve => window.finishManifest = resolve)
+    // A later manifest reused the first CID with conflicting identity metadata.
+    return { ...view, conflictingIdentities: new Set(['雨夜', 'another-album']) }
+  `)
+  await serveCatalog(page, body, 'cn')
+  await page.addInitScript(rows => localStorage.setItem('otakuroom-favorites', JSON.stringify(rows)), entries)
+  await page.goto('/categories/all?section=watchlist')
+  const links = page.locator('.album-grid .gallery-link')
+  const titles = links.locator('strong')
+  await expect(titles).toHaveText(['雨夜', '落雪'])
+  const stable = links.filter({ hasText: '落雪' })
+  await stable.focus()
+  await page.evaluate(() => Reflect.get(window, 'finishManifest')())
+  await expect(page.getByRole('button', { name: '更新列表' })).toBeVisible()
+  await expect(titles).toHaveText(['落雪'])
+  await expect(stable).toBeFocused()
+  await page.locator('a[href="/favorites"]').click()
+  await expect(page.locator('.saved-list')).toBeVisible()
+  await context.setOffline(true)
+  await page.waitForFunction(() => !navigator.onLine)
+  await page.goBack()
+  await expect(page.locator('.offline-list')).toBeVisible()
+  await expect(titles).toHaveText(['落雪'])
+  expect(await saved(page)).toEqual(entries)
+})
+
+for (const stage of ['menu', 'confirmation', 'queued write']) {
+  test('a late same-path conflict cancels only the affected gallery ' + stage, async ({ page }) => {
+    await page.setViewportSize(phone)
+    const old = firstEdition(sourceName, 'rain')
+    const other = firstEdition(otherSource, 'rain')
+    const body = await catalogModule([
+      { name: '山城', albums: [{ name: '雨夜', ...old.album, version: 2 }, '落雪', '晚风'] },
+      { name: '北地', albums: [{ name: '小雨', ...other.album, version: 2 }] },
+    ], `
+      if (label !== '山城' || !progress) return view
+      progress({ ...view, albums: view.albums.slice(0, 2), partial: true })
+      await new Promise(resolve => window.finishManifest = resolve)
+      return { ...view, conflictingIdentities: new Set(['rain', 'another-album']) }
+    `)
+    await serveCatalog(page, body, 'cn')
+    await page.addInitScript(rows => localStorage.setItem('otakuroom-favorites', JSON.stringify(rows)), [old, other])
+    await page.goto('/search')
+    const grid = page.locator('.album-grid')
+    const titles = grid.locator('.gallery-link strong')
+    await expect(titles).toHaveText(['雨夜', '落雪', '小雨'])
+    const dialog = page.getByRole('dialog')
+    const update = dialog.getByRole('button', { name: '更新关注' })
+    const more = (title: string) => grid.getByRole('button', { name: '更多 · ' + title })
+    await more('雨夜').click()
+    await expect(update).toBeEnabled()
+    if (stage !== 'menu') {
+      await update.click()
+      await expect(dialog.locator('.edition span')).toHaveText(['v1', 'v2'])
+    }
+    const pending = () => page.evaluate(async () =>
+      (await navigator.locks.query()).pending?.some(lock => lock.name === 'otakuroom-favorites'))
+    if (stage === 'queued write') {
+      await page.evaluate(() => new Promise<void>(held => {
+        void navigator.locks.request('otakuroom-favorites', () => new Promise<void>(release => {
+          addEventListener('release-edit', () => release(), { once: true })
+          held()
+        }))
+      }))
+      await update.click()
+      await expect.poll(pending).toBe(true)
+    }
+
+    await page.evaluate(() => Reflect.get(window, 'finishManifest')())
+    await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
+    if (stage === 'queued write') {
+      await expect.configure({ soft: true }).poll(pending, { timeout: 1_500 }).toBe(false)
+      await page.evaluate(async () => {
+        dispatchEvent(new Event('release-edit'))
+        await navigator.locks.request('otakuroom-favorites', () => {})
+      })
+    }
+    expect(await saved(page)).toEqual([old, other])
+    await expect(dialog).toHaveCount(0)
+    await expect(more('雨夜')).toHaveCount(0)
+    await expect(titles).toHaveText(['雨夜', '落雪', '小雨'])
+    await expect(more('落雪')).toBeEnabled()
+    await more('小雨').click()
+    await expect(update).toBeEnabled()
+    await update.click()
+    await expect(dialog.locator('.edition span')).toHaveText(['v1', 'v2'])
+    await expect(dialog).toContainText(other.album.signer)
+    await update.click()
+    await expect(page.locator('.favorite-notice')).toContainText('已更新关注')
+    expect(await saved(page)).toEqual([old, {
+      path: pathFor(otherSource, otherSource + '/rain'), title: '小雨', album: { ...other.album, version: 2 },
+    }])
+  })
+}
+
+for (const control of ['link', 'More']) {
+  test('a late same-path conflict keeps the surviving watchlist ' + control + ' across pages', async ({ page }) => {
+    await page.setViewportSize(control === 'link' ? phone : { width: 1440, height: 900 })
+    const albums = Array.from({ length: 62 }, (_, i) => {
+      const name = '选集 ' + (i + 1)
+      return { name, ...firstEdition(sourceName, name).album }
+    })
+    const entries = albums.map(({ name, ...album }) => ({
+      title: name, path: pathFor(sourceName, sourceName + '/' + name), album,
+    }))
+    const body = await catalogModule([{ name: '山城', albums }], `
+      progress({ ...view, partial: true })
+      await new Promise(resolve => window.finishManifest = resolve)
+      return { ...view, conflictingIdentities: new Set(['选集 1', 'another-album']) }
+    `)
+    await serveCatalog(page, body, 'cn')
+    await page.addInitScript(rows => localStorage.setItem('otakuroom-favorites', JSON.stringify(rows)), entries)
+    await page.goto('/categories/all?section=watchlist&page=2#results')
+    const titles = page.locator('.album-grid .gallery-link strong')
+    await expect(titles).toHaveText(['选集 61', '选集 62'])
+    const card = page.locator('.album-grid .album-tile').filter({ hasText: '选集 61' })
+    const focus = card.locator(control === 'link' ? '.gallery-link' : '.album-more')
+    await focus.focus()
+    const length = await page.evaluate(() => history.length)
+    await page.evaluate(() => Reflect.get(window, 'finishManifest')())
+    await expect(page.locator('.grid-heading .muted')).toHaveText('61')
+    await expect(page).toHaveURL('/categories/all?section=watchlist#results')
+    await expect(titles).toHaveText(entries.slice(1, 61).map(entry => entry.title))
+    await expect(focus).toBeFocused()
+    await expect(focus).toBeInViewport()
+    expect(await page.evaluate(() => history.length)).toBe(length)
+    expect(await saved(page)).toEqual(entries)
+  })
+}
+
 for (const at of ['album', 'watchlist', 'check', 'timeout']) {
   test(`offline Back after rechecking a publication in ${at} respects the last verdict`, async ({ page, context }) => {
     await page.setViewportSize({ width: 1440, height: 900 })

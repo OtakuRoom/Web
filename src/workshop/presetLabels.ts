@@ -30,6 +30,13 @@ export const filters = useLabels({
     'This filter or a source it needs is unavailable. Choose another filter or All.',
     'このフィルターまたは必要なソースを利用できません。別のフィルターか「すべて」を選んでください。',
   ],
+  saving: ['正在等待保存过滤项…', '正在等候儲存篩選條件…', 'Waiting to save filters…', 'フィルターの保存を待っています…'],
+  timeout: [
+    '等待保存超时。修改仍在此窗口中，请重试。',
+    '等候儲存逾時。變更仍在此視窗中，請重試。',
+    'Saving timed out. Your changes are still here. Try again.',
+    '保存待ちがタイムアウトしました。変更内容はこの画面に残っています。もう一度お試しください。',
+  ],
   storage: [
     '无法在此浏览器中读写过滤项。请检查网站存储权限和可用空间。',
     '無法在此瀏覽器中讀寫篩選器。請檢查網站儲存權限和可用空間。',

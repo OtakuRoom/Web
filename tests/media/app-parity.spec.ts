@@ -22,7 +22,9 @@ test('a verified scene becomes resumable only after the image is displayed', asy
   await find.fill('第一封信')
   await expect(page.locator('.scene-grid li')).toHaveCount(1)
   await expect(page.locator('.scene-grid img')).toBeVisible()
-  await page.locator('.scene-grid a').click()
+  // Instant filtering can put the center of the scene within the previous
+  // album tap's safety radius. Make the next selection a distinct gesture.
+  await page.locator('.scene-grid a').click({ position: { x: 24, y: 24 } })
   await expect(page).toHaveURL(catalog.scene)
   const consent = page.getByRole('button', { name: '使用金币阅读' })
   await expect(consent).toBeEnabled()

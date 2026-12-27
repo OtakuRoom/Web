@@ -6,6 +6,10 @@ export type ReaderPresentation = 'single' | 'cascade' | 'multiply'
 export type ReadingDirection = 'auto' | 'left' | 'right' | 'single' | 'cascade'
 export type MediaProblem = 'unsupported' | 'assets' | 'corrupt' | 'decode' | 'read'
 
+export function canRetryPage(issue?: MediaProblem | 'blank') {
+  return issue === 'read' || issue === 'decode'
+}
+
 export interface ReadingPosition {
   action: string
   top: number

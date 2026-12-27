@@ -254,6 +254,46 @@ test.describe('phone category editor', () => {
     expect(await saved(page)).toBeNull()
   })
 
+  test('a queued filter save times out without losing the draft or writing after release', async ({ page }) => {
+    await openManga(page)
+    const panel = await openPanel(page)
+    await button(panel, '添加过滤项').tap()
+    await fillDraft(panel, '林间选集', 6)
+    const create = button(panel, '创建')
+    await page.evaluate(key => new Promise<void>(held => {
+      void navigator.locks.request(key, () => new Promise<void>(release => {
+        window.addEventListener('release-save', () => release(), { once: true })
+        held()
+      }))
+    }), normalKey)
+    try {
+      await create.press('Enter')
+      const progress = panel.getByRole('status').filter({ hasText: '正在等待保存过滤项' })
+      await expect(progress).toBeFocused()
+      await expect(create).toBeDisabled()
+      await page.keyboard.press('Escape')
+      await expect(progress).toBeVisible()
+      expect(await saved(page)).toBeNull()
+      await expect(panel.getByRole('alert')).toContainText('等待保存超时', { timeout: 8_000 })
+      await expect(panel.getByRole('alert')).not.toContainText('存储权限')
+      await expect(progress).toHaveCount(0)
+      await expect(create).toBeFocused()
+      await expect(title(panel)).toHaveValue('林间选集')
+      await expect(minimum(panel)).toHaveValue('6')
+    } finally {
+      await page.evaluate(() => window.dispatchEvent(new Event('release-save')))
+    }
+    expect(await page.evaluate(key => navigator.locks.request(key, () => localStorage.getItem(key)), normalKey)).toBeNull()
+    await page.keyboard.press('Enter')
+    await expect(panel.getByRole('checkbox', { name: '林间选集' })).toBeChecked()
+    await expect(panel.getByRole('alert')).toHaveCount(0)
+    await button(panel, '完成').tap()
+    await expect(panel).toHaveCount(0)
+    await expect(button(page, '编辑过滤项')).toBeFocused()
+    await button(page, '林间选集').tap()
+    await expect(albums(page)).toHaveText(['林间', '谷底'])
+  })
+
   test('a blocked write keeps a new draft for one explicit retry without duplicating it', async ({ page }) => {
     await openManga(page)
     await createAndEnable(await openPanel(page), '原有选集', 12)
@@ -273,6 +313,7 @@ test.describe('phone category editor', () => {
     await page.setViewportSize({ width: 390, height: 456 })
     await minimum(panel).press('Enter')
     await expect(panel.getByRole('alert')).toContainText('存储权限和可用空间')
+    await expect(minimum(panel)).toBeFocused()
     for (const height of [456, 844]) {
       await page.setViewportSize({ width: 390, height })
       for (const action of ['创建', '取消']) {

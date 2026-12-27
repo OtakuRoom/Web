@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, shallowRef, watch, watchEffect } from 'vue'
+import { nextTick, onBeforeUnmount, ref, shallowRef, watch, watchEffect } from 'vue'
 import { accountRevision } from '../account/browser'
 import { sourceCatalogRevision } from '../app/runtime'
 import { languageTag, t } from '../locales'
@@ -22,8 +22,19 @@ type Change = FavoriteEdit & { signedPath?: string }
 const confirmation = shallowRef<EditionOffer & { before: FavoriteEntry }>()
 const busy = ref(false)
 type Message = 'conflict' | 'saveFailed' | 'changedEdition' | 'removedFavorite' | 'addedFavorite' | 'saved' | 'checking' | 'saving'
-const notice = shallowRef<{ message: Message; retry?: Change; undo?: Change }>()
+const notice = shallowRef<{ message: Message; retry?: Change; undo?: Change; updating?: boolean }>()
+const panel = ref<HTMLElement>()
+let trigger: HTMLButtonElement | undefined
 let controller: AbortController | undefined
+
+// The dialog cannot return focus to a disabled offer. Keep Stop and Retry
+// reachable, but leave focus alone if the reader has moved on.
+watch(notice, value => {
+  if (!trigger?.isConnected || !value || (!busy.value && !value.retry)) return
+  if (document.activeElement === document.body || panel.value?.contains(document.activeElement)) {
+    panel.value?.querySelector('button')?.focus({ preventScroll: true })
+  }
+}, { flush: 'post' })
 
 watch(notice, (current, _, cleanup) => {
   if (current?.message !== 'addedFavorite') return
@@ -34,18 +45,25 @@ watch(notice, (current, _, cleanup) => {
 function stop() {
   controller?.abort()
   controller = undefined
+  trigger = undefined
   confirmation.value = undefined
   notice.value = undefined
   busy.value = false
+}
+async function dismiss() {
+  const button = trigger
+  stop()
+  await nextTick()
+  if (button?.isConnected && document.activeElement === document.body) button.focus({ preventScroll: true })
 }
 // A newer signed head suspends access before the catalog revision can change.
 // Discard the confirmation and abort any edit even if the same sources return.
 watch([accountRevision, () => sourceCatalogRevision.value, waiting], stop, { flush: 'sync' })
 watch(() => props.current?.(), valid => {
   if (valid !== false) return
-  const verifying = notice.value?.message === 'checking'
+  const updating = notice.value?.message === 'checking' || notice.value?.updating
   stop()
-  if (verifying && !waiting.value) notice.value = { message: 'changedEdition' }
+  if (updating && !waiting.value) notice.value = { message: 'changedEdition' }
 }, { flush: 'sync' })
 // A watchlist check retires the previous offers before its first await.
 function currentEdit({ before, after, signedPath }: Change) {
@@ -69,14 +87,16 @@ function choose(next: FollowChoice, entry: FavoriteEntry, signedPath: string) {
   else if (next.action === 'add') void apply({ after: entry })
 }
 
-function confirm(before: FavoriteEntry, offer: EditionOffer) {
+function confirm(before: FavoriteEntry, offer: EditionOffer, button?: HTMLButtonElement) {
   if (busy.value || waiting.value || props.current?.() === false) return
+  trigger = button
   notice.value = undefined
   confirmation.value = { before, ...offer }
 }
 
-async function apply(edit: Change) {
+async function apply(edit: Change, button?: HTMLButtonElement) {
   if (busy.value || waiting.value || props.current?.() === false || !currentEdit(edit)) return
+  if (button) trigger = button
   confirmation.value = undefined
   notice.value = undefined
   const request = new AbortController()
@@ -87,9 +107,7 @@ async function apply(edit: Change) {
   const updating = !!before && !!after
   const index = before ? favorites.value.findIndex(item => sameFavorite(item, before)) : -1
   busy.value = true
-  const delay = !updating ? window.setTimeout(() => {
-    if (!request.signal.aborted) notice.value = { message: 'saving' }
-  }, 350) : undefined
+  let delay: number | undefined
   try {
     if (updating) {
       notice.value = { message: 'checking' }
@@ -105,6 +123,9 @@ async function apply(edit: Change) {
         return
       }
     }
+    delay = window.setTimeout(() => {
+      if (!request.signal.aborted) notice.value = { message: 'saving', updating }
+    }, 350)
     const result = await editFavorite(edit, path =>
       !waiting.value && inScope(path) && props.current?.() !== false && currentEdit(edit), signal)
     if (request.signal.aborted) return
@@ -155,12 +176,12 @@ defineExpose({ apply, confirm, choose, busy })
     </template>
   </Sheet>
   <Teleport to="body">
-    <div v-if="notice" class="favorite-notice card row" role="status">
+    <div v-if="notice" ref="panel" class="favorite-notice card row" role="status">
       <span v-if="busy" class="spinner" />
       <span>{{ labels[notice.message] }}</span>
       <button v-if="notice.retry || notice.undo" class="button" :disabled="waiting || busy"
               @click="apply((notice.retry || notice.undo)!)">{{ notice.retry ? t.retry : labels.undo }}</button>
-      <button v-if="notice.message !== 'addedFavorite'" class="icon-button" :aria-label="busy ? labels.stop : t.close" @click="stop">
+      <button v-if="notice.message !== 'addedFavorite'" class="icon-button" :aria-label="busy ? labels.stop : t.close" @click="dismiss">
         <Icon :name="busy ? 'stop' : 'close'" :size="20" />
       </button>
     </div>

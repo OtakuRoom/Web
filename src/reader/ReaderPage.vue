@@ -12,23 +12,25 @@ import { albumEntry } from '../records/edition'
 import FollowButton from '../records/FollowButton.vue'
 import { labels as records } from '../records/labels'
 import type { SceneHistory } from '../records/sceneHistory'
+import type { ViewportHint } from '../records/storage'
 import Icon from '../ui/Icon.vue'
 import ShareButton from '../ui/ShareButton.vue'
 import Sheet from '../ui/Sheet.vue'
 import AccessPanel from './AccessPanel.vue'
 import { accessNotice, labels } from './labels'
-import { positionKey, recall } from './position'
+import { positionKey, recall, resumeViewport, type StartingPosition } from './position'
 import ReaderList from './ReaderList.vue'
 import ReaderStage from './ReaderStage.vue'
 import ZoomControls from './ZoomControls.vue'
 import { useReaderSession, videoAction } from './session'
-import { moveAction, onReadingPause, presentation, readingPaused, rightToLeft, type ReaderAction, type ReadingDirection } from './state'
+import { canRetryPage, moveAction, onReadingPause, presentation, readingPaused, rightToLeft, type ReaderAction, type ReadingDirection } from './state'
 import './reader.css'
 
 const props = defineProps<{ view: AlbumView; scene: PublicScene; visits?: SceneHistory }>()
 const emit = defineEmits<{ back: []; change: [scene: PublicScene]; visit: [index: number]; displayed: [scene: PublicScene] }>()
 const route = useRoute()
 const root = ref<HTMLElement>()
+const listButton = ref<HTMLButtonElement>()
 const stage = ref<InstanceType<typeof ReaderStage>>()
 const index = ref(0)
 const zoom = ref(1)
@@ -43,6 +45,8 @@ const backLabel = computed(() => props.visits ? t.value.history : labels.value.b
 const position = computed(() => positionKey(props.view, props.scene, accountRevision.value, sourceCatalogRevision.value))
 const account = computed(() => accountState.value.status === 'signed-in' ? accountState.value : undefined)
 const favorite = computed(() => albumEntry(props.view.album, props.scene, props.view.source.signedPath))
+const track = computed(() => !props.visits && !!props.view.album.signer)
+const initial = shallowRef<StartingPosition>()
 const share = computed<PublicShareTarget>(() => ({
   kind: 'scene', albumCid: props.view.album.ipfsHash, sourceName: props.view.source.sourceName,
   sceneIdentity: props.scene.identity,
@@ -157,8 +161,8 @@ function toggleSlides() {
   overlay.value = 'slides'
 }
 
-function presented(page: ReaderAction, element: Element) {
-  if (reader.visible(page, element)) emit('displayed', props.scene)
+function presented(page: ReaderAction, element: Element, hint?: ViewportHint) {
+  if (reader.visible(page, element, hint)) emit('displayed', props.scene)
   slideReady.value = true
   if (run.value) {
     run.value.next = undefined
@@ -178,6 +182,7 @@ function choose(n: number) {
   if (!pages.value[n]) return
   stopSlides()
   overlay.value = undefined
+  if (n === index.value && mode.value === 'cascade') stage.value?.scrollToPage()
   index.value = n
 }
 function gesture(step: 1 | -1) {
@@ -197,8 +202,10 @@ function scale(value: number) {
 }
 function toggleList() {
   pause()
-  if (desktop.value && !full.value) details.value = !details.value
-  else overlay.value = 'list'
+  if (desktop.value && !full.value) {
+    details.value = !details.value
+    if (!details.value) void nextTick(() => listButton.value?.focus({ preventScroll: true }))
+  } else overlay.value = 'list'
 }
 
 function wake() {
@@ -275,9 +282,15 @@ watch(item, page => {
 }, { flush: 'post' })
 watch(receiptFailed, failed => { if (failed) { stopSlides(); wake() } })
 watch(overlay, value => { if (value) pause(); wake() })
-watch([accountRevision, sourceCatalogRevision, pendingPolicy], () => {
+watch([accountRevision, sourceCatalogRevision, pendingPolicy], ([owner, catalog], [priorOwner, priorCatalog]) => {
   pause()
   overlay.value = undefined
+  // The route can stay mounted when a different account takes over. Carry
+  // reading direction across chapters only inside the same account and catalog.
+  if (owner !== priorOwner || catalog !== priorCatalog) {
+    initial.value = undefined
+    direction.value = 'auto'
+  }
 }, { flush: 'sync' })
 watch(() => props.scene, next => {
   if (next !== run.value?.next) stopSlides()
@@ -290,10 +303,22 @@ watch(phase, status => {
 })
 watch(content, async (data, previous) => {
   if (!data || previous) return
-  const last = recall(position.value, props.visits?.positions)
-  index.value = Math.max(0, data.actions.findIndex(page => page.id === last?.action))
-  zoom.value = last?.zoom ?? 1
-  if (last) direction.value = last.direction
+  // Content already has its own grant. A position can select a decoded
+  // action, never a scene, a purchase or a file to load.
+  const last = track.value
+    ? resumeViewport(position.value, reader.savedViewport())
+    : recall(position.value, props.visits?.positions)
+  const target = last && !run.value ? data.actions.findIndex(page => {
+    if (page.id !== last.action) return false
+    // A partial read should offer Retry here. Showing a different page
+    // would overwrite the position before the reader has made a choice.
+    if (page.problem) return canRetryPage(page.problem)
+    return !('x' in last) || videoAction(page) === !!last.video
+  }) : -1
+  initial.value = target >= 0 ? last : undefined
+  index.value = Math.max(0, target)
+  zoom.value = initial.value?.zoom ?? 1
+  if (initial.value) direction.value = initial.value.direction
   await nextTick()
   if (!document.querySelector('dialog[open]')) focus()
   wake()
@@ -359,6 +384,7 @@ onBeforeUnmount(() => {
         <p v-else-if="recoveryNote" :id="noteId" class="receipt-warning" role="status">{{ recoveryNote }}</p>
         <ReaderStage v-if="content" :key="position" ref="stage" :content="content" :record-key="position" :positions="visits?.positions"
                      :index="index" :direction="direction" :mode="mode" :rtl="rtl" :zoom="zoom"
+                     :initial="initial" :track="track" :visit-token="reader.visitToken.value" @progress="reader.progress"
                      :app-url="appUrl" :blocked="blocked" :hide-tools="hideTools" :repairing="repairing"
                      @select="choose" @zoom="zoom = $event; stopSlides()" @move="gesture" @visible="presented"
                      @error="slideReady = false; stopSlides()" @toggle="tap" @repair="repair" />
@@ -379,7 +405,7 @@ onBeforeUnmount(() => {
 
     <footer class="reader-controls" :inert="hideTools">
       <div class="reader-adjust">
-        <button class="icon-button" :aria-label="detailTitle" :title="detailTitle" :aria-expanded="showList" @click="toggleList">
+        <button ref="listButton" class="icon-button" :aria-label="detailTitle" :title="detailTitle" :aria-expanded="showList" @click="toggleList">
           <Icon name="list" />
         </button>
         <ZoomControls v-if="content && !video" :zoom="zoom" @scale="scale" />

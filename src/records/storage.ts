@@ -1,17 +1,28 @@
 import { computed, ref, shallowReactive, shallowRef } from 'vue'
 import { albumPath, historyAlbumKey, parseShare, sourceHintOf } from '../app/links'
 import { editStorage } from '../app/storageLock'
-import type { PublicAlbum } from '../catalog/publications'
 import { abortScope } from '../network/abort-scope'
+import {
+  albumOf, copyPosition, decodePositions, encodePositions, isPosition, restoredProgress,
+  sameEdition, sameVisit, type Edition, type Position,
+} from './readingPositions'
+import { sameBinding, savedViewport, viewportHint, type ViewportBinding, type ViewportHint } from './viewport'
 
 export { historyAlbumKey }
+export type { ViewportBinding, ViewportHint } from './viewport'
 export interface LibraryEntry { path: string; title: string }
 export interface FavoriteEntry extends LibraryEntry {
   album?: { signer: string; identity: string; version: number }
 }
 export interface FavoriteEdit { before?: FavoriteEntry; after?: FavoriteEntry; index?: number }
-type Edition = Pick<PublicAlbum, 'signer' | 'identity' | 'version'>
-interface Position extends LibraryEntry { edition?: Edition }
+interface Progress { disk: string | null; rows: Position[]; committed: Position[] }
+type VisitGuard = (state: Progress | undefined) => boolean
+interface ViewportVisit {
+  readonly binding: ViewportBinding
+  readonly hint?: ViewportHint
+  readonly current: () => boolean
+  readonly unchanged?: VisitGuard
+}
 type Scope = (path: string) => boolean
 type FavoriteResult = 'saved' | 'unchanged' | 'conflict' | 'storage'
 
@@ -21,10 +32,13 @@ const prefix = 'otakuroom-last-read-v1:'
 const progressKey = (user: string) => prefix + JSON.stringify(user)
 export const history = shallowRef<LibraryEntry[]>([])
 let displayedHistory: string | null | undefined
+let recording: { path: string; saved: boolean } | undefined
 export const favorites = shallowRef<FavoriteEntry[]>([])
 export const favoritesUnavailable = ref(false)
 export const historyUnavailable = ref(false)
-const progress = shallowReactive(new Map<string, { disk: string | null; rows: Position[] }>())
+const progress = shallowReactive(new Map<string, Progress>())
+const waiting = new Set<{ key: string; album: string; row: Position }>()
+const opening = new Set<{ key: string; path: string; removed: boolean }>()
 
 function pathAndTitle({ path, title }: LibraryEntry): LibraryEntry {
   return { path, title }
@@ -39,51 +53,17 @@ function isSaved(value: unknown): value is FavoriteEntry {
   return isLink(value) && parseShare(value.path) === value.path
 }
 
-function readList(key: string): unknown[] {
-  const raw = localStorage.getItem(key)
+function decodeList(raw: string | null) {
   const rows: unknown = JSON.parse(raw ?? '[]')
   if (!Array.isArray(rows)) throw Error('Invalid saved list.')
+  return rows as unknown[]
+}
+
+function readList(key: string) {
+  const raw = localStorage.getItem(key)
+  const rows = decodeList(raw)
   if (key === visits) displayedHistory = raw
   return rows
-}
-
-// The released format stores one latest position at the root and up to 23
-// older albums under previous. A link is a bookmark, never an entitlement.
-function isPosition(value: unknown): value is Position {
-  if (!isSaved(value) || !value.path.includes('/scene/') || !sourceHintOf(value.path)) return false
-  const edition = (value as Position).edition
-  // Legacy records have no edition. Never treat a damaged binding as legacy.
-  return edition === undefined || (!!edition && typeof edition.signer === 'string' && !!edition.signer &&
-    typeof edition.identity === 'string' && !!edition.identity && Number.isSafeInteger(edition.version) && edition.version > 0)
-}
-
-function copyPosition({ path, title, edition }: Position): Position {
-  if (!edition) return { path, title }
-  const { signer, identity, version } = edition
-  return { path, title, edition: { signer, identity, version } }
-}
-
-function albumOf(path: string) {
-  return historyAlbumKey(path) ?? path.replace(/\/scene\/[^/?]+\?/, '?')
-}
-
-function unpack(raw: string | null, strict = false): Position[] {
-  if (raw === null) return []
-  const { previous = [], ...latest } = JSON.parse(raw)
-  if (!Array.isArray(previous)) throw Error('Invalid reading positions.')
-  const entries: unknown[] = [latest, ...previous]
-  if (strict) {
-    if (!entries.every(isPosition)) throw Error('Invalid reading position.')
-    return entries
-  }
-  const books = new Map<string, Position>()
-  for (const entry of entries) {
-    if (!isPosition(entry)) continue
-    const key = albumOf(entry.path)
-    if (!books.has(key)) books.set(key, copyPosition(entry))
-    if (books.size === 24) break
-  }
-  return [...books.values()]
 }
 
 function persist(key: string, rows: Position[]) {
@@ -91,27 +71,34 @@ function persist(key: string, rows: Position[]) {
     localStorage.removeItem(key)
     return null
   }
-  const [head, ...previous] = rows
-  const raw = JSON.stringify(previous.length ? { ...head, previous } : head)
+  const raw = encodePositions(rows)
   localStorage.setItem(key, raw)
   return raw
 }
 
-function readProgress(key: string) {
+function readProgress(key: string): Progress | undefined {
   const prior = progress.get(key)
-  const disk = localStorage.getItem(key)
-  if (prior?.disk === disk) return prior
-  return { disk, rows: unpack(disk) }
+  let disk: string | null
+  let rows: Position[]
+  try {
+    disk = localStorage.getItem(key)
+    if (prior?.disk === disk) return prior
+    rows = decodePositions(disk, 'project')
+  } catch {
+    // A blocked read and damaged JSON both forbid replacing the saved set.
+    return
+  }
+  // A stale patch can be the first indication of a cross-tab deletion.
+  // Refresh the public bookmark even when the patch itself will be dropped.
+  const state = { disk, rows, committed: rows }
+  progress.set(key, state)
+  return state
 }
 
 function positions(key: string, refresh = false): Position[] {
   const prior = progress.get(key)
   if (prior && !refresh) return prior.rows
-  try {
-    const state = readProgress(key)
-    if (state !== prior) progress.set(key, state)
-    return state.rows
-  } catch { return prior?.rows ?? [] }
+  return readProgress(key)?.rows ?? prior?.rows ?? []
 }
 
 export function lastReadFor(user: string, allowed?: Scope) {
@@ -125,8 +112,47 @@ export function lastReadForAlbum(user: string, source: string, cid: string, albu
   const key = albumOf(albumPath(cid, source))
   const found = positions(progressKey(user)).find(row => albumOf(row.path) === key)
   const saved = found?.edition
-  if (saved && (saved.signer !== album?.signer || saved.identity !== album?.identity || saved.version !== album?.version)) return
+  if (saved && !sameEdition(saved, album)) return
   return found && pathAndTitle(found)
+}
+
+// Disk has one position per album. Keep the displaced scene in this tab
+// only while the album still points at a visit admitted by the same reader.
+// A different tab's visit, removal or Undo breaks the token chain.
+const earlier = new Map<string, { key: string; latest: string; row: Position; current: () => boolean }>()
+
+function retainPrevious(key: string, previous: Position | undefined, next: Position, current: () => boolean) {
+  if (!previous?.viewport || !next.viewport || !sameEdition(previous.edition, next.edition) ||
+      previous.viewport.signedPath !== next.viewport.signedPath) return
+  const album = albumOf(next.path)
+  for (const prior of earlier.values()) {
+    if (prior.key === key && prior.latest === previous.viewport.token && albumOf(prior.row.path) === album) {
+      prior.latest = next.viewport.token
+    }
+  }
+  earlier.delete(next.path)
+  if (previous.path === next.path) return
+  earlier.delete(previous.path)
+  earlier.set(previous.path, { key, latest: next.viewport.token, row: previous, current })
+  if (earlier.size > 24) earlier.delete(earlier.keys().next().value!)
+}
+
+/** Only consult after independently authorizing and decoding the current scene. */
+export function readViewportVisit(user: string, path: string, edition: Edition, binding: ViewportBinding, unchanged?: VisitGuard) {
+  if (!user || !edition?.signer || !binding) return
+  const key = progressKey(user)
+  const state = readProgress(key)
+  if (unchanged && !unchanged(state)) return
+  const album = albumOf(path)
+  let row = state?.rows.find(entry => albumOf(entry.path) === album)
+  if (row && row.path !== path) {
+    const prior = earlier.get(path)
+    if (prior?.key !== key || row.viewport?.token !== prior.latest || !prior.current() || !hasVisit(path) ||
+        !sameEdition(row.edition, edition) || row.viewport.signedPath !== binding.signedPath) return
+    row = prior.row
+  }
+  if (!row?.viewport || !sameEdition(row.edition, edition) || !sameBinding(row.viewport, binding)) return
+  return savedViewport(row.viewport)
 }
 
 // Serialize browser edits to both history keys. Reread inside the lock, since
@@ -139,24 +165,149 @@ export async function withHistoryLock<T>(action: () => T) {
   finally { scope.dispose() }
 }
 
-export function rememberLastRead(user: string, entry: LibraryEntry, publication?: Edition) {
-  const position = { ...entry, edition: publication?.signer ? publication : undefined }
-  if (!user || !isPosition(position)) return
+// A quota failure can leave this tab ahead of disk. Apply edits separately
+// so a later patch can never publish a failed admission or another book's hint.
+function updateProgress(
+  key: string, fresh: Progress | undefined, mode: 'admit' | 'patch', change: (rows: Position[]) => Position[] | undefined,
+) {
+  const prior = fresh ?? progress.get(key)
+  const rows = change(prior?.rows ?? [])
+  if (!rows) return
+  let disk = prior?.disk ?? null
+  let committed = prior?.committed ?? []
+  if (fresh) {
+    const next = fresh.rows === committed ? rows : change(committed)
+    if (next) {
+      try {
+        // Only a new visit compacts the v1 list. A patch must also retain
+        // unknown fields on other rows, even across changes from older tabs.
+        const output = mode === 'patch' && fresh.disk !== encodePositions(committed)
+          ? change(decodePositions(fresh.disk, 'preserve')) : next
+        if (output) {
+          disk = persist(key, output)
+          committed = next
+        }
+      } catch {
+        // Persistence is optional. Keep the last disk snapshot for reconciliation.
+      }
+    }
+  }
+  progress.set(key, { disk, rows, committed })
+}
+
+// The first visible frame can be queued behind another tab's removal before
+// this album has a progress row. Probe the exact visit without changing the
+// history snapshot shown to the user for removal and undo.
+function hasVisit(path: string) {
+  try {
+    const rows: unknown = JSON.parse(localStorage.getItem(visits) ?? '[]')
+    return Array.isArray(rows) && rows.some(row => row?.path === path)
+  } catch {
+    // A blocked read or malformed list cannot confirm a previously seen visit.
+    return false
+  }
+}
+
+// Capture before waiting for a grant or decoding. Compare just this album's
+// visit, not its coordinates or the order of other books. A queued navigation
+// may become the first removable record while the reader is still opening.
+export function beginLastRead(user: string, path: string, signal?: AbortSignal): VisitGuard {
+  const key = progressKey(user)
+  // A peer can remove and undo a displaced scene between decoding and
+  // presentation. Neither its presence nor the current album row reveals
+  // the intervening removal. Remember it for this reader's lifetime.
+  const visit = { key, path, removed: false }
+  if (signal && !signal.aborted) {
+    opening.add(visit)
+    signal.addEventListener('abort', () => opening.delete(visit), { once: true })
+  }
+  const album = albumOf(path)
+  const target = (row: Position) => albumOf(row.path) === album
+  const before = readProgress(key)
+  const readable = !!before
+  let prior = before?.rows.find(target)
+  // A frame from this tab may still be waiting for the history lock when
+  // the reader starts opening its successor. Only accept that exact token.
+  const queued = [...waiting].find(item => item.key === key && item.album === album)?.row
+  const navigation = recording?.path === path ? recording : undefined
+  let listed = hasVisit(path)
+  let valid = true
+  return state => {
+    if (!valid || visit.removed || readable !== !!state) return valid = false
+    const row = state?.rows.find(target)
+    if (!sameVisit(prior, row)) {
+      if (!queued?.viewport || !sameVisit(queued, row)) return valid = false
+      prior = row
+    }
+    const present = hasVisit(path)
+    if ((listed || navigation?.saved) && !present) return valid = false
+    listed = present
+    return true
+  }
+}
+
+/**
+ * Admit a presented scene once. Update its checkpoint only for settled,
+ * visible frames. Queued writes recheck the original account and policy.
+ */
+export function rememberLastRead(
+  user: string, entry: LibraryEntry, publication?: Edition, view?: ViewportVisit,
+) {
+  const current = view?.current
+  const position = { ...pathAndTitle(entry), edition: publication?.signer ? publication : undefined }
+  if (!user || !isPosition(position) || (view && !current?.())) return
   const key = progressKey(user)
   const latest = copyPosition(position)
   const album = albumOf(latest.path)
+  const viewport = latest.edition && view && savedViewport({
+    ...view.binding, version: 1, token: globalThis.crypto?.randomUUID?.(), hint: view.hint,
+  })
+  if (viewport) latest.viewport = viewport
+
+  // An obsolete frame must not cancel a newer admission waiting here.
+  if (view?.unchanged && !view.unchanged(readProgress(key))) return
+  const unchanged = view?.unchanged ?? (globalThis.window?.navigator?.locks ? beginLastRead(user, latest.path) : undefined)
+  const intent = { key, album, row: latest }
+  for (const other of waiting) if (other.key === key && other.album === album) waiting.delete(other)
+  waiting.add(intent)
   void withHistoryLock(() => {
-    let fresh: ReturnType<typeof readProgress> | undefined
-    try { fresh = readProgress(key) } catch { /* Never overwrite an unreadable set of positions. */ }
-    const prior = fresh ?? progress.get(key)
-    const older = prior?.rows.filter(row => albumOf(row.path) !== album) ?? []
-    const rows = [latest, ...older.slice(0, 23)]
-    let disk = prior?.disk ?? null
-    if (fresh) {
-      try { disk = persist(key, rows) } catch { /* Keep memory-only progress for this tab. */ }
-    }
-    progress.set(key, { disk, rows })
-  }).catch(() => { historyUnavailable.value = true })
+    if (!waiting.delete(intent) || (current && !current())) return
+    const fresh = readProgress(key)
+    if (unchanged && !unchanged(fresh)) return
+    const previous = fresh?.rows.find(row => albumOf(row.path) === album)
+    updateProgress(key, fresh, 'admit', rows => [latest, ...rows.filter(row => albumOf(row.path) !== album).slice(0, 23)])
+    if (current) retainPrevious(key, previous, latest, current)
+  }).catch(() => {
+    waiting.delete(intent)
+    historyUnavailable.value = true
+  })
+
+  if (!viewport || !current) return
+  let pending: ViewportHint | undefined
+  const update = (next: ViewportHint) => {
+    const hint = viewportHint(next)
+    if (!hint || !current()) return
+    const scheduled = !!pending
+    pending = hint
+    if (scheduled) return
+    void withHistoryLock(() => {
+      const settled = pending
+      pending = undefined
+      if (!settled || !current()) return
+      updateProgress(key, readProgress(key), 'patch', rows => {
+        const index = rows.findIndex(row => row.path === latest.path)
+        const row = rows[index]
+        if (!row?.viewport || !sameVisit(row, latest)) return
+        const updated = rows.slice()
+        updated[index] = { ...row, viewport: { ...viewport, hint: settled } }
+        return updated
+      })
+    }).catch(() => {
+      // A rejected or expired lock drops just this sample. Never replay it.
+      pending = undefined
+    })
+  }
+  return { token: viewport.token, update }
 }
 
 export function forgetLastRead(user: string, allowed?: Scope): boolean {
@@ -171,12 +322,15 @@ export function forgetLastRead(user: string, allowed?: Scope): boolean {
       // Filter disk independently so clearing one source never publishes a
       // failed write on a different source, nor loses its unknown fields.
       const disk = localStorage.getItem(key)
-      const saved = unpack(disk, true)
+      const saved = decodePositions(disk, 'preserve')
       const keep = (entry: LibraryEntry) => !allowed(entry.path)
       const kept = saved.filter(keep)
-      const rows = prior?.disk === disk ? prior.rows.filter(keep) : kept.map(copyPosition)
-      progress.set(key, { disk: kept.length === saved.length ? disk : persist(key, kept), rows })
+      const committed = kept.map(copyPosition)
+      const rows = prior?.disk === disk && prior.rows !== prior.committed ? prior.rows.filter(keep) : committed
+      const remaining = kept.length === saved.length ? disk : persist(key, kept)
+      progress.set(key, { disk: remaining, rows, committed })
     }
+    discardVisits((owner, path) => owner === key && (!allowed || allowed(path)))
     return true
   } catch {
     if (!allowed && prior?.disk === null) progress.delete(key)
@@ -217,15 +371,25 @@ export function refreshHistory(user?: string) {
 export function remember(entry: LibraryEntry) {
   if (!isSaved(entry)) return
   const addition = pathAndTitle(entry)
+  const visit = { path: addition.path, saved: false }
+  recording = visit
   void withHistoryLock(() => {
     let latest = history.value
     try {
       latest = readList(visits).filter(isLink)
+      // A delayed storage event must not let re-adding a deleted scene
+      // restore its displaced viewport.
+      if (!latest.some(item => item.path === addition.path)) earlier.delete(addition.path)
       historyUnavailable.value = false
     } catch { historyUnavailable.value = true }
     history.value = recent([addition, ...latest.filter(item => item.path !== addition.path)])
-    if (!historyUnavailable.value) writeHistory(history.value)
-  }).catch(() => { historyUnavailable.value = true })
+    if (!historyUnavailable.value) {
+      writeHistory(history.value)
+      visit.saved = true
+    }
+  }).catch(() => { historyUnavailable.value = true }).finally(() => {
+    if (recording === visit) recording = undefined
+  })
 }
 
 export function historyVersion(user?: string): string | undefined {
@@ -362,17 +526,45 @@ export async function editFavorite(change: FavoriteEdit, allowed?: Scope, parent
   finally { scope.dispose() }
 }
 
+function discardVisits(matches: (key: string, path: string) => boolean) {
+  for (const visit of opening) if (matches(visit.key, visit.path)) visit.removed = true
+  for (const intent of waiting) if (matches(intent.key, intent.row.path)) waiting.delete(intent)
+  for (const [path, visit] of earlier) if (matches(visit.key, path)) earlier.delete(path)
+}
+
+// A peer can remove a scene even when this tab's last progress write
+// exceeded quota. Use the event snapshots since Undo may already have run.
+// Durable positions have their own key and can outlive the 100-visit list.
+function discardRemovedVisits(event: StorageEvent) {
+  if (!event.oldValue) return
+  const removed = new Set(decodeList(event.oldValue).filter(isLink).map(row => row.path))
+  for (const row of decodeList(event.newValue)) if (isLink(row)) removed.delete(row.path)
+  if (!removed.size) return
+  discardVisits((_, path) => removed.has(path))
+  for (const [key, state] of progress) {
+    if (state.rows === state.committed) continue
+    const rows = state.rows.filter(row => !removed.has(row.path) ||
+      state.committed.some(saved => sameVisit(saved, row)))
+    if (rows.length !== state.rows.length) progress.set(key, { ...state, rows })
+  }
+}
+
 // Startup defers all local reads until deployment configuration is known.
 export function restoreLibrary(signal: AbortSignal) {
   function sync(key: string | null) {
     if (!key || key === watchlist) refreshFavorites()
     if (!key || key === visits) refreshHistory()
-    if (!key) progress.clear()
+    if (!key) { progress.clear(); discardVisits(() => true) }
     else if (key.startsWith(prefix) && progress.has(key)) positions(key, true)
   }
   sync(null)
   window.addEventListener('storage', event => {
-    if (!event.storageArea || event.storageArea === localStorage) sync(event.key)
+    if (event.storageArea && event.storageArea !== localStorage) return
+    if (event.key === visits) {
+      try { discardRemovedVisits(event) }
+      catch { earlier.clear() }
+    }
+    sync(event.key)
   }, { signal })
   window.addEventListener('pageshow', event => {
     if (event.persisted) sync(null)
@@ -420,7 +612,9 @@ export function prepareRemoval(user: string, allowed: Scope) {
         const [newHistory, newProgress] = JSON.parse(now)
         try {
           if (newHistory !== oldHistory) restore(visits, oldHistory)
-          if (user && newProgress !== oldProgress) restore(progressKey(user), oldProgress)
+          if (user && newProgress !== oldProgress) {
+            restore(progressKey(user), restoredProgress(oldProgress, newProgress, () => crypto.randomUUID()))
+          }
           return 'done'
         } catch { return 'undoFailed' }
         finally {

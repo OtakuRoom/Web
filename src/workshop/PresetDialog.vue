@@ -33,6 +33,8 @@ const editing = shallowRef<SavedPreset | 'new'>()
 const editor = ref<InstanceType<typeof PresetEditor>>()
 const add = ref<HTMLButtonElement>()
 const busy = ref(false)
+const waiting = ref(false)
+const progress = ref<HTMLElement>()
 const error = ref('')
 const life = new AbortController()
 let trigger: HTMLElement | undefined
@@ -116,14 +118,29 @@ function currentCopies() {
 
 async function save(change: PresetChange) {
   if (busy.value) return
+  const control = document.activeElement
   busy.value = true
   error.value = ''
+  // Brief writes should not resize the editor or interrupt keyboard input.
+  const delay = window.setTimeout(() => {
+    if (life.signal.aborted) return
+    waiting.value = true
+    void nextTick(() => {
+      if (document.activeElement === document.body) progress.value?.focus({ preventScroll: true })
+    })
+  }, 350)
   const result = await savePresets(fixedSources.value, book.value, change, life.signal,
     change.kind === 'apply' ? currentCopies : undefined)
+  window.clearTimeout(delay)
+  waiting.value = false
   busy.value = false
   if (life.signal.aborted || result === 'aborted') return
   if (typeof result === 'string') {
     error.value = filters.value[result]
+    await nextTick()
+    if (control instanceof HTMLElement && control.isConnected && document.activeElement === document.body) {
+      control.focus({ preventScroll: true })
+    }
     return
   }
   book.value = result
@@ -190,8 +207,11 @@ function done() {
         </ol>
       </section>
     </div>
-    <template v-if="!editing || error" #actions>
-      <p v-if="error" class="problem" role="alert">{{ error }}</p>
+    <template v-if="!editing || waiting || error" #actions>
+      <p v-if="waiting" ref="progress" class="row muted" role="status" tabindex="-1">
+        <span class="spinner" />{{ filters.saving }}
+      </p>
+      <p v-else-if="error" class="problem" role="alert">{{ error }}</p>
       <template v-if="!editing">
         <button type="button" class="button" :disabled="busy" @click="close">{{ t.cancel }}</button>
         <button type="button" class="button primary" :disabled="busy" @click="done">{{ filters.done }}</button>
@@ -218,7 +238,8 @@ input { width: 18px; height: 18px; flex: none }
 span { overflow-wrap: anywhere }
 small, .muted { color: var(--muted); font-size: .87rem; font-weight: normal }
 small { display: block }
-.problem { flex: 1 0 100%; color: var(--danger); font-size: .9rem; max-height: 22dvh; overflow: auto }
+p[role] { flex: 1 0 100%; font-size: .9rem; max-height: 22dvh; overflow: auto }
+.problem { color: var(--danger) }
 @media (min-width: 660px) {
   .columns { grid-template-columns: 1fr 1fr; grid-template-rows: auto; gap: 18px }
   section + section { max-height: none; border-block-start: none; border-inline-start: 1px solid var(--line); padding-inline-start: 16px }
