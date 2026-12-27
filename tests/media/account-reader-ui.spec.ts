@@ -1219,10 +1219,19 @@ test('portrait pages fit the reading area, keep RTL in single mode and scroll in
   // Simulate a browser without container sizing. A vertical pan ending
   // diagonally at the last page must not become a paid RTL swipe.
   const image=stage.locator('img')
-  await image.evaluate((el:HTMLImageElement)=>{el.style.maxHeight='none'})
+  await image.evaluate(async (el:HTMLImageElement)=>{
+    await el.decode()
+    el.style.maxHeight='none'
+  })
   await stage.scrollIntoViewIfNeeded()
+  expect(await stage.evaluate(el=>el.scrollHeight-el.clientHeight)).toBeGreaterThan(55)
   const box=(await stage.boundingBox())!, x=box.x+box.width/4, y=box.y+box.height*.7
-  await swipeReader(page, browserName, [{x,y}, {x,y:y-35}, {x:x+120,y:y-55}])
+  // Sample both legs of the pan. With only two moves Chromium can fling
+  // back to the top on release, even in a plain scrollable element.
+  await swipeReader(page, browserName, [
+    {x,y}, {x,y:y-18}, {x,y:y-35},
+    {x:x+30,y:y-40}, {x:x+60,y:y-45}, {x:x+90,y:y-50}, {x:x+120,y:y-55},
+  ])
   await expect.poll(()=>stage.evaluate(el=>el.scrollTop)).toBeGreaterThan(0)
   await expect(page).toHaveURL(scenePath('p3'))
   expect(await purchases(page)).toBe(1)
