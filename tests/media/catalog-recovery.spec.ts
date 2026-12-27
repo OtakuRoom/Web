@@ -402,7 +402,11 @@ for (const change of ['account','policy','catalog']) {
     const before=await y()
     await link.click()
     await expect(page.locator('.scene-grid')).toBeVisible()
-    await context.setOffline(true)
+    // Chromium may update navigator before dispatching its window event.
+    if (change === 'policy') {
+      await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{value:false, configurable:true}))
+    } else await context.setOffline(true)
+    await page.waitForFunction(()=>!navigator.onLine)
     await page.goBack()
     await expect(page.locator('.offline-list')).toBeVisible()
     await expect(query).toHaveValue('Volume')

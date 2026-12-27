@@ -472,6 +472,8 @@ watch([() => route.fullPath, reload, sourceCatalogRevision, homeMembership], asy
   try {
     if (outsideSite.value) return
     const {signal} = controller
+    // Back can arrive after the network changed but before the offline event.
+    offline.value = !navigator.onLine
     if (offline.value && (production || listingAlbums.value)) {
       reservation?.controller.abort()
       if (route.name === 'history' || route.name === 'favorites') {

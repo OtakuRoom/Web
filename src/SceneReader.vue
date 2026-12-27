@@ -274,7 +274,16 @@ function readableFrame() {
   const current = displayed.value[focus.value]
   return current && !problemFor(current) && readyMedia.has(current.id) && frameInView(observed) ? observed : undefined
 }
+function readableImage(page: DisplayAction | undefined) {
+  return page && (page.kind === 'image' || page.kind === 'canvas') && !problemFor(page) && readyMedia.has(page.id)
+}
 function turnScene(offset: -1 | 1, boundary?: "first" | "last", automatic = false) {
+  // Turning a page can spend coins. Playback, document and zoom gestures
+  // stay in this scene. Explicit scene buttons and slideshow use their own intent.
+  const viewport = stage.value
+  if (!automatic && (!isImageLayout.value || mode.value === "cascade" || zoom.value > 1 ||
+      !viewport || viewport.scrollHeight > viewport.clientHeight + 1 ||
+      !readableImage(displayed.value[focus.value]) || (swipeStart && !readableImage(swipeStart.origin)))) return stopSlides()
   const frame = readableFrame()
   if (!frame || (swipeStart && swipeStart.frame !== frame)) return stopSlides()
   navigateScene(offset, boundary, automatic)
@@ -348,10 +357,13 @@ function keydown(event: KeyboardEvent) {
   const key = event.key
   if (key !== "Escape" && (options.value?.open || (event.target as Element | null)?.closest(".reader-options"))) return
   if (key !== "Escape" && (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLVideoElement)) return
+  const pageKey = key === "PageUp" || key === "PageDown"
+  const navigationKey = pageKey || key === "ArrowRight" || key === "ArrowLeft"
+  if (navigationKey && event.target !== root.value && event.target !== stage.value) return
   // Page keys scroll a document even at its edges. Reaching the bottom
   // must not turn the next keystroke into a paid scene transition.
   const viewport = stage.value
-  if ((key === "PageUp" || key === "PageDown") && viewport &&
+  if (pageKey && viewport &&
       (props.layout === "text" || entries.value.some(action => action.kind === "text") ||
        mode.value === "cascade" || zoom.value > 1 || viewport.scrollHeight > viewport.clientHeight + 1)) {
     event.preventDefault()
@@ -362,7 +374,7 @@ function keydown(event: KeyboardEvent) {
   }
   // Focus follows a newly mounted scene. A held key from the previous
   // scene is not another request to unlock a page.
-  if (event.repeat && ['PageUp','PageDown','ArrowLeft','ArrowRight','Enter','f','F'].includes(key)) {
+  if (event.repeat && (navigationKey || ['Enter','f','F'].includes(key))) {
     event.preventDefault()
     return
   }
@@ -378,17 +390,20 @@ function keydown(event: KeyboardEvent) {
   event.preventDefault(); reveal()
 }
 const pointers = new Map<number, { x: number; y: number }>()
-let swipeStart: { x: number; y: number; frame?: Element } | undefined
+let swipeStart: { x: number; y: number; frame?: Element; origin?: DisplayAction } | undefined
 let pinchDistance = 0
 let pinched = false
 function distance() { const [a, b] = [...pointers.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0 }
 function pointerDown(event: PointerEvent) {
-  if (!isImageLayout.value || mode.value === "cascade" || event.button !== 0 || (event.target as Element).closest("button,input,select,video,a[href]")) return
+  if (!isImageLayout.value || mode.value === "cascade" || event.button !== 0 || (event.target as Element).closest("button,input,select,.reader-video,a[href]")) return
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   stage.value?.setPointerCapture(event.pointerId)
   if (pointers.size === 1) {
     stopSlides()
-    swipeStart = { x: event.clientX, y: event.clientY, frame: readableFrame() }
+    // In a spread the finger can land on a different page from the focused one.
+    const index = (event.target as Element).closest<HTMLElement>('[data-reader-action]')?.dataset.readerAction
+    const page = displayed.value[index === undefined ? focus.value : Number(index)]
+    swipeStart = { x: event.clientX, y: event.clientY, frame: readableFrame(), origin: readableImage(page) ? page : undefined }
     pinched = false
   } else { pinchDistance = distance(); pinched = true }
 }

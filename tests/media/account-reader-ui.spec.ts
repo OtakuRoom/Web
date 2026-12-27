@@ -1228,3 +1228,76 @@ test('a second click landing on a newly mounted Next button cannot unlock anothe
   await expect(page.locator('.reader-stage img')).toBeVisible()
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('3')
 })
+
+for (const mode of ['toolbar','attachment','text','zoom','tall image']) test('navigation keys cannot buy a scene while using '+mode,async({page})=>{
+  let fixture = sequentialScenes
+  if (mode === 'text') fixture = fixture.replace("layout:'stack',actions:[{id:'one',media:await image()}]",
+    "layout:'text',actions:[{id:'one',media:new Blob(['A short note.'],{type:'text/plain'})}]")
+  if (mode === 'attachment') fixture = fixture.replace("layout:'stack'", "layout:'attachment'")
+  if (mode === 'tall image') {
+    await page.setViewportSize({width:390,height:844})
+    fixture = fixture.replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}", `
+      const canvas=new OffscreenCanvas(320,1800)
+      canvas.getContext('2d').fillRect(0,0,320,1800)
+      return {layout:'stack',actions:[{id:'one',media:await canvas.convertToBlob()}]}`)
+  }
+  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture/scene/p3')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))).toBe(true)
+  const reader=page.locator('.scene-reader')
+  const next=page.getByRole('button',{name:'Next scene'})
+  if (mode === 'zoom') await page.getByRole('button',{name:'Zoom in'}).click()
+  const image=reader.locator('.reader-stage img')
+  if (mode === 'tall image') {
+    // Simulate an older browser without container-relative height units.
+    await image.evaluate(el=>el.style.maxHeight='none')
+    expect(await reader.locator('.reader-stage').evaluate(el=>el.scrollHeight>el.clientHeight+1)).toBe(true)
+  }
+  const targets=mode === 'toolbar' ? [next, page.getByRole('button',{name:'Back to album'})] :
+    mode === 'attachment' ? [page.locator('.attachment-row'),reader] : [reader]
+  for (const target of targets) {
+    await target.focus()
+    for (const key of ['PageDown','ArrowRight','ArrowLeft','PageUp']) await page.keyboard.press(key)
+    await expect(target).toBeFocused()
+    await expect(page).toHaveURL(/\/scene\/p3$/)
+  }
+  const purchases=()=>page.evaluate(()=>localStorage.getItem('test-purchases'))
+  expect(await purchases()).toBe('1')
+  if (mode === 'tall image') {
+    const box=(await reader.locator('.reader-stage').boundingBox())!
+    await page.mouse.move(box.x+box.width*.84,box.y+box.height*.4)
+    await page.mouse.down()
+    await page.mouse.move(box.x+box.width*.2,box.y+box.height*.4-40,{steps:6})
+    await page.mouse.up()
+    await expect(page).toHaveURL(/\/scene\/p3$/)
+    expect(await purchases()).toBe('1')
+    await image.evaluate(el=>el.style.removeProperty('max-height'))
+    await reader.press('ArrowRight')
+  } else await next.press('Enter')
+  await expect(page).toHaveURL(/\/scene\/p4$/)
+  await expect.poll(purchases).toBe('2')
+})
+
+test('a swipe starting on a failed tile cannot spend on behalf of the visible page',async({page})=>{
+  const fixture=sequentialScenes.replace("layout:'stack',actions:[{id:'one',media:await image()}]",
+    "layout:'tileLeft',actions:[{id:'first',problem:'read'},{id:'second',media:await image()}]")
+  await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/album/view/fixture/scene/p3')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  await page.getByRole('button',{name:'Next page'}).click()
+  await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
+  await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1')))).toBe(true)
+  for (const [selector,scene,count] of [['.reader-message p','p3','1'],['.reader-stage img','p4','2']]) {
+    const box=(await page.locator(selector).boundingBox())!
+    await page.mouse.move(box.x+box.width*.9,box.y+box.height*.7)
+    await page.mouse.down()
+    await page.mouse.move(box.x+3,box.y+box.height*.7,{steps:5})
+    await page.mouse.up()
+    await expect(page).toHaveURL(new RegExp('/scene/'+scene+'$'))
+    await expect.poll(()=>page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe(count)
+  }
+})

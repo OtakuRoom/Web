@@ -491,6 +491,38 @@ async function videoPage(page:Page, body:string) {
   await page.getByRole('button',{name:'Read using coins'}).click()
 }
 
+for (const layout of ['video','stack']) test('video playback cannot use reader keys to buy an adjacent scene in '+layout+' layout', async ({page})=>{
+  const body=streamed.replace("layout:'video'", "layout:'"+layout+"'")
+    .replace('const scenes=[', "const scenes=[{identity:'zero',ipfsHash:'scene-zero',version:1,kind:0,actionNum:1},")
+    .replace("==='two')throw Error", "==='never')throw Error")
+    .replace("await prepareVideo(signal,'video/mp4')", "if(scene.identity!=='one')return {layout:'stack',actions:[{id:'still',media:await image()}]};await prepareVideo(signal,'video/mp4')")
+  await videoPage(page,body)
+  await page.getByRole('button',{name:'Play using coins'}).click()
+  const reader=page.locator('.scene-reader')
+  await expect(reader.locator('video')).toHaveJSProperty('readyState',4)
+  await page.waitForFunction(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1:')))
+  await expect(reader).toBeFocused()
+  if(layout==='stack'){
+    // A swipe can start in the gap next to a playback control.
+    const bar=page.locator('.video-extra')
+    const box=(await bar.boundingBox())!
+    await page.mouse.move(box.x+box.width-18,box.y+box.height/2)
+    await page.mouse.down()
+    await page.mouse.move(box.x+18,box.y+box.height/2,{steps:8})
+    await page.mouse.up()
+    await expect(page).toHaveURL(/\/scene\/one$/)
+    await reader.focus()
+  }
+  for(const key of ['ArrowRight','ArrowLeft','PageDown','PageUp']){
+    await page.keyboard.press(key)
+    await expect(page).toHaveURL(/\/scene\/one$/)
+  }
+  expect(await videoLedger(page)).toEqual([1,1,1])
+  await page.getByRole('button',{name:'Next scene'}).press('Enter')
+  await expect(page).toHaveURL(/\/scene\/two$/)
+  await expect.poll(()=>videoLedger(page)).toEqual([2,1,1])
+})
+
 test('native range failure after payment can restart without a second authorization', async ({page}) => {
   await videoPage(page,streamed)
   await expect(page.getByRole('button',{name:'Play using coins'})).toBeVisible()
