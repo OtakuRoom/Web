@@ -49,10 +49,23 @@ export function useSceneReading(album: ShallowRef<AlbumView | undefined>) {
   let held: ReturnType<typeof reserve> | undefined
   const frameReady = ref(false)
   const resumeSlides = ref(false)
-  const foreground = ref(!document.hidden)
-  const updateVisibility = () => { foreground.value = !document.hidden }
-  document.addEventListener('visibilitychange', updateVisibility)
-  onBeforeUnmount(() => document.removeEventListener('visibilitychange', updateVisibility))
+  const foreground = ref(false)
+  // A decoder can finish behind a dialog. Keep the grant protected until
+  // this tab can actually present the frame, including after a popover closes.
+  watch(frameReady, (pending, _, cleanup) => {
+    if (!pending) { foreground.value = false; return }
+    const update = () => {
+      foreground.value = !document.hidden && !document.querySelector('dialog[open], .account-popover, .reader-options[open]')
+    }
+    const overlays = new MutationObserver(update)
+    overlays.observe(document.body, {subtree:true, childList:true, attributeFilter:['open','hidden','aria-expanded']})
+    document.addEventListener('visibilitychange', update)
+    cleanup(() => {
+      overlays.disconnect()
+      document.removeEventListener('visibilitychange', update)
+    })
+    update()
+  }, {flush:'sync'})
   let unavailable = false
 
   function target(): ReadingTarget | undefined {

@@ -215,6 +215,12 @@ function keydown(event: KeyboardEvent) {
   const key = event.key
   if (key !== "Escape" && (options.value?.open || (event.target as Element | null)?.closest(".reader-options"))) return
   if (key !== "Escape" && (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLVideoElement)) return
+  // Focus follows a newly mounted scene. A held key from the previous
+  // scene is not another request to unlock a page.
+  if (event.repeat && ['PageUp','PageDown','ArrowLeft','ArrowRight','Enter','f','F'].includes(key)) {
+    event.preventDefault()
+    return
+  }
   if (key === "Escape" && full.value) void toggleFull()
   else if (key === "ArrowRight" && props.layout !== "attachment") step(rtl.value ? -1 : 1)
   else if (key === "ArrowLeft" && props.layout !== "attachment") step(rtl.value ? 1 : -1)

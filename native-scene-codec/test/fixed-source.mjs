@@ -117,6 +117,9 @@ export async function verifyFixedSource({browser,base,client,fixture,sourceName,
   })
   assert.deepEqual(pixel,[255,0,0,255])
   assert.equal(await page.locator('.account-label').textContent(),'Account · 6 Coins')
+  // Wait for the first displayed frame and its queued IndexedDB commit.
+  await page.waitForFunction(()=>Object.keys(localStorage).some(key=>key.startsWith('otakuroom-last-read-v1:')))
+  await page.evaluate(()=>navigator.locks.request('otakuroom-account-v1',()=>{}))
   await page.reload()
   await read.waitFor()
   assert.equal(purchases,1,'a direct link or reload repeated a synthetic purchase')

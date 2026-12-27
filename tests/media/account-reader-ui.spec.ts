@@ -797,3 +797,54 @@ test('a verified frame waits for the same catalog to return before saving progre
   await expect.poll(progress).toBe(1)
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })
+
+test('a held navigation key cannot spend its way through successive scenes', async ({page}) => {
+  const catalog = fixtureModule.replace('loadAlbum=async()=>({source,album,scenes})',
+    `loadAlbum=async()=>({source,album,scenes:Array.from({length:9},(_,i)=>({
+      ...scenes[0],identity:'p'+i,ipfsHash:'page-'+i,bookmark:'Frame '+i
+    }))})`)
+  await page.route('**/src/browse-content.ts*', route=>route.fulfill({contentType:'text/javascript',body:catalog}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/fixture/scene/p3')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  const stage = page.locator('.reader-stage img')
+  await expect(stage).toBeVisible()
+  for (const [key,index] of [['PageDown',4],['ArrowRight',5],['ArrowLeft',4],['PageUp',3]] as const) {
+    await page.keyboard.down(key)
+    await expect(page).toHaveURL(new RegExp('/scene/p'+index+'$'))
+    await expect(stage).toBeVisible()
+    await expect(page.locator('.scene-reader')).toBeFocused()
+    for(let repeat=0; repeat<4; repeat++) await page.keyboard.down(key)
+    await page.keyboard.up(key)
+    await expect(page).toHaveURL(new RegExp('/scene/p'+index+'$'))
+    await expect(stage).toBeVisible()
+  }
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('3')
+})
+
+for (const close of [true,false]) {
+  test('a first frame behind the gift dialog stays protected until visible, '+(close?'close':'reload'), async ({page}) => {
+    const slow = fixtureModule.replace('return {layout:', 'await new Promise(resolve=>window.deliver=resolve);return {layout:')
+    await page.route('**/src/browse-content.ts*',route=>route.fulfill({contentType:'text/javascript',body:slow}))
+    await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+    await page.setViewportSize({width:390,height:486})
+    await page.goto('/album/view/fixture/scene/one')
+    await page.getByRole('button',{name:'Read using coins'}).click()
+    await page.waitForFunction(()=>!!Reflect.get(window,'deliver'))
+    await page.getByRole('button',{name:'Gifts'}).click()
+    await page.evaluate(()=>Reflect.get(window,'deliver')())
+    await expect(page.locator('.reader-stage img')).toHaveJSProperty('complete',true)
+    await expect(page.getByRole('dialog')).toBeVisible()
+    const progress=()=>page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('otakuroom-last-read-v1')))
+    expect(await progress()).toBe(false)
+    if(close) {
+      await page.keyboard.press('Escape')
+      await expect.poll(progress).toBe(true)
+    } else {
+      await page.reload()
+      await expect(page.getByText(/Access was granted in a different session/)).toBeVisible()
+      await expect(page.getByRole('button',{name:'Read using coins'})).toHaveCount(0)
+    }
+    expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
+  })
+}
