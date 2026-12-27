@@ -37,6 +37,23 @@ async function catalog(page: Page, path = '/search', delayed = false) {
   return { titles, trigger, dialog, apply }
 }
 
+test('a single match hides shuffle without moving the active search field', async ({ page }) => {
+  await page.setViewportSize({width:390,height:844})
+  const { titles } = await catalog(page)
+  const shuffle = page.getByRole('button', { name:'Random album' })
+  const search = page.getByRole('searchbox', { name:'Search albums' })
+  await expect(shuffle).toBeVisible()
+  const top = (await search.boundingBox())!.y
+  await search.fill('Red garden')
+  await expect(titles).toHaveText(['Red garden'])
+  await expect(shuffle).toHaveCount(0)
+  await expect(search).toBeFocused()
+  expect((await search.boundingBox())!.y).toBe(top)
+  await search.clear()
+  await expect(shuffle).toBeVisible()
+  expect((await search.boundingBox())!.y).toBe(top)
+})
+
 test('search edits stay in the anchored dialog until apply, and browser Back restores the selection', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   const { titles, trigger, dialog, apply } = await catalog(page)

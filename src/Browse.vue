@@ -378,9 +378,9 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
             <strong>{{ card.source?.name || (card.loading ? t.loading : t.sourceUnavailable) }}</strong>
             <span v-if="card.source?.publisherName">{{ card.source.publisherName }}</span>
             <span v-if="card.source?.albumCount !== undefined || card.source?.sceneCount !== undefined">
-              <template v-if="card.source.albumCount !== undefined">{{ card.source.albumCount }} {{ t.albums }}</template>
+              <template v-if="card.source.albumCount !== undefined">{{ t.albumCount(card.source.albumCount) }}</template>
               <template v-if="card.source.albumCount !== undefined && card.source.sceneCount !== undefined"> · </template>
-              <template v-if="card.source.sceneCount !== undefined">{{ card.source.sceneCount }} {{ t.scenes }}</template>
+              <template v-if="card.source.sceneCount !== undefined">{{ t.sceneCount(card.source.sceneCount) }}</template>
             </span>
             <span v-else-if="!card.source?.publisherName" class="source-address" :title="card.address">{{ card.address }}</span>
           </div>
@@ -394,9 +394,9 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
   <section v-else-if="searching" class="directory-view search-view">
     <div class="section-heading heading-page">
       <h1>{{ single ? availableSources[0]?.source.name || t.albums : t.searchAlbums }}
-        <span v-if="filteredAlbums.length" class="section-count">{{ filteredAlbums.length }}</span>
+        <span v-if="filteredAlbums.length && (!single || albumEntries.length > 1)" class="section-count">{{ filteredAlbums.length }}</span>
       </h1>
-      <button v-if="filteredAlbums.length" class="secondary compact random-album" :title="t.randomAlbum" :aria-label="t.randomAlbum" @click="randomAlbum">
+      <button v-if="filteredAlbums.length > 1" class="secondary compact random-album" :title="t.randomAlbum" :aria-label="t.randomAlbum" @click="randomAlbum">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h3l10 12h5m-3-3 3 3-3 3M3 18h3l3-4m5-6 2-2h5m-3-3 3 3-3 3"/></svg>
         <span>{{ t.randomAlbum }}</span>
       </button>
@@ -468,8 +468,8 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
 
     <template v-else-if="sourceView">
       <AlbumFilters v-model="albumQuery" :sources="[sourceView.source]" :entries="albumEntries" />
-      <div class="section-heading"><h2>{{ t.albums }} <span class="section-count">{{ filteredAlbums.length }}</span></h2>
-        <button v-if="filteredAlbums.length" class="secondary compact" @click="randomAlbum">{{ t.randomAlbum }}</button>
+      <div class="section-heading album-heading"><h2>{{ t.albums }} <span class="section-count">{{ filteredAlbums.length }}</span></h2>
+        <button v-if="filteredAlbums.length > 1" class="secondary compact" @click="randomAlbum">{{ t.randomAlbum }}</button>
       </div>
       <AlbumGrid :entries="filteredAlbums" :empty-text="albumEntries.length ? t.noResults : t.noItems" />
     </template>
@@ -481,7 +481,7 @@ watch([() => route.fullPath, reload, sourceCatalogRevision], async ([current], p
           <button class="chip" type="button" :aria-pressed="sceneKind === null" @click="sceneKind = null">{{ t.all }}</button>
           <button v-for="kind in sceneKinds" :key="kind" type="button" class="chip" :aria-pressed="sceneKind === kind" @click="sceneKind = kind">{{ t.sceneKinds[kind] }}</button>
         </div>
-        <input v-model="filter" type="search" :placeholder="t.filterShort" :aria-label="t.search" class="list-filter" />
+        <input v-if="albumView.scenes.length > 1 || filter" v-model="filter" type="search" :placeholder="t.filterShort" :aria-label="t.search" class="list-filter" />
       </div>
       <p v-if="readerEnabled && filteredScenes.length" id="reading-cost" class="reading-cost">{{ t.readingCostNotice }}</p>
       <MediaGrid v-if="filteredScenes.length" class="gallery-grid scene-grid" :aria-describedby="readerEnabled ? 'reading-cost' : undefined">

@@ -121,6 +121,11 @@ test('one fixed source lands on albums and ignores stale custom sources, history
   },{savedKey,official})
   await page.goto('/')
   await expect(page.locator('.album-grid .gallery-card')).toHaveText(/Our library album/)
+  await expect(page.locator('.album-grid .card-detail')).toHaveText('1 Scene')
+  await expect(page.getByRole('button', {name:'Random album'})).toHaveCount(0)
+  await page.locator('.album-grid .gallery-link').click()
+  await expect(page.locator('.scene-grid .gallery-link')).toHaveCount(1)
+  await expect(page.locator('.scene-tools .list-filter')).toHaveCount(0)
   await expect(page.locator('.source-tools,.source-groups,.source-grid,.source-choice')).toHaveCount(0)
   for (const path of ['/favorites','/history']) {
     await page.goto(path)

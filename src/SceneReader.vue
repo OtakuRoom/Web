@@ -418,7 +418,7 @@ onUnmounted(() => {
           <component v-else-if="action.kind === 'canvas' && action.canvas && SharedCanvasReadOnly"
             :is="SharedCanvasReadOnly" :scene="action.canvas" :zoom="zoom" :cascade="mode === 'cascade'" :label="action.label || t.actions"
             @ready="mediaReady(action.id)" @error="markError(action.id)" />
-          <img v-else-if="action.kind === 'image'" :src="action.url" :alt="action.label || `${t.actions} ${mode === 'single' ? focus + 1 : localIndex + 1}`" draggable="false" @load="mediaReady(action.id)" @error="markError(action.id)" />
+          <img v-else-if="action.kind === 'image'" :src="action.url" :alt="action.label || `${t.page} ${mode === 'single' ? focus + 1 : localIndex + 1}`" draggable="false" @load="mediaReady(action.id)" @error="markError(action.id)" />
           <ReaderVideo v-else-if="action.kind === 'video' && action.url" :src="action.url" :label="action.label" :poster="action.thumb"
             @ready="mediaReady(action.id)" @error="mediaUnavailable(action.id)" />
           <!-- The only HTML sink receives the strict passive-document sanitizer output. -->
@@ -433,7 +433,7 @@ onUnmounted(() => {
     <div class="reader-slideshow-notice" role="status">{{ playingSlides ? t.slideshowCoinNotice : '' }}</div>
     <footer v-if="sceneCount > 1 || paged || isImageLayout" class="reader-footer">
       <div v-if="paged" ref="thumbnails" class="reader-thumbnails">
-        <button v-for="(action, index) in displayed" :key="action.id" type="button" class="reader-thumb" :aria-pressed="focus === index" :aria-label="`${t.actions} ${index + 1}`" @click="select(index)">
+        <button v-for="(action, index) in displayed" :key="action.id" type="button" class="reader-thumb" :aria-pressed="focus === index" :aria-label="`${t.page} ${index + 1}`" @click="select(index)">
           <img v-if="action.thumb || action.kind === 'image'" :key="action.thumb || action.url" :src="action.thumb || action.url" alt="" loading="lazy" @error="($event.target as HTMLImageElement).hidden = true" />
           <span>{{ index + 1 }}</span>
         </button>

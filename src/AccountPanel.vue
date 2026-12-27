@@ -58,7 +58,8 @@ const cancelSignOut = ref<HTMLButtonElement>()
 const login = ref<HTMLInputElement>()
 const amount = computed(() => accountState.value.status === 'signed-in' && accountState.value.coin !== undefined
   ? String(accountState.value.coin) : '')
-const balance = computed(() => amount.value ? `${amount.value} ${t.value.coin}` : '')
+const coinUnit = (value: string | number) => locale.value === 'en' && Number(value) === 1 ? 'Coin' : t.value.coin
+const balance = computed(() => amount.value ? `${amount.value} ${coinUnit(amount.value)}` : '')
 const triggerLabel = computed(() => balance.value ? `${t.value.account} · ${balance.value}` : t.value.account)
 const invalidId = computed(() => multilinePaste.value || (input.value !== '' && !validSignInId(input.value)))
 // A single-line password input silently removes line breaks before the input event.
@@ -247,7 +248,7 @@ async function signOut() {
         <circle cx="12" cy="8" r="4" /><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1" />
       </svg>
       <span class="account-label">
-        <span :class="{ 'account-prefix': balance }">{{ balance ? t.account + ' · ' : t.account }}</span>{{ amount }}<span v-if="balance" :class="{ 'account-unit': amount.length > 2 }">{{ ' ' + t.coin }}</span>
+        <span :class="{ 'account-prefix': balance }">{{ balance ? t.account + ' · ' : t.account }}</span>{{ amount }}<span v-if="balance" :class="{ 'account-unit': amount.length > 2 }">{{ ' ' + coinUnit(amount) }}</span>
       </span>
     </button>
     <section ref="panel" :id="id" popover="auto" role="dialog" :aria-label="t.account"
@@ -264,7 +265,7 @@ async function signOut() {
           <div class="account-wallet">
             <strong>{{ balance || t.balanceUnknown }}</strong>
             <button v-if="switching || signingOut || !accountState.invitationUncertain" type="button" class="secondary" :disabled="busy" @click="refreshBalance()">{{ t.refresh }}</button>
-            <p v-if="accountState.lastCost !== undefined">{{ t.lastCost }}: {{ accountState.lastCost }} {{ t.coin }}</p>
+            <p v-if="accountState.lastCost !== undefined">{{ t.lastCost }}: {{ accountState.lastCost }} {{ coinUnit(accountState.lastCost) }}</p>
           </div>
           <p>{{ t.userId }}: <code>{{ accountState.userId }}</code></p>
           <div v-if="!switching" class="account-recovery">

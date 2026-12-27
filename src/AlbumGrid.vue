@@ -20,7 +20,7 @@ function publishedDate(seconds: number) {
       <RouterLink :to="{ name: 'album', params: { cid: album.ipfsHash }, query: { source: source.sourceName, _invitation: route.query._invitation } }" class="gallery-link">
         <div class="card-meta">
           <strong>{{ album.name }}</strong>
-          <span class="card-detail"><span>{{ album.sceneNum }} {{ t.scenes }}</span><span v-if="album.rating !== undefined">{{ album.rating.toFixed(1) }} ★</span></span>
+          <span class="card-detail"><span>{{ t.sceneCount(album.sceneNum) }}</span><span v-if="album.rating !== undefined">{{ album.rating.toFixed(1) }} ★</span></span>
           <span v-if="album.publishedTimestamp && album.publishedTimestamp > 0 && album.publishedTimestamp <= 8.64e12">{{ publishedDate(album.publishedTimestamp) }}</span>
           <span v-if="showSource">{{ source.name || source.sourceName }}</span>
         </div>

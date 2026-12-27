@@ -2,6 +2,8 @@ import { computed, ref, watch } from 'vue'
 
 const messages = {
   en: {
+    albumCount: (n: number) => n === 1 ? "1 Album" : `${n} Albums`,
+    sceneCount: (n: number) => n === 1 ? "1 Scene" : `${n} Scenes`,
     filterShort: "Filter",
     searchShort: "Search",
     readingCostNotice: "Opening a scene or attachment may use coins.",
@@ -66,6 +68,8 @@ const messages = {
     search: 'Filter this list', fullscreen: 'Full screen', exitFullscreen: 'Exit full screen', read: 'Read',
   },
   cn: {
+    albumCount: (n: number) => `${n} 本相册`,
+    sceneCount: (n: number) => `${n} 个场景`,
     filterShort: "筛选",
     searchShort: "搜索",
     readingCostNotice: "打开场景或附件可能消耗金币。",
@@ -130,6 +134,8 @@ const messages = {
     search: '筛选列表', fullscreen: '全屏', exitFullscreen: '退出全屏', read: '阅读',
   },
   tw: {
+    albumCount: (n: number) => `${n} 本相簿`,
+    sceneCount: (n: number) => `${n} 個場景`,
     filterShort: "篩選",
     searchShort: "搜尋",
     readingCostNotice: "開啟場景或附件可能消耗金幣。",
@@ -194,6 +200,8 @@ const messages = {
     search: '篩選列表', fullscreen: '全螢幕', exitFullscreen: '離開全螢幕', read: '閱讀',
   },
   ja: {
+    albumCount: (n: number) => `${n} アルバム`,
+    sceneCount: (n: number) => `${n} シーン`,
     filterShort: "絞り込み",
     searchShort: "検索",
     readingCostNotice: "シーンや添付ファイルを開くとコインを消費する場合があります。",
