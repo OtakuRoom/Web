@@ -100,7 +100,7 @@ onBeforeUnmount(close)
       </svg>
     </button>
     <Teleport to="body">
-      <dialog ref="panel" :id="id" class="gift-dialog" :aria-labelledby="id+'-title'" :aria-describedby="id+'-note'"
+      <dialog ref="panel" :id="id" class="gift-dialog" :aria-labelledby="id+'-title'" :aria-describedby="loading || ad || inventoryNotice ? undefined : id+'-note'"
         @keydown.stop @cancel.prevent="close" @click.self="close">
         <div class="gift-body">
           <div class="gift-heading">
@@ -113,8 +113,7 @@ onBeforeUnmount(close)
             <span>{{ t.giftAdLabel }}</span>
             <dl><dt>{{ t.giftAdPublisher }}</dt><dd>{{ ad.publisher }}</dd><dt>{{ t.giftAdTarget }}</dt><dd>{{ ad.domain }}</dd></dl>
           </div>
-          <p v-else-if="loading" role="status">{{ t.loading }}</p>
-          <div v-else class="gift-sample">
+          <div v-else-if="!loading" class="gift-sample">
             <div><span>{{ copy.sample }}</span><strong>{{ copy.headline }}</strong></div>
             <svg viewBox="0 0 160 144" aria-hidden="true">
               <circle cx="82" cy="64" r="56" fill="#f4c6ec" opacity=".07" />
@@ -126,8 +125,13 @@ onBeforeUnmount(close)
               <path fill="none" stroke="#a3729f" stroke-width="2" stroke-linecap="round" d="M34 93q22 0 37 12m-37-4q22 0 37 12m55-20q-22 0-36 12m36-4q-22 0-36 12" />
             </svg>
           </div>
-          <p v-if="!ad && !loading && inventoryNotice">{{ inventoryNotice === 'unavailable' ? t.giftInventoryUnavailable : t.giftNoInventory }}</p>
-          <p :id="id+'-note'">{{ ad ? t.giftAdNoReward : copy.note }}</p>
+          <div :id="id+'-note'" class="gift-status" role="status" aria-live="polite" aria-atomic="true">
+            <p v-if="loading">{{ t.giftInventoryLoading }}</p>
+            <template v-else>
+              <p v-if="!ad && inventoryNotice">{{ inventoryNotice === 'unavailable' ? t.giftInventoryUnavailable : t.giftNoInventory }}</p>
+              <p>{{ ad ? t.giftAdNoReward : copy.note }}</p>
+            </template>
+          </div>
           <button type="button" class="secondary" autofocus @click="close">{{ copy.cancel }}</button>
         </div>
       </dialog>
@@ -164,6 +168,7 @@ button svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke
 .gift-ad dt { font-size: .78rem; color: #f5cee7; }
 .gift-ad dd { margin: 0; }
 .gift-dialog p { font-size: .94rem; line-height: 1.55; }
+.gift-status { display: grid; gap: inherit; }
 .gift-body > button { min-height: 44px; }
 @media (max-width: 620px), (max-height: 480px) and (pointer: coarse) {
   .gift-dialog {

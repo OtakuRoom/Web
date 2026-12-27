@@ -148,7 +148,9 @@ test('a signed sole official gift inventory displays only its publisher and doma
   await expect(dialog.getByText('Advertisement',{exact:true})).toBeVisible()
   await expect(dialog.getByText('Synthetic publisher',{exact:true})).toBeVisible()
   await expect(dialog.getByText('example.com',{exact:true}).first()).toBeVisible()
-  await expect(dialog).toHaveAccessibleDescription(/display only/)
+  await expect(dialog.getByRole('status')).toHaveText('Rewards are not available on the web. This ad is for display only.')
+  await expect(dialog.getByRole('status')).toHaveAttribute('aria-live','polite')
+  await expect(dialog).not.toHaveAttribute('aria-describedby',/.+/)
   await expect(dialog.getByText('Sample ad',{exact:true})).toHaveCount(0)
   await expect(dialog.locator('a, iframe, script, form, video, img')).toHaveCount(0)
   expect(await giftReads(page)).toEqual([source])
@@ -213,6 +215,22 @@ test('closing or revoking a delayed gift source never displays its stale result'
 const giftEvent=(page:Page,name:string)=>page.evaluate(name=>window.dispatchEvent(new Event(name)),name)
 const giftAborts=(page:Page)=>page.evaluate(()=>(window as Window & {fixtureGiftAborts?:number}).fixtureGiftAborts ?? 0)
 
+test('a newly verified source cannot remove the description or fetch inventory in an open sample',async({page})=>{
+  const source=await syntheticSource()
+  const unexpected=await prepare(page,{official:[source],inventory:[{domain:'example.com',weight:1}]})
+  await giftEvent(page,'fixture-pending-gift')
+  await page.getByRole('button',{name:'Gifts'}).click()
+  const dialog=page.getByRole('dialog',{name:'Gifts'})
+  await expect(dialog).toHaveAccessibleDescription(/not available.*no rewards/)
+  expect(await giftReads(page)).toEqual([])
+  await giftEvent(page,'fixture-refresh-gift')
+  await expect(dialog.getByText('Sample ad',{exact:true})).toBeVisible()
+  await expect(dialog).toHaveAccessibleDescription(/not available.*no rewards/)
+  await expect(dialog.getByRole('status')).toHaveText('Gift redemption is not available on the web yet. This sample gives no rewards.')
+  expect(await giftReads(page)).toEqual([])
+  expect(unexpected).toEqual([])
+})
+
 test('an unchanged verified gift source refresh preserves the loading and displayed dialog',async({page})=>{
   const source=await syntheticSource()
   const unexpected=await prepare(page,{official:[source],inventory:[{domain:'example.com',weight:1}],delay:true})
@@ -224,7 +242,11 @@ test('an unchanged verified gift source refresh preserves the loading and displa
   const before=await layout()
   await page.keyboard.press('Enter')
   const dialog=page.getByRole('dialog',{name:'Gifts'}), cancel=dialog.getByRole('button',{name:'Cancel'})
-  await expect(dialog.getByRole('status')).toBeVisible()
+  const status=dialog.getByRole('status')
+  await expect(status).toHaveText('Loading ad inventory. Rewards are not available on the web.')
+  await expect(status).toHaveAttribute('aria-live','polite')
+  await expect(dialog).not.toHaveAttribute('aria-describedby',/.+/)
+  const live=await status.elementHandle()
   await expect(cancel).toBeFocused()
   await giftEvent(page,'fixture-refresh-gift')
   await giftEvent(page,'fixture-other-revision')
@@ -233,6 +255,9 @@ test('an unchanged verified gift source refresh preserves the loading and displa
   expect(await layout()).toEqual(before)
   await giftEvent(page,'fixture-release-gift')
   await expect(dialog.getByText('example.com',{exact:true})).toBeVisible()
+  await expect(status).toHaveText('Rewards are not available on the web. This ad is for display only.')
+  expect(await live?.evaluate(el=>el.isConnected)).toBe(true)
+  await expect(dialog).not.toHaveAttribute('aria-describedby',/.+/)
   await giftEvent(page,'fixture-refresh-gift')
   await expect(dialog.getByText('example.com',{exact:true})).toBeVisible()
   await expect(cancel).toBeFocused()
@@ -260,10 +285,12 @@ for(const change of ['pending-gift','ambiguous-gift','account-change']) test('a 
     await trigger.click()
     await expect(dialog.getByText('Sample ad',{exact:true})).toBeVisible()
     await expect(dialog.getByText('No eligible ads are available.')).toHaveCount(0)
+    await expect(dialog).toHaveAccessibleDescription(/not available.*no rewards/)
     // A later verified source does not authorize another read in an already-open sample.
     await giftEvent(page,'fixture-refresh-gift')
     await expect(dialog.getByText('Sample ad',{exact:true})).toBeVisible()
     await expect(dialog.getByText('example.com',{exact:true})).toHaveCount(0)
+    await expect(dialog).toHaveAccessibleDescription(/not available.*no rewards/)
   }
   expect(await giftReads(page)).toEqual([source])
   expect(unexpected).toEqual([])
@@ -271,12 +298,49 @@ for(const change of ['pending-gift','ambiguous-gift','account-change']) test('a 
 
 for(const fail of [false,true]) test('gift inventory distinguishes '+(fail?'read failure':'verified empty inventory'),async({page})=>{
   const source=await syntheticSource()
-  const unexpected=await prepare(page,{official:[source],inventory:[],fail})
+  const unexpected=await prepare(page,{official:[source],inventory:[],fail,delay:true})
   await page.getByRole('button',{name:'Gifts'}).click()
   const dialog=page.getByRole('dialog',{name:'Gifts'}), empty=dialog.getByText('No eligible ads are available.'), unavailable=dialog.getByText('Ad inventory is temporarily unavailable.')
+  const status=dialog.getByRole('status'), cancel=dialog.getByRole('button',{name:'Cancel'})
+  await expect(status).toHaveText('Loading ad inventory. Rewards are not available on the web.')
+  await expect(dialog.getByText('Sample ad',{exact:true})).toHaveCount(0)
+  await expect(dialog).not.toHaveAttribute('aria-describedby',/.+/)
+  const live=await status.elementHandle()
+  await giftEvent(page,'fixture-release-gift')
   await expect(dialog.getByText('Sample ad',{exact:true})).toBeVisible()
   await expect(fail?unavailable:empty).toBeVisible()
   await expect(fail?empty:unavailable).toHaveCount(0)
+  await expect(status).toContainText(fail?'Ad inventory is temporarily unavailable.':'No eligible ads are available.')
+  await expect(status).toContainText('This sample gives no rewards.')
+  expect(await live?.evaluate(el=>el.isConnected)).toBe(true)
+  await expect(cancel).toBeFocused()
+  await expect(dialog).not.toHaveAttribute('aria-describedby',/.+/)
   expect(await giftReads(page)).toEqual([source])
+  expect(unexpected).toEqual([])
+})
+
+
+test('gift loading messages are neutral and reachable in every language',async({page})=>{
+  const source=await syntheticSource()
+  const unexpected=await prepare(page,{official:[source],inventory:[],delay:true})
+  for(const [language,title,loading] of [
+    ['en','Gifts','Loading ad inventory. Rewards are not available on the web.'],
+    ['cn','礼物','正在读取广告库存。网页版不会发放奖励。'],
+    ['tw','禮物','正在讀取廣告庫存。網頁版不會發放獎勵。'],
+    ['ja','ギフト','広告在庫を読み込み中です。ウェブ版では報酬を受け取れません。'],
+  ]){
+    await page.locator('.language select').selectOption(language)
+    const trigger=page.getByRole('button',{name:title})
+    await trigger.click()
+    const dialog=page.getByRole('dialog',{name:title}), status=dialog.getByRole('status')
+    await expect(status).toHaveText(loading)
+    await expect(status).toBeVisible()
+    await expect(dialog).not.toHaveAttribute('aria-describedby',/.+/)
+    await expect(dialog.locator('.gift-sample')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+  }
+  await giftEvent(page,'fixture-release-gift')
+  expect(await giftReads(page)).toEqual([source,source,source,source])
   expect(unexpected).toEqual([])
 })
