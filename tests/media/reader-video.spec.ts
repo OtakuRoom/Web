@@ -189,6 +189,42 @@ test('inline video keeps its native controls, seek bounds, rate and pause on lea
   expect(await purchases(page)).toBe('1')
 })
 
+test('gift and share dialogs pause local video without a hidden resume or second debit', async ({page}) => {
+  const cid = 'bafkreigvlgljc3eemrjyrozyuzw67rpg2jenvjsfrq3qlh7wrxdhwabvuy'
+  const body = fixtureModule.replace("ipfsHash:'fixture'", "ipfsHash:'" + cid + "'")
+    .replace("isProductionReading=()=>false", "isProductionReading=()=>true")
+    .replace("layout:'stack',actions:[{id:'one',media:await image()}]", "layout:'video',actions:[{id:'clip',media:" + sample + "}]")
+  await page.route('**/src/browse-content.ts*', route => route.fulfill({contentType:'text/javascript',body}))
+  await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
+  await page.goto('/album/view/'+cid+'/scene/one?source=k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6')
+  await page.getByRole('button',{name:'Read using coins'}).click()
+  const video=page.locator('.reader-video video')
+  await expect(video).toHaveJSProperty('videoWidth',32)
+  await page.getByRole('combobox',{name:'Playback speed'}).selectOption('0.5')
+  const play=()=>video.evaluate(async (el:HTMLVideoElement)=>{el.loop=true;await el.play()})
+  const checkOverlay = async (name:string) => {
+    await play()
+    await page.getByRole('button',{name,exact:true}).click()
+    await expect(page.getByRole('dialog',{name,exact:true})).toBeVisible()
+    await expect(video).toHaveJSProperty('paused',true)
+    // A media play event behind the visible modal must not restart playback.
+    await video.evaluate((el:HTMLVideoElement)=>{void el.play().catch(()=>{})})
+    await expect(video).toHaveJSProperty('paused',true)
+    const time=await video.evaluate((el:HTMLVideoElement)=>el.currentTime)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog',{name,exact:true})).toHaveCount(0)
+    await video.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+    await expect(video).toHaveJSProperty('paused',true)
+    await expect(video).toHaveJSProperty('playbackRate',.5)
+    expect(await video.evaluate((el:HTMLVideoElement)=>el.currentTime)).toBeCloseTo(time,2)
+  }
+  await checkOverlay('Gifts')
+  await page.locator('.reader-options > summary').click()
+  await checkOverlay('Share')
+  // No remote purchase is involved; the fixture ledger counts local RPCs.
+  expect(await purchases(page)).toBe('1')
+})
+
 test('a missing first frame never marks a broken scene as displayed', async ({ page }) => {
   const video = await openVideo(page, corrupt)
   await expect(page.locator('.video-feedback').getByRole('link',{name:'Open in OtakuRoom'})).toBeVisible()
@@ -218,9 +254,11 @@ test('buffering can recover or reload the same object URL at the saved time and 
   await expect(status).toHaveText('Buffering video…')
   await video.dispatchEvent('canplay')
   await expect(status).toHaveCount(0)
+  const footprint = await video.boundingBox()
   await video.dispatchEvent('waiting')
   await page.clock.fastForward(15_100)
   await expect(status).toHaveText('The video is taking too long to load.')
+  expect(await video.boundingBox()).toEqual(footprint)
   await page.getByRole('button', { name: 'Reload video' }).click()
   await expect(status).toHaveCount(0)
   await expect(video).toBeFocused()
@@ -228,6 +266,26 @@ test('buffering can recover or reload the same object URL at the saved time and 
   await expect(video).toHaveJSProperty('currentTime', .75)
   await expect(video).toHaveJSProperty('playbackRate', 1.25)
   await expect(video).toHaveJSProperty('paused', true)
+  expect(await purchases(page)).toBe('1')
+})
+
+test('an unresolved video retry holds keyboard focus and rejects a repeat until timeout', async ({page})=>{
+  const video=await openVideo(page)
+  await expect(video).toHaveJSProperty('videoWidth',32)
+  await page.clock.install()
+  await video.dispatchEvent('waiting')
+  await page.clock.fastForward(15_100)
+  // Deterministic synthetic decoder stall. Never touch the actual network.
+  await video.evaluate((el:HTMLVideoElement)=>{el.load=()=>{el.dataset.loads=String(Number(el.dataset.loads??0)+1)}})
+  const retry=page.getByRole('button',{name:'Reload video'})
+  await retry.press('Enter')
+  await expect(retry).toBeFocused()
+  await expect(retry).toHaveAttribute('aria-disabled','true')
+  await page.keyboard.press('Enter')
+  await expect(video).toHaveAttribute('data-loads','1')
+  await page.clock.fastForward(15_100)
+  await expect(retry).toBeFocused()
+  await expect(retry).not.toHaveAttribute('aria-disabled','true')
   expect(await purchases(page)).toBe('1')
 })
 

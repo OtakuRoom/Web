@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { locale, t } from './i18n'
+import { onReadingPause } from './reader-state'
 
 // The scene owns this object URL. A retry must never request access again.
 const props = defineProps<{ src: string; label?: string; poster?: string; clientLink?: string }>()
@@ -13,8 +14,13 @@ const messages = {
 }
 const text = computed(() => messages[locale.value])
 const video = ref<HTMLVideoElement>()
+const retryButton = ref<HTMLButtonElement>()
+const client = ref<HTMLAnchorElement>()
+const retrying = ref(false)
+const life = new AbortController()
 const status = ref<'loading' | 'waiting' | 'timeout' | 'failed' | 'read' | 'unsupported' | 'ready'>('loading')
 const failed = computed(() => status.value === 'failed' || status.value === 'read' || status.value === 'unsupported')
+const controlsUnavailable = computed(() => failed.value || status.value === 'timeout')
 const rates = [.5, .75, 1, 1.25, 1.5, 2]
 const rate = ref(1)
 let position = 0
@@ -62,36 +68,50 @@ function restore() {
   position = 0
 }
 
-async function retry() {
+function retry() {
   const player = video.value
-  if (!player) return
+  if (!player || retrying.value) return
+  retrying.value = true
   if (player.currentTime > 0) position = player.currentTime
   player.pause()
   player.defaultPlaybackRate = rate.value
   wait('loading')
   player.load()
-  await nextTick()
-  if (player === video.value) player.focus({ preventScroll: true })
 }
+// Keep Retry focused and unavailable during the read. Repeated failure leaves it
+// in place; only replace its focus when it is actually removed.
+watch(status, state => {
+  if (!retrying.value || state === 'loading' || state === 'waiting') return
+  const focused = retryButton.value === document.activeElement
+  retrying.value = false
+  if (focused && (state === 'ready' || state === 'unsupported')) {
+    void nextTick(() => (state === 'ready' ? video.value : client.value)?.focus({ preventScroll: true }))
+  }
+})
 
 function pause() { video.value?.pause() }
-function visibilityChanged() { if (document.hidden) pause() }
+function pauseWhenCovered() {
+  if (document.hidden || document.querySelector('dialog[open], .account-popover')) pause()
+}
 watch(() => props.src, () => {
   pause()
+  retrying.value = false
   rate.value = 1
   position = 0
   firstFrame = false
   wait('loading')
 }, { immediate: true })
 onMounted(() => {
-  document.addEventListener('visibilitychange', visibilityChanged)
-  window.addEventListener('pagehide', pause)
+  // Use the reader's existing overlay events without requiring a network for
+  // playback of an already authorized, local object URL.
+  onReadingPause(pauseWhenCovered, life.signal)
+  pauseWhenCovered()
+  window.addEventListener('pagehide', pause, { signal: life.signal })
 })
 onBeforeUnmount(() => {
+  life.abort()
   clearTimeout(timer)
   pause()
-  document.removeEventListener('visibilitychange', visibilityChanged)
-  window.removeEventListener('pagehide', pause)
 })
 </script>
 
@@ -100,15 +120,15 @@ onBeforeUnmount(() => {
     <div class="video-frame">
       <video :key="src" ref="video" :src="src" :poster="status === 'loading' ? poster : undefined" :aria-label="label || t.video" :inert="failed" controls playsinline preload="auto"
         @loadedmetadata="restore" @loadeddata="available" @canplay="available" @playing="available" @seeked="available"
-        @waiting="status === 'ready' && wait('waiting')" @error="error"
+        @waiting="status === 'ready' && wait('waiting')" @error="error" @play="pauseWhenCovered"
         @ratechange="video && (rate = video.playbackRate)" />
       <div v-if="status !== 'ready'" class="video-feedback" :class="{ failed }">
         <span role="status">{{ status === 'loading' ? t.loadingContent : status === 'unsupported' ? t.unsupportedMedia : status === 'read' ? t.readFailed : text[status] }}</span>
-        <a v-if="status === 'unsupported' && clientLink" class="reader-button" :href="clientLink">{{ t.openClient }}</a>
-        <button v-else-if="status === 'failed' || status === 'read' || status === 'timeout'" type="button" @click="retry">{{ text.retry }}</button>
+        <a v-if="status === 'unsupported' && clientLink" ref="client" class="reader-button" :href="clientLink">{{ t.openClient }}</a>
+        <button v-else-if="retrying || status === 'failed' || status === 'read' || status === 'timeout'" ref="retryButton" type="button" :aria-disabled="retrying || undefined" :aria-busy="retrying" @click="retry">{{ text.retry }}</button>
       </div>
     </div>
-    <div v-if="!failed && status !== 'timeout'" class="video-extra">
+    <div class="video-extra" :class="{ unavailable: controlsUnavailable }" :inert="controlsUnavailable">
       <button type="button" class="reader-button" :disabled="status === 'loading'" :aria-label="t.seekBack5" @click="seek(-5)">−5s</button>
       <button type="button" class="reader-button" :disabled="status === 'loading'" :aria-label="t.seekForward5" @click="seek(5)">+5s</button>
       <select v-model.number="rate" :aria-label="t.playbackSpeed" @change="video && (video.playbackRate = rate)">
@@ -136,5 +156,7 @@ video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .video-feedback a { display: inline-flex; align-items: center; min-height: 44px; padding: .4rem .6rem; border: 1px solid #554b5c; border-radius: 8px; color: inherit; }
 .video-extra { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .5rem; padding: .25rem; }
 button, select { min-width: 44px; min-height: 44px; padding: .4rem .6rem; }
+.video-feedback button[aria-disabled] { cursor: wait; opacity: .65; }
+.video-extra.unavailable { visibility: hidden; }
 .video-extra > * { border: 1px solid #554b5c; background: #2d2633; color: inherit; border-radius: 8px; font: inherit; }
 </style>
