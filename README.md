@@ -83,6 +83,18 @@ does not connect to the native World Store. **Global Search** returns albums.
 Use the source filter to narrow results. You can search and open a permitted
 recommendation without subscribing.
 
+In **Categories**, use **Edit Filter** to create a filter or select one from
+a subscribed source. **Done** saves the order and copies selected publisher
+filters into your library. Creating, editing and deleting your own filters
+takes effect immediately, even if you cancel the ordering step. Categories
+remember separate selections in this tab. A search within a category narrows
+the selected filter. **All** clears that selection without clearing your
+search. If a source or tag is unavailable, choose another filter or **All**.
+
+The library is shared across tabs on this site. A dedicated deployment uses
+a separate library for each configured set of sources. Changing their order
+preserves that library.
+
 Choose **Add source** to paste an IPNS name or a source, album or scene link
 that includes a source address. **Manage subscriptions** lets you reorder and
 remove saved sources. The order is shared across tabs on this site. Reordering
@@ -185,8 +197,9 @@ and scene still match. It can reuse an existing grant but cannot buy one.
 Use **More** on a gallery card to generate a share link or change your
 watchlist without entering the album. On a desktop, point to the card
 or Tab from the link to **More**. Sharing includes the album and its
-source, without private search, account or invitation data. **Settings**
-can blur album covers independently of scene thumbnails and reader pages.
+source, without private search, account or invitation data. Use **View**
+to change **Grid Size** and cover blur. Blurring covers leaves scene
+thumbnails and reader pages unchanged.
 
 Your **Watchlist** stays in this browser on this site. Adding an item keeps
 all earlier entries. A failed save leaves the last saved value in place. You can
@@ -195,8 +208,11 @@ updates** to check saved albums by source. You can stop the check or retry
 incomplete sources. Confirming **Update watchlist** rechecks the signed source,
 publishing key, album identity and exact edition before replacing a single link.
 The catalog must be complete and unambiguous. Older links without identity data
-remain separate.
-No charge, reading grant or saved position moves to another edition.
+remain separate. Confirming one update keeps other verified offers available.
+
+An **Update available** label in a gallery opens the new edition’s details.
+Viewing the details leaves the saved link intact. No charge, reading grant
+or saved position moves to another edition.
 
 After a scene first becomes visible, this browser remembers the location for
 up to 24 albums per account, keyed by source and album. An incoming App share

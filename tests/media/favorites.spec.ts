@@ -4,6 +4,7 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { fixtureModule } from './reader-fixture'
+import { purchases } from './reader-actions'
 
 const key='otakuroom-favorites'
 test.beforeEach(async({context,page,baseURL})=>{
@@ -150,9 +151,10 @@ function watchlistCatalog(mode = '') {
       const reads=window.catalogReads=(window.catalogReads||0)+1
       if(reads===1 && mode==='stopped') await new Promise(r=>window.releaseRead=r)
       const albums=[album(0),album(reads>1 && mode==='changed'?3:2)]
+      if (mode.startsWith('two')) albums[0]={...album(3),identity:'stable',version:2}
       if (mode==='signer') albums[1].signer='${otherSigner}'
       if (mode==='ambiguous') albums.push(album(3))
-      const publication=reads>1 && mode==='reissued'?{...source,signedPath:'/ipfs/'+hashes[3]}:source
+      const publication=reads>1 && mode.endsWith('reissued')?{...source,signedPath:'/ipfs/'+hashes[3]}:source
       return {source:publication,albums,partial:reads===1 && mode==='partial'}
     }`
 }
@@ -243,3 +245,109 @@ for(const mode of ['update','changed','reissued','partial','stopped','other tab'
     await verify(2,[editions[0],editions[2],saved[2]])
   })
 }
+
+for (const mode of ['two', 'two-reissued']) test('preserving other checked editions: ' + mode, async ({ page }) => {
+  await page.route('**/src/app/runtime.ts*', route => route.fulfill({
+    contentType: 'text/javascript', body: watchlistCatalog(mode),
+  }))
+  await page.addInitScript(({ key, saved }) => localStorage.setItem(key, JSON.stringify(saved)), { key, saved })
+  const contents = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!), key)
+  const reads = () => page.evaluate(() => Reflect.get(window, 'catalogReads'))
+  await page.goto('/favorites')
+  await page.locator('.language select').selectOption('cn')
+  await page.getByRole('button', { name: '检查新版' }).click()
+  const offers = page.locator('.saved-list').getByRole('button', { name: /^有新版/ })
+  const only = page.getByRole('button', { name: '只看有新版' })
+  const confirm = page.getByRole('dialog').getByRole('button', { name: '更新关注' })
+  await expect(offers).toHaveCount(2)
+  await only.click()
+  expect(await reads()).toBe(1)
+  await offers.first().click()
+  await confirm.click()
+  if (mode === 'two-reissued') {
+    await expect(page.getByText(/已保留原关注/)).toBeVisible()
+    await expect(offers).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '重试未完成项' })).toBeVisible()
+    expect(await contents()).toEqual(saved)
+    expect(await reads()).toBe(2)
+  } else {
+    await expect(offers).toHaveCount(1)
+    await expect(only).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.saved-list a')).toHaveText(['夏'])
+    await expect(page.locator('.saved-list a')).toBeFocused()
+    expect(await reads()).toBe(2)
+    await offers.click()
+    await confirm.click()
+    await expect(page.locator('.saved-list a')).toHaveText(['冬', '秋', '本机来源'])
+    expect(await reads()).toBe(3)
+    expect(await contents()).toEqual([
+      { ...editions[3], album: { ...editions[0].album, version: 2 } }, editions[2], saved[2],
+    ])
+  }
+  await expect(page.getByText('未发现新版')).toHaveCount(0)
+  expect(await purchases(page)).toBe(0)
+})
+
+test('a fresh watchlist check retires the previous edition retry before reading the source', async ({ page }) => {
+  const body = watchlistCatalog() + `
+    const read = loadSource
+    loadSource = async (...args) => {
+      const view = await read(...args)
+      if (window.catalogReads === 2) throw new DOMException('Timed out', 'TimeoutError')
+      if (window.catalogReads === 3) {
+        await new Promise(resolve => window.releaseCheck = resolve)
+        throw Error('Rejected publication signature')
+      }
+      return view
+    }`
+  await page.route('**/src/app/runtime.ts*', route => route.fulfill({ contentType: 'text/javascript', body }))
+  await page.addInitScript(({ key, saved }) => localStorage.setItem(key, JSON.stringify(saved)), { key, saved })
+  await page.goto('/favorites')
+  await page.locator('.language select').selectOption('cn')
+  await page.evaluate(key => {
+    const write = Storage.prototype.setItem
+    let writes = 0
+    Storage.prototype.setItem = function (k, v) {
+      if (k === key) Reflect.set(window, 'watchlistWrites', ++writes)
+      write.call(this, k, v)
+    }
+  }, key)
+  const check = page.getByRole('button', { name: '检查新版' })
+  const retry = page.locator('.favorite-notice').getByRole('button', { name: '重试', exact: true })
+  await check.click()
+  await page.locator('.saved-list').getByRole('button', { name: /^有新版/ }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '更新关注' }).click()
+  await expect(retry).toBeEnabled()
+
+  await check.click()
+  await page.waitForFunction(() => Reflect.has(window, 'releaseCheck'))
+  // Exercise the stale action if it survives. Let its write queue behind the
+  // lock, then reject the newer check before the old edit can reach storage.
+  const stale = await retry.isVisible()
+  if (stale && await retry.isEnabled()) {
+    await page.evaluate(key => new Promise<void>(held => {
+      void navigator.locks.request(key, () => new Promise<void>(release => {
+        Reflect.set(window, 'releaseEdit', release)
+        held()
+      }))
+    }), key)
+    await retry.click()
+    await expect.poll(() => page.evaluate(async key =>
+      (await navigator.locks.query()).pending?.some(lock => lock.name === key), key)).toBe(true)
+  }
+  await page.evaluate(() => Reflect.get(window, 'releaseCheck')())
+  const retryCheck = page.getByRole('button', { name: '重试未完成项' })
+  await expect(retryCheck).toBeVisible()
+  const result = await page.evaluate(key => {
+    Reflect.get(window, 'releaseEdit')?.()
+    return navigator.locks.request(key, () => ({
+      entries: JSON.parse(localStorage.getItem(key)!), reads: Reflect.get(window, 'catalogReads'),
+      writes: Reflect.get(window, 'watchlistWrites') ?? 0,
+    }))
+  }, key)
+  expect({ ...result, stale, purchases: await purchases(page) }).toEqual({
+    entries: saved, reads: 3, writes: 0, stale: false, purchases: 0,
+  })
+  await expect(retryCheck).toBeEnabled()
+  await expect(retry).toHaveCount(0)
+})

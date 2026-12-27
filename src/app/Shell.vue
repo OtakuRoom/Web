@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
-import { accountState } from '../account/browser'
+import { accountRevision, accountState } from '../account/browser'
 import { accountLink } from '../account/links'
 import { loadSiteConfig } from '../catalog/config'
+import { clearMatches, clearSnapshots, resetPublications } from '../catalog/snapshots'
 import { configureSite, fixedSources } from '../catalog/subscriptions'
 import { locale, localeOptions, t, useLabels } from '../locales'
 import { retryRead } from '../network/read-retry'
 import { restoreLibrary } from '../records/storage'
 import Icon from '../ui/Icon.vue'
-import { initializeConfiguredAccount, isProductionReading, loadSourceNames } from './runtime'
+import { currentPolicy, initializeConfiguredAccount, isProductionReading, loadSourceNames, sourceCatalogRevision } from './runtime'
 import { failedPage, guardIntent, goBack, openPage, pageWait } from './navigation'
 import { appearance, rail } from './preferences'
 import WorkshopTabs from './WorkshopTabs.vue'
@@ -79,7 +80,16 @@ async function start() {
   if (isProductionReading()) timer = setInterval(checkPolicy, 60_000)
 }
 
+// Publication evidence spans routes, including links that bypass the gallery.
+watch(sourceCatalogRevision, resetPublications, { flush: 'sync' })
+watch([accountRevision, fixedSources], () => {
+  clearMatches()
+  clearSnapshots()
+}, { flush: 'sync' })
+watch(currentPolicy, (next, previous) => { if (previous && !next) clearSnapshots() }, { flush: 'sync' })
+
 onMounted(() => {
+  window.addEventListener('pagehide', clearSnapshots, { signal })
   document.addEventListener('click', guardIntent, { capture: true, signal })
   document.addEventListener('visibilitychange', () => checkPolicy(), { signal })
   window.addEventListener('online', () => {

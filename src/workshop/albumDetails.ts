@@ -5,8 +5,9 @@ import {
   sourceCatalogRevision, type AlbumRating, type AlbumView, type PublicScene,
 } from '../app/runtime'
 import { contentKey } from '../catalog/identity'
+import { currentPublication, forgetPublication, matchedPublisher, readPublication } from '../catalog/snapshots'
 import { fixedSources } from '../catalog/subscriptions'
-import { abortScope, waitFor } from '../network/abort-scope'
+import { abortScope } from '../network/abort-scope'
 
 interface AlbumLocation {
   cid: string
@@ -29,7 +30,8 @@ export function albumLocation(path: string): AlbumLocation | undefined {
 
 export function sameAlbum(location: AlbumLocation, view: AlbumView) {
   const { album, source } = view
-  if (album.sourceName !== source.sourceName || location.source && location.source !== album.sourceName) return false
+  const publisher = location.source ?? matchedPublisher(album.ipfsHash)
+  if (album.sourceName !== source.sourceName || publisher && publisher !== album.sourceName) return false
   if (location.cid === album.ipfsHash) return true
   // The reader canonicalizes CIDv0 links to CIDv1 before returning a publication.
   try { return contentKey(location.cid) === album.ipfsHash }
@@ -64,7 +66,8 @@ export function useAlbum(path: () => string) {
     const fixed = fixedSources.value
     const approved = (name: string) => (!fixed || fixed.includes(name)) && previewSourceNames().includes(name)
     const previous = directory.value
-    if (target && previous?.revision === revision && sameAlbum(target, previous.view) &&
+    if (target && previous?.revision === revision && (target.source || matchedPublisher(previous.view.album.ipfsHash)) &&
+        sameAlbum(target, previous.view) &&
         (pendingPolicy.value || approved(previous.view.source.sourceName))) return
 
     directory.value = undefined
@@ -82,9 +85,10 @@ export function useAlbum(path: () => string) {
     const { signal, dispose } = abortScope(90_000, attempt.signal)
     const timer = setTimeout(() => { if (!signal.aborted) slow.value = true }, 4_000)
     try {
-      // loadAlbum validates the CID, permission, signed manifests and directory,
-      // with bounded retries on individual reads. Keep the exact issued objects.
-      const view = await waitFor(loadAlbum(target.cid, target.source, signal), signal)
+      // loadAlbum applies publisher verdicts at the source, manifest and scene
+      // reads. An unlisted album or bad link alone cannot reject a publisher.
+      const cid = contentKey(target.cid)
+      const view = await readPublication({ cid, source: target.source }, () => loadAlbum(cid, target.source, signal), signal)
       signal.throwIfAborted()
       if (sourceCatalogRevision.value !== revision || !approved(view.source.sourceName) || !sameAlbum(target, view)) {
         phase.value = 'blocked'
@@ -92,6 +96,7 @@ export function useAlbum(path: () => string) {
       }
       const index = sceneIndex(view.scenes)
       if (!index) {
+        forgetPublication(view.source.sourceName, view.source.signedPath)
         phase.value = 'blocked'
         return
       }
@@ -107,6 +112,23 @@ export function useAlbum(path: () => string) {
       if (run === attempt) slow.value = false
     }
   }
+
+  function withdraw(name: string, signedPath: string) {
+    const source = directory.value?.view.source
+    if (source?.sourceName !== name || source.signedPath !== signedPath) return
+    run?.abort()
+    directory.value = undefined
+    phase.value = 'failed'
+  }
+
+  // Another surface (including gifts) can resolve this same publisher while
+  // the router keeps the album mounted across scenes.
+  watch(() => {
+    const source = directory.value?.view.source
+    return source && !currentPublication(source) ? source : undefined
+  }, source => {
+    if (source) withdraw(source.sourceName, source.signedPath)
+  }, { flush: 'sync' })
 
   function disconnect() {
     offline.value = true
@@ -165,5 +187,5 @@ export function useAlbum(path: () => string) {
       if (!request.signal.aborted && !paused() && current.value === snapshot) score.value = stats
     } catch { /* A missing score leaves the directory available. */ }
   })
-  return { location, current, score, phase, offline, slow, open }
+  return { location, current, score, phase, offline, slow, open, withdraw }
 }

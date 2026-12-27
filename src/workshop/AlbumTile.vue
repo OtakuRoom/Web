@@ -3,13 +3,14 @@ import { computed } from 'vue'
 import { albumPath } from '../app/links'
 import type { PublicAlbum, PublicationSource } from '../catalog/publications'
 import { t } from '../locales'
-import { rememberArtwork } from '../records/edition'
+import { rememberArtwork } from '../catalog/snapshots'
+import { labels } from '../records/labels'
 import Artwork from '../ui/Artwork.vue'
 import Icon from '../ui/Icon.vue'
 import { categoryOptions } from './labels'
 import PublicationLink from './PublicationLink.vue'
 
-const props = defineProps<{ album: PublicAlbum; source: PublicationSource; place?: string; actions?: boolean }>()
+const props = defineProps<{ album: PublicAlbum; source: PublicationSource; place?: string; actions?: boolean; newer?: boolean }>()
 defineEmits<{ more: [anchor: HTMLButtonElement] }>()
 const title = computed(() => props.album.name || props.album.ipfsHash)
 const path = computed(() => albumPath(props.album.ipfsHash, props.source.sourceName))
@@ -18,7 +19,7 @@ const type = computed(() => categoryOptions.value.find(option =>
 </script>
 
 <template>
-  <article class="album-tile">
+  <article class="album-tile" :class="{ newer }">
     <Artwork fill :album="album" />
     <div v-if="type || album.sceneNum" class="badges" :class="{ compact: actions }">
       <span v-if="type" class="ellipsis">{{ type.name }}</span>
@@ -27,9 +28,10 @@ const type = computed(() => categoryOptions.value.find(option =>
       </span>
     </div>
     <PublicationLink :to="path" :album="album" :source="source" class="card-meta gallery-link"
-                     :aria-label="[title, album.sceneNum ? t.scene + ' ' + album.sceneNum : ''].filter(Boolean).join(' · ')" :data-place="(place ?? '') + path"
-                     @click="rememberArtwork(album)">
+                     :aria-label="[newer && labels.viewAlbum, title, album.sceneNum ? t.scene + ' ' + album.sceneNum : '', newer && labels.newer].filter(Boolean).join(' · ')" :data-place="(place ?? '') + path"
+                     @click="rememberArtwork(album, undefined, source.signedPath)">
       <strong>{{ title }}</strong>
+      <span v-if="newer" class="edition-note">{{ labels.newer }}</span>
     </PublicationLink>
     <button v-if="actions" type="button" class="album-more" aria-haspopup="dialog"
             :aria-label="t.more + ' · ' + title" :title="t.more" :data-place="'more-' + (place ?? '') + path"
@@ -48,6 +50,18 @@ const type = computed(() => categoryOptions.value.find(option =>
   aspect-ratio: 4/5;
   min-width: 0;
   background: var(--soft);
+}
+.album-tile.newer { overflow: visible; margin-block-end: 2.1rem }
+.newer .card-meta { border-radius: inherit }
+.edition-note {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  color: var(--primary);
+  font-size: .78rem;
+  line-height: 1.2;
+  font-weight: 600;
 }
 .album-tile:has(a:hover) { box-shadow: var(--shadow) }
 .album-tile:focus-within { outline: 3px solid var(--primary); outline-offset: 1px }

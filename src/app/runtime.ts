@@ -1,5 +1,6 @@
 import type { PublicationSource, PublicAlbum, PublicScene } from '../catalog/publications'
 import { canonicalSource, contentKey } from '../catalog/identity'
+import { currentPublication, forgetPublication, matchedPublisher, matchPublisher, readPublication } from '../catalog/snapshots'
 import { fixedSources } from '../catalog/subscriptions'
 import { isTransientRead, retryRead } from '../network/read-retry'
 import {
@@ -17,6 +18,8 @@ export interface SourceView {
   source: PublicationSource
   albums: PublicAlbum[]
   partial: boolean
+  /** One recoverable manifest error, kept so a partial scan cannot become a refusal. */
+  interruption?: Error
   conflictingIdentities?: ReadonlySet<string>
 }
 export type AlbumRating = Pick<PublicAlbum, 'rating' | 'ratingNum'>
@@ -35,7 +38,8 @@ export async function loadSourceSummary(input: string, signal: AbortSignal, prev
   const client = await publicationReader()
   signal.throwIfAborted()
   requireSource(name)
-  return client.readSource(name, signal, previous)
+  const cached = previous && currentPublication(previous) ? previous : undefined
+  return readPublication(name, report => client.readSource(name, signal, cached, report), signal)
 }
 
 export async function loadSourceIcon(source: PublicationSource, signal: AbortSignal) {
@@ -83,6 +87,7 @@ async function collect(request: Request, signal: AbortSignal): Promise<SourceVie
     : await retryRead(() => loadSourceSummary(request.name, signal, saved), signal)
   const check = () => {
     validate(source.sourceName, signal, revision)
+    if (!currentPublication(source)) throw Error('The publication changed.')
     if (request.kind === 'preview' && (fixedSources.value || !previewSourceNames('great').includes(source.sourceName))) {
       throw Error('Invalid source preview.')
     }
@@ -97,7 +102,7 @@ async function collect(request: Request, signal: AbortSignal): Promise<SourceVie
 
   function snapshot(partial: boolean) {
     const view = Object.freeze({
-      source, albums: [...matches.values()], partial, conflictingIdentities: new Set(conflicts),
+      source, albums: [...matches.values()], partial, interruption: failure, conflictingIdentities: new Set(conflicts),
     })
     // Only fully verified manifests reach this map. Further successful pages
     // are reusable even when the user goes offline during the next read.
@@ -125,7 +130,13 @@ async function collect(request: Request, signal: AbortSignal): Promise<SourceVie
       }, signal)
     } catch (error) {
       check()
-      if (i === hint?.page || request.kind === 'preview' || !isTransientRead(error)) throw error
+      // A source-less album link can continue with the next publisher. Its
+      // first failed lookup must still invalidate that publisher's snapshot.
+      if (!isTransientRead(error)) {
+        forgetPublication(source.sourceName, source.signedPath)
+        throw error
+      }
+      if (i === hint?.page || request.kind === 'preview') throw error
       failure = error
       continue
     }
@@ -164,7 +175,7 @@ async function collect(request: Request, signal: AbortSignal): Promise<SourceVie
   }
   check()
   if (hint && !matches.size) throw Error('The known album page no longer lists the edition.')
-  if (failure && request.kind === 'gallery' && !byHash.size) throw failure
+  if (failure && (request.kind === 'album' ? !matches.size : !byHash.size)) throw failure
   return snapshot(!!failure)
 }
 
@@ -181,8 +192,9 @@ export async function loadAlbum(input: string, sourceHint: string | undefined, s
   signal.throwIfAborted()
   const cid = contentKey(input)
   const permitted = await loadSourceNames(signal)
-  const candidates = sourceHint === undefined ? permitted : [canonicalSource(sourceHint)]
   const revision = sourceCatalogRevision.value
+  const selected = sourceHint === undefined ? matchedPublisher(cid) : canonicalSource(sourceHint)
+  const candidates = selected ? [selected] : permitted
   let missing = false
   for (const name of candidates) {
     validate(name, signal, revision)
@@ -194,24 +206,29 @@ export async function loadAlbum(input: string, sourceHint: string | undefined, s
       validate(name, signal, revision)
       // Only the first search may skip an unavailable publisher. Losing
       // its name record or manifest cannot move an established link elsewhere.
-      if (sourceHint !== undefined || known || positions.has(key)) throw error
+      if (selected || matchedPublisher(cid) || (!known && positions.has(key))) throw error
       missing = true
       continue
     }
     const [album] = view.albums
-    if (!album) {
-      if (view.partial && (known || positions.has(key))) throw Error('Could not check all authorized sources.')
-      missing ||= view.partial
-      continue
-    }
+    if (!album) continue
+    if (sourceHint === undefined && view.source.signedPath) matchPublisher(cid, name)
     // A matching publication owns the result. Its failed directory cannot fall
     // through to another source or be mistaken for an empty album.
     const reader = await publicationReader()
-    const scenes = await retryRead(() => {
+    let scenes: PublicScene[]
+    try {
+      scenes = await retryRead(() => {
+        validate(name, signal, revision)
+        return reader.readScenes(album, signal)
+      }, signal)
+    } catch (error) {
       validate(name, signal, revision)
-      return reader.readScenes(album, signal)
-    }, signal)
+      if (!isTransientRead(error)) forgetPublication(name, view.source.signedPath)
+      throw error
+    }
     validate(name, signal, revision)
+    if (!currentPublication(view.source)) throw Error('The publication changed.')
     return {
       source: view.source, album, scenes,
       async loadRating(active) {

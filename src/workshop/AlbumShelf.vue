@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { albumGridRatio } from '../app/preferences'
 import Icon from '../ui/Icon.vue'
 import AlbumTile from './AlbumTile.vue'
 import { pathFor, type Shelf } from './gallery'
 import { gallery } from './galleryLabels'
 import type { AlbumEntry } from './query'
 
-const props = defineProps<{ name: Shelf; title: string; albums: AlbumEntry[] }>()
+const props = defineProps<{ name: Shelf; title: string; albums: AlbumEntry[]; updates?: Set<string> }>()
 defineEmits<{ all: []; more: [item: AlbumEntry, anchor: HTMLButtonElement] }>()
 const strip = ref<HTMLUListElement>()
 const before = ref(false)
@@ -20,12 +21,27 @@ function measure() {
   after.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
 }
 
+function spacing(el: HTMLUListElement) {
+  return el.firstElementChild!.getBoundingClientRect().width + parseFloat(getComputedStyle(el).columnGap)
+}
+
+// Snap engines disagree when a resize briefly clamps the strip to its end.
+// Keep the same leading album instead of the old pixel offset.
+watch(albumGridRatio, async () => {
+  const el = strip.value
+  if (!el?.scrollLeft || !el.firstElementChild) return
+  const column = Math.round(el.scrollLeft / spacing(el))
+  await nextTick()
+  if (el.isConnected && el.firstElementChild) el.scrollTo({ left: column * spacing(el), behavior: 'instant' })
+}, { flush: 'sync' })
+
 function move(direction: number) {
   const el = strip.value
   if (!el || !el.firstElementChild) return
-  const step = el.firstElementChild.clientWidth + parseFloat(getComputedStyle(el).columnGap)
+  const step = spacing(el)
   const count = Math.max(1, Math.floor(el.clientWidth / step))
-  el.scrollBy({ left: direction * step * count })
+  const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+  el.scrollBy({ left: direction * step * count, behavior })
 }
 
 onMounted(() => {
@@ -54,7 +70,7 @@ onBeforeUnmount(() => observer?.disconnect())
     </div>
     <ul ref="strip" class="album-strip" :data-shelf="name" :aria-label="title" @scroll.passive="measure">
       <li v-for="item of albums.slice(0, 12)" :key="pathFor(item)">
-        <AlbumTile :album="item.album" :source="item.source" :place="name" actions
+        <AlbumTile :album="item.album" :source="item.source" :place="name" actions :newer="updates?.has(pathFor(item))"
                    @more="$emit('more', item, $event)" />
       </li>
     </ul>
@@ -68,8 +84,8 @@ onBeforeUnmount(() => observer?.disconnect())
 .album-strip {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: clamp(162px, 15%, 196px);
-  gap: 10px;
+  grid-auto-columns: var(--shelf-size);
+  gap: var(--album-gap);
   list-style: none;
   overflow-x: auto;
   overscroll-behavior-inline: contain;
@@ -80,12 +96,6 @@ onBeforeUnmount(() => observer?.disconnect())
   scrollbar-width: thin;
 }
 .album-strip li { scroll-snap-align: start }
-@media (prefers-reduced-motion: no-preference) {
-  .album-strip { scroll-behavior: smooth }
-}
-@media (max-width: 720px) {
-  .album-strip { gap: 8px }
-}
 @media (max-width: 540px) and (hover: none) {
   .icon-button { display: none }
 }

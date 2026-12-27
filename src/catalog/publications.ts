@@ -78,12 +78,14 @@ export class PublicationReader {
     return data
   }
 
-  async readSource(input: string, signal?: AbortSignal, previous?: PublicationSource): Promise<PublicationSource> {
+  async readSource(input: string, signal?: AbortSignal, previous?: PublicationSource,
+      resolved?: (signedPath: string) => void): Promise<PublicationSource> {
     const revision = this.artworkRevision
     const name = canonicalSource(input)
     this.check(name, signal)
     const path = await this.network.resolveName(name, { signal })
     this.check(name, signal)
+    resolved?.(path)
     if (previous?.sourceName === name && previous.signedPath === path && this.sources.has(previous)) return previous
     const data = p2p.Source.decode(await this.metadata(name, path, signal))
     const source = sourceMetadata(name, path, data)

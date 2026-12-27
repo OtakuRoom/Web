@@ -49,7 +49,7 @@ function updateScreen() {
 }
 const expired = computed(() => visits.value?.index === -1)
 watch(expired, removed => { if (removed) goBack('/history') }, { immediate: true })
-const { location, current, score, phase, offline, slow, open } = useAlbum(() => expired.value ? '' : route.fullPath)
+const { location, current, score, phase, offline, slow, open, withdraw } = useAlbum(() => expired.value ? '' : route.fullPath)
 const hinted = computed(() => location.value?.scene ? current.value?.index.get(location.value.scene) : undefined)
 const checkingResume = ref(false)
 const resumeFallback = ref<string>()
@@ -81,7 +81,7 @@ watch(pendingPolicy, checkResume)
 
 const view = computed(() => checkingResume.value || expired.value ? undefined : current.value?.view)
 const album = computed(() => view.value?.album)
-const entry = computed(() => album.value && albumEntry(album.value))
+const entry = computed(() => album.value && albumEntry(album.value, undefined, view.value?.source.signedPath))
 const missing = computed(() => !!location.value?.scene && hinted.value === undefined)
 const reading = computed(() => route.name === 'scene')
 const displayed = shallowRef<PublicScene>()
@@ -113,7 +113,7 @@ let recorded: string | undefined
 watch([view, location, pendingPolicy], () => {
   details.value = false
   if (visits.value || !view.value || !location.value || missing.value || pendingPolicy.value) return
-  const item = albumEntry(view.value.album, scene.value)
+  const item = albumEntry(view.value.album, scene.value, view.value.source.signedPath)
   if (item.path !== recorded) remember(item)
   recorded = item.path
 }, { immediate: true })
@@ -216,7 +216,8 @@ function backToAlbum() {
           <span>{{ !location?.scene && last !== undefined ? t.resume : labels.open }}</span>
           <span v-if="selected !== undefined">{{ selected + 1 }}</span>
         </button>
-        <FollowButton :entry="entry" :signed-path="view.source.signedPath" compact />
+        <FollowButton :entry="entry" :signed-path="view.source.signedPath" compact
+                      @invalid="withdraw(view.source.sourceName, $event)" />
         <ShareButton :target="{ kind: 'album', sourceName: album.sourceName, albumCid: album.ipfsHash }" compact />
         <button class="icon-button" type="button" :aria-label="labels.detail" :title="labels.detail"
                 aria-haspopup="dialog" @click="details = true"><Icon name="info" :size="21" /></button>

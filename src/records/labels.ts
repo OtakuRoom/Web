@@ -42,6 +42,7 @@ export const labels = useLabels({
   partial: ['部分版本未能确认', '部分版本未能確認', 'Some editions couldn’t be verified', '一部の版を確認できませんでした'],
   stop: ['停止', '停止', 'Stop', '停止'],
   current: ['未发现新版', '未發現新版', 'No updates found', '更新はありません'],
+  viewAlbum: ['查看相册', '查看相簿', 'View Album', 'アルバムを見る'],
   newer: ['有新版', '有新版', 'Update available', '新版あり'],
   onlyNew: ['只看有新版', '只看有新版', 'Updates only', '新版のみ'],
   update: ['更新关注', '更新關注', 'Update watchlist', 'ウォッチリストを更新'],

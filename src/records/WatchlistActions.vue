@@ -1,18 +1,23 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { onBeforeUnmount, ref, shallowRef, watch, watchEffect } from 'vue'
 import { accountRevision } from '../account/browser'
 import { sourceCatalogRevision } from '../app/runtime'
 import { languageTag, t } from '../locales'
 import { abortScope, waitFor } from '../network/abort-scope'
 import Icon from '../ui/Icon.vue'
 import Sheet from '../ui/Sheet.vue'
-import { favoriteSource, verifyEdition, type EditionOffer, type FollowChoice } from './edition'
+import { forgetPublication } from '../catalog/snapshots'
+import { favoriteSource, previousEdition, verifyEdition, type EditionOffer, type FollowChoice } from './edition'
 import { labels } from './labels'
 import { inScope, waiting } from './scope'
 import { editFavorite, favorites, sameFavorite, type FavoriteEdit, type FavoriteEntry } from './storage'
 
-const props = defineProps<{ announceAdd?: boolean; current?: () => boolean }>()
-const emit = defineEmits<{ changed: [edit: FavoriteEdit]; undoing: [] }>()
+const props = defineProps<{
+  announceAdd?: boolean
+  current?: () => boolean
+  offer?: (path: string) => EditionOffer | undefined
+}>()
+const emit = defineEmits<{ changed: [edit: FavoriteEdit]; undoing: []; invalid: [before: FavoriteEntry, signedPath: string] }>()
 type Change = FavoriteEdit & { signedPath?: string }
 const confirmation = shallowRef<EditionOffer & { before: FavoriteEntry }>()
 const busy = ref(false)
@@ -37,11 +42,24 @@ function stop() {
 // Discard the confirmation and abort any edit even if the same sources return.
 watch([accountRevision, () => sourceCatalogRevision.value, waiting], stop, { flush: 'sync' })
 watch(() => props.current?.(), valid => {
-  if (valid === false) stop()
+  if (valid !== false) return
+  const verifying = notice.value?.message === 'checking'
+  stop()
+  if (verifying && !waiting.value) notice.value = { message: 'changedEdition' }
 }, { flush: 'sync' })
-watch(favorites, rows => {
-  const item = confirmation.value
-  if (item && !rows.some(row => sameFavorite(row, item.before))) confirmation.value = undefined
+// A watchlist check retires the previous offers before its first await.
+function currentEdit({ before, after, signedPath }: Change) {
+  if (!before || !after) return true
+  const saved = previousEdition(after)
+  if (!saved || !sameFavorite(saved, before)) return false
+  if (!props.offer) return true
+  const offer = props.offer(before.path)
+  return !!offer && offer.signedPath === signedPath && offer.after === after
+}
+watchEffect(() => {
+  if (confirmation.value && !currentEdit(confirmation.value)) confirmation.value = undefined
+  const retry = notice.value?.retry
+  if (retry && !currentEdit(retry)) notice.value = undefined
 })
 onBeforeUnmount(stop)
 
@@ -58,7 +76,7 @@ function confirm(before: FavoriteEntry, offer: EditionOffer) {
 }
 
 async function apply(edit: Change) {
-  if (busy.value || waiting.value || props.current?.() === false) return
+  if (busy.value || waiting.value || props.current?.() === false || !currentEdit(edit)) return
   confirmation.value = undefined
   notice.value = undefined
   const request = new AbortController()
@@ -78,12 +96,17 @@ async function apply(edit: Change) {
       const ok = signedPath && await waitFor(verifyEdition(before, { after, signedPath }, signal), signal)
       if (request.signal.aborted) return
       if (!ok) {
+        const name = favoriteSource(before)
+        if (name && signedPath) {
+          forgetPublication(name, signedPath)
+          emit('invalid', before, signedPath)
+        }
         notice.value = { message: 'changedEdition' }
         return
       }
     }
     const result = await editFavorite(edit, path =>
-      !waiting.value && inScope(path) && props.current?.() !== false, signal)
+      !waiting.value && inScope(path) && props.current?.() !== false && currentEdit(edit), signal)
     if (request.signal.aborted) return
     notice.value = undefined
     if (result === 'storage') notice.value = { message: 'saveFailed', retry: edit }

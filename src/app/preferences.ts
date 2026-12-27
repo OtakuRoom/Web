@@ -33,6 +33,24 @@ function preference<T extends string>(key: string, allowed: readonly T[], initia
   return choice
 }
 
+const gridKey = 'otakuroom-album-grid-ratio'
+export const albumGridRatio = ref(.4)
+export const gridUnsaved = ref(false)
+try {
+  const saved: unknown = JSON.parse(localStorage.getItem(gridKey) ?? 'null')
+  if (typeof saved === 'number' && saved >= 0 && saved <= 1) albumGridRatio.value = saved
+} catch { /* A missing or unreadable preference leaves the default grid in this tab. */ }
+
+// Dragging previews the layout continuously. Only commit the finished selection.
+export function saveAlbumGridRatio() {
+  try {
+    localStorage.setItem(gridKey, String(albumGridRatio.value))
+    gridUnsaved.value = false
+  } catch { /* Retain the preview for this tab and flag a possible reset on reload. */
+    gridUnsaved.value = true
+  }
+}
+
 // Apply the switch and retained strength as one value, including on a restored page.
 const coverKey = 'otakuroom-cover-blur'
 const cover = shallowRef({ enabled: false, strength: 6 })

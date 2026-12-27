@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { sourceHintOf } from '../app/links'
 import { goBack, openPage, preserveListFocus } from '../app/navigation'
@@ -14,11 +14,16 @@ import Icon from '../ui/Icon.vue'
 import ShareButton from '../ui/ShareButton.vue'
 import AlbumActions from './AlbumActions.vue'
 import AlbumFilters from './AlbumFilters.vue'
+import AlbumLayout from './AlbumLayout.vue'
 import AlbumShelf from './AlbumShelf.vue'
 import AlbumTile from './AlbumTile.vue'
-import { activeFilters, initialQuery, pageSize, pathFor, shelfAlbums, shelfKeys, useGallery, type Shelf } from './gallery'
+import { galleryScope, rememberCategory } from './categoryFilters'
+import { activeFilters, initialQuery, pageSize, pathFor, shelfKeys, useGallery, type Shelf } from './gallery'
 import { gallery } from './galleryLabels'
+import { useGalleryLayout } from './galleryLayout'
 import { categoryOptions, status } from './labels'
+import PresetBar from './PresetBar.vue'
+import { filters } from './presetLabels'
 import { emptyAlbumQuery, type AlbumEntry } from './query'
 import SourceFacts from './SourceFacts.vue'
 import { sourceLabels } from './sourceLabels'
@@ -32,14 +37,27 @@ const category = categoryPage ? categoryOptions.value.find(item => item.key === 
 const scoped = props.dedicated ?? (route.name === 'source' ? sourceHintOf(route.fullPath) ?? '' : undefined)
 const invalid = scoped === '' || categoryPage && !category
 const page = ref<HTMLElement>()
+const albumLayout = useGalleryLayout(page)
 const selected = computed(() => shelfKeys.find(key => key === route.query.section))
 const globalSearch = computed(() => route.name === 'search' && !selected.value)
-const readQuery = () => initialQuery(route.query, category?.id, globalSearch.value)
+const readQuery = () => initialQuery(route.query, category?.id, globalSearch.value, category?.key)
 const {
-  query, sources, names, loading, waiting, failed, slow, offline, partial, shown, refresh, entries, results,
-  deferred, accept, interact, currentPublication,
-} = useGallery(route.path, invalid ? '' : scoped, readQuery(), selected)
-watch([visits, favorites], preserveListFocus)
+  query, sources, names, loading, waiting, failed, slow, offline, partial, shown, verified, refresh, entries, results,
+  deferred, accept, interact, currentPublication, invalidate, applied, shelf, updates, filtering, searchFailed, retrySearch,
+  enabled, active, missingCriteria, book, read: readFilters, update: updateFilters,
+} = useGallery(route.path, invalid ? '' : scoped, readQuery(), selected, category?.key)
+const emptyRelevance = computed(() => selected.value === 'relevance' && !query.value.name.trim())
+const busy = computed(() => loading.value || filtering.value)
+const missing = computed(() => (active.value === null || missingCriteria.value) && !loading.value)
+const slowSearch = ref(false)
+watch(filtering, (pending, _, cleanup) => {
+  slowSearch.value = false
+  if (pending) {
+    const timer = setTimeout(() => { slowSearch.value = true }, 200)
+    cleanup(() => clearTimeout(timer))
+  }
+})
+watch([visits, favorites, albumLayout], preserveListFocus)
 const source = computed(() => scoped ? sources.value[0] : undefined)
 const entry = computed(() => source.value && sourceEntry(source.value))
 const expanded = ref(false)
@@ -68,9 +86,10 @@ const words = useLabels({
 
 const titles = computed(() => ({ ...gallery.value, history: t.value.history, watchlist: t.value.watchlist }))
 const shelves = computed(() => {
-  if (selected.value || globalSearch.value || results.value.length <= 8 || query.value.sort !== 'relevance') return []
+  if (selected.value || globalSearch.value || results.value.length <= 8 || applied.value.sort !== 'relevance') return []
   return shelfKeys.flatMap(key => {
-    const albums = shelfAlbums(key, results.value, query.value)
+    if (key === 'relevance' && !query.value.name.trim()) return []
+    const albums = shelf(key, true)
     return albums.length ? [{ key, albums }] : []
   })
 })
@@ -78,7 +97,11 @@ const pageCount = computed(() => Math.ceil(results.value.length / pageSize))
 const current = computed(() => Math.min(Math.max(1, Math.floor(Number(route.query.page)) || 1), Math.max(1, pageCount.value)))
 const visible = computed(() => results.value.slice((current.value - 1) * pageSize, current.value * pageSize))
 const overview = computed(() => current.value === 1 && shelves.value.length > 0)
-const filtered = computed(() => query.value.name.trim() || activeFilters(query.value, categoryPage))
+const shelfUpdates = computed(() => {
+  const row = overview.value && shelves.value.find(entry => entry.key === 'watchlist')
+  return new Set(row ? row.albums.slice(0, 12).map(pathFor) : [])
+})
+const filtered = computed(() => !!active.value || !!query.value.name.trim() || activeFilters(query.value, categoryPage) > 0)
 const partialAlbums = computed(() => shown.value.some(item => item.partial))
 const gridHead = ref<HTMLElement>()
 const actions = ref<InstanceType<typeof AlbumActions>>()
@@ -88,35 +111,55 @@ function showActions(item: AlbumEntry, anchor: HTMLButtonElement) {
 }
 
 function snapshot() {
-  return { gallery: JSON.parse(JSON.stringify(query.value)) }
+  return { galleryScope: galleryScope.value, gallery: JSON.parse(JSON.stringify(query.value)) }
+}
+function saveEntry() {
+  try { history.replaceState({ ...history.state, ...snapshot() }, '') }
+  catch (error) { if (!(error instanceof DOMException)) throw error }
+}
+// Snapshot even a default or inherited selection on entry. A later visit
+// to this category can otherwise change what the Back button restores.
+onMounted(() => {
+  if (emptyRelevance.value) {
+    // A copied section link has no search snapshot. Keep any explicit tag.
+    const params = { ...route.query, section: undefined, page: undefined }
+    void router.replace({ path: route.path, query: params, hash: route.hash, state: snapshot() })
+  } else if (category) saveEntry()
+})
+function select(id?: string) {
+  query.value = { ...query.value, preset: id }
+  commit()
 }
 function commit() {
+  if (category) rememberCategory(category.key, query.value)
   interact()
   accept()
   // Only the current browser entry owns the filter draft. Shared source links
   // remain canonical and cannot carry private history or an account identifier.
-  if (route.query.page || route.query.q || route.query.tag) {
-    void router.replace({ path: route.path, query: { section: selected.value }, state: snapshot() })
-  } else {
-    // Some engines cap the rate of History API mutations. Keep filtering
-    // usable if the current browser entry cannot be updated.
-    try { history.replaceState({ ...history.state, ...snapshot() }, '') }
-    catch (error) { if (!(error instanceof DOMException)) throw error }
-  }
+  if (emptyRelevance.value || route.query.page || route.query.q || route.query.tag) {
+    const section = emptyRelevance.value ? undefined : selected.value
+    void router.replace({ path: route.path, query: { section }, state: snapshot() })
+  } else saveEntry()
 }
-function reset() {
-  query.value = { ...emptyAlbumQuery(), category: category?.id ?? null }
+function reset(scope: 'manual' | 'all') {
+  const previous = query.value.preset
+  query.value = { ...emptyAlbumQuery(), category: category?.id ?? null, preset: scope === 'manual' ? previous : undefined }
   commit()
+  if (previous && scope === 'all') {
+    void nextTick(() => page.value?.querySelector<HTMLElement>('.presets [aria-pressed=true]')?.focus({ preventScroll: true }))
+  }
 }
 function update() {
   accept()
   void nextTick(() => page.value?.focus({ preventScroll: true }))
 }
 function random() {
+  if (filtering.value) return
   const choice = results.value[Math.floor(Math.random() * results.value.length)]
   if (choice) openPage(pathFor(choice))
 }
 function navigate(section?: Shelf, to?: number) {
+  if (section === 'relevance' && !query.value.name.trim()) return
   const target = { path: route.path, query: { section, page: to && to > 1 ? to : undefined }, state: snapshot() }
   void router.push(target).then(async () => {
     await nextTick()
@@ -125,14 +168,15 @@ function navigate(section?: Shelf, to?: number) {
   })
 }
 
-watch(() => route.fullPath, () => {
-  if (route.path === router.currentRoute.value.path) query.value = readQuery()
+// Clearing relevance can leave two entries with the same URL but different searches.
+watch(router.currentRoute, (to, from) => {
+  if (to.path === from.path) query.value = readQuery()
 })
 </script>
 
 <template>
   <UnavailablePage v-if="unavailable" :offline="offline" :retryable="!invalid && (failed || partial)" @retry="refresh('all')" />
-  <section v-else ref="page" tabindex="-1" class="page search-view" :aria-busy="loading" :data-loading="loading"
+  <section v-else ref="page" tabindex="-1" class="page search-view" :style="albumLayout" :aria-busy="busy" :data-loading="busy"
            @focusin="interact" @pointerdown="interact" @touchstart.passive="interact">
     <ResumeLink v-if="dedicated && !selected" :names="names" />
     <article v-if="source && entry && !selected" class="source-heading">
@@ -163,43 +207,62 @@ watch(() => route.fullPath, () => {
       <div class="intro skeleton" />
     </div>
     <AlbumFilters v-model="query" :sources="sources" :entries="entries" :all-sources="!scoped" :results="results"
-                  :category-page="categoryPage" :global-search="globalSearch"
-                  @interact="interact" @commit="commit" @random="random" @reset="reset" />
+                  :category-page="categoryPage" :global-search="globalSearch" :publisher="scoped ? verified[0] : undefined"
+                  @interact="interact" @commit="commit" @random="random" @reset="reset('manual')">
+      <AlbumLayout v-if="!category" />
+    </AlbumFilters>
+    <PresetBar v-if="category" :category="category.key" :views="shown" :entries="entries" :enabled="enabled"
+               :selection="query.preset" :book="book" :current="() => verified" @read="readFilters" @update="updateFilters" @select="select">
+      <AlbumLayout />
+    </PresetBar>
 
-    <div v-if="deferred || offline || waiting || (!loading && (partial || failed))" class="notice row" role="status"
+    <div v-if="deferred || offline || waiting || slowSearch || (!loading && (partial || failed))" class="notice row" role="status"
          :class="{ 'catalog-new-results': deferred, 'offline-list': offline, 'loading-panel': loading, 'catalog-warning': !loading && (partial || failed) }">
-      <span v-if="waiting" class="spinner" />
+      <span v-if="waiting || slowSearch" class="spinner" />
       <span v-if="offline">{{ entries.length ? status.offline : t.offline }}</span>
       <span v-else>
         <span v-if="deferred">{{ scoped ? words.moreAlbums : gallery.added }} </span>
         <span v-if="waiting">{{ slow ? status.slow : entries.length && !scoped ? gallery.working : t.loading }}</span>
+        <span v-else-if="slowSearch">{{ filters.loading }}</span>
         <span v-else-if="!loading && (failed || partial)">{{ partialAlbums ? words.partial : gallery.partial }}</span>
       </span>
       <button v-if="deferred" class="button tonal" type="button" @click="update">{{ gallery.update }}</button>
-      <button v-else-if="!loading && !offline" class="button tonal" type="button" @click="refresh()">{{ t.retry }}</button>
+      <button v-else-if="!busy && !offline" class="button tonal" type="button" @click="refresh()">{{ t.retry }}</button>
     </div>
     <template v-if="overview">
       <AlbumShelf v-for="row in shelves" :key="row.key" :name="row.key" :title="titles[row.key]"
-                  :albums="row.albums" @all="navigate(row.key)" @more="showActions" />
+                  :albums="row.albums" :updates="row.key === 'watchlist' ? updates : undefined"
+                  @all="navigate(row.key)" @more="showActions" />
     </template>
     <div v-if="selected || results.length" ref="gridHead" tabindex="-1" class="grid-heading row"
          :class="{ 'sr-only': !selected && !overview && pageCount <= 1 }">
       <button v-if="selected" type="button" class="icon-button" :aria-label="t.back" @click="goBack(route.path)"><Icon name="back" /></button>
-      <h2>{{ titles[selected ?? query.scope ?? 'all'] }}</h2>
+      <h2>{{ titles[selected ?? applied.scope ?? 'all'] }}</h2>
       <span v-if="results.length || !(loading || partial || failed || offline)" class="muted">{{ results.length }}</span>
     </div>
-    <div v-if="!results.length && loading" class="placeholders" :class="{ shelves: !selected && (scoped || categoryPage) && (source?.albumCount ?? 9) > 8 }" aria-hidden="true">
+    <div v-if="searchFailed" class="empty-state" role="alert">
+      <p>{{ t.failed }}</p>
+      <button type="button" class="button tonal" @click="retrySearch">{{ t.retry }}</button>
+    </div>
+    <div v-else-if="missing" class="empty-state" role="status">
+      <Icon name="filter" :size="36" />
+      <p>{{ missingCriteria ? filters.missingCriteria : filters.missing }}</p>
+      <button v-if="missingCriteria" class="button tonal" type="button" @click="reset('manual')">{{ gallery.clear }}</button>
+    </div>
+    <div v-else-if="!results.length && busy" class="placeholders" :class="{ shelves: !selected && (scoped || categoryPage) && (source?.albumCount ?? 9) > 8 }" aria-hidden="true">
       <div v-for="n in 12" :key="n" class="skeleton" />
     </div>
     <div v-else-if="!results.length" class="empty-state">
       <Icon :name="offline || partial || failed ? 'alert' : 'book'" :size="36" />
-      <p v-if="!offline && !partial && !failed">{{ filtered ? gallery.nothing : gallery.empty }}</p>
-      <button v-if="filtered" type="button" class="button tonal" @click="reset">{{ gallery.clear }}</button>
+      <p v-if="!offline && !partial && !failed" role="status">{{ filtered ? gallery.nothing : gallery.empty }}</p>
+      <button v-if="filtered" type="button" class="button tonal" @click="reset('all')">{{ gallery.clear }}</button>
     </div>
     <template v-else>
       <ul class="album-grid">
         <li v-for="item of visible" :key="pathFor(item)" class="gallery-card">
-          <AlbumTile :album="item.album" :source="item.source" actions @more="showActions(item, $event)" />
+          <AlbumTile :album="item.album" :source="item.source" actions
+                     :newer="updates.has(pathFor(item)) && !shelfUpdates.has(pathFor(item))"
+                     @more="showActions(item, $event)" />
         </li>
       </ul>
       <div v-if="pageCount > 1" class="row pagination">
@@ -212,7 +275,7 @@ watch(() => route.fullPath, () => {
         </button>
       </div>
     </template>
-    <AlbumActions :key="route.fullPath" ref="actions" :items="results" :current="currentPublication" />
+    <AlbumActions :key="route.fullPath" ref="actions" :items="results" :current="currentPublication" @invalid="invalidate" />
   </section>
 </template>
 
@@ -235,12 +298,12 @@ watch(() => route.fullPath, () => {
 .intro p { white-space: pre-line; font-size: 14px; overflow-wrap: anywhere }
 .intro .button { font-size: 13px; padding: 4px; flex: none }
 .clipped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
-.album-grid, .placeholders { display: grid; padding: 0; list-style: none; gap: 10px; margin: 10px 0 0 }
+.album-grid, .placeholders { display: grid; padding: 0; list-style: none; gap: var(--album-gap); margin: 10px 0 0 }
 .source-placeholder .source-info { height: 68px }
 .source-placeholder .intro { height: 44px; width: 90% }
 .source-placeholder .actions { min-height: 44px }
-.placeholders.shelves { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: clamp(162px, 15%, 196px); overflow: hidden; padding-top: 48px }
-.album-grid, .placeholders { grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)) }
+.placeholders.shelves { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: var(--shelf-size); overflow: hidden; padding-top: 48px }
+.album-grid, .placeholders { grid-template-columns: repeat(var(--album-columns), minmax(0, 1fr)) }
 .placeholders .skeleton { aspect-ratio: 4/5 }
 .grid-heading:not(.sr-only) { margin: 20px 0 10px; min-height: 40px }
 .pagination { justify-content: center; margin-top: 12px }
@@ -264,11 +327,6 @@ watch(() => route.fullPath, () => {
   .actions { grid-column: 1/-1; justify-content: flex-end; gap: 2px }
   .source-info h2 { font-size: 17px }
   .intro { grid-row: 2 }
-  .album-grid, .placeholders { gap: 8px }
-  .album-grid, .placeholders { grid-template-columns: repeat(auto-fill, minmax(min(119px, 100%), 1fr)) }
-}
-@media (min-width: 348px) and (max-width: 402px) {
-  .album-grid, .placeholders { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 }
 @media (max-width: 347px) {
   .pagination .button { padding-inline: 7px }

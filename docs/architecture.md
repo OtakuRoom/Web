@@ -12,6 +12,7 @@ There is no content proxy, local repository, upload or editing endpoint.
 | Open a link | [routes](../src/app/routes.ts), [links](../src/app/links.ts) | Treat the address as a hint. Resolve the exact permitted source and edition. A scene query selects a card. A scene path opens a reader. |
 | Explore or subscribe | [directory](../src/workshop/directory.ts), [subscriptions](../src/catalog/subscriptions.ts) | Lists contain sources. Fetch previews for the selected source. Check the latest policy again while committing a subscription. |
 | Search or browse | [gallery](../src/workshop/gallery.ts), [query](../src/workshop/query.ts) | Results contain albums. Apply source and tag identity before ordering. Preserve what the reader is interacting with while other sources arrive. |
+| Edit category filters | [category filters](../src/workshop/categoryFilters.ts), [presets](../src/workshop/presets.ts) | Intersect the selected category, saved filter and current criteria. Reject ambiguous offers and missing dependencies. Recheck the current publisher and stored subscriptions before copying. |
 | Share or follow from a card | [AlbumActions](../src/workshop/AlbumActions.vue), [edition](../src/records/edition.ts), [storage](../src/records/storage.ts) | Use the displayed signed row. Revalidate an edition change only after confirmation and recheck conflicts under the watchlist lock. |
 | Open an album | [albumDetails](../src/workshop/albumDetails.ts), [SceneGrid](../src/workshop/SceneGrid.vue) | A repeated title cannot identify an edition. Locate scenes by their published identity. Never request a purchase on navigation. |
 | Read a scene | [session](../src/reader/session.ts), [access](../src/reader/access.ts), [ledger](../src/account/ledger.ts) | Establish account, policy and reader ownership before sending. Keep scene and attachment consent separate. |
@@ -83,11 +84,27 @@ four languages.
   again on every open. Skip earlier pages only for the same signed path and
   a verified prefix. Recheck the matching page. A timeout while checking a
   known publisher or page must not select another edition with that CID.
+- A category keeps its search and selection in the current history entry
+  and per-tab memory. Shared links omit both. A fixed deployment scopes
+  the filter library by the sorted source list. Compare and replace the
+  library and enabled order together under a Web Lock. Keep the draft on
+  a conflict or storage error. Validate exclusions as strictly as requirements.
+- Above 512 albums the search yields between batches and cancels superseded
+  work. Publish results and their criteria together. Withdraw invalid rows
+  immediately. Keep only the top 12 matches for each ranked preview.
 - The watchlist indexes canonical album links and source-scoped identities
-  once per saved list. A different signer, duplicate identity or conflicting
+  once per saved list. A gallery can offer a newer edition from a complete,
+  currently permitted signed directory it already loaded. Resolve identities
+  across the directory before filtering. A different signer, duplicate identity or conflicting
   version blocks replacement. A confirmed change rereads the complete signed
   catalog. The storage lock then checks the latest saved list. Keep plain
   legacy links and scene bookmarks independent.
+- [Public snapshots](../src/catalog/snapshots.ts) keep one directory for
+  offline Back and up to 96 previews of each kind (sources and album or
+  scene covers). A new signed path or a definitive refusal retires earlier
+  views of that publisher, even while an album is open. A timeout preserves
+  verified pages at the same path but cannot authorize a watchlist change.
+  These snapshots never grant access to a scene.
 - [Artwork](../src/ui/Artwork.vue) limits transfer and decode concurrency,
   retires distant images and releases object URLs. The [public preview cache](../src/catalog/artwork.ts)
   accounts for both the Blob and retained bytes under a shared 8 MiB limit.
