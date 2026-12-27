@@ -1,0 +1,143 @@
+import { expect, test, type Page } from '@playwright/test'
+import { fixtureModule } from './reader-fixture'
+
+// The checked-in two-second VP9 clip was generated with ffmpeg and has no audio.
+const sample = "await (await fetch('/tests/media/fixtures/colors-vp9.mp4')).blob()"
+const corrupt = "new Blob(['invalid video'], { type: 'video/mp4' })"
+const purchases = (page: Page) => page.evaluate(() => localStorage.getItem('test-purchases'))
+
+async function openVideo(page: Page, media = sample, slideshow = false) {
+  const action = "{id:'clip',label:'Silent sample',media:" + media + "}"
+  const body = fixtureModule.replace("layout:'stack',actions:[{id:'one',media:await image()}]", slideshow
+    ? "layout:'stack',actions:[{id:'one',media:await image()}," + action + "]"
+    : "layout:'video',actions:[" + action + "]")
+  await page.route('**/src/browse-content.ts*', route => route.fulfill({ contentType: 'text/javascript', body }))
+  await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'en'))
+  await page.goto('/album/view/fixture/scene/one')
+  await page.getByRole('button', { name: 'Read using coins' }).click()
+  return page.locator('.reader-video video')
+}
+
+test('inline video keeps its native controls, seek bounds, rate and pause on leaving', async ({ page }) => {
+  const video = await openVideo(page)
+  await expect(video).toHaveAccessibleName('Silent sample')
+  await expect(video).toHaveJSProperty('controls', true)
+  await expect(video).toHaveJSProperty('playsInline', true)
+  await expect(video).toHaveJSProperty('videoWidth', 32)
+  await expect(page.locator('.video-feedback')).toHaveCount(0)
+  const speed = page.getByRole('combobox', { name: 'Playback speed' })
+  for (const rate of [.5, .75, 1, 1.25, 1.5, 2]) {
+    await speed.selectOption(String(rate))
+    await expect(video).toHaveJSProperty('playbackRate', rate)
+  }
+  await page.getByRole('button', { name: 'Forward 5 seconds' }).click()
+  await expect(video).toHaveJSProperty('currentTime', 2)
+  await page.getByRole('button', { name: 'Back 5 seconds' }).click()
+  await expect(video).toHaveJSProperty('currentTime', 0)
+  await page.keyboard.press('ArrowRight')
+  await expect(page).toHaveURL(/\/scene\/one$/)
+  const player = (await video.elementHandle())!
+  expect(await player.evaluate(async el => {
+    const node = el as HTMLVideoElement
+    node.playbackRate = .5
+    await node.play()
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    Reflect.deleteProperty(document, 'hidden')
+    return node.paused
+  })).toBe(true)
+  await expect(speed).toHaveValue('0.5')
+  await player.evaluate(el => (el as HTMLVideoElement).play())
+  await page.getByRole('button', { name: 'Back to album' }).click()
+  await expect(video).toHaveCount(0)
+  expect(await player.evaluate(el => (el as HTMLVideoElement).paused)).toBe(true)
+  await page.getByRole('link', { name: 'History', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Continue reading' })).toBeVisible()
+  expect(await purchases(page)).toBe('1')
+})
+
+test('a missing first frame never marks a broken scene as displayed', async ({ page }) => {
+  const video = await openVideo(page, corrupt)
+  await expect(page.getByRole('button', { name: 'Reload video' })).toBeVisible()
+  // Late player events cannot substitute for a decoded frame.
+  await video.dispatchEvent('loadedmetadata')
+  await video.dispatchEvent('loadeddata')
+  await video.dispatchEvent('canplay')
+  await expect(video).toHaveJSProperty('videoWidth', 0)
+  await page.getByRole('link', { name: 'History', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'History' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Continue reading' })).toHaveCount(0)
+  expect(await purchases(page)).toBe('1')
+})
+
+test('buffering can recover or reload the same object URL at the saved time and rate', async ({ page }) => {
+  const video = await openVideo(page)
+  await expect(video).toHaveJSProperty('videoWidth', 32)
+  const url = await video.getAttribute('src')
+  expect(url).toMatch(/^blob:/)
+  await page.getByRole('combobox', { name: 'Playback speed' }).selectOption('1.25')
+  await video.evaluate((el: HTMLVideoElement) => { el.currentTime = .75 })
+  await expect(video).toHaveJSProperty('seeking', false)
+  await page.clock.install()
+  const status = page.locator('.reader-video [role=status]')
+  await video.dispatchEvent('waiting')
+  await expect(status).toHaveText('Buffering video…')
+  await video.dispatchEvent('canplay')
+  await expect(status).toHaveCount(0)
+  await video.dispatchEvent('waiting')
+  await page.clock.fastForward(15_100)
+  await expect(status).toHaveText('The video is taking too long to load.')
+  await page.getByRole('button', { name: 'Reload video' }).click()
+  await expect(status).toHaveCount(0)
+  await expect(video).toBeFocused()
+  await expect(video).toHaveAttribute('src', url!)
+  await expect(video).toHaveJSProperty('currentTime', .75)
+  await expect(video).toHaveJSProperty('playbackRate', 1.25)
+  await expect(video).toHaveJSProperty('paused', true)
+  expect(await purchases(page)).toBe('1')
+})
+
+test('broken video stops a slideshow and retry never authorizes another scene', async ({ page }) => {
+  const video = await openVideo(page, corrupt, true)
+  await expect(page.locator('.reader-stage img')).toBeVisible()
+  await page.clock.install()
+  const slides = page.getByRole('button', { name: 'Slideshow' })
+  await slides.click()
+  await page.clock.runFor(4_000)
+  const status = page.locator('.reader-video [role=status]')
+  await expect(status).toHaveText('This browser cannot display this format.')
+  await expect(slides).toHaveAttribute('aria-pressed', 'false')
+  const url = await video.getAttribute('src')
+  const retry = page.getByRole('button', { name: 'Reload video' })
+  for (const [width, height] of [[320, 568], [568, 320]]) {
+    await page.setViewportSize({ width, height })
+    expect(await retry.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      return box.height >= 44 && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    })).toBe(true)
+  }
+  await retry.click()
+  await expect(status).toHaveText('This browser cannot display this format.')
+  await expect(video).toHaveAttribute('src', url!)
+  await page.clock.fastForward(20_000)
+  await expect(page).toHaveURL(/\/scene\/one$/)
+  expect(await purchases(page)).toBe('1')
+})
+
+test('inline playback and 44px video controls fit the reader after rotation', async ({ page }) => {
+  const video = await openVideo(page)
+  await expect(video).toHaveJSProperty('videoWidth', 32)
+  for (const [width, height] of [[320, 568], [568, 320], [667, 375], [844, 390], [1280, 720]]) {
+    await page.setViewportSize({ width, height })
+    const fits = await page.locator('.reader-stage').evaluate(stage => {
+      const frame = stage.getBoundingClientRect()
+      return [...stage.querySelectorAll('video, .video-extra > *')].every(control => {
+        const box = control.getBoundingClientRect()
+        return box.width >= 44 && box.height >= 44 && box.top >= frame.top - 1 && box.bottom <= frame.bottom + 1 &&
+          box.left >= frame.left - 1 && box.right <= frame.right + 1 &&
+          control.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+      })
+    })
+    expect(fits, width + '×' + height).toBe(true)
+  }
+})

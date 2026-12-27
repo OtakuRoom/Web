@@ -9,6 +9,7 @@ import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { assetVersion } from '../asset-version.mjs'
+import { verifyFixedSource } from './fixed-source.mjs'
 import { generateKeyPair, publicKeyToProtobuf } from '@libp2p/crypto/keys'
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
@@ -62,14 +63,27 @@ try {
   const chunk = readdirSync(join(dist,'assets')).find(name => /^native-frame-.*\.js$/.test(name))
   assert.ok(chunk, 'production native frame entry missing')
   const csp = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self' blob:; img-src 'self' blob:; object-src 'none'"
-  const mime = {'.html':'text/html','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.hive':'application/octet-stream','.mp4':'video/mp4'}
+  const mime = {'.html':'text/html','.json':'application/json; charset=utf-8','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.hive':'application/octet-stream','.mp4':'video/mp4'}
+  let configOverride
   server = createServer((req,res)=>{
     const path = new URL(req.url,'http://127.0.0.1').pathname
     res.setHeader('Content-Security-Policy',csp)
-    if (path === '/') {
+    if (path === '/' || path === '/history' || path.startsWith('/album/view/')) {
       res.setHeader('Content-Type','text/html')
       res.setHeader('Cache-Control','no-cache')
       return res.end(readFileSync(join(activeDist,'index.html')))
+    }
+    if (path === '/config.json') {
+      // Mutable site settings always belong to the active deployment, never an older asset tree.
+      res.setHeader('Content-Type',configOverride?.type ?? mime['.json'])
+      res.setHeader('Cache-Control','no-store')
+      if (configOverride) {
+        res.statusCode=configOverride.status
+        return res.end(configOverride.body)
+      }
+      const file=join(activeDist,'config.json')
+      if (!existsSync(file)) { res.statusCode=404; return res.end() }
+      return res.end(readFileSync(file))
     }
     if (path === '/codec-fixture') {
       res.setHeader('Content-Type','text/html')
@@ -95,16 +109,53 @@ try {
   })
   // Load the real built application shell with every external network path
   // blocked, so this measurement never reaches a public UserServer.
-  const homeContext = await browser.newContext()
+  const homeContext = await browser.newContext({locale:'en-US',serviceWorkers:'block'})
   const home = await homeContext.newPage()
   const homeRequests=[]
   home.on('request',request=>{if(request.url().startsWith(base+'/'))homeRequests.push(new URL(request.url()).pathname)})
   await home.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort())
-  await home.goto(base)
+  async function configResponse(action,status) {
+    const [response]=await Promise.all([home.waitForResponse(base+'/config.json'),action()])
+    assert.equal(response.status(),status)
+    assert.equal(response.request().redirectedFrom(),null)
+    assert.equal(response.headers()['cache-control'],'no-store')
+    return response
+  }
+  const settings=await configResponse(()=>home.goto(base),200)
+  assert.equal(settings.headers()['content-type'],mime['.json'])
+  assert.deepEqual(await settings.body(),readFileSync(join(dist,'config.json')))
+  await home.locator('.site-header').waitFor()
   await home.waitForTimeout(800)
   assert.ok(homeRequests.some(path=>path.startsWith('/assets/index-')),'actual application shell did not load')
+  assert.equal(homeRequests.filter(path=>path==='/config.json').length,1)
   assert.equal(homeRequests.filter(path=>path.includes('_native-production')).length,0)
   console.log('Home local requests:', [...new Set(homeRequests)].join(' '))
+
+  // A bad deployment must not fall back to an editable catalog. Exercise the built
+  // entry point, including a hosting provider returning index.html for a missing file.
+  const retry=home.locator('.site-config-error').getByRole('button',{name:'Retry',exact:true})
+  for (const invalid of [
+    {status:404,body:'{}'},
+    {status:200,type:mime['.html'],body:readFileSync(join(dist,'index.html'))},
+    {status:200,body:'{'},
+    {status:200,body:'{"sources":[]}'},
+  ]) {
+    configOverride=invalid
+    await configResponse(()=>home.reload(),invalid.status)
+    await retry.waitFor()
+    assert.equal(await home.locator('.site-header').count(),0)
+  }
+  const key=await generateKeyPair('Ed25519')
+  const sourceName=key.publicKey.toCID().toString(base36)
+  const fixed={sources:[sourceName]}
+  configOverride={status:200,body:JSON.stringify(fixed)}
+  const repaired=await configResponse(()=>retry.click(),200)
+  assert.deepEqual(await repaired.json(),fixed)
+  await home.locator('.site-header').waitFor()
+  assert.equal(await home.locator('.site-config-error').count(),0)
+  assert.equal(homeRequests.filter(path=>path.includes('_native-production')).length,0)
+  configOverride=undefined
+  console.log('Built site: no-store JSON loaded, missing/HTML/malformed/empty settings blocked, Retry accepted a fixed source.')
   await homeContext.close()
 
   for (const replacement of [false,true]) {
@@ -182,12 +233,10 @@ try {
     ...process.env,VITE_NATIVE_CODEC_PRODUCTION:'true',VITE_NATIVE_CODEC_ASSET_BASE:nextPath,OTAKU_NATIVE_CODEC_STAGE:nextNative,
   })
   cpSync(nextNative,join(nextDist,nextPath),{recursive:true})
-  const chunkNames=root=>Object.fromEntries(['native-scene','native-frame','publications'].map(name=>{
+  const chunkNames=root=>Object.fromEntries(['native-scene','native-frame','publications','client'].map(name=>{
     const chunk=readdirSync(join(root,'assets')).find(file=>file.startsWith(name+'-') && file.endsWith('.js'))
     assert.ok(chunk,name);return [name,'/assets/'+chunk]
   }))
-  const key=await generateKeyPair('Ed25519')
-  const sourceName=key.publicKey.toCID().toString(base36)
   const encoder=new TextEncoder()
   const cid=async label=>CID.createV1(0x55,await sha256.digest(encoder.encode(label))).toString()
   const [sourceCid,manifestCid,albumCid,sceneCid]=await Promise.all(['source','manifest','album','scene'].map(cid))
@@ -201,13 +250,18 @@ try {
     [manifestCid]:[...album.AlbumMetaList.encode({albums:[{publicKey:publicKeyToProtobuf(key.publicKey),identity:'test-album',signature:await key.sign(encoder.encode('test-album')),ipfsHash:albumCid,ipfsHashSignature:await key.sign(encoder.encode(albumCid+'@1')),version:1,name:'Test album',sceneNum:1}]}).finish()],
     [`/ipfs/${albumCid}/scene_meta_list`]:[...protobuf.Writer.create().uint32(10).bytes(sceneRow).finish()],
   }
+  configOverride={status:200,body:JSON.stringify(fixed)}
+  await verifyFixedSource({browser,base,client:chunkNames(dist).client,fixture,sourceName,signedPath,metadata,albumCid,sceneCid})
+  configOverride=undefined
   async function openPage(root) {
     const context=await browser.newContext()
     const page=await context.newPage(), requests=[]
     page.on('request',request=>{if(request.url().startsWith(base+'/'))requests.push(new URL(request.url()).pathname)})
     await page.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort())
     await page.goto(base)
+    await page.locator('.site-header').waitFor()
     await page.waitForTimeout(300)
+    assert.equal(requests.filter(path=>path==='/config.json').length,1)
     assert.equal(requests.filter(path=>path.includes('_native-production')).length,0)
     return {context,page,requests,chunks:chunkNames(root),timeOrigin:await page.evaluate(()=>performance.timeOrigin)}
   }

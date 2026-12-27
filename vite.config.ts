@@ -33,6 +33,8 @@ export default defineConfig(({ command }) => {
   return {
     plugins: [vue()],
     test: { include: ['tests/**/*.test.ts'] },
+    // A browser fixture must not reload midway through a simulated purchase.
+    ...(process.env.OTAKU_BROWSER_TEST === 'true' ? {server:{hmr:false}} : {}),
     build: { target: 'es2022' },
     ...(process.env.OTAKU_TEST_CSP==='true' ? {preview:{headers:{'Content-Security-Policy':readerCsp}}} : {}),
   }
