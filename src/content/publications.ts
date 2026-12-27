@@ -30,6 +30,8 @@ export interface PublicationNetwork {
 export interface SourceFilter { name: string; identity: string; code: string }
 export interface LocalizedSourceTag { l10nName: Readonly<Record<string, string>> }
 
+export interface GiftAdvertisement { domain: string; weight: number }
+
 export interface PublicationSource {
   sourceName: string;
   signedPath: string;
@@ -42,6 +44,7 @@ export interface PublicationSource {
   filters: readonly SourceFilter[];
   albumCount?: number;
   sceneCount?: number;
+  giftAdvertisements?: readonly GiftAdvertisement[];
 }
 
 export interface PublicAlbum {
@@ -192,6 +195,23 @@ function sourceFilters(value: unknown): readonly SourceFilter[] {
   }));
 }
 
+/** Gift inventory is display-only: do not retain editor notes, URLs or media references. */
+function giftAdvertisements(value: p2p.ISourceAdvertisementConfig | undefined): readonly GiftAdvertisement[] {
+  if (value?.enabled !== true) return Object.freeze([]);
+  return Object.freeze((value.advertisements ?? []).flatMap(ad => {
+    const weight = numberField(ad.weight);
+    if (ad.r18 || !weight || !ad.url || !/^https:\/\/[^\s\\]+$/i.test(ad.url)) return [];
+    try {
+      const url = new URL(ad.url);
+      const domain = url.hostname;
+      if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+          !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(domain) ||
+          /\.(?:local|localhost|localdomain|internal|lan|home|onion|test|invalid|example)$/i.test(domain)) return [];
+      return [Object.freeze({domain,weight})];
+    } catch { return []; }
+  }));
+}
+
 function publicImage(bytes: unknown): Blob | undefined {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > maxThumbnailBytes) return undefined;
   const match = (offset: number, expected: number[]) =>
@@ -292,6 +312,7 @@ export class PublicationReader {
       filters: sourceFilters(source.filters),
       albumCount: total('albumNum'),
       sceneCount: total('sceneNum'),
+      giftAdvertisements: giftAdvertisements(source.giftAdvertisement),
     };
     Object.freeze(result.manifests);
     Object.freeze(result);

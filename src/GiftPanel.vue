@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { accountState } from './account/browser'
 import { locale, t } from './i18n'
+import { currentPolicy, isProductionReading, loadSourceSummary, previewSourceNames, sourceCatalogRevision } from './browse-content'
+import { canonicalSource } from './content/source-identity'
 
 const labels = {
   cn: { title: '礼物', sample: '示例广告', headline: '让故事点亮夜晚', note: '网页版暂未开放礼物兑换。此示例不会发放奖励。', cancel: '取消' },
@@ -17,19 +19,62 @@ const id = useId()
 const trigger = ref<HTMLButtonElement>()
 const panel = ref<HTMLDialogElement>()
 
-function open() {
+const ad = shallowRef<{publisher: string; domain: string}>()
+const loading = ref(false)
+let request: AbortController | undefined
+
+function selectedSource(): string | undefined {
+  if (!isProductionReading() || !currentPolicy.value) return undefined
+  const official = previewSourceNames('official')
+  // A deep-link hint is only a candidate. It must be in the current signed official inventory.
+  if (['source','album','scene'].includes(String(route.name))) {
+    const hint = route.name === 'source' ? route.params.name : route.query.source
+    if (typeof hint !== 'string') return undefined
+    try {
+      const name = canonicalSource(hint)
+      return official.includes(name) ? name : undefined
+    } catch { return undefined }
+  }
+  // With no explicit source, only an unambiguous signed site inventory is used.
+  return official.length === 1 ? official[0] : undefined
+}
+
+async function open() {
   const dialog = panel.value
   if (!dialog || dialog.open) return
   dialog.classList.toggle('keep-gutter', window.innerWidth > document.documentElement.clientWidth)
   dialog.showModal()
   dialog.scrollTop = 0
+  const name = selectedSource()
+  if (!name) return
+  const controller = new AbortController()
+  request = controller
+  loading.value = true
+  try {
+    const source = await loadSourceSummary(name, controller.signal)
+    if (controller.signal.aborted || request !== controller || !dialog.open || selectedSource() !== name || source.sourceName !== name) return
+    const publisher = (source.publisherName.trim() || source.name.trim()).slice(0, 160)
+    const inventory = source.giftAdvertisements ?? []
+    const total = inventory.reduce((sum, item) => sum+item.weight, 0)
+    if (!publisher || !Number.isSafeInteger(total) || total <= 0) return
+    let position = Math.random()*total
+    const item = inventory.find(item => (position -= item.weight) < 0)
+    if (item) ad.value = {publisher,domain:item.domain}
+  } catch { /* Missing or revoked inventory falls back to the explicitly labeled sample. */ }
+  finally {
+    if (request === controller) { request = undefined; loading.value = false }
+  }
 }
 function close() {
+  request?.abort()
+  request = undefined
+  loading.value = false
+  ad.value = undefined
   if (!panel.value?.open) return
   panel.value.close()
   trigger.value?.focus({ preventScroll: true })
 }
-watch([user, () => route.fullPath], close, { flush: 'sync' })
+watch([user, () => route.fullPath, currentPolicy, sourceCatalogRevision], close, { flush: 'sync' })
 onBeforeUnmount(close)
 </script>
 
@@ -52,7 +97,12 @@ onBeforeUnmount(close)
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
             </button>
           </div>
-          <div class="gift-sample">
+          <div v-if="ad" class="gift-sample gift-ad">
+            <span>{{ t.giftAdLabel }}</span>
+            <dl><dt>{{ t.giftAdPublisher }}</dt><dd>{{ ad.publisher }}</dd><dt>{{ t.giftAdTarget }}</dt><dd>{{ ad.domain }}</dd></dl>
+          </div>
+          <p v-else-if="loading" role="status">{{ t.loading }}</p>
+          <div v-else class="gift-sample">
             <div><span>{{ copy.sample }}</span><strong>{{ copy.headline }}</strong></div>
             <svg viewBox="0 0 160 144" aria-hidden="true">
               <circle cx="82" cy="64" r="56" fill="#f4c6ec" opacity=".07" />
@@ -64,7 +114,8 @@ onBeforeUnmount(close)
               <path fill="none" stroke="#a3729f" stroke-width="2" stroke-linecap="round" d="M34 93q22 0 37 12m-37-4q22 0 37 12m55-20q-22 0-36 12m36-4q-22 0-36 12" />
             </svg>
           </div>
-          <p :id="id+'-note'">{{ copy.note }}</p>
+          <p v-if="!ad && !loading">{{ t.giftNoInventory }}</p>
+          <p :id="id+'-note'">{{ ad ? t.giftAdNoReward : copy.note }}</p>
           <button type="button" class="secondary" autofocus @click="close">{{ copy.cancel }}</button>
         </div>
       </dialog>
@@ -96,6 +147,10 @@ button svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke
 .gift-sample span { font-size: .78rem; color: #f5cee7; }
 .gift-sample strong { display: block; margin-top: .5rem; font-size: 1.25rem; line-height: 1.3; text-wrap: balance; color: #fff4e4; }
 .gift-sample svg { width: 100%; max-height: min(9rem, 30dvh); }
+.gift-ad { grid-template-columns: minmax(0, 1fr); gap: .75rem; overflow-wrap: anywhere; }
+.gift-ad dl { display: grid; gap: .25rem; margin: 0; color: #fff4e4; }
+.gift-ad dt { font-size: .78rem; color: #f5cee7; }
+.gift-ad dd { margin: 0; }
 .gift-dialog p { font-size: .94rem; line-height: 1.55; }
 .gift-body > button { min-height: 44px; }
 @media (max-width: 620px), (max-height: 480px) and (pointer: coarse) {

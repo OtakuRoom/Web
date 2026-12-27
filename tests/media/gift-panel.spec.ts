@@ -1,7 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
+import { generateKeyPair } from '@libp2p/crypto/keys'
+import { base36 } from 'multiformats/bases/base36'
+
+interface GiftFixture { official: string[]; inventory?: {domain:string;weight:number}[]; delay?: boolean }
+async function syntheticSource() { return (await generateKeyPair('Ed25519')).publicKey.toCID().toString(base36) }
 
 // Mount the actual header with an in-memory account. No adapter, sign-in or peer is needed.
-async function prepare(page: Page) {
+async function prepare(page: Page, gift?: GiftFixture, start = '/') {
   const unexpected: string[] = []
   await page.context().route('**/*', route => {
     const req = route.request()
@@ -13,19 +18,33 @@ async function prepare(page: Page) {
     contentType: 'text/javascript',
     body: `
       import { accountState } from '/src/account/browser.ts'
+      import { shallowRef } from '/node_modules/.vite/deps/vue.js'
+      const gift = ${JSON.stringify(gift ?? {official:[]})}
+      let official = gift.official
+      window.fixtureGiftReads = []
+      let releaseGift
+      const gate = gift.delay ? new Promise(resolve => { releaseGift=resolve }) : Promise.resolve()
+      window.addEventListener('fixture-release-gift', () => releaseGift?.())
+      export const currentPolicy=shallowRef(official.length ? {official,great:[],blockedAdd:[],blockedViewAndAdd:[],regionAccessPolicies:[]} : undefined)
+      export const sourceCatalogRevision=shallowRef(0)
+      window.addEventListener('fixture-revoke-gift', () => { official=[];currentPolicy.value=undefined;sourceCatalogRevision.value++ })
       export function initializeConfiguredAccount() {
         accountState.value = { status: 'signed-in', userId: 'fixture-reader' }
         window.addEventListener('fixture-sign-out', () => { accountState.value = { status: 'signed-out' } })
       }
       export const isProductionReading=()=>true, isPublicMetadataOnly=()=>false, canReadScenes=()=>true
-      export const currentPolicy={__v_isRef:true,value:undefined}
-export const previewSourceNames=()=>[], loadSourceNames=async()=>[], sourceCatalogRevision={__v_isRef:true,value:0}
-      export const loadSource=async()=>{}, loadSourceSummary=loadSource, loadSourceIcon=loadSource
+      export const previewSourceNames=(group)=>group==='official'?official:[], loadSourceNames=async()=>[]
+      export const loadSource=async()=>{}, loadSourceIcon=loadSource
+      export async function loadSourceSummary(sourceName) {
+        window.fixtureGiftReads.push(sourceName)
+        await gate
+        return {sourceName,name:'Synthetic source',publisherName:'Synthetic publisher',giftAdvertisements:gift.inventory??[]}
+      }
       export const loadAlbum=loadSource, loadAlbumCover=loadSource, loadSceneThumbnail=loadSource, loadSceneContent=loadSource
     `,
   }))
   await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'en'))
-  await page.goto('/')
+  await page.goto(start)
   await expect(page.getByRole('button', { name: 'Gifts' })).toBeVisible()
   page.on('popup', () => unexpected.push('popup'))
   page.on('request', req => {
@@ -107,4 +126,77 @@ test.describe('touch gift sample', () => {
     }
     expect(unexpected).toEqual([])
   })
+})
+
+const giftReads = (page: Page) => page.evaluate(() => (window as Window & {fixtureGiftReads?:string[]}).fixtureGiftReads ?? [])
+
+test('a signed sole official gift inventory displays only its publisher and domain, never an award', async ({page}) => {
+  const source = await syntheticSource()
+  const unexpected=await prepare(page,{official:[source],inventory:[{domain:'example.com',weight:1}]})
+  expect(await giftReads(page)).toEqual([])
+  await page.getByRole('button',{name:'Gifts'}).click()
+  const dialog=page.getByRole('dialog',{name:'Gifts'})
+  await expect(dialog.getByText('Advertisement',{exact:true})).toBeVisible()
+  await expect(dialog.getByText('Synthetic publisher',{exact:true})).toBeVisible()
+  await expect(dialog.getByText('example.com',{exact:true}).first()).toBeVisible()
+  await expect(dialog).toHaveAccessibleDescription(/display only/)
+  await expect(dialog.getByText('Sample ad',{exact:true})).toHaveCount(0)
+  await expect(dialog.locator('a, iframe, script, form, video, img')).toHaveCount(0)
+  expect(await giftReads(page)).toEqual([source])
+  await page.keyboard.press('Escape')
+  for (const [language,title,label,publisher,target,notice] of [
+    ['cn','礼物','广告','发布者','目标网站','此广告仅供展示'],
+    ['tw','禮物','廣告','發布者','目標網站','此廣告僅供展示'],
+    ['ja','ギフト','広告','掲載者','リンク先','この広告は表示のみです'],
+  ]) {
+    await page.getByRole('combobox').first().selectOption(language)
+    await page.getByRole('button',{name:title,exact:true}).click()
+    const localized=page.getByRole('dialog',{name:title})
+    await expect(localized.getByText(label,{exact:true})).toBeVisible()
+    await expect(localized.getByText(publisher,{exact:true})).toBeVisible()
+    await expect(localized.getByText(target,{exact:true})).toBeVisible()
+    await expect(localized).toContainText(notice)
+    await page.keyboard.press('Escape')
+  }
+  expect(await giftReads(page)).toEqual([source,source,source,source])
+  expect(unexpected).toEqual([])
+})
+
+test('a source hint outside the signed official inventory cannot cause a gift read', async ({page}) => {
+  const source=await syntheticSource(), foreign=await syntheticSource()
+  const unexpected=await prepare(page,{official:[source],inventory:[{domain:'example.com',weight:1}]},`/source/view/${foreign}`)
+  await page.getByRole('button',{name:'Gifts'}).click()
+  await expect(page.getByRole('dialog',{name:'Gifts'}).getByText('Sample ad',{exact:true})).toBeVisible()
+  expect(await giftReads(page)).toEqual([])
+  expect(unexpected).toEqual([])
+})
+
+test('ambiguous official stock is not arbitrarily selected for a gift advertisement', async ({page}) => {
+  const first=await syntheticSource(), second=await syntheticSource()
+  const unexpected=await prepare(page,{official:[first,second],inventory:[{domain:'example.com',weight:1}]})
+  const trigger=page.getByRole('button',{name:'Gifts'})
+  await trigger.click()
+  const dialog=page.getByRole('dialog',{name:'Gifts'})
+  await expect(dialog.getByText('Sample ad',{exact:true})).toBeVisible()
+  await expect(dialog.getByText('No eligible ads are available.')).toBeVisible()
+  expect(await giftReads(page)).toEqual([])
+  await page.keyboard.press('Escape')
+  expect(unexpected).toEqual([])
+})
+
+test('closing or revoking a delayed gift source never displays its stale result', async ({page}) => {
+  const source=await syntheticSource()
+  const unexpected=await prepare(page,{official:[source],inventory:[{domain:'example.com',weight:1}],delay:true})
+  const trigger=page.getByRole('button',{name:'Gifts'})
+  await trigger.click()
+  const dialog=page.getByRole('dialog',{name:'Gifts'})
+  await expect(dialog.getByRole('status')).toBeVisible()
+  await page.evaluate(()=>window.dispatchEvent(new Event('fixture-revoke-gift')))
+  await expect(dialog).toHaveCount(0)
+  await page.evaluate(()=>window.dispatchEvent(new Event('fixture-release-gift')))
+  await trigger.click()
+  await expect(dialog.getByText('Sample ad',{exact:true})).toBeVisible()
+  await expect(dialog.getByText('example.com',{exact:true})).toHaveCount(0)
+  expect(await giftReads(page)).toEqual([source])
+  expect(unexpected).toEqual([])
 })

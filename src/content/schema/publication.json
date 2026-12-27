@@ -42,6 +42,40 @@
               "rule": "repeated",
               "type": "album.Filter",
               "id": 6
+            },
+            "giftAdvertisement": {
+              "type": "SourceAdvertisementConfig",
+              "id": 55,
+              "protoName": "gift_advertisement"
+            }
+          }
+        },
+        "SourceAdvertisementConfig": {
+          "fields": {
+            "enabled": {
+              "type": "bool",
+              "id": 1
+            },
+            "advertisements": {
+              "rule": "repeated",
+              "type": "Advertisement",
+              "id": 2
+            }
+          }
+        },
+        "Advertisement": {
+          "fields": {
+            "url": {
+              "type": "string",
+              "id": 1
+            },
+            "weight": {
+              "type": "int32",
+              "id": 2
+            },
+            "r18": {
+              "type": "bool",
+              "id": 3
             }
           }
         },

@@ -47,6 +47,9 @@ export namespace p2p {
         /** Source filters. */
         filters: album.Filter.$Properties[];
 
+        /** Source giftAdvertisement. */
+        giftAdvertisement?: (p2p.SourceAdvertisementConfig.$Properties|null);
+
         /**
          * Creates a new Source instance using the specified properties.
          * @param [properties] Properties to set
@@ -155,12 +158,267 @@ export namespace p2p {
             /** Source filters */
             filters?: (album.Filter.$Properties[]|null);
 
+            /** Source giftAdvertisement */
+            giftAdvertisement?: (p2p.SourceAdvertisementConfig.$Properties|null);
+
             /** Unknown fields preserved while decoding when enabled */
             $unknowns?: Uint8Array[];
         }
 
         /** Shape of a Source. */
         type $Shape = p2p.Source.$Properties;
+    }
+
+    /**
+     * Properties of a SourceAdvertisementConfig.
+     * @deprecated Use p2p.SourceAdvertisementConfig.$Properties instead.
+     */
+    interface ISourceAdvertisementConfig extends p2p.SourceAdvertisementConfig.$Properties {
+    }
+
+    /** Represents a SourceAdvertisementConfig. */
+    class SourceAdvertisementConfig {
+
+        /**
+         * Constructs a new SourceAdvertisementConfig.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: p2p.SourceAdvertisementConfig.$Properties);
+
+        /** Unknown fields preserved while decoding when enabled */
+        $unknowns?: Uint8Array[];
+
+        /** SourceAdvertisementConfig enabled. */
+        enabled: boolean;
+
+        /** SourceAdvertisementConfig advertisements. */
+        advertisements: p2p.Advertisement.$Properties[];
+
+        /**
+         * Creates a new SourceAdvertisementConfig instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns SourceAdvertisementConfig instance
+         */
+        static create(properties: p2p.SourceAdvertisementConfig.$Shape): p2p.SourceAdvertisementConfig & p2p.SourceAdvertisementConfig.$Shape;
+        static create(properties?: p2p.SourceAdvertisementConfig.$Properties): p2p.SourceAdvertisementConfig;
+
+        /**
+         * Encodes the specified SourceAdvertisementConfig message. Does not implicitly {@link p2p.SourceAdvertisementConfig.verify|verify} messages.
+         * @param message SourceAdvertisementConfig message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encode(message: p2p.SourceAdvertisementConfig.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified SourceAdvertisementConfig message, length delimited. Does not implicitly {@link p2p.SourceAdvertisementConfig.verify|verify} messages.
+         * @param message SourceAdvertisementConfig message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encodeDelimited(message: p2p.SourceAdvertisementConfig.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a SourceAdvertisementConfig message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns {p2p.SourceAdvertisementConfig & p2p.SourceAdvertisementConfig.$Shape} SourceAdvertisementConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): p2p.SourceAdvertisementConfig & p2p.SourceAdvertisementConfig.$Shape;
+
+        /**
+         * Decodes a SourceAdvertisementConfig message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns {p2p.SourceAdvertisementConfig & p2p.SourceAdvertisementConfig.$Shape} SourceAdvertisementConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): p2p.SourceAdvertisementConfig & p2p.SourceAdvertisementConfig.$Shape;
+
+        /**
+         * Verifies a SourceAdvertisementConfig message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a SourceAdvertisementConfig message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns SourceAdvertisementConfig
+         */
+        static fromObject(object: { [k: string]: any }): p2p.SourceAdvertisementConfig;
+
+        /**
+         * Creates a plain object from a SourceAdvertisementConfig message. Also converts values to other types if specified.
+         * @param message SourceAdvertisementConfig
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        static toObject(message: p2p.SourceAdvertisementConfig, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this SourceAdvertisementConfig to JSON.
+         * @returns JSON object
+         */
+        toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the type url for SourceAdvertisementConfig
+         * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns The type url
+         */
+        static getTypeUrl(prefix?: string): string;
+    }
+
+    namespace SourceAdvertisementConfig {
+
+        /** Properties of a SourceAdvertisementConfig. */
+        interface $Properties {
+
+            /** SourceAdvertisementConfig enabled */
+            enabled?: (boolean|null);
+
+            /** SourceAdvertisementConfig advertisements */
+            advertisements?: (p2p.Advertisement.$Properties[]|null);
+
+            /** Unknown fields preserved while decoding when enabled */
+            $unknowns?: Uint8Array[];
+        }
+
+        /** Shape of a SourceAdvertisementConfig. */
+        type $Shape = p2p.SourceAdvertisementConfig.$Properties;
+    }
+
+    /**
+     * Properties of an Advertisement.
+     * @deprecated Use p2p.Advertisement.$Properties instead.
+     */
+    interface IAdvertisement extends p2p.Advertisement.$Properties {
+    }
+
+    /** Represents an Advertisement. */
+    class Advertisement {
+
+        /**
+         * Constructs a new Advertisement.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: p2p.Advertisement.$Properties);
+
+        /** Unknown fields preserved while decoding when enabled */
+        $unknowns?: Uint8Array[];
+
+        /** Advertisement url. */
+        url: string;
+
+        /** Advertisement weight. */
+        weight: number;
+
+        /** Advertisement r18. */
+        r18: boolean;
+
+        /**
+         * Creates a new Advertisement instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns Advertisement instance
+         */
+        static create(properties: p2p.Advertisement.$Shape): p2p.Advertisement & p2p.Advertisement.$Shape;
+        static create(properties?: p2p.Advertisement.$Properties): p2p.Advertisement;
+
+        /**
+         * Encodes the specified Advertisement message. Does not implicitly {@link p2p.Advertisement.verify|verify} messages.
+         * @param message Advertisement message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encode(message: p2p.Advertisement.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified Advertisement message, length delimited. Does not implicitly {@link p2p.Advertisement.verify|verify} messages.
+         * @param message Advertisement message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encodeDelimited(message: p2p.Advertisement.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes an Advertisement message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns {p2p.Advertisement & p2p.Advertisement.$Shape} Advertisement
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): p2p.Advertisement & p2p.Advertisement.$Shape;
+
+        /**
+         * Decodes an Advertisement message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns {p2p.Advertisement & p2p.Advertisement.$Shape} Advertisement
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): p2p.Advertisement & p2p.Advertisement.$Shape;
+
+        /**
+         * Verifies an Advertisement message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates an Advertisement message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns Advertisement
+         */
+        static fromObject(object: { [k: string]: any }): p2p.Advertisement;
+
+        /**
+         * Creates a plain object from an Advertisement message. Also converts values to other types if specified.
+         * @param message Advertisement
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        static toObject(message: p2p.Advertisement, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this Advertisement to JSON.
+         * @returns JSON object
+         */
+        toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the type url for Advertisement
+         * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns The type url
+         */
+        static getTypeUrl(prefix?: string): string;
+    }
+
+    namespace Advertisement {
+
+        /** Properties of an Advertisement. */
+        interface $Properties {
+
+            /** Advertisement url */
+            url?: (string|null);
+
+            /** Advertisement weight */
+            weight?: (number|null);
+
+            /** Advertisement r18 */
+            r18?: (boolean|null);
+
+            /** Unknown fields preserved while decoding when enabled */
+            $unknowns?: Uint8Array[];
+        }
+
+        /** Shape of an Advertisement. */
+        type $Shape = p2p.Advertisement.$Properties;
     }
 
     /**
