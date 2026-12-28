@@ -54,14 +54,12 @@ from the isolated `_native-test` directory. Use `OTAKU_NATIVE_DART` if the pinne
 Dart SDK is not on PATH. For an existing package cache, set
 `OTAKU_NATIVE_OFFLINE=true` to resolve the locked Dart dependencies offline.
 
-Deploy the whole versioned directory and the Vite content-hashed assets before
-replacing `index.html`. Serve versioned assets with
-`Cache-Control: public, max-age=31536000, immutable`; serve HTML and any mutable
-entry manifests with `Cache-Control: no-cache`. Keep the previous version's
-directory and chunks available for already-open tabs and rollback. Never
-overwrite an immutable URL. An unavailable old version requires reopening the
-page manually, not replaying purchases or automatically refreshing an uncertain
-account operation.
+Deploy the tested `dist` as a unit, including `index.html`, the Vite
+content-hashed assets and the native asset directory. Serve versioned assets
+with `Cache-Control: public, max-age=31536000, immutable`.
+Serve HTML and mutable entry manifests with `Cache-Control: no-cache`.
+Each immutable URL belongs to exactly one asset. If the native codec fails
+to load, the reader stops before requesting purchase authorization.
 
 The Dart SDK 3.13.7 license is copied to `DART-SDK-LICENSE.txt`, with the
 Dart lockfile dependency notices in `THIRD_PARTY_NOTICES.txt`.

@@ -23,7 +23,7 @@ export function resumeFor(names: readonly string[], album?: PublicAlbum) {
     return !!name && names.includes(name) && inScope(path)
   }
   if (!album) return lastReadFor(owner.value, allowed)
-  const entry = lastReadForAlbum(owner.value, album.sourceName, album.ipfsHash, album)
+  const entry = lastReadForAlbum(owner.value, album)
   if (entry && allowed(entry.path)) return entry
 }
 

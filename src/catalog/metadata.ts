@@ -42,7 +42,7 @@ export interface PublicAlbum extends Statistics {
   sourceName: string
   name: string
   identity: string
-  signer?: string
+  signer: string
   version: number
   ipfsHash: string
   sceneNum: number

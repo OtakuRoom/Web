@@ -63,12 +63,12 @@ it('persists one projected hint with a signed visit and checks every scope befor
   Object.assign(read()!.video!, { time: 77 })
   expect(read()).toEqual(hint)
   expect(reload.lastReadFor('a')).toEqual(entry)
-  expect(reload.lastReadForAlbum('a', source, album, edition)).toEqual(entry)
+  expect(reload.lastReadForAlbum('a', { sourceName: source, ipfsHash: album, ...edition })).toEqual(entry)
   expect(reload.readViewportVisit('b', entry.path, edition, binding)?.hint).toBeUndefined()
   for (const path of [elsewhere.path, second.path, entry.path.replace(album, scene)]) {
     expect(reload.readViewportVisit('a', path, edition, binding)?.hint).toBeUndefined()
   }
-  for (const change of [{ signer: other }, { signer: undefined }, { identity: 'other' }, { version: 8 }]) {
+  for (const change of [{ signer: other }, { signer: '' }, { identity: 'other' }, { version: 8 }]) {
     expect(reload.readViewportVisit('a', entry.path, { ...edition, ...change }, binding)?.hint).toBeUndefined()
   }
   for (const change of [{ sceneCID: album }, { sceneVersion: 1 }, { kind: 0 }, { signedPath: '/ipfs/' + scene }]) {
@@ -102,8 +102,8 @@ it('retains displaced scene hints only within one uninterrupted document and pub
 
 it('rejects malformed first and settled samples while preserving v1 and ordinary scene bookmarks', async () => {
   const { records, saved, setItem, disk } = await setup()
-  expect(records.rememberLastRead('a', entry, undefined, visit)).toBeUndefined()
-  expect(saved()).toEqual(entry)
+  expect(Reflect.apply(records.rememberLastRead, undefined, ['a', entry, undefined, visit])).toBeUndefined()
+  expect(disk.has(key)).toBe(false)
   for (const change of [{ signedPath: 'private' }, { signedPath: '/ipfs/' + publication + '/../private' },
     { sceneCID: 'a/file' }, { sceneVersion: 0 }, { kind: 4 }]) {
     expect(records.rememberLastRead('a', entry, edition, { ...visit, binding: { ...binding, ...change } })).toBeUndefined()
@@ -147,7 +147,10 @@ it('patches a previous book without promotion and loses authority on eviction or
   old.update(next)
   expect(setItem).not.toHaveBeenCalled()
   expect(saved().viewport.hint).toEqual(hint)
-  for (let i = 0; i < 24; i++) another.rememberLastRead('a', { ...entry, path: entry.path.replace(album, 'album' + i) })
+  for (let i = 0; i < 24; i++) {
+    const otherAlbum = CID.createV1(0x55, await sha256.digest(Uint8Array.of(10, i))).toString()
+    another.rememberLastRead('a', { ...entry, path: entry.path.replace(album, otherAlbum) }, edition)
+  }
   expect(saved().previous).toHaveLength(23)
   setItem.mockClear()
   current.update(next)
@@ -156,14 +159,20 @@ it('patches a previous book without promotion and loses authority on eviction or
 })
 
 it('invalidates removed visits across tabs even on undo while leaving other sources editable', async () => {
-  const { records, saved, setItem } = await setup()
+  const { records, saved, setItem, disk } = await setup()
   const keep = records.rememberLastRead('a', elsewhere, edition, visit)!
   const patch = records.rememberLastRead('a', entry, edition, visit)!
   const original = saved()
+  const unsupported = { ...entry, title: 'Unsigned visit', viewport: original.viewport }
+  original.previous.unshift(unsupported)
+  disk.set(key, JSON.stringify(original))
+  const otherAccount = 'otakuroom-last-read-v1:"b"'
+  const otherRaw = JSON.stringify({ ...entry, edition })
+  disk.set(otherAccount, otherRaw)
   const another = await tab()
   const remove = another.prepareRemoval('a', path => path === entry.path)
   expect(await remove(() => true)).toBe('done')
-  expect(saved()).toEqual(original.previous[0])
+  expect(saved()).toEqual({ ...unsupported, previous: original.previous.slice(1) })
   patch.update(next)
   expect(records.readViewportVisit('a', entry.path, edition, binding)?.hint).toBeUndefined()
   expect(await remove(() => true)).toBe('done')
@@ -174,7 +183,9 @@ it('invalidates removed visits across tabs even on undo while leaving other sour
   expect(setItem).not.toHaveBeenCalled()
   expect(records.readViewportVisit('a', entry.path, edition, binding)?.hint).toEqual(hint)
   keep.update(next)
-  expect(saved().previous[0].viewport.hint).toEqual(next)
+  expect(saved().previous[0]).toEqual(unsupported)
+  expect(saved().previous[1].viewport.hint).toEqual(next)
+  expect(disk.get(otherAccount)).toBe(otherRaw)
 })
 
 it.each(['before confirmation', 'while confirming', 'before undo'])(
@@ -269,9 +280,10 @@ it('cancels pending admissions on clear, a newer local visit, and a competing cr
   await locks.release()
   expect(disk.has(key)).toBe(false)
   records.rememberLastRead('a', entry, edition, visit)
-  disk.set(key, JSON.stringify(second))
+  const newer = { ...second, edition }
+  disk.set(key, JSON.stringify(newer))
   await locks.release()
-  expect(saved()).toEqual(second)
+  expect(saved()).toEqual(newer)
   expect(setItem).toHaveBeenCalledTimes(1)
 })
 
@@ -317,7 +329,7 @@ it.each(['removed', 'undone', 'revisited', 'next scene', 'unrelated'] as const)(
       expect(resume?.token).toBe(first.token)
       expect(patch?.token).toBeTypeOf('string')
       expect(setItem).toHaveBeenCalledTimes(1)
-      expect(records.lastReadForAlbum('a', other, album, edition)).toEqual(elsewhere)
+      expect(records.lastReadForAlbum('a', { sourceName: other, ipfsHash: album, ...edition })).toEqual(elsewhere)
     } else {
       expect(resume).toBeUndefined()
       expect(patch).toBeUndefined()
@@ -341,12 +353,12 @@ it('rechecks the opening visit after restoration and at the lock, without a view
   expect(setItem).not.toHaveBeenCalled()
 })
 
-it('protects a legacy bookmark for a different scene and a first navigation still waiting for its lock', async () => {
+it('protects a signed bookmark for a different scene and a first navigation still waiting for its lock', async () => {
   const { records, disk, setItem } = await setup()
-  disk.set(key, JSON.stringify(second))
+  disk.set(key, JSON.stringify({ ...second, edition }))
   const prior = records.beginLastRead('a', entry.path)
   disk.delete(key)
-  records.rememberLastRead('a', entry, undefined, { ...visit, unchanged: prior })
+  records.rememberLastRead('a', entry, edition, { ...visit, unchanged: prior })
   expect(setItem).not.toHaveBeenCalled()
   const locks = delayLocks()
   records.remember(entry)

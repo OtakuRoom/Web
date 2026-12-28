@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { create } from 'multiformats/hashes/digest'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
@@ -6,10 +8,12 @@ const key = 'otakuroom-favorites'
 const source = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
 const other = 'k51qzi5uqu5diawzktwy3wpi6urg11uya4ykceva88yde9j44fzcalo4nspjga'
 function entry(id: string, name = source) {
-  return {path:'/album/view/'+id+'?source='+name, title:id}
+  const cid = /^[bQ](?:af|m)/.test(id) ? id : CID.createV1(0x55,
+    create(0x12, createHash('sha256').update(id).digest())).toString()
+  return { path: '/album/view/' + cid + '?source=' + name, title: id, album: { signer: source, identity: id, version: 1 } }
 }
-function edition(version: number, name = source, signer = 'publisher') {
-  return {...entry('edition'+version, name), album:{signer, identity:'book', version}}
+function edition(version: number, name = source, signer = source) {
+  return { ...entry('edition' + version, name), album: { signer, identity: 'book', version } }
 }
 function storage(initial: unknown[] = []) {
   const values = new Map([[key, JSON.stringify(initial)]])
@@ -22,8 +26,9 @@ afterEach(() => { vi.unstubAllGlobals(); vi.resetModules() })
 
 it('keeps every saved favorite after reload, independently of rolling history',async()=>{
   const original = Array.from({length:100},(_,i)=>entry(String(i)))
+  const history = original.map(({ path, title }) => ({ path, title }))
   const {values}=storage(original)
-  values.set('otakuroom-history',JSON.stringify(original))
+  values.set('otakuroom-history',JSON.stringify(history))
   const tab = await import('../../src/records/storage')
   expect(await tab.editFavorite({after:entry('100')})).toBe('saved')
   tab.remember(entry('other'))
@@ -113,10 +118,11 @@ const [oldCid, newCid] = await Promise.all([1, 2].map(async n =>
   CID.createV1(0x70, await sha256.digest(Uint8Array.of(n)))))
 const prior = { ...entry(oldCid.toString()), album: edition(2).album }
 const current = { ...entry(newCid.toString()), album: edition(3).album }
-const alias = entry(newCid.toV0().toString())
+const { path: aliasPath, title: aliasTitle } = entry(newCid.toV0().toString())
+const alias = { path: aliasPath, title: aliasTitle }
 
 it.each([
-  ['a plain link to the same CID', alias],
+  ['a damaged signed binding for the same CID', { ...alias, album: { ...current.album, version: 0 } }],
   ['a CID alias with a different signer', { ...alias, album: edition(3, source, 'another').album }],
   ['a different CID with the same identity and another signer', { ...prior, album: edition(2, source, 'another').album }],
 ])('rejects a stale add when another tab saves %s before the lock opens', async (_, contender) => {
@@ -133,7 +139,7 @@ it.each([
 })
 
 it.each([
-  ['an occupied target CID', [prior, alias], current],
+  ['an occupied target CID', [prior, { ...alias, album: { ...current.album, identity: 'other' } }], current],
   ['an unchanged CID under a new spelling', [prior], { ...entry(oldCid.toV0().toString()), album: current.album }],
   ['an older version', [prior], { ...current, album: edition(1).album }],
   ['an equal version', [prior], { ...current, album: edition(2).album }],
@@ -145,7 +151,7 @@ it.each([
   expect(list()).toEqual(rows)
 })
 
-it('keeps other sources and scene bookmarks independent when removing and undoing a plain link', async () => {
+it('ignores an old plain album while a signed album and independent bookmarks are edited and undone', async () => {
   const independent = [
     { ...current, path: current.path.replace(source, other) },
     { path: '/source/view/' + source, title: source },
@@ -154,11 +160,12 @@ it('keeps other sources and scene bookmarks independent when removing and undoin
   ]
   const { list } = storage([alias, ...independent])
   const tab = await import('../../src/records/storage')
-  expect(await tab.editFavorite({ before: alias })).toBe('saved')
-  expect(await tab.editFavorite({ after: alias, index: 0 })).toBe('saved')
-  expect(await tab.editFavorite({ after: alias, index: 0 })).toBe('unchanged')
-  expect(list()).toEqual([alias, ...independent])
-  expect(await tab.editFavorite({ before: alias })).toBe('saved')
+  tab.refreshFavorites()
+  expect(tab.favorites.value).toEqual(independent)
+  expect(await tab.editFavorite({ before: alias })).toBe('conflict')
   expect(await tab.editFavorite({ after: current })).toBe('saved')
-  expect(list()).toEqual([current, ...independent])
+  expect(tab.favorites.value).toEqual([current, ...independent])
+  expect(await tab.editFavorite({ before: current })).toBe('saved')
+  expect(await tab.editFavorite({ after: current })).toBe('saved')
+  expect(list()).toEqual([alias, current, ...independent])
 })

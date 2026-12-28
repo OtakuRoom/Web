@@ -1,14 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { base36 } from 'multiformats/bases/base36'
-import { CID } from 'multiformats/cid'
-import { fixtureModule, purchases, scenePath, sourceName } from './reader-actions'
+import { fixtureModule, purchases, scenePath } from './reader-actions'
 
 for (const layout of ['tileLeft', 'tileRight']) {
   test(layout + ' keeps the selected image when reversing a wide spread', async ({ page }) => {
     const left = layout === 'tileLeft'
     await page.setViewportSize(left ? { width: 390, height: 844 } : { width: 1440, height: 900 })
     const body = fixtureModule.replaceAll('actionNum:1', 'actionNum:7')
-      .replace("identity:'fixture'", "identity:'fixture',signer:'" + CID.parse(sourceName, base36).toString() + "'")
       .replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}", `
         const media=await image()
         return {layout:'${layout}',actions:Array.from({length:7},(_,n)=>({id:'tile_'+n,media}))}`)
@@ -60,7 +57,6 @@ for (const layout of ['tileLeft', 'tileRight']) {
 test('RTL retry reveals the painted image even when the empty margin already overlaps the stage', async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 })
   const body = fixtureModule.replaceAll('actionNum:1', 'actionNum:2')
-    .replace("identity:'fixture'", "identity:'fixture',signer:'" + CID.parse(sourceName, base36).toString() + "'")
     .replace("return {layout:'stack',actions:[{id:'one',media:await image()}]}", `
       async function picture(height) {
         const canvas = new OffscreenCanvas(240, height)

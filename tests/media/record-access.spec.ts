@@ -1,13 +1,20 @@
 import { expect, test } from '@playwright/test'
+import { base36 } from 'multiformats/bases/base36'
+import { CID } from 'multiformats/cid'
 import { prepareCatalog } from './app-catalog'
 
 for (const view of ['history', 'favorites']) {
   test(view + ' keeps private titles hidden after a verification failure and retries on demand or reconnect', async ({ page, context }) => {
     const catalog = await prepareCatalog(page, { fixed: 'single', locale: 'en' })
     const entries = [
-      { title: catalog.albumTitle, path: catalog.album },
-      { title: 'Hidden publishing group', path: catalog.album.replace(catalog.sourceName, catalog.names[2]) },
-    ]
+      { title: catalog.albumTitle, sourceName: catalog.sourceName },
+      { title: 'Hidden publishing group', sourceName: catalog.names[2] },
+    ].map(({ title, sourceName }) => {
+      const entry = { title, path: catalog.album.replace(catalog.sourceName, sourceName) }
+      if (view === 'history') return entry
+      const signer = CID.parse(sourceName, base36).toString()
+      return { ...entry, album: { signer, identity: 'edition-0', version: 1 } }
+    })
     const key = 'otakuroom-' + view
     await page.addInitScript(({ entries, key }) => {
       localStorage.setItem(key, JSON.stringify(entries))

@@ -9,7 +9,7 @@ export interface AccountStorage {
 export type SavedAccount = { userId: string; signInId: string }
 export type AccountRecord = { installationId: string } & (
   | { phase: 'new' | 'signed-out' }
-  | { phase: 'creating'; creationPeerId?: string }
+  | { phase: 'creating'; creationPeerId: string }
   | { phase: 'saved'; account: SavedAccount }
 )
 
@@ -28,7 +28,7 @@ export async function readAccount(storage: AccountStorage): Promise<AccountRecor
   const invalid = new Error('Invalid local account record.')
   const { installationId, phase, creationPeerId, account } = JSON.parse(raw) ?? {}
   if (!installationId || typeof installationId !== 'string') throw invalid
-  if (creationPeerId !== undefined && !validPeer(creationPeerId)) throw invalid
+  if ((phase === 'creating' || creationPeerId !== undefined) && !validPeer(creationPeerId)) throw invalid
   if (account !== undefined && (!account?.userId || typeof account.userId !== 'string' ||
       !validSignInId(account.signInId) || (phase !== 'saved' && phase !== 'signed-out'))) throw invalid
 
@@ -37,7 +37,6 @@ export async function readAccount(storage: AccountStorage): Promise<AccountRecor
     case 'signed-out':
       return { installationId, phase }
     case 'creating':
-      // Older markers without a peer must stay uncertain.
       return { installationId, phase, creationPeerId }
     case 'saved':
       if (!account) throw invalid

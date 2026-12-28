@@ -1,15 +1,25 @@
+import { createHash } from 'node:crypto'
+import { create } from 'multiformats/hashes/digest'
 import { afterEach, expect, it, vi } from 'vitest'
 import { computed } from 'vue'
 import { peerIdFromString } from '@libp2p/peer-id'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
+import { historyAlbumKey } from '../../src/app/links'
 
 const storageKey = (userId: string) => 'otakuroom-last-read-v1:' + JSON.stringify(userId)
 const source = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
 const other = 'k51qzi5uqu5diawzktwy3wpi6urg11uya4ykceva88yde9j44fzcalo4nspjga'
+const fixtureAlbum = (title: string) => /^baf|^Qm/.test(title)
+  ? title : CID.createV1(0x55, create(0x12, createHash('sha256').update(title).digest())).toString()
+const edition = { signer: source, identity: 'series', version: 1 }
+const publicationFor = (sourceName: string, album: string, binding = edition) =>
+  ({ sourceName, ipfsHash: fixtureAlbum(album), ...binding })
 const entry = (scene: string, album='album', name=source) => ({
-  path: '/album/view/' + album + '/scene/' + scene + '?source=' + name, title: scene,
+  path: '/album/view/' + fixtureAlbum(album) + '/scene/' + scene + '?source=' + name, title: scene,
 })
+
+const signed = (row: ReturnType<typeof entry>) => ({ ...row, edition })
 
 function storage(initial: Record<string,unknown> = {}) {
   const values = new Map(Object.entries(initial).map(([userId,value])=>[storageKey(userId),JSON.stringify(value)]))
@@ -27,16 +37,16 @@ it('keeps only the latest successfully opened scene per account and album, separ
   const library = await import('../../src/records/storage')
   library.remember(entry('metadata'))
   expect(library.lastReadFor('account-a')).toBeUndefined()
-  library.rememberLastRead('account-a', entry('one'))
-  library.rememberLastRead('account-b', entry('two'))
-  library.rememberLastRead('account-a', entry('three'))
+  library.rememberLastRead('account-a', entry('one'), edition)
+  library.rememberLastRead('account-b', entry('two'), edition)
+  library.rememberLastRead('account-a', entry('three'), edition)
   expect(library.lastReadFor('account-a')).toEqual(entry('three'))
   expect(library.lastReadFor('account-b')).toEqual(entry('two'))
   expect(library.lastReadFor('account-c')).toBeUndefined()
-  expect(JSON.parse(values.get(storageKey('account-a'))!)).toEqual(entry('three'))
-  expect(JSON.parse(values.get(storageKey('account-b'))!)).toEqual(entry('two'))
+  expect(JSON.parse(values.get(storageKey('account-a'))!)).toEqual(signed(entry('three')))
+  expect(JSON.parse(values.get(storageKey('account-b'))!)).toEqual(signed(entry('two')))
   expect(library.history.value).toEqual([entry('metadata')])
-  library.forgetLastRead('account-a')
+  library.forgetLastRead('account-a', () => true)
   expect(library.lastReadFor('account-a')).toBeUndefined()
   expect(library.lastReadFor('account-b')).toEqual(entry('two'))
   expect(values.has(storageKey('account-a'))).toBe(false)
@@ -50,14 +60,14 @@ it('rejects paths without a verified scene source hint and uses independent enco
   const library = await import('../../src/records/storage')
   expect(library.lastReadFor('missing-source')).toBeUndefined()
   expect(library.lastReadFor('not-scene')).toBeUndefined()
-  library.rememberLastRead('a:b',entry('one'))
-  library.rememberLastRead('a%3Ab',entry('two'))
-  expect(JSON.parse(values.get(storageKey('a:b'))!)).toEqual(entry('one'))
-  expect(JSON.parse(values.get(storageKey('a%3Ab'))!)).toEqual(entry('two'))
+  library.rememberLastRead('a:b',entry('one'), edition)
+  library.rememberLastRead('a%3Ab',entry('two'), edition)
+  expect(JSON.parse(values.get(storageKey('a:b'))!)).toEqual(signed(entry('one')))
+  expect(JSON.parse(values.get(storageKey('a%3Ab'))!)).toEqual(signed(entry('two')))
 })
 
 it('keeps other known in-memory positions if persistence is unavailable', async () => {
-  storage({'account-a':entry('one')})
+  storage({'account-a':signed(entry('one'))})
   const library = await import('../../src/records/storage')
   expect(library.lastReadFor('account-a')).toEqual(entry('one'))
   vi.stubGlobal('localStorage', {
@@ -65,16 +75,16 @@ it('keeps other known in-memory positions if persistence is unavailable', async 
     setItem: () => { throw Error('storage unavailable') },
     removeItem: () => { throw Error('storage unavailable') },
   })
-  library.rememberLastRead('account-b',entry('two'))
+  library.rememberLastRead('account-b',entry('two'), edition)
   expect(library.lastReadFor('account-a')).toEqual(entry('one'))
   expect(library.lastReadFor('account-b')).toEqual(entry('two'))
-  library.forgetLastRead('account-b')
+  expect(library.forgetLastRead('account-b', () => true)).toBe(false)
   expect(library.lastReadFor('account-a')).toEqual(entry('one'))
-  expect(library.lastReadFor('account-b')).toBeUndefined()
+  expect(library.lastReadFor('account-b')).toEqual(entry('two'))
 })
 
 it('never overwrites or resurrects another account when tabs have delayed storage events', async () => {
-  const values=storage({'account-a':entry('one'),'account-b':entry('two')})
+  const values=storage({'account-a':signed(entry('one')),'account-b':signed(entry('two'))})
   const events: ((event: Pick<StorageEvent,'key'|'newValue'>)=>void)[]=[]
   vi.stubGlobal('window',{addEventListener:(type:string,listener:typeof events[number])=>{
     if(type==='storage') events.push(listener)
@@ -91,15 +101,15 @@ it('never overwrites or resurrects another account when tabs have delayed storag
   }
   const visibleA=computed(()=>tabA.lastReadFor('account-a'))
   expect(visibleA.value).toEqual(entry('one'))
-  tabA.forgetLastRead('account-a')
+  tabA.forgetLastRead('account-a', () => true)
   expect(visibleA.value).toBeUndefined()
-  tabB.rememberLastRead('account-b',entry('three'))
+  tabB.rememberLastRead('account-b',entry('three'), edition)
   expect(values.has(storageKey('account-a'))).toBe(false)
-  expect(JSON.parse(values.get(storageKey('account-b'))!)).toEqual(entry('three'))
+  expect(JSON.parse(values.get(storageKey('account-b'))!)).toEqual(signed(entry('three')))
 
-  tabA.rememberLastRead('account-a',entry('four'))
-  tabB.forgetLastRead('account-b')
-  expect(JSON.parse(values.get(storageKey('account-a'))!)).toEqual(entry('four'))
+  tabA.rememberLastRead('account-a',entry('four'), edition)
+  tabB.forgetLastRead('account-b', () => true)
+  expect(JSON.parse(values.get(storageKey('account-a'))!)).toEqual(signed(entry('four')))
   expect(values.has(storageKey('account-b'))).toBe(false)
   // An old clear event arrives after a newer save. Read the current value, not the event's stale payload.
   events[1]({key:storageKey('account-a'),newValue:null})
@@ -109,64 +119,65 @@ it('never overwrites or resurrects another account when tabs have delayed storag
 })
 
 it('remembers the most recent scene of 24 distinct albums, promoting revisits and separating sources', async () => {
-  const values = storage({ a:entry('old') })
+  const values = storage({ a:signed(entry('old')) })
   const library = await import('../../src/records/storage')
-  library.rememberLastRead('a',entry('elsewhere','album',other))
-  library.rememberLastRead('a',entry('new'))
-  expect(library.lastReadForAlbum('a',other,'album')).toEqual(entry('elsewhere','album',other))
-  expect(library.lastReadForAlbum('b',other,'album')).toBeUndefined()
-  for (let i=0;i<22;i++) library.rememberLastRead('a',entry('page','book'+i))
-  library.rememberLastRead('a',entry('latest','book0'))
-  library.rememberLastRead('a',entry('next','book22'))
+  library.rememberLastRead('a',entry('elsewhere','album',other), edition)
+  library.rememberLastRead('a',entry('new'), edition)
+  expect(library.lastReadForAlbum('a', publicationFor(other, 'album'))).toEqual(entry('elsewhere','album',other))
+  expect(library.lastReadForAlbum('b', publicationFor(other, 'album'))).toBeUndefined()
+  for (let i=0;i<22;i++) library.rememberLastRead('a',entry('page','book'+i), edition)
+  library.rememberLastRead('a',entry('latest','book0'), edition)
+  library.rememberLastRead('a',entry('next','book22'), edition)
   expect(JSON.parse(values.get(storageKey('a'))!).previous).toHaveLength(23)
   vi.resetModules()
   const reloaded = await import('../../src/records/storage')
-  expect(reloaded.lastReadForAlbum('a',other,'album')).toBeUndefined()
-  expect(reloaded.lastReadForAlbum('a',source,'album')).toEqual(entry('new'))
-  expect(reloaded.lastReadForAlbum('a',source,'book0')).toEqual(entry('latest','book0'))
+  expect(reloaded.lastReadForAlbum('a', publicationFor(other, 'album'))).toBeUndefined()
+  expect(reloaded.lastReadForAlbum('a', publicationFor(source, 'album'))).toEqual(entry('new'))
+  expect(reloaded.lastReadForAlbum('a', publicationFor(source, 'book0'))).toEqual(entry('latest','book0'))
   expect(reloaded.lastReadFor('a')).toEqual(entry('next','book22'))
 })
 
 it('filters and clears in-scope positions anywhere in the list without reviving stale entries from another tab', async () => {
-  const values = storage({ a:entry('old') })
+  const values = storage({ a:signed(entry('old')) })
   const library = await import('../../src/records/storage')
   const allowed = (path:string) => path.endsWith('?source='+source)
   const foreign = entry('other','album',other)
-  library.rememberLastRead('a',foreign)
+  library.rememberLastRead('a',foreign,edition)
   expect(library.lastReadFor('a',allowed)).toEqual(entry('old'))
   library.forgetLastRead('a',allowed)
   expect(library.lastReadFor('a',allowed)).toBeUndefined()
-  expect(JSON.parse(values.get(storageKey('a'))!)).toEqual(foreign)
-  library.rememberLastRead('a',entry('new'))
+  expect(JSON.parse(values.get(storageKey('a'))!)).toEqual(signed(foreign))
+  library.rememberLastRead('a',entry('new'), edition)
   library.forgetLastRead('a',allowed)
   expect(library.lastReadFor('a')).toEqual(foreign)
-  values.set(storageKey('a'),JSON.stringify(entry('from-tab')))
-  library.rememberLastRead('a',entry('page','book'))
-  expect(library.lastReadForAlbum('a',source,'album')).toEqual(entry('from-tab'))
-  expect(library.lastReadForAlbum('a',other,'album')).toBeUndefined()
+  values.set(storageKey('a'),JSON.stringify(signed(entry('from-tab'))))
+  library.rememberLastRead('a',entry('page','book'), edition)
+  expect(library.lastReadForAlbum('a', publicationFor(source, 'album'))).toEqual(entry('from-tab'))
+  expect(library.lastReadForAlbum('a', publicationFor(other, 'album'))).toBeUndefined()
 })
 
-it('ignores malformed and duplicate positions and retains only path and title on the next save', async () => {
-  const first = entry('one')
-  const second = entry('two','book')
-  const values = storage({ a:{ ...first, extra:123, previous:[
-    null, entry('duplicate'), { ...second, path:second.path+'&other=value' },
-    { ...second, title:5 }, { ...second, extra:456 }, entry('stale','book'),
-  ] } })
+it('retains unrelated data and compacts only supported positions on the next save', async () => {
+  const first = { ...signed(entry('one')), extra: 123 }
+  const second = { ...signed(entry('two', 'book')), extra: 456 }
+  const inactive = [null, entry('duplicate'), { ...second, path: second.path + '&other=value' },
+    { ...second, title: 5 }]
+  const values = storage({ a: { ...first, previous: [...inactive, second, signed(entry('stale', 'book'))] } })
   const library = await import('../../src/records/storage')
-  expect(library.lastReadForAlbum('a',source,'book')).toEqual(second)
-  library.rememberLastRead('a',entry('latest','new'))
-  expect(JSON.parse(values.get(storageKey('a'))!)).toEqual({ ...entry('latest','new'), previous:[first,second] })
+  expect(library.lastReadForAlbum('a', publicationFor(source, 'book'))).toEqual(entry('two', 'book'))
+  library.rememberLastRead('a', entry('latest', 'new'), edition)
+  expect(JSON.parse(values.get(storageKey('a'))!)).toEqual({
+    ...signed(entry('latest', 'new')), previous: [first, ...inactive, second],
+  })
 })
 
 it('keeps multiple positions in memory if the browser denies persistence', async () => {
   storage()
   vi.stubGlobal('localStorage',{getItem:()=>null,setItem:()=>{ throw Error('quota') }})
   const library = await import('../../src/records/storage')
-  library.rememberLastRead('a',entry('one'))
-  library.rememberLastRead('a',entry('two','book'))
-  expect(library.lastReadForAlbum('a',source,'album')).toEqual(entry('one'))
-  library.forgetLastRead('a',path=>path.includes('/book/'))
+  library.rememberLastRead('a',entry('one'), edition)
+  library.rememberLastRead('a',entry('two','book'), edition)
+  expect(library.lastReadForAlbum('a', publicationFor(source, 'album'))).toEqual(entry('one'))
+  library.forgetLastRead('a',path=>path.includes('/' + fixtureAlbum('book') + '/'))
   expect(library.lastReadFor('a')).toEqual(entry('one'))
 })
 
@@ -177,7 +188,7 @@ const album = CID.createV0(await sha256.digest(new TextEncoder().encode('one alb
 const book = album.toV1().toString()
 const otherBook = CID.createV1(0x55, album.multihash).toString()
 
-it('resumes a signed album only in the same edition while retaining v1 bookmarks and order', async () => {
+it('resumes only complete matching editions while retaining unsupported records on disk', async () => {
   const legacy = entry('old', otherBook)
   const values = storage({ a:legacy })
   const library = await import('../../src/records/storage')
@@ -194,15 +205,15 @@ it('resumes a signed album only in the same edition while retaining v1 bookmarks
   const reloaded = await import('../../src/records/storage')
   expect(reloaded.lastReadFor('a')).toEqual(second)
   expect(reloaded.lastReadFor('a', allowed)).toEqual(first)
-  expect(reloaded.lastReadForAlbum('a', source, otherBook, edition)).toEqual(legacy)
-  expect(reloaded.lastReadForAlbum('a', source, book, edition)).toEqual(first)
-  for (const change of [{ signer:other }, { identity:'autumn' }, { version:3 }, { signer:undefined }]) {
-    expect(reloaded.lastReadForAlbum('a', source, book, { ...edition, ...change })).toBeUndefined()
+  expect(reloaded.lastReadForAlbum('a', publicationFor(source, otherBook, edition))).toBeUndefined()
+  expect(reloaded.lastReadForAlbum('a', publicationFor(source, book, edition))).toEqual(first)
+  for (const change of [{ signer:other }, { identity:'autumn' }, { version:3 }, { signer:'' }]) {
+    expect(reloaded.lastReadForAlbum('a', publicationFor(source, book, { ...edition, ...change }))).toBeUndefined()
   }
   const next = { ...edition, version:3 }
   const latest = entry('third', book)
   reloaded.rememberLastRead('a', latest, next)
-  expect(reloaded.lastReadForAlbum('a', source, book, edition)).toBeUndefined()
+  expect(reloaded.lastReadForAlbum('a', publicationFor(source, book, edition))).toBeUndefined()
   expect(JSON.parse(values.get(storageKey('a'))!)).toEqual({
     ...latest, edition:next, previous:[{ ...second, edition }, legacy],
   })
@@ -213,28 +224,27 @@ it('retains edition checks through a scoped clear and rejects incomplete edition
   const first = entry('first', book)
   const invalid = { ...first, edition:{ ...edition, version:'2' } }
   const values = storage({
-    a:{ ...entry('other', book, other), previous:[{ ...first, edition }] },
+    a:{ ...signed(entry('other', book, other)), previous:[{ ...first, edition }] },
     b:{ ...invalid, previous:[entry('old', otherBook)] },
   })
   const library = await import('../../src/records/storage')
   expect(library.forgetLastRead('a', path => !allowed(path))).toBe(true)
   expect(JSON.parse(values.get(storageKey('a'))!)).toEqual({ ...first, edition })
-  expect(library.lastReadForAlbum('a', source, book, { ...edition, version:3 })).toBeUndefined()
-  expect(library.lastReadForAlbum('a', source, book, edition)).toEqual(first)
-  expect(library.lastReadForAlbum('b', source, book, edition)).toBeUndefined()
-  expect(library.lastReadFor('b')).toEqual(entry('old', otherBook))
+  expect(library.lastReadForAlbum('a', publicationFor(source, book, { ...edition, version:3 }))).toBeUndefined()
+  expect(library.lastReadForAlbum('a', publicationFor(source, book, edition))).toEqual(first)
+  expect(library.lastReadForAlbum('b', publicationFor(source, book, edition))).toBeUndefined()
+  expect(library.lastReadFor('b')).toBeUndefined()
 
   const next = { ...edition, version:3 }
   const recent = entry('recent', book)
   vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw Error('quota') })
   library.rememberLastRead('a', recent, next)
-  expect(library.lastReadForAlbum('a', source, book, next)).toEqual(recent)
-  expect(library.lastReadForAlbum('a', source, book, edition)).toBeUndefined()
+  expect(library.lastReadForAlbum('a', publicationFor(source, book, next))).toEqual(recent)
+  expect(library.lastReadForAlbum('a', publicationFor(source, book, edition))).toBeUndefined()
   expect(JSON.parse(values.get(storageKey('a'))!)).toEqual({ ...first, edition })
 })
 
 it('groups only unambiguous IPNS and album identities regardless of scene selection', async () => {
-  const {historyAlbumKey} = await import('../../src/records/storage')
   const path = '/album/view/'+book
   const key = path+'?source='+source
   expect(historyAlbumKey(key)).toBe(key)
@@ -242,7 +252,7 @@ it('groups only unambiguous IPNS and album identities regardless of scene select
   expect(historyAlbumKey(path+'?scene=last&source=/ipns/'+peerIdFromString(source))).toBe(key)
   expect(historyAlbumKey(entry('first',book,other).path)).toBe(path+'?source='+other)
   expect(historyAlbumKey(entry('first',otherBook).path)).toBe('/album/view/'+otherBook+'?source='+source)
-  for (const invalid of [path, key+'&source='+other, '/source/view/'+source, entry('one').path,
+  for (const invalid of [path, key+'&source='+other, '/source/view/'+source, '/album/view/invalid/scene/one?source=' + source,
     entry('one',book,'invalid').path, entry('one',CID.createV1(0x71,album.multihash).toString()).path]) {
     expect(historyAlbumKey(invalid)).toBeUndefined()
   }
@@ -276,7 +286,7 @@ it('evicts the least recent book only after all hundred slots hold different boo
 
 it('restores and clears the selected book across legacy links without touching other records', async () => {
   const foreign = entry('one',book,other), current = entry('one',book)
-  const values = storage({a:{...current,previous:[foreign]},b:current})
+  const values = storage({a:{...signed(current),previous:[signed(foreign)]},b:signed(current)})
   const scenes = Array.from({length:101},(_,i)=>entry('s'+i,book))
   const old = {path:'/album/view/'+album.toString()+'?source='+source,title:'album'}
   const unknown = {path:'/album/view/'+book,title:'old link'}
@@ -284,11 +294,11 @@ it('restores and clears the selected book across legacy links without touching o
   vi.stubGlobal('window',{addEventListener:vi.fn()})
   const library = await import('../../src/records/storage')
   library.restoreLibrary(new AbortController().signal)
-  const visible = [...scenes.slice(0,98),foreign,unknown]
+  const visible = [...scenes.slice(0,99),foreign]
   expect(library.history.value).toEqual(visible)
   expect(library.clearHistory(()=>false)).toBe(true)
   expect(library.history.value).toEqual(visible)
-  const sameBook = (path:string) => library.historyAlbumKey(path) === '/album/view/'+book+'?source='+source
+  const sameBook = (path:string) => historyAlbumKey(path) === '/album/view/'+book+'?source='+source
   expect(library.clearHistory(sameBook)).toBe(true)
   expect(library.forgetLastRead('a',sameBook)).toBe(true)
   expect(JSON.parse(values.get(historyKey)!)).toEqual([foreign,unknown])
@@ -297,20 +307,20 @@ it('restores and clears the selected book across legacy links without touching o
 })
 
 it('keeps history and progress visible until each removal succeeds', async () => {
-  const values = storage({ a:entry('one'), b:entry('other') })
+  const values = storage({ a:signed(entry('one')), b:signed(entry('other')) })
   const library = await import('../../src/records/storage')
   library.remember(entry('metadata'))
   expect(library.lastReadFor('a')).toEqual(entry('one'))
   const denied = () => { throw Error('denied') }
   const remove = vi.spyOn(localStorage,'removeItem').mockImplementationOnce(denied).mockImplementationOnce(denied)
-  expect(library.clearHistory()).toBe(false)
-  expect(library.forgetLastRead('a')).toBe(false)
+  expect(library.clearHistory(() => true)).toBe(false)
+  expect(library.forgetLastRead('a', () => true)).toBe(false)
   expect(library.history.value).toEqual([entry('metadata')])
   expect(library.lastReadFor('a')).toEqual(entry('one'))
-  expect(library.clearHistory()).toBe(true)
+  expect(library.clearHistory(() => true)).toBe(true)
   expect(library.history.value).toEqual([])
   expect(library.lastReadFor('a')).toEqual(entry('one'))
-  expect(library.forgetLastRead('a')).toBe(true)
+  expect(library.forgetLastRead('a', () => true)).toBe(true)
   expect(library.lastReadFor('a')).toBeUndefined()
   expect(Array.from(values.keys())).toEqual([storageKey('b')])
   expect(remove).toHaveBeenCalledTimes(4)
@@ -318,7 +328,7 @@ it('keeps history and progress visible until each removal succeeds', async () =>
 
 it('preserves hidden rows and fields when a scoped removal fails and is retried', async () => {
   const external = {...entry('external','book',other),extra:123}
-  const values = storage({a:{...entry('one'),previous:[external]}})
+  const values = storage({a:{...signed(entry('one')),previous:[signed(external)]}})
   const library = await import('../../src/records/storage')
   library.remember(entry('metadata'))
   values.set(historyKey,JSON.stringify([entry('metadata'),external]))
@@ -335,11 +345,11 @@ it('preserves hidden rows and fields when a scoped removal fails and is retried'
   }
   expect(set).toHaveBeenCalledTimes(4)
   expect(JSON.parse(values.get(historyKey)!)).toEqual([external])
-  expect(JSON.parse(values.get(storageKey('a'))!)).toEqual(external)
+  expect(JSON.parse(values.get(storageKey('a'))!)).toEqual(signed(external))
 })
 
 it('never clears unreadable scoped records from a cached subset', async () => {
-  const values = storage({ a:entry('one') })
+  const values = storage({ a:signed(entry('one')) })
   const library = await import('../../src/records/storage')
   library.remember(entry('metadata'))
   expect(library.lastReadFor('a')).toEqual(entry('one'))
@@ -361,15 +371,15 @@ it('never clears unreadable scoped records from a cached subset', async () => {
 
 it('filters memory and disk independently when a newer position could not be saved', async () => {
   const external = entry('external','book',other)
-  const values = storage({a:{...entry('old'),previous:[external]}})
+  const values = storage({a:{...signed(entry('old')),previous:[signed(external)]}})
   const library = await import('../../src/records/storage')
   vi.spyOn(localStorage,'setItem').mockImplementationOnce(()=>{ throw Error('quota') })
   const recent = entry('recent','book',other)
-  library.rememberLastRead('a',recent)
+  library.rememberLastRead('a',recent,edition)
   expect(library.forgetLastRead('a',allowed)).toBe(true)
   expect(library.lastReadFor('a')).toEqual(recent)
   expect(library.lastReadFor('a',allowed)).toBeUndefined()
-  expect(JSON.parse(values.get(storageKey('a'))!)).toEqual(external)
+  expect(JSON.parse(values.get(storageKey('a'))!)).toEqual(signed(external))
 })
 
 it('detects a newer history or current account position before retrying',async()=>{

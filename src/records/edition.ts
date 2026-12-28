@@ -1,9 +1,9 @@
 import { computed } from 'vue'
-import { albumPath, historyAlbumKey, parseShare } from '../app/links'
+import { albumPath, historyAlbumKey } from '../app/links'
 import { loadSource, loadSourceNames, sourceCatalogRevision, type SourceView } from '../app/runtime'
 import type { PublicationSource, PublicAlbum, PublicScene } from '../catalog/publications'
 import { isTransientRead } from '../network/read-retry'
-import { albumSource, favoriteAlbumKey, favorites, matchingFavorite, sameFavoriteAlbum, type FavoriteEntry } from './storage'
+import { favoriteAlbumKey, favoriteSource, favorites, isFavorite, matchingFavorite, sameFavoriteAlbum, type FavoriteEntry } from './storage'
 import { currentPath, readPublication, rememberArtwork, rememberSource } from '../catalog/snapshots'
 
 export function sourceEntry(source: PublicationSource): FavoriteEntry {
@@ -16,11 +16,10 @@ export function albumEntry(album: PublicAlbum, scene?: PublicScene, signedPath?:
   const path = albumPath(album.ipfsHash, album.sourceName, scene?.identity)
   const title = album.name || album.ipfsHash
   if (scene) return { path, title: title + ' · ' + (scene.bookmark || scene.identity) }
-  return favoriteEntry(path, title, album)
+  return favoriteEntry(path, album)
 }
 
-export function favoriteEntry(path: string, title: string, album?: PublicAlbum): FavoriteEntry {
-  if (!album?.signer) return { path, title }
+export function favoriteEntry(path: string, album: PublicAlbum): FavoriteEntry {
   return {
     path, title: album.name || album.ipfsHash,
     album: { signer: album.signer, version: album.version, identity: album.identity },
@@ -36,7 +35,7 @@ export type FollowChoice =
 /** Decide locally. Titles may change or be shared by unrelated publications. */
 export function followChoice(entry: FavoriteEntry): FollowChoice {
   const key = favoriteAlbumKey(entry.path)
-  if (parseShare(entry.path) !== entry.path || (entry.album !== undefined && (!key || !albumSource(entry)))) {
+  if (!isFavorite(entry)) {
     return { action: 'conflict' }
   }
 
@@ -45,7 +44,6 @@ export function followChoice(entry: FavoriteEntry): FollowChoice {
   if (!saved) return { action: 'add' }
   if (saved.album === undefined) return { action: 'remove', saved }
 
-  // Damaged edition metadata must never be mistaken for an old plain bookmark.
   const prior = favoriteAlbumKey(saved.path)
   if (!prior || !saved.album || !entry.album || !sameFavoriteAlbum(saved, entry)) return { action: 'conflict' }
   if (prior === key) {
@@ -58,10 +56,6 @@ export function followChoice(entry: FavoriteEntry): FollowChoice {
 export function previousEdition(target: FavoriteEntry) {
   const choice = followChoice(target)
   if (choice.action === 'update') return choice.saved
-}
-
-export function favoriteSource(saved: FavoriteEntry) {
-  return historyAlbumKey(saved.path) ? albumSource(saved) : undefined
 }
 
 // A directory can retain either row when a CID has conflicting signed metadata.
@@ -93,7 +87,7 @@ export function inspectEdition(saved: FavoriteEntry, view: SourceView): 'current
   if (path !== historyAlbumKey(path)) return 'unverified'
   if (path === key) return 'current'
   if (candidate.version <= prior.version) return 'unverified'
-  return favoriteEntry(path, candidate.name, candidate)
+  return favoriteEntry(path, candidate)
 }
 
 type EditionGroup = Map<FavoriteEntry, string>
@@ -105,7 +99,7 @@ export function groupEditions(entries: readonly FavoriteEntry[]) {
     const key = historyAlbumKey(entry.path)
     if (!key) continue
     if (entry.album !== undefined) {
-      const name = albumSource(entry)
+      const name = favoriteSource(entry)
       if (!name) continue
       if (!groups.has(name)) groups.set(name, new Map())
       groups.get(name)!.set(entry, key)

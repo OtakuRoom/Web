@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { catalogModule, serveCatalog, sourcePath } from './catalog-fixture'
 import { fixtureCid, purchases, sourceName } from './reader-actions'
+import { fixtureSigner } from './reader-fixture'
 
 const phone = { width: 390, height: 844 }
 const desktop = { width: 1440, height: 900 }
@@ -11,12 +12,15 @@ const titles = (page: Page) => page.locator('.album-grid .gallery-link strong')
 const pathFor = (i: number, scene = false) => '/album/view/' + fixtureCid(sourceName + '/album-' + i) +
   (scene ? '/scene/one' : '') + '?source=' + sourceName
 
-async function records(page: Page, favorites: string[], visits: string[]) {
-  await page.addInitScript(({ favorites, visits }) => {
-    const entries = (paths: string[]) => paths.map(path => ({ path, title: 'Saved title' }))
-    localStorage.setItem('otakuroom-favorites', JSON.stringify(entries(favorites)))
-    localStorage.setItem('otakuroom-history', JSON.stringify(entries(visits)))
-  }, { favorites, visits })
+function favorite(index: number) {
+  return { path: pathFor(index), title: 'Saved title', album: { signer: fixtureSigner, identity: 'album-' + index, version: 1 } }
+}
+
+async function records(page: Page, favorites: (number | string)[], visits: string[]) {
+  await page.addInitScript(({ followed, visits }) => {
+    localStorage.setItem('otakuroom-favorites', JSON.stringify(followed))
+    localStorage.setItem('otakuroom-history', JSON.stringify(visits.map(path => ({ path, title: 'Saved title' }))))
+  }, { followed: favorites.map(entry => typeof entry === 'number' ? favorite(entry) : { path: entry, title: 'Saved title' }), visits })
 }
 
 test.afterEach(async ({ page }) => {
@@ -112,7 +116,7 @@ test('history waits for its own first result, including a failed manifest and re
 })
 
 test('an already loaded match appears if a record change empties the current list', async ({ page }) => {
-  await records(page, [pathFor(0), pathFor(9)], [])
+  await records(page, [0, 9], [])
   const body = await catalogModule([{ name: '小岛', albums: albums(10) }], `
     progress({ ...view, albums: view.albums.slice(0, 9), partial: true })
     await new Promise(resolve => window.finishRead = resolve)
@@ -125,11 +129,11 @@ test('an already loaded match appears if a record change empties the current lis
   await page.evaluate(() => Reflect.get(window, 'finishRead')())
   await expect(page.locator('.catalog-new-results')).toBeVisible()
   await expect(titles(page)).toHaveText(['画集 0'])
-  await page.evaluate(path => {
+  await page.evaluate(row => {
     const key = 'otakuroom-favorites'
-    localStorage.setItem(key, JSON.stringify([{ path, title: 'Updated' }]))
+    localStorage.setItem(key, JSON.stringify([row]))
     dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }))
-  }, pathFor(9))
+  }, favorite(9))
   await expect(titles(page)).toHaveText(['画集 9'])
   await expect(page.locator('.catalog-new-results')).toHaveCount(0)
 })
@@ -150,7 +154,7 @@ test('a release shelf excludes undated albums even when they are the only search
 
 test('section pagination, return, explicit sort and random use the same eligible albums', async ({ page }) => {
   await page.setViewportSize(desktop)
-  await records(page, Array.from({ length: 62 }, (_, i) => pathFor(i + 4)), [])
+  await records(page, Array.from({ length: 62 }, (_, i) => i + 4), [])
   await serveCatalog(page, await catalogModule([{ name: '小岛', albums: albums(80) }]), 'cn')
   await page.goto('/categories/all')
   await page.locator('[data-place=all-watchlist]').click()
@@ -184,7 +188,7 @@ test('section pagination, return, explicit sort and random use the same eligible
 
 test('global search intersects records with source filters, deduplicates scenes and restores the scope', async ({ page }) => {
   await page.setViewportSize(desktop)
-  await records(page, [sourcePath, pathFor(1), pathFor(1, true), pathFor(3)], [pathFor(2), pathFor(2, true)])
+  await records(page, [sourcePath, 1, pathFor(1, true), 3], [pathFor(2), pathFor(2, true)])
   const body = await catalogModule([{ name: '小岛', albums: albums(5) }, { name: '山谷', albums: albums(5) }])
   await serveCatalog(page, body, 'cn')
   await page.goto('/search')

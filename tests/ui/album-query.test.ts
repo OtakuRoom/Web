@@ -10,7 +10,7 @@ const source: PublicationSource = {
 function entry(name: string, extra: Partial<PublicAlbum>, parent = source): AlbumEntry {
   return { source: parent, album: {
     name, identity: name, ipfsHash: 'bafy-' + name, version: 1, thumbnailPath: '',
-    sourceName: parent.sourceName, sceneNum: 12, systemTagIds: [0], customTagKeys: [], ...extra,
+    sourceName: parent.sourceName, signer: parent.sourceName, sceneNum: 12, systemTagIds: [0], customTagKeys: [], ...extra,
   } }
 }
 const entries = [

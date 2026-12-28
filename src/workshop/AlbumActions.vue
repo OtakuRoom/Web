@@ -60,7 +60,7 @@ watch(links, value => { if (!value) close() })
 
 function open(item: AlbumEntry, anchor: HTMLButtonElement) {
   if (!anchor.isConnected || menu.value) return
-  menu.value = { item, anchor, entry: favoriteEntry(pathFor(item), item.album.name, item.album) }
+  menu.value = { item, anchor, entry: favoriteEntry(pathFor(item), item.album) }
   if (!links.value) close()
 }
 defineExpose({ open, watchlist: actions, selectSource })

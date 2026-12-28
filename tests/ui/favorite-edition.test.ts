@@ -2,8 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { loadSource, loadSourceNames, sourceCatalogRevision, type SourceView } from '../../src/app/runtime'
-import { favoriteEntry, favoriteSource, galleryWatchlist, inspectEdition, verifyEdition } from '../../src/records/edition'
-import { favorites } from '../../src/records/storage'
+import { favoriteEntry, galleryWatchlist, inspectEdition, verifyEdition } from '../../src/records/edition'
+import { favoriteSource, favorites } from '../../src/records/storage'
 
 vi.mock('../../src/app/runtime', () => ({
   loadSource:vi.fn(), loadSourceNames:vi.fn(), sourceCatalogRevision:{value:0},
@@ -46,7 +46,7 @@ it('offers the signed new name and distinguishes an unchanged CID from an update
 it('uses the same untitled fallback when updating from a CIDv0 detail link',async()=>{
   const cid = CID.parse(latest).toV0().toString()
   const untitled = {...album,name:''}
-  const fromDetail = favoriteEntry(path(cid),cid,untitled)
+  const fromDetail = favoriteEntry(path(cid),untitled)
   vi.mocked(loadSourceNames).mockResolvedValue([sourceName])
   vi.mocked(loadSource).mockResolvedValue({...view,albums:[untitled]})
   expect(fromDetail.title).toBe(latest)
@@ -143,9 +143,9 @@ it('projects signed updates in saved order across sources without reading or cha
   expect(galleryWatchlist([view])).toEqual({ paths: new Set([after.path]), updates: new Set() })
 })
 
-it('keeps exact CID aliases, old plain links and scene bookmarks, without upgrading them by title', () => {
+it('keeps signed CID aliases and scene bookmarks independent without upgrading them by title', () => {
   const alias = path(CID.parse(old).toV0().toString())
-  const links = [{ path: alias, title: after.title }, { path: before.path + '&scene=one', title: after.title },
+  const links = [{ path: before.path + '&scene=one', title: after.title },
     { path: before.path.replace('?', '/scene/one?'), title: after.title }]
   for (const link of links) {
     favorites.value = [link, { path: '/source/view/' + sourceName, title: after.title }]
@@ -184,7 +184,7 @@ it('offers nothing from an incomplete, unsigned, ambiguous or mismatched snapsho
   }
   expect(galleryWatchlist([]).paths).toEqual(new Set([before.path]))
   expect(galleryWatchlist([view, view]).updates.size).toBe(0)
-  for (const duplicate of [before, after, { path: after.path, title: '' }]) {
+  for (const duplicate of [before, after, { ...after, title: '' }]) {
     favorites.value = [before, duplicate]
     expect(galleryWatchlist([view]).updates.size).toBe(0)
   }

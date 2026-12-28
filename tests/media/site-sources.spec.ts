@@ -16,6 +16,7 @@ const sceneId = await contentId('shared scene')
 const previewIds = await Promise.all(Array.from({length:8},(_,n)=>contentId('preview '+n)))
 const albumLink = '/album/view/'+cid+'?source='+own
 const sceneLink = '/album/view/'+cid+'/scene/one?source='+own
+const editionOf = (name: string) => ({ signer: CID.parse(name, base36).toString(), identity: cid, version: 1 })
 
 // Use synthetic policy, directory and account responses with real site settings,
 // saved preferences, grouping, links and browser tabs.
@@ -528,11 +529,12 @@ test('album history waits for the right account before showing progress or enabl
     `),
   }))
   const other=sceneLink.replace(own,official)
-  await page.addInitScript(({sceneLink,other})=>{
-    localStorage.setItem('otakuroom-history',JSON.stringify([{title:'风铃 · 场景',path:sceneLink}]))
-    localStorage.setItem('otakuroom-last-read-v1:"test-user"',JSON.stringify({title:'首个账号',path:sceneLink}))
-    localStorage.setItem('otakuroom-last-read-v1:"test-second-user"',JSON.stringify({title:'另一个账号',path:other}))
-  },{sceneLink,other})
+  await page.addInitScript(({ sceneLink, first, second }) => {
+    localStorage.setItem('otakuroom-history', JSON.stringify([{ title: '风铃 · 场景', path: sceneLink }]))
+    localStorage.setItem('otakuroom-last-read-v1:"test-user"', JSON.stringify(first))
+    localStorage.setItem('otakuroom-last-read-v1:"test-second-user"', JSON.stringify(second))
+  }, { sceneLink, first: { title: '首个账号', path: sceneLink, edition: editionOf(own) },
+    second: { title: '另一个账号', path: other, edition: editionOf(official) } })
   await page.goto('/history')
   const card=page.locator('.saved-list .record a')
   const resume=page.locator('.resume-link a')
@@ -567,14 +569,16 @@ for (const mode of ['ordinary','fixed','changed']) for (const failure of ['histo
     await prepare(context,fixed?{sources:[own]}:{},[own],true,'cn')
     await page.setViewportSize(fixed?{width:1440,height:900}:{width:390,height:844})
     const keys={history:'otakuroom-history',progress:'otakuroom-last-read-v1:"test-user"',other:'otakuroom-last-read-v1:"other"'}
-    const hidden={title:'其他源',path:sceneLink.replace(own,official)}
+    const hidden = { title: '其他源', path: sceneLink.replace(own, official) }
+    const hiddenPosition = { ...hidden, edition: editionOf(official) }
+    const saved = { title: '阅读位置', path: sceneLink, edition: editionOf(own), previous: fixed ? [hiddenPosition] : [] }
+    const otherPosition = { title: '其他账户', path: sceneLink, edition: editionOf(own) }
     await page.goto('/history')
-    await page.evaluate(({keys,hidden,albumLink,sceneLink,fixed})=>{
-      const items=fixed?[hidden]:[]
-      localStorage.setItem(keys.history,JSON.stringify([{title:'本机相册',path:albumLink},...items]))
-      localStorage.setItem(keys.progress,JSON.stringify({title:'阅读位置',path:sceneLink,previous:items}))
-      localStorage.setItem(keys.other,JSON.stringify({title:'其他账户',path:sceneLink}))
-    },{keys,hidden,albumLink,sceneLink,fixed})
+    await page.evaluate(({ keys, history, saved, otherPosition }) => {
+      localStorage.setItem(keys.history, JSON.stringify(history))
+      localStorage.setItem(keys.progress, JSON.stringify(saved))
+      localStorage.setItem(keys.other, JSON.stringify(otherPosition))
+    }, { keys, history: [{ title: '本机相册', path: albumLink }, ...(fixed ? [hidden] : [])], saved, otherPosition })
     await page.reload()
     const rows=page.locator('.saved-list a, .resume-link a')
     await expect(rows).toHaveCount(2)
@@ -615,7 +619,7 @@ for (const mode of ['ordinary','fixed','changed']) for (const failure of ['histo
       const second=await context.newPage()
       await second.goto('/history')
       const entry={path:failure==='history'?albumLink:sceneLink,title:'新记录'}
-      await second.evaluate(({key,data})=>localStorage.setItem(key,data),{key:keys[failure],data:JSON.stringify(failure==='history'?[entry]:entry)})
+      await second.evaluate(({key,data})=>localStorage.setItem(key,data),{key:keys[failure],data:JSON.stringify(failure==='history'?[entry]:{ ...entry, edition: editionOf(own) })})
     }
     await page.getByRole('button',{name:'重试'}).click()
     if(mode==='changed'){
@@ -630,7 +634,7 @@ for (const mode of ['ordinary','fixed','changed']) for (const failure of ['histo
       await expect(page.locator('.library-view .empty-state')).toBeVisible()
       expect(await page.evaluate(k=>[JSON.parse(localStorage.getItem(k.history)??'[]'),
         JSON.parse(localStorage.getItem(k.progress)??'null'),JSON.parse(localStorage.getItem(k.other)!)],keys))
-        .toEqual([fixed?[hidden]:[],fixed?hidden:null,{title:'其他账户',path:sceneLink}])
+        .toEqual([fixed ? [hidden] : [], fixed ? hiddenPosition : null, otherPosition])
     }
   })
 }
@@ -644,10 +648,14 @@ for (const mode of ['remove','retry','changed']) {
     const latest={title:'秋天 · 二',path:sceneLink.replace('/one?','/two?')}
     const sameTitle={...latest,path:latest.path.replace(own,official)}
     const keys=['otakuroom-history','otakuroom-last-read-v1:"test-user"','otakuroom-last-read-v1:"other"','otakuroom-favorites']
-    const history=[latest,first,album,sameTitle],progress={...latest,previous:[sameTitle]}
+    const history = [latest, first, album, sameTitle]
+    const lastPosition = { ...latest, edition: editionOf(own) }
+    const otherPosition = { ...sameTitle, edition: editionOf(official) }
+    const progress = { ...lastPosition, previous: [otherPosition] }
+    const favorites = [{ ...album, album: editionOf(own) }]
     await page.goto('/history')
     await page.evaluate(({keys,data})=>keys.forEach((key,i)=>localStorage.setItem(key,JSON.stringify(data[i]))),
-      {keys,data:[history,progress,latest,[album]]})
+      {keys,data:[history, progress, lastPosition, favorites]})
     await page.reload()
     const records=()=>page.evaluate(keys=>keys.map(key=>JSON.parse(localStorage.getItem(key)??'null')),keys)
     const row=page.locator('.saved-list li').filter({has:page.locator('a[href="'+latest.path+'"]')})
@@ -664,7 +672,7 @@ for (const mode of ['remove','retry','changed']) {
       await expect(detail).toBeVisible()
       await remove.click()
       await dialog.getByRole('button',{name:'取消'}).click()
-      expect(await records()).toEqual([history,progress,latest,[album]])
+      expect(await records()).toEqual([history, progress, lastPosition, favorites])
     }
     await remove.click()
     await expect(dialog).toBeVisible()
@@ -678,7 +686,7 @@ for (const mode of ['remove','retry','changed']) {
         }
       },keys[1])
     }
-    const newer={...latest,title:'另一个标签的新进度'}
+    const newer={...lastPosition,title:'另一个标签的新进度'}
     if(mode==='changed'){
       const second=await context.newPage()
       await second.goto('/history')
@@ -687,7 +695,7 @@ for (const mode of ['remove','retry','changed']) {
     await dialog.getByRole('button',{name:'移除',exact:true}).click()
     if(mode==='retry'){
       await expect(page.getByRole('status')).toContainText('阅读进度')
-      expect(await records()).toEqual([[sameTitle],progress,latest,[album]])
+      expect(await records()).toEqual([[sameTitle], progress, lastPosition, favorites])
       await page.getByRole('button',{name:'重试'}).click()
     }
     if(mode==='changed')await expect(page.getByRole('status')).toContainText('记录已变化')
@@ -695,7 +703,7 @@ for (const mode of ['remove','retry','changed']) {
       // The visit can disappear before the separate progress write finishes.
       await expect(page.getByRole('status')).toContainText('已移除记录')
       await expect(remove).toHaveCount(0)
-      expect(await records()).toEqual([[sameTitle],sameTitle,latest,[album]])
+      expect(await records()).toEqual([[sameTitle], otherPosition, lastPosition, favorites])
     }
     expect(await page.evaluate(()=>[!!Reflect.get(window,'readAttempt'),localStorage.getItem('test-purchases')])).toEqual([false,null])
     await page.reload()
@@ -704,7 +712,7 @@ for (const mode of ['remove','retry','changed']) {
     await other.locator('summary').click()
     await expect(other.locator('a[href="'+sameTitle.path+'"]')).toBeVisible()
     await expect(page.locator('.resume-link a')).toHaveAttribute('href',mode==='changed'?latest.path:sameTitle.path)
-    expect(await records()).toEqual(mode==='changed'?[history,newer,latest,[album]]:[[sameTitle],sameTitle,latest,[album]])
+    expect(await records()).toEqual(mode==='changed'?[history, newer, lastPosition, favorites]:[[sameTitle], otherPosition, lastPosition, favorites])
   })
 }
 
@@ -712,13 +720,13 @@ test('Back in history reveals the selected visit even when it moved within a lon
   await prepare(context,{},[own],true,'cn')
   await page.setViewportSize({width:390,height:844})
   await page.goto('/history')
-  await page.evaluate(path=>{
+  await page.evaluate(({ path, edition }) => {
     const entries=Array.from({length:41},(_,i)=>({
       path:i===32?path:path.replace('/one?','/item'+i+'?'),title:'秋天 · 场景 '+i,
     }))
     localStorage.setItem('otakuroom-history',JSON.stringify(entries))
-    localStorage.setItem('otakuroom-last-read-v1:"test-user"',JSON.stringify(entries[0]))
-  },sceneLink)
+    localStorage.setItem('otakuroom-last-read-v1:"test-user"', JSON.stringify({ ...entries[0], edition }))
+  }, { path: sceneLink, edition: editionOf(own) })
   await page.reload()
   await page.locator('.saved-list summary').click()
   const link=page.locator('.saved-list a[href="'+sceneLink+'"]')

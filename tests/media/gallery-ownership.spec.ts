@@ -37,7 +37,9 @@ for (const change of ['verification failure', 'new signed path', 'search filter'
     await expect(links).toHaveText(['雨夜', '晴岛'])
     await expect(gallery).toHaveAttribute('aria-busy', 'true')
     const path = await links.first().getAttribute('href')
-    const other = await links.last().getAttribute('href')
+    const other = (await links.last().getAttribute('href'))!
+    const otherSource = new URL(other, page.url()).searchParams.get('source')!
+    const otherAlbum = { signer: CID.parse(otherSource, base36).toString(), identity: 'album-0', version: 1 }
     // Exercise the retried edit as well as initial writes. Only the source
     // publication changes here. The visible album keeps its exact CID.
     if (change === 'new signed path') {
@@ -77,7 +79,7 @@ for (const change of ['verification failure', 'new signed path', 'search filter'
       ? [{ path, title: '雨夜', album: { signer, identity: 'album-0', version: 1 } }] : []
     expect(await saved(page)).toEqual(expected)
     await changeAlbum(page, '晴岛', '添加到关注列表')
-    await expect.poll(() => saved(page)).toEqual([{ path: other, title: '晴岛' }, ...expected])
+    await expect.poll(() => saved(page)).toEqual([{ path: other, title: '晴岛', album: otherAlbum }, ...expected])
     expect(await purchases(page)).toBe(0)
   })
 }
@@ -85,7 +87,8 @@ for (const change of ['verification failure', 'new signed path', 'search filter'
 test('source and album removals offer one undo for the latest edit', async ({ page }) => {
   const catalog = await prepareCatalog(page)
   const source = { path: catalog.source, title: catalog.sourceTitle }
-  const album = { path: catalog.album, title: catalog.albumTitle }
+  const album = { path: catalog.album, title: catalog.albumTitle,
+    album: { signer: CID.parse(catalog.sourceName, base36).toString(), identity: 'edition-0', version: 1 } }
   await page.addInitScript(rows => localStorage.setItem('otakuroom-favorites', JSON.stringify(rows)), [source, album])
   await page.goto(catalog.source)
   await page.locator('.source-heading').getByRole('button', { name: '取消关注' }).tap()

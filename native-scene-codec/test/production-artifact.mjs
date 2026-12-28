@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, readdirSync, statSync, cpSync, appendFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, readdirSync, statSync, existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
@@ -41,7 +41,6 @@ function run(command, args, cwd, env=process.env) {
 
 let server
 let browser
-let activeDist=dist, nextDist, removedVersion
 try {
   assert.ok(statSync(join(native, 'codec.js')).isFile())
   assert.ok(statSync(join(native, 'DART-SDK-LICENSE.txt')).isFile())
@@ -72,8 +71,12 @@ try {
     '-map','0:v:0','-c:v','copy','-an','-encryption_scheme','cenc-aes-ctr',
     '-encryption_key',cencKey,'-encryption_kid',cencKid,join(fixture,'cenc.mp4')],app)
 
-  const chunk = readdirSync(join(dist,'assets')).find(name => /^native-frame-.*\.js$/.test(name))
-  assert.ok(chunk, 'production native frame entry missing')
+  const assets=readdirSync(join(dist,'assets'))
+  const chunks=Object.fromEntries(['native-scene','native-frame','publications','client'].map(name=>{
+    const chunk=assets.find(file=>file.startsWith(name+'-') && file.endsWith('.js'))
+    assert.ok(chunk,name)
+    return [name,'/assets/'+chunk]
+  }))
   const csp = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self' blob:; img-src 'self' blob:; media-src 'self' blob:; style-src 'self'; object-src 'none'"
   const mime = {'.html':'text/html','.json':'application/json; charset=utf-8','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.hive':'application/octet-stream','.mp4':'video/mp4'}
   let configOverride
@@ -83,17 +86,16 @@ try {
     if (path === '/' || path === '/history' || path.startsWith('/album/view/')) {
       res.setHeader('Content-Type','text/html')
       res.setHeader('Cache-Control','no-cache')
-      return res.end(readFileSync(join(activeDist,'index.html')))
+      return res.end(readFileSync(join(dist,'index.html')))
     }
     if (path === '/config.json') {
-      // Mutable site settings always belong to the active deployment, never an older asset tree.
       res.setHeader('Content-Type',configOverride?.type ?? mime['.json'])
       res.setHeader('Cache-Control','no-store')
       if (configOverride) {
         res.statusCode=configOverride.status
         return res.end(configOverride.body)
       }
-      const file=join(activeDist,'config.json')
+      const file=join(dist,'config.json')
       if (!existsSync(file)) { res.statusCode=404; return res.end() }
       return res.end(readFileSync(file))
     }
@@ -103,11 +105,10 @@ try {
     }
     const fixturePath=path.startsWith('/fixture/')
     const relative = fixturePath ? path.slice(9) : path.slice(1)
-    const roots=fixturePath ? [fixture] : [activeDist,...(nextDist ? [activeDist===dist?nextDist:dist] : [])]
+    const root=fixturePath ? fixture : dist
     try {
-      if (removedVersion && path.startsWith(`/${removedVersion}/`)) throw new Error('Not found')
-      const local=roots.map(root=>resolve(root,relative)).find((file,index)=>file.startsWith(roots[index]+sep) && existsSync(file) && statSync(file).isFile())
-      if (!local) throw new Error('Not found')
+      const local=resolve(root,relative)
+      if (!local.startsWith(root+sep) || !statSync(local).isFile()) throw new Error('Not found')
       res.setHeader('Content-Type', mime[extname(local)] || 'application/octet-stream')
       if (path==='/media-worker.js') res.setHeader('Cache-Control','no-cache')
       else if (!fixturePath) res.setHeader('Cache-Control','public, max-age=31536000, immutable')
@@ -231,7 +232,7 @@ try {
     const firstStage=requests.filter(path=>path.includes('_native-production'))
     assert.deepEqual([...new Set(firstStage)],[`/${nativePath}/codec.js`])
     const framesResult=await page.evaluate(async({chunk,cencKey,replacement})=>{
-      const {decodeNativeFrames}=await import('/assets/'+chunk)
+      const {decodeNativeFrames}=await import(chunk)
       const data=new Uint8Array(await (await fetch('/fixture/cenc.mp4')).arrayBuffer())
       const frames=await decodeNativeFrames(data,cencKey,32,32,new Set([0,3]))
       const pixel=async blob=>{
@@ -258,7 +259,7 @@ try {
       finally { window.VideoDecoder=Decoder }
       return {invalidCenc,wrongDeclaredSize,wrongOutputSize,first:await pixel(frames.get(0)),last:await pixel(frames.get(3)),
         replacement:replacement && window.fixtureLibraryReplaced===true}
-    },{chunk,cencKey,replacement})
+    },{chunk:chunks['native-frame'],cencKey,replacement})
     const loaded=requests.filter(path=>path.includes('_native-production'))
     assert.ok(loaded.some(path=>path.endsWith('.wasm')))
     assert.ok(loaded.every(path=>!path.includes('/sources/')))
@@ -274,22 +275,6 @@ try {
     if (replacement) assert.equal(framesResult.replacement,true)
     await context.close()
   }
-  // Simulate a rolling deployment with the old entry already open. Only the
-  // self-authored test codec marker changes; the upstream library is untouched.
-  const nextNative=join(fixture,'next-native')
-  cpSync(native,nextNative,{recursive:true})
-  appendFileSync(join(nextNative,'codec.js'),'\nglobalThis.fixtureCodecVersion="B";\n')
-  const nextPath=`_native-production/${assetVersion(nextNative)}`
-  assert.notEqual(nextPath,nativePath)
-  nextDist=join(fixture,'next-dist')
-  run(process.execPath,[join(app,'node_modules/vite/bin/vite.js'),'build','--outDir',nextDist,'--emptyOutDir'],app,{
-    ...process.env,VITE_NATIVE_CODEC_PRODUCTION:'true',VITE_NATIVE_CODEC_ASSET_BASE:nextPath,OTAKU_NATIVE_CODEC_STAGE:nextNative,
-  })
-  cpSync(nextNative,join(nextDist,nextPath),{recursive:true})
-  const chunkNames=root=>Object.fromEntries(['native-scene','native-frame','publications','client'].map(name=>{
-    const chunk=readdirSync(join(root,'assets')).find(file=>file.startsWith(name+'-') && file.endsWith('.js'))
-    assert.ok(chunk,name);return [name,'/assets/'+chunk]
-  }))
   const encoder=new TextEncoder()
   const cid=async label=>CID.createV1(0x55,await sha256.digest(encoder.encode(label))).toString()
   const [sourceCid,manifestCid,albumCid,sceneCid]=await Promise.all(['source','manifest','album','scene'].map(cid))
@@ -311,21 +296,20 @@ try {
     [`/ipfs/${albumCid}/scene_meta_list`]:[...scenes.finish()],
   }
   configOverride={status:200,body:JSON.stringify(fixed)}
-  await verifyFixedSource({context:await localContext('allow'),base,client:chunkNames(dist).client,fixture,sourceName,signedPath,metadata,albumCid,sceneCid,videoCid,videoRoot,clip})
+  await verifyFixedSource({context:await localContext('allow'),base,client:chunks.client,fixture,sourceName,signedPath,metadata,albumCid,sceneCid,videoCid,videoRoot,clip})
   configOverride=undefined
-  async function openPage(root) {
+  for (const missing of [false,true]) {
     const context=await localContext()
     const page=await context.newPage(), requests=[]
     page.on('request',request=>{if(request.url().startsWith(base+'/'))requests.push(new URL(request.url()).pathname)})
+    const codecUrl=`${base}/${nativePath}/codec.js`
+    if (missing) await page.route(codecUrl,route=>route.fulfill({status:404}))
     await page.goto(base)
     await page.locator('.site-header').waitFor()
-    await page.waitForTimeout(300)
     assert.equal(requests.filter(path=>path==='/config.json').length,1)
     assert.equal(requests.filter(path=>path.includes('_native-production')).length,0)
-    return {context,page,requests,chunks:chunkNames(root),timeOrigin:await page.evaluate(()=>performance.timeOrigin)}
-  }
-  async function readScene(tab,missing=false) {
-    const result=await tab.page.evaluate(async({chunks,sourceName,signedPath,manifestCid,metadata,sceneCid,cencKey,missing})=>{
+    const timeOrigin=await page.evaluate(()=>performance.timeOrigin)
+    const result=await page.evaluate(async({chunks,sourceName,signedPath,manifestCid,metadata,sceneCid,cencKey,missing})=>{
       const {PublicationReader}=await import(chunks.publications)
       const {loadNativeScene,decodeScenePackets}=await import(chunks['native-scene'])
       let authorizationCount=0
@@ -344,37 +328,30 @@ try {
         const {decodeNativeFrames}=await import(chunks['native-frame'])
         const data=new Uint8Array(await (await fetch('/fixture/cenc.mp4')).arrayBuffer())
         const frames=await decodeNativeFrames(data,cencKey,32,32,new Set([0,3]))
-        return {count:authorizationCount,image:result.actions[0].media?.type,frames:frames.size,marker:window.fixtureCodecVersion,timeOrigin:performance.timeOrigin}
+        return {count:authorizationCount,image:result.actions[0].media?.type,frames:frames.size,timeOrigin:performance.timeOrigin}
       } catch(error) {
         if (!missing) throw error
         return {count:authorizationCount,error:error.message,timeOrigin:performance.timeOrigin}
       }
-    },{chunks:tab.chunks,sourceName,signedPath,manifestCid,metadata,sceneCid,cencKey,missing})
-    assert.equal(result.timeOrigin,tab.timeOrigin,'old page automatically navigated')
-    return result
+    },{chunks,sourceName,signedPath,manifestCid,metadata,sceneCid,cencKey,missing})
+    assert.equal(result.timeOrigin,timeOrigin,'reading unexpectedly navigated the page')
+    const nativeRequests=requests.filter(path=>path.includes('_native-production'))
+    assert.ok(nativeRequests.includes(`/${nativePath}/codec.js`))
+    assert.ok(nativeRequests.every(path=>path.startsWith(`/${nativePath}/`) && !path.includes('/sources/')))
+    if (missing) {
+      assert.equal(result.count,0,'an unavailable codec must not authorize a purchase')
+      assert.match(result.error,/assets for this page are unavailable/)
+    } else {
+      assert.deepEqual({count:result.count,image:result.image,frames:result.frames},{count:1,image:'image/png',frames:2})
+      assert.ok(nativeRequests.some(path=>path.endsWith('.wasm')))
+      console.log('Production native requests:',[...new Set(nativeRequests)].join(' '))
+    }
+    await context.close()
   }
-  const oldTab=await openPage(dist), missingTab=await openPage(dist)
-  activeDist=nextDist
-  const newTab=await openPage(nextDist)
-  for (const [tab,path,marker] of [[oldTab,nativePath,undefined],[newTab,nextPath,'B']]) {
-    const read=await readScene(tab)
-    assert.deepEqual({count:read.count,image:read.image,frames:read.frames,marker:read.marker},{count:1,image:'image/png',frames:2,marker})
-    const requests=tab.requests.filter(path=>path.includes('_native-production'))
-    assert.ok(requests.some(path=>path.endsWith('/codec.js')) && requests.some(path=>path.endsWith('.wasm')))
-    assert.ok(requests.every(request=>request.startsWith('/'+path+'/') && !request.includes('/sources/')))
-    console.log('Pinned version:',path,'Native requests:',[...new Set(requests)].join(' '))
-    await tab.context.close()
-  }
-  removedVersion=nativePath
-  const missing=await readScene(missingTab,true)
-  assert.equal(missing.count,0,'unavailable old codec must not authorize a purchase')
-  assert.match(missing.error,/assets for this page are unavailable/)
-  assert.ok(missingTab.requests.filter(path=>path.includes('_native-production')).every(request=>request.startsWith('/'+nativePath+'/')))
-  await missingTab.context.close()
   assert.ok(localResponses>0)
   assert.equal(externalResponses,0,'production harness received an external HTTP response')
   console.log('Loopback isolation:',{localResponses,externalResponses})
-  console.log('Rolling deployment: old and new pages loaded only their own version; missing old codec requested no authorization, no reload, and no source archive downloads.')
+  console.log('Production reader used the content-addressed assets. A missing codec requested no authorization, reload, or source archive downloads.')
   console.log('Production codec: real Dart image/text/complex/video/attachment, wrong key, CENC VP9 frames, invalid CENC, and replaceable LibAV passed under strict CSP.')
 } finally {
   await browser?.close()

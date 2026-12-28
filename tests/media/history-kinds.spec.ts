@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { peerIdFromString } from '@libp2p/peer-id'
+import { base36 } from 'multiformats/bases/base36'
+import { CID } from 'multiformats/cid'
 import { prepareCatalog } from './app-catalog'
 
 const key = 'otakuroom-history'
@@ -89,7 +91,7 @@ test('history separates the last displayed page from a newer unpurchased scene a
   expect(catalog.outside).toEqual([])
 })
 
-test('legacy history keeps full titles, source and edition boundaries, and exact links through filtering and undo', async ({ page }) => {
+test('album history keeps full titles, source and edition boundaries, and exact links through filtering and undo', async ({ page }) => {
   const catalog = await prepareCatalog(page, { fixed: 'multiple' })
   await page.setViewportSize({ width: 390, height: 844 })
   const title = '半岛 · 候鸟 · 归来'
@@ -106,7 +108,9 @@ test('legacy history keeps full titles, source and edition boundaries, and exact
   await page.addInitScript(({ key, visits, favorite }) => {
     localStorage.setItem(key, JSON.stringify(visits))
     localStorage.setItem('otakuroom-favorites', JSON.stringify([favorite]))
-  }, { key, visits, favorite: { title, path: otherVersion } })
+  }, { key, visits, favorite: { title, path: otherVersion, album: {
+    signer: CID.parse(catalog.sourceName, base36).toString(), identity: 'edition-0', version: 2,
+  } } })
   await page.goto('/history')
   const cards = page.locator('.saved-list .record a')
   await expect(cards).toHaveText([title, title, title])
@@ -139,48 +143,50 @@ test('legacy history keeps full titles, source and edition boundaries, and exact
   expect(catalog.outside).toEqual([])
 })
 
-test('legacy source visits stay separate from albums and scenes, including Back and undo', async ({ page }) => {
+test('two tabs hide unsupported records while clearing and restoring signed progress for one account', async ({ page, context }) => {
   const catalog = await prepareCatalog(page)
   await page.setViewportSize({ width: 390, height: 844 })
-  const visits = [
-    { title: catalog.sourceTitle, path: catalog.source },
-    { title: catalog.sceneTitle, path: catalog.scene },
-    { title: catalog.albumTitle, path: catalog.album },
-  ]
-  await page.addInitScript(({ key, visits }) => localStorage.setItem(key, JSON.stringify(visits)), { key, visits })
+  const edition = { signer: CID.parse(catalog.sourceName, base36).toString(), identity: 'edition-0', version: 1 }
+  const signed = { title: catalog.sceneTitle, path: catalog.scene, edition }
+  const unsigned = { title: '未签名进度', path: catalog.scene }
+  const otherKey = 'otakuroom-last-read-v1:"test-second-user"'
+  const other = { ...signed, title: '另一账号的进度' }
+  const retired = [{ title: '旧的来源访问', path: catalog.source },
+    { title: '无法定位的场景', path: catalog.scene.split('?')[0] }]
+  const visits = [...retired, { title: catalog.sceneTitle, path: catalog.scene },
+    { title: catalog.albumTitle, path: catalog.album }]
+  await page.addInitScript(({ key, progress, otherKey, visits, signed, unsigned, other }) => {
+    localStorage.setItem(key, JSON.stringify(visits))
+    localStorage.setItem(progress, JSON.stringify({ ...signed, previous: [unsigned] }))
+    localStorage.setItem(otherKey, JSON.stringify(other))
+  }, { key, progress, otherKey, visits, signed, unsigned, other })
   await page.goto('/history')
-  const entries = page.locator('.saved-list a')
-  const sources = page.getByRole('button', { name: '来源访问记录' })
-  await expect(entries).toHaveText([catalog.albumTitle, catalog.sceneTitle])
-  await expect(entries.first()).toHaveAttribute('href', catalog.album)
-  await expect(entries.last()).toHaveAttribute('href', catalog.scene)
+  const peer = await context.newPage()
+  await peer.setViewportSize({ width: 1440, height: 900 })
+  const peerCatalog = await prepareCatalog(peer)
+  await peer.goto('/history')
+
+  const tabs = page.locator('.history-tabs button')
+  await expect(tabs).toHaveText(['相册历史记录', '场景历史记录'])
+  await expect(page.locator('.resume-link a')).toHaveText(catalog.sceneTitle)
+  await expect(peer.locator('.resume-link a')).toHaveText(catalog.sceneTitle)
   await page.getByRole('button', { name: '场景历史记录' }).click()
-  await expect(entries).toHaveText([catalog.sceneTitle])
-  await sources.click()
-  await expect(entries).toHaveText([catalog.sourceTitle])
-  await expect(entries).toHaveAttribute('href', catalog.source)
-  const search = page.locator('.list-filter')
-  await search.fill(catalog.sourceTitle)
-  await entries.click()
-  await expect(page).toHaveURL(catalog.source)
-  await page.goBack()
-  await expect(sources).toHaveAttribute('aria-pressed', 'true')
-  await expect(search).toHaveValue(catalog.sourceTitle)
-  await expect(entries).toBeFocused()
-  const before = await page.evaluate(() => localStorage.getItem('otakuroom-custom-sources-v1'))
-  await page.locator('.saved-list button[aria-haspopup=dialog]').click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog).toContainText('保留订阅和阅读进度')
-  await dialog.getByRole('button', { name: '移除', exact: true }).click()
-  await expect(sources).toHaveCount(0)
-  const saved = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]'), key)
-  expect(await saved()).toEqual(visits.slice(1))
-  await page.getByRole('button', { name: '撤销' }).click()
-  await expect(sources).toHaveAttribute('aria-pressed', 'true')
-  await expect(entries).toHaveText([catalog.sourceTitle])
-  expect(await saved()).toEqual(visits)
-  expect(await page.evaluate(() => localStorage.getItem('otakuroom-custom-sources-v1'))).toBe(before)
-  expect(catalog.outside).toEqual([])
+  await expect(page.locator('.saved-list a')).toHaveText([catalog.sceneTitle])
+  await peer.getByRole('button', { name: '清除历史' }).click()
+  await peer.getByRole('dialog').getByRole('button', { name: '全部清除' }).click()
+  await expect(page.locator('.saved-list a')).toHaveCount(0)
+  await page.getByRole('button', { name: '相册历史记录' }).click()
+  await expect(page.locator('.resume-link a')).toHaveCount(0)
+  const saved = () => page.evaluate(({ key, progress, otherKey }) => [key, progress, otherKey].map(name =>
+    JSON.parse(localStorage.getItem(name)!)), { key, progress, otherKey })
+  expect(await saved()).toEqual([retired, unsigned, other])
+  await peer.getByRole('button', { name: '撤销' }).click()
+  await expect(page.locator('.resume-link a')).toHaveText(catalog.sceneTitle)
+  await expect(page.locator('.saved-list .record a')).toHaveText(catalog.albumTitle)
+  expect(await saved()).toEqual([visits, { ...signed, previous: [unsigned] }, other])
+  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+  expect([...catalog.outside, ...peerCatalog.outside]).toEqual([])
+  await peer.close()
 })
 
 test('a dedicated site never discloses hidden source visits, even after clearing or undoing', async ({ page }) => {

@@ -26,8 +26,9 @@ async function signedGallery(page: Page) {
   const title = '穿过风之谷地的列车'
   const position = { path: old.path.replace('?', '/scene/edition-1-3?'), title: '第三话', edition: old.album }
   const entries = [
-    { path: pathFor(catalog.sourceName, 'edition-2/3'), title: '星星' },
-    { path: catalog.album, title: catalog.albumTitle },
+    { path: pathFor(catalog.sourceName, 'edition-2/3'), title: '星星',
+      album: { ...firstEdition(catalog.sourceName, 'edition-2').album, version: 3 } },
+    { ...firstEdition(catalog.sourceName, 'edition-0'), title: catalog.albumTitle },
     old,
   ]
   await page.addInitScript(({ entries, positionKey, position }) => {
