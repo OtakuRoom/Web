@@ -113,6 +113,11 @@ function cancelAdvance() {
   stopSlides()
   reader.cancelConsent()
 }
+// Stop on intent. Waiting for scroll can let the paid timer expire under
+// a held finger. Layout and restore scrolls have no input and may continue.
+function interruptSlides() {
+  if (run.value) cancelAdvance()
+}
 function pause() {
   cancelAdvance()
   stage.value?.pause()
@@ -251,16 +256,19 @@ function keydown(event: KeyboardEvent) {
   }
   wake()
   const target = event.target as Element
-  if (!content.value || event.repeat || target.closest('a,button,select,input,textarea,video,[contenteditable]')) return
+  if (target.closest('a,button,select,input,textarea,video,[contenteditable]')) return
+  // A movement key can arrive while the next scene is still waiting to
+  // send its purchase. No frame is mounted yet, but the run is still live.
+  if (run.value && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown',
+    'Home', 'End', ' ', '+', '=', '-', '0'].includes(event.key)) cancelAdvance()
+  if (!content.value || event.repeat) return
   switch (event.key) {
     case 'PageDown':
     case 'PageUp':
-      stopSlides()
       stage.value?.pageKey(event.key === 'PageDown' ? 1 : -1)
       break
     case 'ArrowRight':
     case 'ArrowLeft':
-      stopSlides()
       stage.value?.turn((event.key === 'ArrowRight') !== rtl.value ? 1 : -1)
       break
     case 'Home': choose(0); break
@@ -331,7 +339,7 @@ onMounted(() => {
   const { signal } = lifetime
   onReadingPause(pause, signal)
   window.addEventListener('blur', cancelAdvance, { signal })
-  window.addEventListener('resize', () => { if (run.value) cancelAdvance() }, { signal })
+  window.addEventListener('resize', interruptSlides, { signal })
   document.addEventListener('visibilitychange', () => { hidden.value = document.hidden }, { signal })
   document.addEventListener('fullscreenchange', () => {
     if (!document.fullscreenElement) { full.value = false; hideTools.value = false }
@@ -376,7 +384,8 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="reader-body">
-      <div class="reader-surface" :class="{ suspended: pendingPolicy }" :inert="pendingPolicy">
+      <div class="reader-surface" :class="{ suspended: pendingPolicy }" :inert="pendingPolicy"
+           @pointerdown.capture="interruptSlides" @wheel.capture.passive="interruptSlides">
         <div v-if="receiptFailed && allowed" role="alert" class="receipt-warning row">
           <span>{{ labels.receiptFailed }}</span>
           <button class="button tonal" type="button" data-intent="retry-receipt" :disabled="savingReceipt"
