@@ -4,6 +4,7 @@
   inset: 0;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   height: 100dvh;
   width: 100%;
   background: var(--bg);
@@ -12,6 +13,7 @@
   isolation: isolate;
 }
 .scene-reader .reader-toolbar, .scene-reader .reader-controls {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right));
@@ -58,6 +60,7 @@
 .receipt-warning button { flex: none; }
 .reader-policy { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; }
 .reader-aside {
+  grid-area: 2 / 2;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -78,6 +81,8 @@
 }
 .reader-adjust, .reader-navigation, .reader-end { display: flex; align-items: center; gap: 4px; }
 .reader-navigation { justify-content: center; }
+.reader-navigation .page-slider { width: clamp(185px, 21vw, 340px); margin-inline: 6px 2px; }
+.reader-list .page-slider { padding: 4px 8px; gap: 10px; }
 .reader-end { justify-content: flex-end; }
 .reader-scale { min-width: 60px; min-height: 44px; font-variant-numeric: tabular-nums; }
 .reader-counter { min-width: 70px; min-height: 44px; padding-inline: 6px; font-weight: 600; }

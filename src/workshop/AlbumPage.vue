@@ -3,7 +3,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { accountRevision, accountState } from '../account/browser'
 import { albumPath, nativeShare } from '../app/links'
-import { goBack } from '../app/navigation'
+import { goBack, previousPath, viewRevision } from '../app/navigation'
 import { canReadScenes, pendingPolicy, previewSourceNames, type PublicScene } from '../app/runtime'
 import UnavailablePage from '../app/UnavailablePage.vue'
 import { languageTag, locale, t, useLabels } from '../locales'
@@ -100,6 +100,7 @@ const native = computed(() => entry.value && !missing.value
 const sourcePath = computed(() => '/source/view/' + album.value?.sourceName)
 const tags = computed(() => view.value ? Array.from(albumTagOptions([view.value], locale.value)) : [])
 const details = ref(false)
+watch(viewRevision, () => { details.value = false })
 const date = computed(() => publicationDate(album.value?.publishedTimestamp))
 const size = computed(() => fileSize(album.value?.sizeBytes))
 const ratingCount = computed(() => {
@@ -148,9 +149,9 @@ function read(item: PublicScene, replace = false) {
 
 function backToAlbum() {
   if (visits.value) return goBack('/history')
-  const previous = window.history.state?.back
+  const previous = previousPath()
   const back = typeof previous === 'string' && albumLocation(previous)
-  if (view.value && back && !back.reading && sameAlbum(back, view.value)) router.back()
+  if (view.value && back && !back.reading && sameAlbum(back, view.value)) goBack()
   else if (entry.value) replacePublication(entry.value.path + (scene.value ? '&scene=' + scene.value.identity : ''))
   else goBack()
 }
@@ -188,7 +189,7 @@ function backToAlbum() {
     <button class="button tonal" @click="backToAlbum"><Icon name="back" />{{ labels.back }}</button>
   </section>
 
-  <article v-else-if="view && album && entry && !pendingPolicy" class="album-view page">
+  <article v-else-if="view && album && entry && !pendingPolicy" :key="viewRevision" class="album-view page">
     <aside class="album-info">
       <div class="cover"><Artwork :album="album" fit="contain" /></div>
       <div class="description">

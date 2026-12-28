@@ -177,6 +177,56 @@ it('invalidates removed visits across tabs even on undo while leaving other sour
   expect(saved().previous[0].viewport.hint).toEqual(next)
 })
 
+it.each(['before confirmation', 'while confirming', 'before undo'])(
+  'keeps a different album playing when its checkpoint changes %s', async phase => {
+    const { records, saved } = await setup()
+    const playing = { ...entry, path: entry.path.replace(album, publication) }
+    const movie = records.rememberLastRead('a', playing, edition, visit)!
+    const old = records.rememberLastRead('a', entry, edition, visit)!
+    records.remember(entry)
+    const peer = await tab()
+    peer.refreshHistory('a')
+    const checkpoint = { ...hint, video: { time: 42, rate: 1 } }
+    if (phase === 'before confirmation') movie.update(checkpoint)
+    const remove = peer.prepareRemoval('a', path => path === entry.path)
+    if (phase === 'while confirming') movie.update(checkpoint)
+    expect(await remove(() => true)).toBe('done')
+    expect(peer.history.value).toEqual([])
+    if (phase === 'before undo') movie.update(checkpoint)
+    const kept = saved()
+    expect(kept).toMatchObject({ path: playing.path, viewport: { token: movie.token, hint: checkpoint } })
+    expect(await remove(() => true)).toBe('done')
+    old.update(next)
+    expect(peer.history.value).toEqual([entry])
+    expect(saved()).toMatchObject({ path: entry.path, viewport: { hint } })
+    expect(saved().viewport.token).not.toBe(old.token)
+    expect(saved().previous).toEqual([kept])
+    movie.update(next)
+    expect(saved().previous[0].viewport.hint).toEqual(next)
+  },
+)
+
+it('refuses a changed target checkpoint and a replacement visit in another tab', async () => {
+  const { records, disk } = await setup()
+  const target = records.rememberLastRead('a', entry, edition, visit)!
+  records.rememberLastRead('a', elsewhere, edition, visit)
+  records.remember(entry)
+  const peer = await tab()
+  const ask = () => peer.prepareRemoval('a', path => path === entry.path)
+  const pending = ask()
+  target.update(next)
+  const changed = Object.fromEntries(disk)
+  expect(await pending(() => true)).toBe('changed')
+  expect(Object.fromEntries(disk)).toEqual(changed)
+  peer.refreshHistory('a')
+  const undo = ask()
+  expect(await undo(() => true)).toBe('done')
+  records.rememberLastRead('a', elsewhere, edition, visit)
+  const replaced = Object.fromEntries(disk)
+  expect(await undo(() => true)).toBe('changed')
+  expect(Object.fromEntries(disk)).toEqual(replaced)
+})
+
 it('checks ownership and policy at the lock and coalesces rapid pending updates to the latest settled sample', async () => {
   const { records, setItem, saved } = await setup()
   const locks = delayLocks()
@@ -436,4 +486,63 @@ it('does not recover an erased scene on a fresh navigation before the peer event
   records.remember(entry)
   expect(records.readViewportVisit('a', entry.path, edition, binding)).toBeUndefined()
   expect(records.readViewportVisit('a', second.path, edition, binding)?.hint).toEqual(hint)
+})
+
+it('a tab exit can only refine its stored visit while the history lock is pending', async () => {
+  const { records, saved, setItem } = await setup()
+  const patch = records.rememberLastRead('a', entry, edition, visit)!
+  const first = saved()
+  const locks = delayLocks()
+  let raw: string | null = null
+  const store = vi.fn((_key: string, value: string) => { raw = value })
+  vi.stubGlobal('sessionStorage', { getItem: () => raw, setItem: store })
+  const frame = { ...hint, video: { time: 17, rate: 1.5 } }
+  patch.update({ ...frame, video: { ...frame.video, muted: true, volume: .25 }, path: 'private' } as ViewportHint, 'exit')
+  expect(store).toHaveBeenCalledOnce()
+  expect(JSON.parse(raw!)).toEqual({ token: patch.token, hint: frame })
+  expect(saved()).toEqual(first)
+  expect(locks.request).toHaveBeenCalledOnce()
+  const reload = await tab()
+  const read = () => reload.readViewportVisit('a', entry.path, edition, binding)?.hint
+  expect(read()).toEqual(frame)
+  expect(reload.readViewportVisit('b', entry.path, edition, binding)).toBeUndefined()
+  expect(reload.readViewportVisit('a', entry.path, edition, { ...binding, sceneVersion: 3 })).toBeUndefined()
+  const held = raw
+  for (const invalid of ['{', JSON.stringify({ token: patch.token, hint: { ...frame, x: -1 } })]) {
+    raw = invalid
+    expect(read()).toEqual(hint)
+  }
+  raw = held
+  vi.stubGlobal('window', {})
+  const remove = reload.prepareRemoval('a', () => true)
+  expect(await remove(() => true)).toBe('done')
+  expect(read()).toBeUndefined()
+  expect(await remove(() => true)).toBe('done')
+  expect(saved().viewport.token).not.toBe(patch.token)
+  setItem.mockClear()
+  await locks.release()
+  expect(setItem).not.toHaveBeenCalled()
+  expect(read()).toEqual(hint)
+})
+
+it('does not start a fresh history lock while freezing a tab with a valid exit sample', async () => {
+  const { records, saved } = await setup()
+  const patch = records.rememberLastRead('a', entry, edition, visit)!
+  const locks = delayLocks()
+  let raw: string | null = null
+  vi.stubGlobal('sessionStorage', {
+    getItem: () => raw, setItem: (_key: string, value: string) => { raw = value },
+  })
+  patch.update(next, 'freeze')
+  expect(locks.request).not.toHaveBeenCalled()
+  expect(saved().viewport.hint).toEqual(hint)
+  expect(records.readViewportVisit('a', entry.path, edition, binding)?.hint).toEqual(next)
+  vi.stubGlobal('sessionStorage', {
+    getItem() { throw new DOMException('Blocked', 'SecurityError') },
+    setItem() { throw new DOMException('Full', 'QuotaExceededError') },
+  })
+  expect(records.readViewportVisit('a', entry.path, edition, binding)?.hint).toEqual(hint)
+  patch.update(next, 'freeze')
+  await locks.release()
+  expect(saved().viewport.hint).toEqual(next)
 })

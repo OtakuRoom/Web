@@ -1,9 +1,10 @@
 import type { CanvasConfig } from '@otakuroom/canvas-renderer'
 import type { VideoFile } from '../media/video-range'
+import type { ViewportHint } from '../records/viewport'
 
 export type SceneLayout = 'stack' | 'tileLeft' | 'tileRight' | 'tileTop' | 'text' | 'attachment' | 'video'
 export type ReaderPresentation = 'single' | 'cascade' | 'multiply'
-export type ReadingDirection = 'auto' | 'left' | 'right' | 'single' | 'cascade'
+export type ReadingDirection = ViewportHint['direction']
 export type MediaProblem = 'unsupported' | 'assets' | 'corrupt' | 'decode' | 'read'
 
 export function canRetryPage(issue?: MediaProblem | 'blank') {

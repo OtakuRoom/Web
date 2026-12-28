@@ -4,7 +4,7 @@ import { editStorage } from '../app/storageLock'
 import { abortScope } from '../network/abort-scope'
 import {
   albumOf, copyPosition, decodePositions, encodePositions, isPosition, restoredProgress,
-  sameEdition, sameVisit, type Edition, type Position,
+  sameEdition, sameRemovalProgress, sameVisit, type Edition, type Position,
 } from './readingPositions'
 import { sameBinding, savedViewport, viewportHint, type ViewportBinding, type ViewportHint } from './viewport'
 
@@ -29,6 +29,7 @@ type FavoriteResult = 'saved' | 'unchanged' | 'conflict' | 'storage'
 const watchlist = 'otakuroom-favorites'
 const visits = 'otakuroom-history'
 const prefix = 'otakuroom-last-read-v1:'
+const exitPoint = 'otakuroom-reader-exit-v1'
 const progressKey = (user: string) => prefix + JSON.stringify(user)
 export const history = shallowRef<LibraryEntry[]>([])
 let displayedHistory: string | null | undefined
@@ -152,7 +153,16 @@ export function readViewportVisit(user: string, path: string, edition: Edition, 
     row = prior.row
   }
   if (!row?.viewport || !sameEdition(row.edition, edition) || !sameBinding(row.viewport, binding)) return
-  return savedViewport(row.viewport)
+  const saved = savedViewport(row.viewport)
+  if (!saved) return
+  try {
+    const exit = JSON.parse(sessionStorage.getItem(exitPoint) ?? 'null')
+    const hint = exit?.token === saved.token && viewportHint(exit.hint)
+    if (hint) return { ...saved, hint }
+  } catch {
+    // Malformed or unavailable tab storage leaves the locked bookmark intact.
+  }
+  return saved
 }
 
 // Serialize browser edits to both history keys. Reread inside the lock, since
@@ -284,9 +294,24 @@ export function rememberLastRead(
 
   if (!viewport || !current) return
   let pending: ViewportHint | undefined
-  const update = (next: ViewportHint) => {
+  const update = (next: ViewportHint, leaving?: 'exit' | 'freeze') => {
     const hint = viewportHint(next)
     if (!hint || !current()) return
+    // Back can beat an asynchronous edit and unload can cancel it. Keep one
+    // sample for this tab. A new visit, clear or Undo invalidates its token.
+    if (leaving) {
+      const saved = readProgress(key)?.committed.find(row => row.path === latest.path)
+      if (sameVisit(saved, latest)) {
+        try {
+          sessionStorage.setItem(exitPoint, JSON.stringify({ token: viewport.token, hint }))
+          // A fresh lock callback can evict a frozen page from the back/forward
+          // cache. Its next visible frame will take the usual history lock.
+          if (leaving === 'freeze' && !pending) return
+        } catch {
+          // Browser policy or quota may block the hint. Still try the locked edit.
+        }
+      }
+    }
     const scheduled = !!pending
     pending = hint
     if (scheduled) return
@@ -303,7 +328,7 @@ export function rememberLastRead(
         return updated
       })
     }).catch(() => {
-      // A rejected or expired lock drops just this sample. Never replay it.
+      // Never retry a rejected edit against a later history snapshot.
       pending = undefined
     })
   }
@@ -573,7 +598,7 @@ export function restoreLibrary(signal: AbortSignal) {
 
 type RemovalStatus = 'done' | 'changed' | 'read' | 'history' | 'progress' | 'both' | 'undoFailed'
 
-// A confirmation and any retries refer to the exact two records the reader saw.
+// A confirmation and retries refer to the exact records selected by the reader.
 // Each key can fail independently. A retry must never repeat a successful clear
 // or replace an edit made by another tab while the confirmation was open.
 export function prepareRemoval(user: string, allowed: Scope) {
@@ -581,7 +606,7 @@ export function prepareRemoval(user: string, allowed: Scope) {
   const [seenHistory, seenProgress] = original ? JSON.parse(original) : []
   const current = progress.get(progressKey(user))
   const stale = (displayedHistory !== undefined && seenHistory !== displayedHistory) ||
-    (current !== undefined && current.disk !== seenProgress)
+    (current !== undefined && !sameRemovalProgress(current.disk, seenProgress, allowed))
   let expected = original
   let historyDone = false
   let progressDone = !user
@@ -598,7 +623,10 @@ export function prepareRemoval(user: string, allowed: Scope) {
         if (!active()) return 'changed'
         const now = historyVersion(user)
         if (!original || !expected || !now) return 'read'
-        if (stale || expected !== now) return 'changed'
+        const [expectedHistory, expectedProgress] = JSON.parse(expected)
+        const [newHistory, newProgress] = JSON.parse(now)
+        if (stale || expectedHistory !== newHistory ||
+            !sameRemovalProgress(expectedProgress, newProgress, allowed)) return 'changed'
         if (!removed) {
           historyDone ||= clearHistory(allowed)
           progressDone ||= forgetLastRead(user, allowed)
@@ -608,12 +636,11 @@ export function prepareRemoval(user: string, allowed: Scope) {
           return 'done'
         }
 
-        const [oldHistory, oldProgress] = JSON.parse(original)
-        const [newHistory, newProgress] = JSON.parse(now)
         try {
-          if (newHistory !== oldHistory) restore(visits, oldHistory)
-          if (user && newProgress !== oldProgress) {
-            restore(progressKey(user), restoredProgress(oldProgress, newProgress, () => crypto.randomUUID()))
+          if (newHistory !== seenHistory) restore(visits, seenHistory)
+          if (user && newProgress !== seenProgress) {
+            const restored = restoredProgress(seenProgress, newProgress, () => crypto.randomUUID())
+            if (restored !== newProgress) restore(progressKey(user), restored)
           }
           return 'done'
         } catch { return 'undoFailed' }

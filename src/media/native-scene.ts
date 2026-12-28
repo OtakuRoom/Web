@@ -4,7 +4,7 @@ import { abortScope } from '../network/abort-scope'
 import type { NetworkClient } from '../network/client'
 import { isTransientRead, retryRead } from '../network/read-retry'
 import type { ReaderAction, ReaderCanvas, SceneLayout } from '../reader/state'
-import { attachmentDirectory, attachmentRoot, videoFormat, type Attachment } from './attachments'
+import { attachmentDirectory, attachmentRoot, videoFormat, type Attachment, type AttachmentCheck } from './attachments'
 import { imageBlob } from './images'
 import {
   CorruptMediaError, DecodeMediaError, mediaIssue, nativeCodec,
@@ -26,6 +26,7 @@ export type SceneAuthorization = (
 interface LoadOptions {
   network: Pick<NetworkClient, 'readFile' | 'listDirectory'>
   authorize: SceneAuthorization
+  onAttachmentCheck?(check: AttachmentCheck): void
   video?: {
     prepare(type?: VideoType): Promise<void>
     open(path: string, size: number, type: VideoType): VideoFile
@@ -195,12 +196,20 @@ async function openAttachments(
       unavailable.set(type, error)
     }
   }
-  const usable = files.some(({ format }) => format !== 'unsupported' &&
-    (!videoFormat(format) || !unavailable.has(format)))
-  if (!usable) {
+  checkAccess(access, signal)
+  const check: AttachmentCheck = Object.freeze(files.map(({ format }) => {
+    const status = format === 'unsupported' ? 'unavailable'
+      : !videoFormat(format) || !unavailable.has(format) ? 'candidate'
+      : unavailable.get(format) instanceof UnsupportedMediaError ? 'unavailable' : 'unknown'
+    return Object.freeze({ format, status })
+  }))
+  if (!check.some(file => file.status === 'candidate')) {
+    // A failed probe can recover. Do not bury it behind an unsupported sibling.
+    for (const error of unavailable.values()) if (!(error instanceof UnsupportedMediaError)) throw error
     if (unavailable.size) throw unavailable.values().next().value
     throw new UnavailableAttachmentError('Native attachment format is unsupported.')
   }
+  options.onAttachmentCheck?.(check)
   const key = await requestKey(options, 'attachment', packet)
   checkAccess(access, signal)
   const root = attachmentRoot(() => resolve(key))

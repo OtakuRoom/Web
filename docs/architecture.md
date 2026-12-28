@@ -28,6 +28,27 @@ and feature-local tables follow simplified Chinese, traditional Chinese,
 English and Japanese in that order. Keep reading and payment notices in all
 four languages.
 
+## Moving between Workshop and Settings
+
+[TabVisits](../src/app/tabs.ts) records up to 48 visits for the two
+destinations. Each visit has an independent parent and can refer to a
+browser history position. A switch pushes a single entry for the parked
+page, retaining its original parent. Reusing a position after browser Back
+detaches the discarded Forward entry without losing the parked parent.
+[Navigation](../src/app/navigation.ts) changes the selection after Vue
+Router commits. The in-page Back button prefers a directly adjacent
+parent and otherwise restores the logical parent in the current entry.
+
+Only validated browse hints and scroll or focus locations can be restored.
+There is one mounted view. Browser tabs share a random reset marker in
+local storage. A page returning from another site can reject filters from
+before an account change even if it missed the notification. The marker
+contains no identity, queries or paths. If it cannot be saved, new filters
+stay in the current document. An expired scene review still has to pass
+its original review check. New windows and shared links use the public URL.
+No saved location can approve a purchase, reveal a sign-in ID or resume
+automatic playback.
+
 ## Trust and lifetime
 
 1. [connection.ts](../src/app/connection.ts) owns one network client per page.
@@ -84,6 +105,9 @@ four languages.
    visit still belongs to this reader and publication. Removing the record,
    undoing removal or starting a visit in another tab breaks this link.
    Sound preferences belong only to the same visit in the same document.
+   Before closing the reader, sample the visible frame while the visit is
+   still valid. A single tab-local exit point can bridge a delayed history
+   write. Ignore it unless the saved visit token still matches.
 
 ## Bounded work
 
@@ -159,6 +183,10 @@ compact encoding can be excluded even if an external player can open it.
 | GIF, WebP | 28 | GIF screen, image descriptor, data and trailer, or RIFF plus a single VP8L stream |
 | WebM, MKV | 128 | EBML header, segment header, info, tracks and a cluster with a sample (20 + 5 + 21 + 32 + 50) |
 | MP4, M4V, MOV | 640 | File type, movie metadata including a video track and sample tables, media data (20 + 576 + 44) |
+
+The 96-byte JPEG example uses a single 8×8 gray block and SOF9 with
+default arithmetic coding conditions. A browser that cannot decode this
+encoding can still reject it after authorization.
 
 The video examples use a silent 16×16 VP9 frame. Container layouts and
 codec headers vary. Size alone cannot establish integrity, decodability

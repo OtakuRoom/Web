@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { goBack, previousPath } from '../app/navigation'
 import { customSources } from '../catalog/subscriptions'
 import { loadSourceSummary, previewSourceNames, type PublicationSource } from '../app/runtime'
 import { retryRead } from '../network/read-retry'
@@ -41,7 +42,7 @@ function select(name: string) {
   else void router.push({ ...location, state: { fromExplore: true } })
 }
 function close() {
-  if (history.state?.fromExplore && history.state?.back === route.path) router.back()
+  if (history.state?.fromExplore && previousPath() === route.path) goBack()
   else void router.replace(route.path)
 }
 // A preview restored by browser Back no longer has its original dialog

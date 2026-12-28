@@ -5,6 +5,7 @@ import { accountRevision, accountState } from '../account/browser'
 import GiftPanel from '../account/GiftPanel.vue'
 import { accountLink } from '../account/links'
 import { albumPath, nativeShare, type PublicShareTarget } from '../app/links'
+import { switchTab } from '../app/navigation'
 import { appearance } from '../app/preferences'
 import { pendingPolicy, sourceCatalogRevision, type AlbumView, type PublicScene } from '../app/runtime'
 import { locale, localeOptions, t } from '../locales'
@@ -12,18 +13,19 @@ import { albumEntry } from '../records/edition'
 import FollowButton from '../records/FollowButton.vue'
 import { labels as records } from '../records/labels'
 import type { SceneHistory } from '../records/sceneHistory'
-import type { ViewportHint } from '../records/storage'
+import { readingDirections, type ViewportHint } from '../records/viewport'
 import Icon from '../ui/Icon.vue'
 import ShareButton from '../ui/ShareButton.vue'
 import Sheet from '../ui/Sheet.vue'
 import AccessPanel from './AccessPanel.vue'
 import { accessNotice, labels } from './labels'
 import { positionKey, recall, resumeViewport, type StartingPosition } from './position'
+import PageSlider from './PageSlider.vue'
 import ReaderList from './ReaderList.vue'
 import ReaderStage from './ReaderStage.vue'
 import ZoomControls from './ZoomControls.vue'
 import { useReaderSession, videoAction } from './session'
-import { moveAction, onReadingPause, presentation, readingPaused, rightToLeft, type ReaderAction, type ReadingDirection } from './state'
+import { moveAction, onReadingPause, presentation, readingPaused, rightToLeft, visualMedia, type ReaderAction, type ReadingDirection } from './state'
 import './reader.css'
 
 const props = defineProps<{ view: AlbumView; scene: PublicScene; visits?: SceneHistory }>()
@@ -72,13 +74,36 @@ interface SlideRun {
 const run = shallowRef<SlideRun>()
 let timer: ReturnType<typeof setTimeout> | undefined
 let toolbarTimer: ReturnType<typeof setTimeout> | undefined
-const reader = useReaderSession(props, allowedSlide)
+const reader = useReaderSession(props, allowedSlide, () => stage.value?.snapshot())
 const { phase, content, notice, repairing, allowed, receiptFailed, savingReceipt } = reader
 const pages = computed(() => content.value?.actions ?? [])
 const item = computed(() => pages.value[index.value])
 const mode = computed(() => presentation(content.value?.layout ?? 'stack', direction.value))
 const rtl = computed(() => rightToLeft(content.value?.layout ?? 'stack', direction.value))
 const video = computed(() => item.value && videoAction(item.value))
+const previewPage = ref<number>()
+const pictures = computed(() => {
+  const scene = content.value
+  return scene && ['stack', 'tileLeft', 'tileRight', 'tileTop'].includes(scene.layout) &&
+    scene.actions.every(page => !videoAction(page) && (!page.media || visualMedia(page.media.type) !== 'text'))
+})
+const navigation = computed(() => {
+  if (!pictures.value || !allowed.value || hidden.value || pendingPolicy.value) return
+  if (mode.value === 'single' && pages.value.length > 1) {
+    return { kind: 'page' as const, value: index.value + 1, total: pages.value.length }
+  }
+  const value = stage.value?.percent
+  if (mode.value === 'cascade' && value !== undefined) return { kind: 'percent' as const, value, total: 100 }
+})
+const compactNavigation = computed(() => desktop.value ? undefined : navigation.value)
+const counterLabel = computed(() => {
+  const nav = compactNavigation.value
+  if (!nav) return labels.value.sceneList
+  const status = nav.kind === 'percent'
+    ? labels.value.readingProgress + ' ' + nav.value + '%'
+    : labels.value.pageOf.replace('{n}', String(nav.value)).replace('{total}', String(nav.total))
+  return status + ' · ' + labels.value.sceneList
+})
 const noteId = useId()
 const recoveryNote = computed(() => {
   const failure = stage.value?.failure
@@ -119,8 +144,17 @@ function interruptSlides() {
   if (run.value) cancelAdvance()
 }
 function pause() {
-  cancelAdvance()
+  // A settings sheet may cover an offer before the reader decides. Keep
+  // it visible on return. Opening a sheet still cancels any pending debit.
+  if (phase.value === 'attachment' && allowed.value && !document.hidden) stopSlides()
+  else cancelAdvance()
   stage.value?.pause()
+}
+
+function openSettings(event: MouseEvent) {
+  if (!switchTab(event, 'settings')) return
+  pause()
+  overlay.value = undefined
 }
 
 function allowedSlide(scene: PublicScene) {
@@ -192,6 +226,21 @@ function choose(n: number) {
   if (n === index.value && mode.value === 'cascade') stage.value?.scrollToPage()
   index.value = n
 }
+function preview(value?: number) {
+  if (value !== undefined) cancelAdvance()
+  previewPage.value = value
+  wake()
+}
+async function jump(value: number) {
+  const current = stage.value
+  const target = navigation.value
+  if (!current || !target || !Number.isInteger(value) || value < 0 || value > target.total) return
+  cancelAdvance()
+  if (target.kind === 'page') return choose(value - 1)
+  overlay.value = undefined
+  await nextTick()
+  if (stage.value === current && !blocked.value) current.seekPercent(value)
+}
 function gesture(step: 1 | -1) {
   const next = moveAction(index.value, pages.value.length, step, indexOfScene.value, sceneCount.value)
   if (!next) return
@@ -221,7 +270,7 @@ function wake() {
   if (!full.value || !content.value || overlay.value) return
   toolbarTimer = setTimeout(() => {
     const target = document.activeElement
-    if (!full.value || document.querySelector('dialog[open]') ||
+    if (!full.value || previewPage.value !== undefined || document.querySelector('dialog[open]') ||
         (target !== root.value && target?.matches(':focus-visible'))) return
     hideTools.value = true
   }, 2500)
@@ -401,18 +450,11 @@ onBeforeUnmount(() => {
                      @select="choose" @zoom="zoom = $event; stopSlides()" @move="gesture" @visible="presented"
                      @error="slideReady = false; stopSlides()" @toggle="tap" @repair="repair" />
         <AccessPanel v-else :key="position" :view="view" :scene="scene" :phase="phase" :online="online"
+                     :attachment-check="reader.attachmentCheck.value"
                      :notice="notice" :awaiting-display="reader.awaitingDisplay.value" :scene-only="reader.sceneOnly.value"
                      :app-url="appUrl" @confirm="reader.confirm" @retry="reader.retry" />
       </div>
       <p v-if="pendingPolicy" class="reader-policy" role="status"><span class="spinner" /> {{ t.loading }}</p>
-      <aside v-if="showList && allowed" class="reader-aside">
-        <div class="spread">
-          <h2>{{ detailTitle }}</h2>
-          <button class="icon-button" :aria-label="t.close" @click="toggleList"><Icon name="close" :size="20" /></button>
-        </div>
-        <ReaderList :scenes="view.scenes" :visits="visits?.entries" :scene-index="indexOfScene" :content="content" :index="index"
-                    @scene="changeScene" @select="choose" />
-      </aside>
     </div>
 
     <footer class="reader-controls" :inert="hideTools">
@@ -428,8 +470,14 @@ onBeforeUnmount(() => {
         <button v-if="pages.length > 1" class="icon-button" :disabled="index === 0"
                 :aria-label="files ? labels.previousFile : labels.previousImage" :title="files ? labels.previousFile : labels.previousImage"
                 data-intent="previous-page" @click="choose(index - 1)"><Icon name="left" /></button>
-        <button class="reader-counter" :aria-label="labels.sceneList" :title="detailTitle" @click="toggleList">
-          <span v-if="pages.length > 1" class="reader-progress" aria-live="polite">{{ index + 1 }} / {{ pages.length }}</span>
+        <PageSlider v-if="desktop && navigation" :key="position + navigation.kind" v-bind="navigation"
+                    :compact="false" @navigate="cancelAdvance" @preview="preview" @commit="jump" />
+        <button class="reader-counter" :aria-label="counterLabel" :title="detailTitle"
+                :aria-haspopup="!desktop || full ? 'dialog' : undefined" @click="toggleList">
+          <span v-if="compactNavigation?.kind === 'percent'">{{ compactNavigation.value }}%</span>
+          <span v-else-if="pages.length > 1" class="reader-progress" :aria-live="previewPage === undefined ? 'polite' : 'off'">{{
+            desktop && navigation?.kind === 'page' ? previewPage ?? index + 1 : index + 1
+          }} / {{ pages.length }}</span>
           <span v-else>{{ sceneCounter }}</span>
           <Icon name="up" :size="15" />
         </button>
@@ -447,10 +495,22 @@ onBeforeUnmount(() => {
       </div>
     </footer>
 
+    <aside v-if="showList && allowed" class="reader-aside">
+      <div class="spread">
+        <h2>{{ detailTitle }}</h2>
+        <button class="icon-button" :aria-label="t.close" @click="toggleList"><Icon name="close" :size="20" /></button>
+      </div>
+      <ReaderList :scenes="view.scenes" :visits="visits?.entries" :scene-index="indexOfScene" :content="content" :index="index"
+                  @scene="changeScene" @select="choose" />
+    </aside>
+
     <Sheet v-if="overlay" :title="overlayTitle" @close="overlay = undefined">
       <GiftPanel v-if="overlay === 'gift'" :source="view.source.sourceName" @close="overlay = undefined" />
       <ReaderList v-else-if="overlay === 'list'" :scenes="view.scenes" :visits="visits?.entries" :scene-index="indexOfScene" :content="content"
-                  :index="index" @scene="changeScene" @select="choose" />
+                  :index="index" @scene="changeScene" @select="choose">
+        <PageSlider v-if="navigation" :key="position + navigation.kind" v-bind="navigation" compact
+                    @navigate="cancelAdvance" @preview="preview" @commit="jump" />
+      </ReaderList>
       <div v-else-if="overlay === 'slides'" class="stack">
         <label>{{ labels.duration }}
           <select v-model.number="duration" class="field">
@@ -477,7 +537,7 @@ onBeforeUnmount(() => {
         <label v-if="canTurn" class="list-row">
           <Icon name="swap" :size="21" />{{ labels.direction }}
           <select v-model="direction" class="field">
-            <option v-for="d in (['auto','left','right','single','cascade'] as const)" :key="d" :value="d">{{ labels[d] }}</option>
+            <option v-for="d in readingDirections" :key="d" :value="d">{{ labels[d] }}</option>
           </select>
         </label>
         <label class="language list-row"><Icon name="language" :size="21" />{{ appearance.language }}
@@ -485,6 +545,7 @@ onBeforeUnmount(() => {
             <option v-for="(label, code) in localeOptions" :key="code" :value="code">{{ label }}</option>
           </select>
         </label>
+        <a class="list-row" href="/settings" @click="openSettings"><Icon name="settings" :size="21" />{{ t.settings }}</a>
         <RouterLink class="list-row" :to="accountLink(route, '/account')">
           <Icon name="account" :size="21" />{{ t.account }}
           <small v-if="account?.lastCost !== undefined" class="muted">{{ labels.cost }} {{ account.lastCost }} {{ t.coins }}</small>

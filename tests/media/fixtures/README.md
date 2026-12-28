@@ -1,7 +1,7 @@
 # Synthetic media fixtures
 
-The three 16×16 PNGs are solid RGB pixels in red, green and blue, generated
-from scratch without external imagery. The MP4 fixture is a 32×32, 2 fps,
+The 16×16 red PNG was generated from solid RGB pixels without external
+imagery. The MP4 fixture is a 32×32, 2 fps,
 two-second lossless VP9 synthetic sequence: one second red followed by one
 second blue, without audio.
 

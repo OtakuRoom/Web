@@ -176,6 +176,12 @@ async function collect(request: Request, signal: AbortSignal): Promise<SourceVie
   check()
   if (hint && !matches.size) throw Error('The known album page no longer lists the edition.')
   if (failure && (request.kind === 'album' ? !matches.size : !byHash.size)) throw failure
+  // Offline Back can retain a visible subset without its reusable page map.
+  // A missing manifest cannot clear a known conflict in that same publication.
+  if (failure && source.signedPath && previous?.source.sourceName === source.sourceName &&
+      previous.source.signedPath === source.signedPath) {
+    for (const identity of previous.conflictingIdentities ?? []) conflicts.add(identity)
+  }
   return snapshot(!!failure)
 }
 

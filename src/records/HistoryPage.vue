@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { accountRevision, accountState } from '../account/browser'
 import { historyAlbumKey, parseShare } from '../app/links'
-import { preserveListFocus } from '../app/navigation'
+import { preserveListFocus, saveView, viewState } from '../app/navigation'
 import { canReadScenes, pendingPolicy, previewSourceNames, sourceCatalogRevision } from '../app/runtime'
 import { fixedSources } from '../catalog/subscriptions'
 import { languageTag, t } from '../locales'
@@ -31,14 +31,13 @@ const limited = computed(() => !!fixedSources.value || visible.value.length !== 
 // Older Web clients also recorded source visits. Keep those links reachable
 // without exposing a category for unavailable sources or mixing them with albums.
 const hasSources = computed(() => visible.value.some(item => parseShare(item.path)?.startsWith('/source/')))
-const sourceVisits = ref(window.history.state?.sourceVisits === true)
+const sourceVisits = ref(viewState().sourceVisits === true)
 const category = computed(() => sourceVisits.value && hasSources.value ? 'sources' : scenes.value ? 'scenes' : 'albums')
 
 function select(kind: 'albums' | 'scenes' | 'sources') {
   scenes.value = kind === 'scenes'
   sourceVisits.value = kind === 'sources'
-  try { window.history.replaceState({ ...window.history.state, sourceVisits: sourceVisits.value }, '') }
-  catch { /* Filtering remains available if the browser limits history updates. */ }
+  saveView({ sourceVisits: sourceVisits.value })
 }
 
 interface Group {

@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { sourceHintOf } from '../app/links'
-import { goBack, openPage, preserveListFocus } from '../app/navigation'
+import { goBack, openPage, preserveListFocus, saveView, viewRevision } from '../app/navigation'
 import UnavailablePage from '../app/UnavailablePage.vue'
 import { t, useLabels } from '../locales'
 import { sourceEntry } from '../records/edition'
@@ -113,11 +113,10 @@ function showActions(item: AlbumEntry, anchor: HTMLButtonElement) {
 }
 
 function snapshot() {
-  return { galleryScope: galleryScope.value, gallery: JSON.parse(JSON.stringify(query.value)) }
+  return { viewRevision: viewRevision.value, galleryScope: galleryScope.value, gallery: JSON.parse(JSON.stringify(query.value)) }
 }
 function saveEntry() {
-  try { history.replaceState({ ...history.state, ...snapshot() }, '') }
-  catch (error) { if (!(error instanceof DOMException)) throw error }
+  saveView(snapshot())
 }
 // Snapshot even a default or inherited selection on entry. A later visit
 // to this category can otherwise change what the Back button restores.
