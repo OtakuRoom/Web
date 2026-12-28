@@ -37,8 +37,24 @@ function playbackType(player: HTMLVideoElement, type: VideoType) {
   if (type === 'video/x-matroska' && player.canPlayType('video/matroska')) return 'video/matroska'
 }
 
+// A successful probe on a replacement controller cannot validate an older
+// decision. This synchronous check also runs inside the final wallet guard.
+function playbackCheck(controller: ServiceWorker, formats: VideoType[]) {
+  const probe = document.createElement('video')
+  return () => {
+    try {
+      return controller === verified && controller === navigator.serviceWorker?.controller &&
+        controller.state !== 'redundant' && typeof crypto.randomUUID === 'function' &&
+        formats.some(format => playbackType(probe, format))
+    } catch {
+      // A missing or inaccessible browser capability cannot authorize a debit.
+      return false
+    }
+  }
+}
+
 /** Verify that this browser actually sends video requests to this page's worker before charging. */
-export async function prepareVideo(signal: AbortSignal, type?: VideoType): Promise<void> {
+export async function prepareVideo(signal: AbortSignal, type?: VideoType): Promise<() => boolean> {
   signal.throwIfAborted()
   const sw = navigator.serviceWorker
   const player = document.createElement('video')
@@ -46,7 +62,8 @@ export async function prepareVideo(signal: AbortSignal, type?: VideoType): Promi
   if (!sw || typeof crypto.randomUUID !== 'function' || !formats.some(format => playbackType(player, format))) {
     throw new UnsupportedMediaError('Native range playback is unavailable.')
   }
-  if (verified && verified === sw.controller) return
+  if (sw.controller?.state === 'redundant') throw new DOMException('Video worker changed.', 'NetworkError')
+  if (verified && verified === sw.controller) return playbackCheck(verified, formats)
 
   const done = new AbortController()
   const scope = abortScope(8_000, signal, done.signal)
@@ -88,8 +105,11 @@ export async function prepareVideo(signal: AbortSignal, type?: VideoType): Promi
     })
     await Promise.race([requested, stopped])
     scope.signal.throwIfAborted()
-    if (controller !== sw.controller) throw new UnsupportedMediaError('Video worker changed.')
+    if (controller !== sw.controller || controller.state === 'redundant') {
+      throw new DOMException('Video worker changed.', 'NetworkError')
+    }
     verified = controller
+    return playbackCheck(controller, formats)
   } finally {
     done.abort()
     scope.dispose()

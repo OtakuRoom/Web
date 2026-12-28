@@ -2,33 +2,54 @@ import { expect, test } from '@playwright/test';
 
 test('authorized synthetic PNG and differing action layers render actual pixels', async ({ page }) => {
   await page.goto('/tests/media/fixtures/red.png');
-  const pixels = await page.evaluate(async () => {
-    const { renderAction } = await import('/src/media/reader.ts' as string) as typeof import('../../src/media/reader');
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 8;
-    const makeImage = async (color: string) => {
-      const source = document.createElement('canvas');
-      source.width = source.height = 8;
-      const context = source.getContext('2d')!;
+  const result = await page.evaluate(async () => {
+    const { pageReader } = await import('/src/media/reader.ts' as string) as typeof import('../../src/media/reader');
+    const png = (color: string, size: number) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const context = canvas.getContext('2d')!;
       context.fillStyle = color;
-      context.fillRect(0, 0, 8, 8);
-      return await new Promise<Blob>((resolve) => source.toBlob((blob) => resolve(blob!),'image/png'));
+      context.fillRect(0, 0, size, size);
+      return canvas.toDataURL('image/png').split(',')[1];
     };
-    const [background, blue, green] = await Promise.all(['#ff0000','#0000ff','#00ff00'].map(makeImage));
-    const base = {source:background,x:0,y:0,width:8,height:8};
-    const face = {x:2,y:2,width:4,height:4};
-    const ctx = canvas.getContext('2d')!;
-    const center = () => [...ctx.getImageData(3,3,1,1).data];
-    await renderAction(canvas, {layers:[base]});
-    const ordinary = center();
-    await renderAction(canvas, {layers:[base,{...face,source:blue}]});
-    const first = center();
-    await renderAction(canvas, {layers:[base,{...face,source:green}]});
-    return {ordinary,first,second:center(),outside:[...ctx.getImageData(0,0,1,1).data]};
+    const base = { id: '0', bytes: png('red', 8), width: 8, height: 8 };
+    const patch = (id: string, bytes: string) => ({
+      ...base, id, faces: [{ left: 2, top: 2, width: 4, height: 4, bytes }],
+    });
+    const blue = png('blue', 4);
+    const pages = [base, patch('1', blue), patch('2', png('lime', 4)), patch('3', png('transparent', 4))];
+    const wrongSize = patch('4', base.bytes);
+    const truncated = patch('5', blue.slice(0, 32)); // Only the 24-byte PNG prefix through IHDR dimensions.
+    const decode = pageReader([...pages, wrongSize, truncated], undefined, '', async () => {
+      throw new Error('Embedded PNGs must not fetch a stream.');
+    });
+    const pixels = [];
+    for (const page of pages) {
+      const { media } = await decode(page);
+      if (!media) throw new Error('Expected an image page.');
+      const bitmap = await createImageBitmap(media);
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const context = canvas.getContext('2d')!;
+        context.drawImage(bitmap, 0, 0);
+        const at = (x: number, y: number) => [...context.getImageData(x, y, 1, 1).data];
+        pixels.push({ center: at(3, 3), outside: at(0, 0) });
+      } finally { bitmap.close(); }
+    }
+    const failure = (error: Error) => error.name;
+    return { pixels, wrongSize: await decode(wrongSize).catch(failure), truncated: await decode(truncated).catch(failure) };
   });
-  expect(pixels).toEqual({
-    ordinary:[255,0,0,255],first:[0,0,255,255],second:[0,255,0,255],outside:[255,0,0,255],
-  });
+  const red = [255, 0, 0, 255];
+  expect(result.pixels).toEqual([
+    { center: red, outside: red },
+    { center: [0, 0, 255, 255], outside: red },
+    { center: [0, 255, 0, 255], outside: red },
+    { center: [0, 0, 0, 0], outside: red },
+  ]);
+  expect(result.wrongSize).toBe('CorruptMediaError');
+  expect(result.truncated).toBe('DecodeMediaError');
 });
 
 test('authorized synthetic unencrypted VP9 MP4 decodes a non-first frame', async ({page}) => {

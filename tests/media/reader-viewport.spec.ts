@@ -10,6 +10,16 @@ const signer = CID.parse(sourceName, base36).toString()
 const progress = (page: Page) => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? 'null'), key)
 const image = (page: Page, n: number) => page.locator('.reader-stage [data-page="' + n + '"] img')
 
+async function waterfallCounter(page: Page) {
+  // Only the actual scroll endpoints may display 0% or 100%.
+  await expect.poll(async () => {
+    const percent = await page.locator('.reader-stage').evaluate(el =>
+      100 * el.scrollTop / (el.scrollHeight - el.clientHeight))
+    const text = await page.locator('.reader-counter span').innerText()
+    return Math.abs(Number(text.trim().match(/^(\d+)%$/)?.[1]) - percent)
+  }).toBeLessThan(1)
+}
+
 // The wallet survives a document reload. The real AccountSession, locks and
 // display receipts still govern each call to the synthetic purchase channel.
 async function open(
@@ -98,7 +108,10 @@ async function open(
   await page.locator('[data-intent=next-page]').click()
   await expect(image(page, 1)).toBeInViewport()
   await image(page, 1).evaluate((el: HTMLImageElement) => el.decode())
-  await expect(page.locator('.reader-progress')).toHaveText('2 / ' + (heights?.length ?? 4))
+  if (mode === 'cascade' && page.viewportSize()!.width < 1024) {
+    await expect.poll(async () => (await progress(page))?.viewport?.hint.action).toBe('sheet_1')
+    await waterfallCounter(page)
+  } else await expect(page.locator('.reader-progress')).toHaveText('2 / ' + (heights?.length ?? 4))
   return { authorize, ledger, held }
 }
 
@@ -175,7 +188,7 @@ test('a waterfall jump stays on the visible page when two neighbors trade height
   await expect.poll(async () => (await progress(page))?.viewport?.hint).toMatchObject({
     action: 'sheet_7', y: expect.closeTo(before!.y, 2),
   })
-  await expect(page.locator('.reader-progress')).toHaveText('8 / 14')
+  await waterfallCounter(page)
   expect(ledger).toEqual(['buy_scene'])
 })
 
@@ -187,16 +200,17 @@ for (const width of [390, 1440]) {
     const select = async (n: number) => {
       if (phone) await page.locator('.reader-counter').click()
       await page.locator('.reader-thumb').nth(n - 1).click()
-      await expect(page.locator('.reader-progress')).toHaveText(n + ' / 14')
     }
     const visible = async (n: number) => {
       await expect.poll(async () => (await center(page))?.page).toBe(String(n - 1))
       await expect.poll(async () => (await progress(page))?.viewport?.hint).toMatchObject({
         direction: 'cascade', action: 'sheet_' + (n - 1),
       })
-      await expect(page.locator('.reader-progress')).toHaveText(n + ' / 14')
+      if (phone) await waterfallCounter(page)
+      else await expect(page.locator('.reader-progress')).toHaveText(n + ' / 14')
     }
     await select(8)
+    await expect(page.locator('.reader-progress')).toHaveText('8 / 14')
     await expect(image(page, 7)).toBeInViewport()
     await page.locator('.reader-options').click()
     await page.getByLabel('阅读方向').selectOption('cascade')
@@ -890,3 +904,146 @@ for (const mode of ['left', 'right'] as const) {
     })
   }
 }
+
+async function panAndLeave(page: Page, exit: 'account' | 'reload' | 'away' | 'persisted' | 'covered') {
+  const load = exit === 'reload' || exit === 'away' || exit === 'covered' ? page.waitForEvent('load') : undefined
+  await image(page, 1).evaluate(async (img, exit) => {
+    const stage = img.closest('.reader-stage')!
+    const box = img.getBoundingClientRect(), clip = stage.getBoundingClientRect()
+    if (exit === 'covered') {
+      const cover = document.createElement('div')
+      cover.style.cssText = 'position:fixed;inset:0;z-index:999999;background:black'
+      document.body.appendChild(cover)
+    }
+    stage.scrollBy(0, box.top + box.height * .65 - clip.top - clip.height / 2)
+    // Leave after paint, before the normal pan debounce.
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    if (exit === 'account') document.querySelector<HTMLElement>('.reader-balance')!.click()
+    else if (exit === 'away') location.href = '/account'
+    else if (exit === 'persisted') {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    } else location.reload()
+  }, exit)
+  await load
+}
+
+for (const exit of ['account', 'reload', 'away', 'persisted', 'covered'] as const) {
+  test('leaving during a pan preserves the last visible point via ' + exit, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const { authorize, ledger } = await open(page, 'cascade', [320, 1800, 240])
+    const before = await committed(page, 'cascade')
+    await panAndLeave(page, exit)
+    if (exit === 'account' || exit === 'away') {
+      await expect(page.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+      await page.goBack()
+      await expect(page).toHaveURL(scenePath())
+    }
+    await expect(page.locator('[data-testid="confirm-scene"], .reader-stage').first()).toBeVisible()
+    expect(ledger).toEqual(['buy_scene'])
+    if (exit === 'account' || exit === 'persisted') await expect(page.locator('.reader-stage')).toBeVisible()
+    else if (await page.getByTestId('confirm-scene').count()) await authorize(1)
+    const y = exit === 'covered' ? before.viewport.hint.y : .65
+    await expect.poll(() => center(page)).toMatchObject({ page: '1', y: expect.closeTo(y, 2) })
+    await committed(page, 'cascade', 1, y)
+  })
+}
+
+test('a tab leaving during a pan never overwrites a locked visit or overrides a later visit in another tab', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { authorize } = await open(page, 'cascade', [320, 1800, 240])
+  const before = await committed(page, 'cascade')
+  const peer = await context.newPage()
+  await peer.setViewportSize(page.viewportSize()!)
+  await peer.goto('/account')
+  await expect(peer.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+  await page.bringToFront()
+  const held = await holdVisit(peer)
+  await panAndLeave(page, 'reload')
+  await expect(page.getByTestId('confirm-scene')).toBeEnabled()
+  expect(await progress(peer)).toEqual(before)
+  await held.finish()
+  await peer.bringToFront()
+  await peer.goto(scenePath())
+  await peer.getByTestId('confirm-scene').click()
+  await expect.poll(() => center(peer)).toMatchObject({ page: '1', y: expect.closeTo(before.viewport.hint.y, 2) })
+  await image(peer, 1).evaluate(img => {
+    const stage = img.closest('.reader-stage')!
+    const box = img.getBoundingClientRect(), clip = stage.getBoundingClientRect()
+    stage.scrollBy(0, box.top + box.height * .45 - clip.top - clip.height / 2)
+  })
+  const after = await committed(peer, 'cascade', 1, .45)
+  expect(after.viewport.token).not.toBe(before.viewport.token)
+  await peer.close()
+  await page.bringToFront()
+  await page.reload()
+  await authorize(2)
+  await expect.poll(() => center(page)).toMatchObject({ page: '1', y: expect.closeTo(.45, 2) })
+})
+
+test('Back with a delayed history edit restores a fast pan', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { ledger } = await open(page, 'cascade', [320, 1800, 240])
+  const before = await committed(page, 'cascade')
+  const held = await holdVisit(page)
+  await panAndLeave(page, 'account')
+  await expect(page.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+  await held.queued()
+  expect(await progress(page)).toEqual(before)
+  await page.goBack()
+  await expect(image(page, 1)).toBeInViewport()
+  await expect.poll(() => center(page), { timeout: 2500 }).toMatchObject({ page: '1', y: expect.closeTo(.65, 2) })
+  await held.finish()
+  await committed(page, 'cascade', 1, .65)
+  expect(ledger).toEqual(['buy_scene'])
+})
+
+test('reader tab return preserves a zoomed Scene History visit and its filter without changing normal progress', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { ledger } = await open(page, 'single', [320, 360, 420, 680])
+  const normal = await committed(page)
+  const more = page.getByRole('button', { name: '更多', exact: true })
+  const sheet = page.getByRole('dialog', { name: '更多' })
+  await more.click()
+  await sheet.getByRole('link', { name: '历史记录' }).click()
+  const scenes = page.getByRole('button', { name: '场景历史记录' })
+  await scenes.click()
+  const filter = page.locator('.list-filter')
+  await filter.fill('Scene one')
+  const visit = page.locator('.saved-list .record a')
+  await expect(visit).toHaveAttribute('href', scenePath())
+  await visit.press('Enter')
+  const reader = page.locator('.history-reader .scene-reader')
+  await expect(reader.locator('.reader-progress')).toHaveText('1 / 4')
+  await more.click()
+  await sheet.getByLabel('阅读方向').selectOption('single')
+  await page.keyboard.press('Escape')
+  await reader.press('End')
+  await expect(image(page, 3)).toBeInViewport()
+  await reader.press('=')
+  await reader.press('=')
+  await page.locator('.reader-stage').evaluate(stage =>
+    stage.scrollTo((stage.scrollWidth - stage.clientWidth) / 2, stage.scrollHeight * .6 - stage.clientHeight / 2))
+  const point = { page: '3', y: expect.closeTo(.6, 2) }
+  await expect.poll(() => center(page)).toMatchObject(point)
+  await more.click()
+  const settings = sheet.getByRole('link', { name: '设置', exact: true })
+  await expect(sheet).toBeVisible()
+  await expect(settings).toBeInViewport()
+  await settings.click()
+  await expect(page).toHaveURL('/settings')
+  await expect(reader).toHaveCount(0)
+  await page.locator('.site-nav').getByRole('link', { name: '创意工坊' }).click()
+  await expect(page).toHaveURL(scenePath())
+  await expect(reader.locator('.reader-progress')).toHaveText('4 / 4')
+  await expect(reader.locator('.reader-actions-view')).toHaveClass(/single/)
+  await expect(reader.locator('.reader-scale')).toHaveText('150%')
+  await expect.poll(() => center(page)).toMatchObject(point)
+  await reader.getByRole('button', { name: '历史记录', exact: true }).click()
+  await expect(page).toHaveURL('/history')
+  await expect(scenes).toHaveAttribute('aria-pressed', 'true')
+  await expect(filter).toHaveValue('Scene one')
+  await expect(visit).toBeFocused()
+  expect(await progress(page)).toEqual(normal)
+  expect(ledger).toEqual(['buy_scene'])
+})

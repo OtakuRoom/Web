@@ -22,6 +22,14 @@ appearance and account controls. The browser has no local library, uploads or
 editing tools. See the [maintainer guide](docs/architecture.md) for the module
 layout, trust boundaries and isolated test paths.
 
+**Workshop** and **Settings** each remember their last page while you
+stay in this tab. From the reader, use **More → Settings**. Select
+**Workshop** to return to the scene. The in-page Back button follows the
+current section. Browser Back follows the order of your visits. Selecting
+the current section again opens its start page. Signing out or switching
+accounts clears the parked pages and their filters. Public visit history
+and the watchlist belong to this browser profile.
+
 The standard build previews configured public catalogs. The production reader
 includes the native decoder and uses the fixed signed Operation. It requires
 a viewer account. A successful first sign-in can create a real temporary
@@ -47,6 +55,11 @@ before leaving a tab with an unresolved purchase.
 网页版处于开发测试阶段。从“创意工坊”浏览在线来源和相册，在“设置”中选择语言、外观或进入账号。
 网页版不提供本地仓库、上传或编辑。默认构建只预览已配置的公开目录。
 正式阅读构建包含原生解码器，使用固定的签名 Operation 和正常的账号授权。
+
+“创意工坊”和“设置”各自保留当前标签页中的浏览位置。阅读时从“更多”进入“设置”，
+再点“创意工坊”可回到原场景。页面内的返回按钮沿当前栏目的路径逐级返回，
+浏览器后退按访问顺序返回。再次点选已选中的栏目可回到该栏首页。
+换号或退出登录会清除暂存的页面和筛选。公开访问记录和关注列表由本浏览器配置文件共享。
 
 首次成功登录可能创建真实临时账号。也可用 App 的私密登录 ID 恢复原账号和钱包，
 请妥善保管。首次登录中断时，网页会核对创建记录和已认证的节点身份，不会擅自新建钱包。
@@ -225,6 +238,11 @@ can select a different card explicitly. Neither selection starts a purchase.
 On touch screens and with a mouse, a second tap on an album cannot immediately
 activate a paid scene that just appeared under it.
 
+Use the page control to jump within a multi-page image scene. For a
+scrolling scene the control shows a percentage of the available scroll
+distance. On a narrow screen, open the counter, choose a position and
+select **Jump**. Canceling a drag leaves your reading position unchanged.
+
 For a signed edition, the browser also saves the current page, layout,
 zoom and relative position. A video can resume paused at the last recorded
 time and speed. Reopening a page still requires access to the same account,
@@ -257,10 +275,11 @@ failure, choose **Reload content** in the original tab. The key is held in
 memory for this account, source, signed album edition and scene version.
 If the reader cannot save the display confirmation, keep the tab open and
 choose **Retry saving**. This only retries the browser's local record.
-Repairing one page keeps
-the others, the selected page and zoom. A failed slide stays paused after a
-successful retry. The slideshow also pauses if its page is no longer visible
-or the window is resized while waiting to open the next paid scene.
+Repairing one page keeps the others, the selected page and zoom. A failed
+slide stays paused after a successful retry. Touching or scrolling the
+reading surface stops the slideshow and cancels permission for further
+automatic purchases. The slideshow also stops if its page is no longer
+visible or the window is resized while waiting to open the next paid scene.
 
 Before the first visible frame, the browser keeps a non-secret record that
 blocks a second purchase in the same browser profile on the same origin.
@@ -284,8 +303,11 @@ separate playback authorization. MP4, M4V, MOV, WebM and MKV depend on the
 browser, operating system and codecs. The reader excludes files below
 the [standalone media size thresholds](docs/architecture.md#attachment-size-checks-before-purchase)
 and containers known to be unsupported. If no file is eligible, it stops
-before asking for the additional attachment purchase. Some codec failures are detectable only **after**
-authorization and may still incur a charge. The player requests
+before asking for the additional attachment purchase. In a mixed directory,
+one confirmation covers the group. Review which files cannot open here
+and which checks are incomplete. Checking again is free. If the results
+change, review them before confirming again. A codec failure detected
+only **after** authorization may still incur a charge. The player requests
 ranges, including the tail index when needed, in chunks of at most 256 KiB.
 Playback can start well before the entire file has arrived. A full viewing
 can still transfer the entire file. Ordinary attachment galleries retain
@@ -353,6 +375,9 @@ live advertisements.
 
 看到正文后，本浏览器会按账户和来源保留最近 24 本相册的阅读位置。
 分享链接指定的场景优先，定位卡片不会自动购买。快速连点相册时，会拦截原位置刚出现的付费场景。
+多页图片可直接按页码跳转。瀑布阅读按可滚动的距离显示百分比。小屏上点开进度读数，
+选择位置后点“跳转”。取消拖动会保留原位置。
+
 对已核验签名的版本，浏览器还会保存页码、阅读布局、缩放和页内位置。视频可按上次记录的时间和倍速暂停。
 再次打开时，需要同一账户取得对应发布路径和场景版本的授权。如需再次付费，请先核对提示。
 刷新后每本相册仅保留最近一个场景的位置。当前标签页还可恢复之前的场景，其他标签页更新这本相册的阅读记录后会失效。
@@ -366,8 +391,9 @@ live advertisements.
 的后续兼容场景时会沿用手动选择的阅读布局。
 
 收到购买回执和看到正文是两件事。加载失败时，请在原标签页点“重新加载内容”。
-单页可单独重试，保留其他页面、页码和缩放。正文不可见、加载失败，或在等待下一付费场景时
-改变窗口大小，幻灯片会暂停。恢复后由读者继续播放。
+单页可单独重试，保留其他页面、页码和缩放。点按或滚动阅读区会停止幻灯片，并取消本轮后续
+自动购买。正文不可见、加载失败，或在等待下一付费场景时改变窗口大小，也会停止幻灯片。
+恢复后由读者决定是否继续播放。
 
 授权只适用于原账号、来源、经验证的相册版本和场景版本。如果已读确认保存失败，
 保留当前标签页并选择“重试保存”。此操作仅重试本地保存，不发起购买。
@@ -382,7 +408,9 @@ CSP 允许同源 Worker 和媒体。站点根已有其他 Worker 时不会替换
 `/_media/` 临时地址向发起播放的标签页按需取数，无公共网关，不持久化视频和密钥。
 视频场景授权前先检查播放通道。取得场景后检查文件路径和容器，再由用户另行确认视频附件授权。
 MP4、M4V、MOV、WebM 和 MKV 能否播放取决于浏览器、系统和编码组合。
-已知不支持的容器会阻止附件购买。部分编码问题只能在授权后发现，此时仍可能产生费用。
+所有文件均过小或已知不受支持时，不会请求购买附件。混合目录按整组计费，确认前请查看哪些文件
+无法打开、哪些尚未确认。重新检查不扣费。检查结果变化后需再次确认。
+部分编码问题只能在授权后发现，此时仍可能产生费用。
 播放器按需请求首尾、跳转所需范围，
 单次最多读取 256 KiB，起播无需完整下载。完整观看可能传输整个文件。
 普通附件目录仍有 32 MiB 总量限制，所有目录最多包含 128 个文件。

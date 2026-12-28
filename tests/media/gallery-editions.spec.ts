@@ -1,6 +1,8 @@
+import { generateKeyPairFromSeed, publicKeyToProtobuf } from '@libp2p/crypto/keys'
 import { expect, test, type Page } from '@playwright/test'
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
+import { album, p2p } from '../../src/content/schema/publication.static.js'
 import { prepareCatalog } from './app-catalog'
 import { catalogModule, serveCatalog, sourcePath } from './catalog-fixture'
 import { fixtureCid, purchases, sourceName } from './reader-actions'
@@ -328,19 +330,57 @@ test('same-CID conflicts stay out of watchlist search offline and during a parti
   expect(await saved(page)).toEqual(entries)
 })
 
-test('a late conflict at the same signed path retires a saved match without accepting unrelated arrivals', async ({page, context}) => {
+test('a late conflict stays out of the watchlist through offline Back and a partial reconnect', async ({ page, context }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const albums = ['雨夜', '落雪', '晚风'].map(name => ({ name, ...firstEdition(sourceName, name).album }))
-  const entries = albums.map(({ name, ...album }) => ({
-    title: name, path: pathFor(sourceName, sourceName + '/' + name), album,
+  const catalog = await prepareCatalog(page)
+  const publisher = catalog.sourceName
+  // The fixture's first publisher signs two different identities for the first CID.
+  const key = await generateKeyPairFromSeed('Ed25519', new Uint8Array(32).fill(1))
+  const albums = await Promise.all(['雨夜', '落雪', '晚风', '异名'].map(async (name, i) => {
+    const identity = 'edition-' + i
+    const version = i === 3 ? 1 : i + 1
+    const ipfsHash = fixtureCid(i === 3 ? 'edition-0/1' : identity + '/' + version)
+    return {
+      name, identity, version, ipfsHash, sceneNum: 2, publicKey: publicKeyToProtobuf(key.publicKey),
+      signature: await key.sign(Buffer.from(identity)),
+      ipfsHashSignature: await key.sign(Buffer.from(ipfsHash + '@' + version)),
+    }
   }))
-  const body = await catalogModule([{ name: '山城', albums }], `
-    progress({ ...view, albums: view.albums.slice(0, 2), partial: true })
-    await new Promise(resolve => window.finishManifest = resolve)
-    // A later manifest reused the first CID with conflicting identity metadata.
-    return { ...view, conflictingIdentities: new Set(['雨夜', 'another-album']) }
-  `)
-  await serveCatalog(page, body, 'cn')
+  const entries = albums.slice(0, 3).map(({ name, identity, version, ipfsHash }) => ({
+    title: name, path: '/album/view/' + ipfsHash + '?source=' + publisher,
+    album: { signer: key.publicKey.toCID().toString(), identity, version },
+  }))
+  const files: Record<string, string> = {}
+  function store(bytes: Uint8Array) {
+    const hash = fixtureCid(bytes)
+    files[hash] = Buffer.from(bytes).toString('base64')
+    return hash
+  }
+  const manifests = [albums.slice(0, 2), [albums[3]], [albums[2]]].map(rows => ({
+    sourceAddress: publisher, metaIpfsHash: store(album.AlbumMetaList.encode({ albums: rows }).finish()),
+  }))
+  const source = store(p2p.Source.encode({ name: '山城', manifests }).finish())
+  await page.route('**/tests/media/app-art/network.ts', route => route.fulfill({
+    contentType: 'text/javascript',
+    body: `
+      import { localClient as fixture } from '/tests/media/app-art/network.ts?fixture'
+      const files = ${JSON.stringify(files)}
+      export const localClient = issues => class extends fixture(issues) {
+        async resolveName(name) {
+          const original = await super.resolveName(name)
+          return name === '${publisher}' ? '/ipfs/${source}' : original
+        }
+        async readFile(path, options) {
+          if (path === '${manifests[1].metaIpfsHash}') {
+            if (!window.finishManifest) await new Promise(resolve => window.finishManifest = resolve)
+            if (window.conflictUnavailable) throw new DOMException('Slow manifest', 'TimeoutError')
+          }
+          const file = files[path.replace('/ipfs/', '')]
+          return file ? Uint8Array.from(atob(file), c => c.charCodeAt(0)) : super.readFile(path, options)
+        }
+      }
+    `,
+  }))
   await page.addInitScript(rows => localStorage.setItem('otakuroom-favorites', JSON.stringify(rows)), entries)
   await page.goto('/categories/all?section=watchlist')
   const links = page.locator('.album-grid .gallery-link')
@@ -349,7 +389,9 @@ test('a late conflict at the same signed path retires a saved match without acce
   const stable = links.filter({ hasText: '落雪' })
   await stable.focus()
   await page.evaluate(() => Reflect.get(window, 'finishManifest')())
-  await expect(page.getByRole('button', { name: '更新列表' })).toBeVisible()
+  await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
+  const update = page.getByRole('button', { name: '更新列表' })
+  await expect(update).toBeVisible()
   await expect(titles).toHaveText(['落雪'])
   await expect(stable).toBeFocused()
   await page.locator('a[href="/favorites"]').click()
@@ -359,7 +401,28 @@ test('a late conflict at the same signed path retires a saved match without acce
   await page.goBack()
   await expect(page.locator('.offline-list')).toBeVisible()
   await expect(titles).toHaveText(['落雪'])
+
+  await stable.focus()
+  await page.evaluate(() => Reflect.set(window, 'conflictUnavailable', true))
+  await context.setOffline(false)
+  await expect(page.locator('.catalog-warning.catalog-new-results')).toBeVisible()
+  await update.click()
+  await expect(titles).toHaveText(['落雪', '晚风'])
+  const retry = page.getByRole('button', { name: '重试', exact: true })
+  await expect(retry).toBeVisible()
+  await expect(page.locator('.edition-note')).toHaveCount(0)
   expect(await saved(page)).toEqual(entries)
+
+  await page.evaluate(() => Reflect.set(window, 'conflictUnavailable', false))
+  await retry.click()
+  await update.click()
+  await expect(retry).toHaveCount(0)
+  await expect(titles).toHaveText(['落雪', '晚风'])
+  await stable.click()
+  await expect(page).toHaveURL(entries[1].path)
+  await expect(page.locator('.album-info h2')).toHaveText('落雪')
+  expect(await saved(page)).toEqual(entries)
+  expect(catalog.outside).toEqual([])
 })
 
 for (const stage of ['menu', 'confirmation', 'queued write']) {

@@ -11,7 +11,7 @@ import { retryRead } from '../network/read-retry'
 import { restoreLibrary } from '../records/storage'
 import Icon from '../ui/Icon.vue'
 import { currentPolicy, initializeConfiguredAccount, isProductionReading, loadSourceNames, sourceCatalogRevision } from './runtime'
-import { failedPage, guardIntent, goBack, openPage, pageWait } from './navigation'
+import { activeTab, failedPage, guardIntent, goBack, openPage, pageWait, resetVisits, switchTab, viewRevision } from './navigation'
 import { appearance, rail } from './preferences'
 import WorkshopTabs from './WorkshopTabs.vue'
 import OpenLink from './OpenLink.vue'
@@ -31,9 +31,12 @@ const viewKey = computed(() => {
   // Keep the history reader's fullscreen host mounted across album changes.
   // The directory and media still change with the verified route.
   if (reading.value && window.history.state?.sceneHistory) return 'scene-history'
-  return route.name === 'album' || reading.value ? 'publication/' + route.params.cid : route.path
+  if (route.name === 'album' || reading.value) return 'publication/' + route.params.cid
+  if (inWorkshop.value || route.name === 'source') return viewRevision.value + route.path
+  // Both tabs can open the same account URL. Never carry a form between them.
+  return activeTab.value + route.path
 })
-const settings = computed(() => route.name === 'settings')
+const settingsRoot = computed(() => route.name === 'settings')
 const account = computed(() => accountState.value.status === 'signed-in' ? accountState.value : undefined)
 const balance = computed(() => account.value?.coin === undefined ? '' : String(account.value.coin) + ' ' + t.value.coins)
 const titles = computed<Record<string, string>>(() => ({
@@ -43,7 +46,10 @@ const titles = computed<Record<string, string>>(() => ({
   gifts: t.value.gifts, settings: t.value.settings, source: t.value.source, album: t.value.album, scene: t.value.scene,
 }))
 const title = computed(() => titles.value[String(route.name)] ?? labels.value.app)
-const fallback = computed(() => ['security', 'invitations', 'gifts'].includes(String(route.name)) ? accountLink(route, '/account') : '/')
+const fallback = computed(() => {
+  if (['security', 'invitations', 'gifts'].includes(String(route.name))) return accountLink(route, '/account')
+  return activeTab.value === 'settings' ? '/settings' : '/'
+})
 const lifetime = new AbortController()
 const { signal } = lifetime
 let timer: ReturnType<typeof setInterval> | undefined
@@ -85,6 +91,7 @@ watch(sourceCatalogRevision, resetPublications, { flush: 'sync' })
 watch([accountRevision, fixedSources], () => {
   clearMatches()
   clearSnapshots()
+  if (stage.value === 'ready') resetVisits()
 }, { flush: 'sync' })
 watch(currentPolicy, (next, previous) => { if (previous && !next) clearSnapshots() }, { flush: 'sync' })
 
@@ -122,15 +129,19 @@ onBeforeUnmount(() => {
               @click="rail = rail === 'expanded' ? 'collapsed' : 'expanded'">
         <Icon :name="rail === 'expanded' ? 'collapse' : 'expand'" :size="21" />
       </button>
-      <RouterLink to="/" :aria-current="settings ? undefined : route.name === 'home' ? 'page' : 'location'">
+      <a href="/" :aria-current="activeTab === 'workshop' ? (route.name === 'home' ? 'page' : 'location') : undefined"
+         @click="switchTab($event, 'workshop')">
         <i><Icon name="globe" /></i><span>{{ t.workshop }}</span>
-      </RouterLink>
-      <RouterLink to="/settings"><i><Icon name="settings" /></i><span>{{ t.settings }}</span></RouterLink>
+      </a>
+      <a href="/settings" :aria-current="activeTab === 'settings' ? (settingsRoot ? 'page' : 'location') : undefined"
+         @click="switchTab($event, 'settings')">
+        <i><Icon name="settings" /></i><span>{{ t.settings }}</span>
+      </a>
     </nav>
     <header class="site-header">
       <div class="app-bar">
         <template v-if="!inWorkshop">
-          <button v-if="!settings" class="icon-button" :aria-label="t.back" @click="goBack(fallback)"><Icon name="back" /></button>
+          <button v-if="!settingsRoot" class="icon-button" :aria-label="t.back" @click="goBack(fallback)"><Icon name="back" /></button>
           <h1>{{ title }}</h1>
         </template>
         <h1 v-else class="workshop-title">{{ t.workshop }}</h1>
@@ -144,7 +155,7 @@ onBeforeUnmount(() => {
             <span v-else class="account-word">{{ accountState.status === 'connecting' ? labels.accountStatus : t.account }}</span>
           </button>
           <OpenLink />
-          <label v-if="!settings" class="language" :title="appearance.language">
+          <label v-if="!settingsRoot" class="language" :title="appearance.language">
             <Icon name="language" :size="21" />
             <select v-model="locale" :aria-label="appearance.language">
               <option v-for="(label, code) of localeOptions" :key="code" :value="code">{{ label }}</option>

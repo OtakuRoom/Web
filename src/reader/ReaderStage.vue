@@ -75,6 +75,7 @@ if (restore?.video) playback.set(restore.action, restore.video)
 let observer: IntersectionObserver | undefined
 let gesture: { id: number; x: number; y: number; page: number; frame: Element; start: number } | undefined
 let pendingScroll = 0
+let pannedTo: number | undefined
 let spreadLeft = 0
 let spreadX = .5
 let moving = false
@@ -185,13 +186,17 @@ watch([frame, () => props.blocked, () => props.index], async ([node, blocked, in
       stop()
       alignment?.displayed()
       const sample = () => viewportAt(stage!, node!, current.value.id, props.direction, props.zoom)
-      emit('visible', current.value, node!, props.track ? sample() : undefined)
+      // A pan can cross several already decoded pages. Confirm the first
+      // visible scene at once and coalesce subsequent page checkpoints.
+      const settling = !!props.visitToken && pannedTo === index
+      pannedTo = undefined
+      emit('visible', current.value, node!, props.track && !settling ? sample() : undefined)
       if (!props.track) return
       checkpoint = observeViewport(stage!, node!, () => {
         if (props.blocked || frame.value !== node || index !== props.index || errors.has(index)) return
         const point = sample()
         if (point) emit('progress', current.value, node!, point)
-      }, sampling.signal)
+      }, sampling.signal, settling)
     })
   }
   // Decoding or seeking may replace a blank video frame without a DOM change.
@@ -237,6 +242,7 @@ function snapshot() {
 }
 
 function scrollToPage(keepPoint = false, x = .5) {
+  seek = undefined
   const stage = el.value
   if (!stage) return
   if (props.mode === 'single') { stage.scrollTo(0, 0); return }
@@ -258,7 +264,54 @@ function scrollToPage(keepPoint = false, x = .5) {
   spreadLeft = stage.scrollLeft
 }
 
+// Percentage is based on the rendered scroll distance. Late page dimensions
+// can change it without input, including for a scene with just one long page.
+const percent = ref<number>()
+let seek: { value: number; top: number } | undefined
+function measureProgress() {
+  const stage = el.value
+  if (!stage || props.mode !== 'cascade') return
+  const distance = stage.scrollHeight - stage.clientHeight
+  const top = stage.scrollTop
+  // Keep Home and End available when a long page would round to an endpoint.
+  if (distance <= 1) percent.value = undefined
+  else if (top <= 1) percent.value = 0
+  else if (distance - top <= 1) percent.value = 100
+  else percent.value = Math.min(99, Math.max(1, Math.round(top * 100 / distance)))
+}
+watch([el, () => props.mode], ([stage, mode], _, cleanup) => {
+  percent.value = seek = undefined
+  if (!stage || mode !== 'cascade') return
+  const size = new ResizeObserver(() => {
+    if (seek) applySeek(stage, seek.value)
+    measureProgress()
+  })
+  size.observe(stage)
+  if (stage.firstElementChild) size.observe(stage.firstElementChild)
+  cleanup(() => size.disconnect())
+  measureProgress()
+}, { flush: 'post' })
+
+// While new pages acquire their real sizes the requested percentage stays
+// pinned. Return control to ordinary page tracking on the first manual scroll.
+function applySeek(stage: HTMLElement, value: number) {
+  stage.scrollTop = (stage.scrollHeight - stage.clientHeight) * value / 100
+  seek = { value, top: stage.scrollTop }
+}
+function seekPercent(value: number) {
+  const stage = el.value
+  if (!stage || props.mode !== 'cascade' || props.blocked || !Number.isFinite(value)) return
+  releaseAnchor()
+  applySeek(stage, value)
+  measureProgress()
+}
+
 function onScroll() {
+  const root = el.value
+  if (root && seek && Math.abs(root.scrollTop - Math.min(seek.top, root.scrollHeight - root.clientHeight)) > 1) {
+    seek = undefined
+  }
+  measureProgress()
   const image = frame.value
   // A decode error can collapse the image before its error event. Remember
   // the last usable offsets instead of measuring the replacement message.
@@ -289,16 +342,20 @@ function onScroll() {
     if (props.mode === 'multiply') spreadX = centerPoint(stage, frames.get(index) ?? page)?.x ?? .5
     if (props.index !== index && (props.mode === 'cascade' || stage.scrollWidth > stage.clientWidth + 1)) {
       moving = true
+      pannedTo = index
       emit('select', index)
       void nextTick(() => { moving = false })
+    } else if (props.mode === 'cascade' && !seek && !alignment) {
+      scrollToPage(true)
     }
   })
 }
 
 watch(() => props.index, () => {
+  if (!moving) pannedTo = undefined
   releaseAnchor()
   gesture = restore = savedPan = lastImagePan = undefined
-  if (!moving || props.mode === 'cascade') scrollToPage(moving)
+  if (!moving || (props.mode === 'cascade' && !seek)) scrollToPage(moving)
   if (errors.has(props.index)) emit('error')
 }, { flush: 'post' })
 watch([() => props.zoom, () => props.direction], async ([zoom], [priorZoom]) => {
@@ -406,16 +463,14 @@ function tap(event: MouseEvent) {
 onMounted(() => {
   observePages()
   if (!restore || 'x' in restore) scrollToPage()
-  window.addEventListener('pagehide', snapshot)
 })
 onBeforeUnmount(() => {
   releaseAnchor()
   snapshot()
   observer?.disconnect()
   cancelAnimationFrame(pendingScroll)
-  window.removeEventListener('pagehide', snapshot)
 })
-defineExpose({ pause, visible, failure, zoomTo, pageKey, turn, snapshot, scrollToPage })
+defineExpose({ pause, visible, failure, zoomTo, pageKey, turn, snapshot, scrollToPage, percent, seekPercent })
 </script>
 
 <template>

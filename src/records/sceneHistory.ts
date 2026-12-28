@@ -2,6 +2,7 @@ import { computed, shallowRef, watch } from 'vue'
 import type { Router } from 'vue-router'
 import { accountRevision } from '../account/browser'
 import { parseShare } from '../app/links'
+import { failedPage } from '../app/navigation'
 import { previewSourceNames, sourceCatalogRevision } from '../app/runtime'
 import { fixedSources } from '../catalog/subscriptions'
 import type { Viewports } from '../reader/position'
@@ -44,7 +45,11 @@ export function openVisit(event: MouseEvent, router: Router, target: string, ent
   active.value = { key, entries, positions: new Map() }
   const { path, query } = router.resolve(target)
   void router.push({ path, query, state: { sceneHistory: key } }).catch(() => {
-    if (active.value?.key === key) active.value = undefined
+    // router.onError handles every rejected push. Its new tab cannot carry
+    // an uncommitted review key, so retry this visit from history.
+    if (active.value && active.value.key !== key) return
+    active.value = undefined
+    if (failedPage.value === location.origin + target) failedPage.value = location.origin + '/history'
   })
 }
 

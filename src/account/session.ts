@@ -65,7 +65,9 @@ interface Options {
   newInstallationId: () => string
   adapter: () => AccountAdapter | undefined
   onState: (state: AccountState) => void
-  onAccountChangeRequested?: () => void
+  // Invalidate at intent and again after a new identity or sign-out is saved.
+  // Another tab can still record private views under the old login while we wait.
+  onAccountChange?: () => void
   onWalletChange?: () => void
   onDisplayChange?: () => void
 }
@@ -186,7 +188,7 @@ export class AccountSession {
   signIn(id: string): Promise<boolean> {
     if (!validSignInId(id)) return Promise.resolve(false)
     this.invalidate()
-    this.options.onAccountChangeRequested?.()
+    this.options.onAccountChange?.()
     return this.change(async () => {
       let record = await readAccount(this.options.storage)
       if (!record || record.phase === 'new') {
@@ -211,11 +213,12 @@ export class AccountSession {
   signOut() {
     // Invalidate readers synchronously, before queueing behind an ongoing debit.
     this.invalidate()
-    this.options.onAccountChangeRequested?.()
+    this.options.onAccountChange?.()
     return this.change(async () => {
       const record = await readAccount(this.options.storage)
       if (record?.phase !== 'creating') {
         await this.save({ phase: 'signed-out', installationId: record?.installationId ?? this.options.newInstallationId() })
+        this.options.onAccountChange?.()
       }
       await this.stop(record)
     })
@@ -262,7 +265,10 @@ export class AccountSession {
           record.account.userId !== receipt.userId)) throw Error('Invalid account receipt.')
       const { userId, signInId } = receipt
       const login = { adapter, installationId, userId, signInId }
-      if (!matches(login, record)) await this.save({ installationId, phase: 'saved', account: { userId, signInId } })
+      if (!matches(login, record)) {
+        await this.save({ installationId, phase: 'saved', account: { userId, signInId } })
+        if (manual) this.options.onAccountChange?.()
+      }
       this.login = login
       await this.publishWallet(userId, receipt)
     } catch (error) {

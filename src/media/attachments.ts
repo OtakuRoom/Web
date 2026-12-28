@@ -10,6 +10,12 @@ export interface Attachment {
   format: VideoType | 'image' | 'text/plain' | 'text/markdown' | 'text/html' | 'unsupported'
 }
 
+/** Ordered directory hints only. File contents and codecs still need a grant. */
+export type AttachmentCheck = readonly {
+  readonly format: Attachment['format']
+  readonly status: 'candidate' | 'unavailable' | 'unknown'
+}[]
+
 export function videoFormat(type: Attachment['format']): type is VideoType {
   return type.startsWith('video/')
 }

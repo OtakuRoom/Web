@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CID } from 'multiformats/cid'
 import { base36 } from 'multiformats/bases/base36'
-import { albumCid, confirmScene, fixtureCid, fixtureModule, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
+import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
 
 // The checked-in two-second VP9 clip was generated with ffmpeg and has no audio.
 const sample = "await (await fetch('/tests/media/fixtures/colors-vp9.mp4')).blob()"
@@ -949,8 +949,8 @@ const publishedClip = streamed.replace('const album={', `const album={signer:'${
 const videoBookmark = (page: Page) => page.evaluate(() =>
   JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"test-user"') ?? '{}'))
 
-async function bookmarkBlueFrame(page: Page) {
-  await videoPage(page, publishedClip)
+async function bookmarkBlueFrame(page: Page, body = publishedClip) {
+  await videoPage(page, body)
   await page.getByRole('button', { name: 'Play using coins' }).press('Enter')
   const video = page.locator('.reader-video video')
   await expect(video).toHaveJSProperty('videoWidth', 32)
@@ -1076,4 +1076,246 @@ test('a video bookmark cannot retry a missing attachment receipt after refresh',
   await expect(page.locator('video')).toHaveCount(0)
   expect(await videoBookmark(page)).toEqual(saved)
   expect(await videoLedger(page)).toEqual([2, 2, 1])
+})
+
+for (const advanceWhileConfirming of [true, false]) test(
+  'two-tab history keeps an active video when the frame changes ' +
+    (advanceWhileConfirming ? 'during removal and before Undo' : 'only before Undo'),
+  async ({ page: history, context, baseURL }) => {
+    const book = fixtureCid('other-book')
+    const stillPath = scenePath().replace(albumCid, book)
+    const still = fixtureModule
+      .replace("identity:'fixture'", `identity:'other',signer:'${videoSigner}'`)
+      .replace(albumCid, book).replace('Test album', 'Other album')
+      .replace(fixtureCid('reader-one'), fixtureCid('other-still'))
+      .replace('const n=Number(', 'count(method);const n=Number(')
+    await context.route('**/*', route => {
+      const url = new URL(route.request().url())
+      return url.origin === new URL(baseURL!).origin ? route.continue() : route.abort()
+    })
+    await context.addInitScript(() => localStorage.setItem('otakuroom-language', 'en'))
+    await history.route('**/src/app/runtime.ts*', route => route.fulfill({ contentType: 'text/javascript', body: still }))
+    await history.goto(stillPath)
+    await confirmScene(history, 0)
+    await expect(history.locator('.reader-stage img')).toHaveJSProperty('naturalWidth', 16)
+    await expect.poll(() => videoBookmark(history)).toMatchObject({ path: stillPath, viewport: { token: expect.any(String) } })
+    const other = await videoBookmark(history)
+    await history.locator('.reader-options').click()
+    await history.getByRole('dialog').getByRole('link', { name: 'History', exact: true }).click()
+    await expect(history).toHaveURL('/history')
+
+    const page = await context.newPage()
+    await page.route('**/src/app/runtime.ts*', route => route.fulfill({ contentType: 'text/javascript', body: publishedClip }))
+    await page.goto(scenePath())
+    await confirmScene(page, 1)
+    await page.getByRole('button', { name: 'Play using coins' }).press('Enter')
+    const video = page.locator('.reader-video video')
+    await expect(video).toHaveJSProperty('videoWidth', 32)
+    await page.locator('.video-extra select').selectOption('1.5')
+    async function seek(time: number) {
+      await video.evaluate((v: HTMLVideoElement, t) => { v.pause(); v.currentTime = t }, time)
+      await expect.poll(() => videoSnapshot(video)).toMatchObject({
+        frame: time < 1 ? 'red' : 'blue', time: expect.closeTo(time, 2), rate: 1.5, paused: true, seeking: false,
+      })
+      await expect.poll(() => videoBookmark(history)).toMatchObject({
+        path: scenePath(), viewport: { hint: { video: { time: expect.closeTo(time, 2), rate: 1.5 } } },
+      })
+    }
+    await seek(.25)
+    const before = await videoBookmark(history)
+    expect(before.previous).toEqual([other])
+    const visits = () => history.evaluate(() => JSON.parse(localStorage.getItem('otakuroom-history') ?? '[]'))
+    const original = await visits()
+    const remove = (cid: string) => history.locator('[data-intent="forget:/album/view/' + cid + '?source=' + sourceName + '"]')
+    const confirm = history.locator('[data-intent=confirm-history]')
+    const undo = history.getByRole('button', { name: 'Undo', exact: true })
+    await expect(history.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+    await remove(book).click()
+    await expect(confirm).toBeVisible()
+    if (advanceWhileConfirming) {
+      await playUntilProgress(video)
+      await seek(.75)
+    }
+    const { previous, ...current } = await videoBookmark(history)
+    expect(previous).toEqual([other])
+    await confirm.click()
+    await expect(undo).toBeVisible()
+    await expect(remove(book)).toHaveCount(0)
+    expect(await videoBookmark(history)).toEqual(current)
+    expect(await visits()).toEqual(original.filter((row: { path: string }) => row.path !== stillPath))
+
+    await playUntilProgress(video)
+    await seek(1.25)
+    const advanced = await videoBookmark(history)
+    expect(advanced.viewport.token).toBe(before.viewport.token)
+    await undo.click()
+    await expect(remove(book)).toBeVisible()
+    const restored = await videoBookmark(history)
+    const fresh = restored.previous[0].viewport.token
+    expect(fresh).toEqual(expect.any(String))
+    expect(fresh).not.toBe(other.viewport.token)
+    expect(restored).toEqual({ ...advanced, previous: [{ ...other, viewport: { ...other.viewport, token: fresh } }] })
+    expect(await visits()).toEqual(original)
+
+    // A change to the selected visit itself must still invalidate confirmation.
+    await remove(albumCid).click()
+    await expect(confirm).toBeVisible()
+    await seek(1.75)
+    const changed = await videoBookmark(history)
+    expect(changed.viewport.token).toBe(before.viewport.token)
+    await confirm.click()
+    await expect(history.getByText('These records changed. Review them before clearing.')).toBeVisible()
+    await expect(undo).toHaveCount(0)
+    expect(await videoBookmark(history)).toEqual(changed)
+    expect(await visits()).toEqual(original)
+    expect(await videoLedger(page)).toEqual([2, 1, 1])
+  },
+)
+test('an unlocked slideshow stops on the same paused frame without a second playback purchase', async ({ page }) => {
+  const body = publishedClip
+    .replace('const image=', 'scenes.reverse();const image=')
+    .replace("==='two')throw Error", "==='never')throw Error")
+    .replace("await prepareVideo(signal,'video/mp4')", "if(scene.kind===0)return {layout:'stack',actions:[{id:'still',media:await image()}]};await prepareVideo(signal,'video/mp4')")
+  const video = await bookmarkBlueFrame(page, body)
+  const saved = await videoSnapshot(video)
+  await page.getByRole('button', { name: 'Previous scene' }).click()
+  await confirmScene(page, 2)
+  await expect.poll(async () => (await videoBookmark(page)).path).toBe(scenePath('two'))
+  expect(await videoLedger(page)).toEqual([2, 1, 1])
+  await startSlides(page, 0)
+  await expect(page).toHaveURL(scenePath(), { timeout: 9000 })
+  await expect.poll(() => videoSnapshot(video)).toEqual({ ...saved, time: expect.closeTo(1.25, 2) })
+  await expect.poll(() => videoBookmark(page)).toMatchObject({
+    path: scenePath(), viewport: { hint: { video: { time: expect.closeTo(1.25, 2), rate: 1.5 } } },
+  })
+  expect(await videoLedger(page)).toEqual([2, 1, 2])
+})
+
+for (const exit of ['reload', 'account', 'persisted'] as const) {
+  test('leaving during playback restores the last frame paused via ' + exit, async ({ page, browserName }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await videoPage(page, publishedClip)
+    await page.getByRole('button', { name: 'Play using coins' }).press('Enter')
+    const video = page.locator('.reader-video video')
+    await expect.poll(() => videoSnapshot(video)).toMatchObject({ frame: 'red', paused: true, seeking: false })
+    await expect.poll(() => videoBookmark(page)).toMatchObject({ viewport: { hint: { video: { time: 0 } } } })
+    if (exit === 'reload' && browserName === 'webkit') await preloadRuntime(page, publishedClip)
+    const load = exit === 'reload' ? page.waitForEvent('load') : undefined
+    await video.evaluate(async (v: HTMLVideoElement, exit) => {
+      await v.play()
+      // The second half of this two-second clip is blue. Exit while playing,
+      // before the ordinary two-second checkpoint or a pause event.
+      await new Promise<void>(resolve => {
+        const check = () => v.currentTime > 1.05 && !v.seeking && v.readyState >= 2 ? resolve() : requestAnimationFrame(check)
+        requestAnimationFrame(check)
+      })
+      if (exit === 'reload') location.reload()
+      else if (exit === 'account') document.querySelector<HTMLElement>('.reader-balance')!.click()
+      else {
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+      }
+    }, exit)
+    await load
+    if (exit === 'reload') {
+      await expect(page.getByTestId('confirm-scene')).toBeEnabled()
+      await expect(video).toHaveCount(0)
+      expect(await videoLedger(page)).toEqual([1, 1, 1])
+      await confirmScene(page, 2)
+      await page.getByRole('button', { name: 'Play using coins' }).press('Enter')
+    } else if (exit === 'account') {
+      await expect(page.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+      await page.goBack()
+    }
+    await expect.poll(() => videoSnapshot(video)).toMatchObject({ frame: 'blue', paused: true, seeking: false })
+    expect(await videoLedger(page)).toEqual(exit === 'reload' ? [2, 2, 2] : [1, 1, 2])
+  })
+}
+
+for (const paid of [false, true]) test.describe('reader tab return with ' + (paid ? 'paused playback' : 'playback awaiting consent'), () => {
+  test.use(paid ? { viewport: { width: 1440, height: 900 } } : { viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test('More → Settings → Workshop restores the scene and its filtered album without replaying a purchase', async ({ page, baseURL }) => {
+    const outside: string[] = []
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url())
+      if (url.origin !== new URL(baseURL!).origin) {
+        outside.push(url.origin)
+        return route.abort()
+      }
+      return url.pathname === '/src/app/runtime.ts'
+        ? route.fulfill({ contentType: 'text/javascript', body: publishedClip }) : route.continue()
+    })
+    await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'cn'))
+    const activate = (control: Locator) => paid ? control.press('Enter') : control.tap()
+    await page.goto(albumPath)
+    const filter = page.locator('.directory .list-filter')
+    await filter.fill('Video')
+    const card = page.locator('.scene-grid a')
+    await expect(card).toHaveAttribute('href', scenePath())
+    await activate(card)
+    await expect(page).toHaveURL(scenePath())
+    await activate(page.getByRole('button', { name: '使用金币阅读' }))
+    const play = page.getByRole('button', { name: '使用金币播放' })
+    const video = page.locator('.reader-video video')
+    const frame = { frame: 'blue', time: expect.closeTo(1.25, 2), rate: 1.5, paused: true, seeking: false }
+    const checkOffer = async () => {
+      await expect(play).toBeEnabled()
+      await expect(play).toHaveAccessibleDescription(/视频另计费.*费用由服务器结算，购买前无法预估/)
+      await expect(video).toHaveCount(0)
+      const unseen = await page.evaluate(async () => {
+        const { accountStorage } = await import('/src/account/storage.ts' as string) as typeof import('../../src/account/storage')
+        return JSON.parse(await accountStorage.getItem('otakuroom-undisplayed-grants-v1:test-user') ?? '[]')
+      })
+      expect(unseen).toHaveLength(1)
+      expect(await videoBookmark(page)).toEqual({})
+      expect(await videoLedger(page)).toEqual([1, 0, 0])
+    }
+    await checkOffer()
+    if (paid) {
+      await activate(play)
+      await expect(video).toHaveJSProperty('videoWidth', 32)
+      await page.locator('.video-extra select').selectOption('1.5')
+      await video.evaluate((v: HTMLVideoElement) => { v.currentTime = 1.25 })
+      await expect.poll(() => videoSnapshot(video)).toMatchObject(frame)
+      expect(await videoLedger(page)).toEqual([1, 1, 1])
+    }
+
+    // A final paused frame alone would miss a brief autoplay during restoration.
+    const starts = await page.evaluateHandle(() => {
+      const events: string[] = []
+      document.addEventListener('play', event => events.push(event.type), true)
+      return events
+    })
+    await activate(page.getByRole('button', { name: '更多', exact: true }))
+    const sheet = page.getByRole('dialog', { name: '更多' })
+    const settings = sheet.getByRole('link', { name: '设置', exact: true })
+    await expect(sheet).toBeVisible()
+    expect(outside).toEqual([])
+    await expect(settings).toBeInViewport()
+    await activate(settings)
+    await expect(page).toHaveURL('/settings')
+    await expect(page.locator('.scene-reader, dialog[open]')).toHaveCount(0)
+    await expect(page.locator('.site-nav [aria-current]')).toHaveText('设置')
+    await activate(page.locator('.site-nav').getByRole('link', { name: '创意工坊' }))
+    await expect(page).toHaveURL(scenePath())
+    await expect(page.locator('.scene-reader')).toBeFocused()
+    await expect(sheet).toHaveCount(0)
+    if (paid) {
+      await expect.poll(() => videoSnapshot(video)).toMatchObject(frame)
+      await expect(page.locator('.video-extra select')).toHaveValue('1.5')
+    } else {
+      await checkOffer()
+      await expect(play).not.toBeFocused()
+    }
+    await activate(page.getByRole('button', { name: '返回相册' }))
+    await expect(page).toHaveURL(albumPath)
+    await expect(filter).toHaveValue('Video')
+    await expect(card).toHaveAttribute('href', scenePath())
+    await expect(card).toBeInViewport()
+    await expect(page.locator('.scene-grid li:focus-within')).toHaveCount(1)
+    expect(outside).toEqual([])
+    expect(await starts.jsonValue()).toEqual([])
+    expect((await videoLedger(page)).slice(0, 2)).toEqual([1, paid ? 1 : 0])
+  })
 })

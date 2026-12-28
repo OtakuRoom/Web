@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { returnOrigin, saveView, viewState } from '../app/navigation'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { albumPath } from '../app/links'
 import { canReadScenes, type AlbumView, type PublicScene } from '../app/runtime'
@@ -31,10 +32,11 @@ const path = (scene?: PublicScene) => albumPath(album.value.ipfsHash, album.valu
 const grid = ref<HTMLUListElement>()
 const tools = ref<HTMLElement>()
 const history = window.history
-const saved = history.state?.sceneList
+const saved = viewState().sceneList
 const previous = saved?.album === path() && saved.route === history.state?.current ? saved : undefined
-const restoring = typeof history.state?.forward === 'string'
-const fromReader = restoring && albumLocation(history.state.forward)?.reading
+const origin = returnOrigin()
+const restoring = typeof origin === 'string'
+const fromReader = restoring && albumLocation(origin)?.reading
 const choices = computed(() => {
   const kinds = new Set(props.view.scenes.map(scene => scene.kind))
   return Array.from(kinds).sort((a, b) => a - b)
@@ -69,8 +71,7 @@ function aspect(scene: PublicScene) {
 
 function save(anchor?: string) {
   const sceneList = { album: path(), route: history.state?.current, query: query.value, kind: kind.value, page: page.value, anchor }
-  try { history.replaceState({ ...history.state, sceneList }, '') }
-  catch { /* History can be throttled. Keep this visit's active filters in memory. */ }
+  saveView({ sceneList })
 }
 
 function choose(scene: PublicScene, event: MouseEvent) {
@@ -144,6 +145,9 @@ watch([query, kind], () => { page.value = 0 }, { flush: 'sync' })
 watch([query, kind, page], () => save())
 watch(() => props.selected, locate)
 onMounted(() => {
+  // A restored reader can land on a different page before the watchers
+  // start. Park the displayed card, never a pending purchase.
+  if (destination || (!previous && page.value)) save(destination?.identity)
   for (const event of ['pointerdown', 'touchstart', 'wheel', 'keydown']) {
     window.addEventListener(event, () => { interacted = true }, { once: true, passive: true, signal: life.signal })
   }

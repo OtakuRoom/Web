@@ -121,7 +121,9 @@ export function restoreViewport(stage: HTMLElement, frame: Element, hint: Viewpo
 
 // A timeupdate may report a pending seek. The caller rechecks the decoded
 // frame and ownership before saving. Bound work during playback or panning.
-export function observeViewport(stage: HTMLElement, frame: Element, save: () => void, signal: AbortSignal) {
+export function observeViewport(
+  stage: HTMLElement, frame: Element, save: () => void, signal: AbortSignal, settling = false,
+) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let last = performance.now()
   function commit() {
@@ -136,6 +138,7 @@ export function observeViewport(stage: HTMLElement, frame: Element, save: () => 
   }
   signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
   stage.addEventListener('scroll', scroll, { signal, passive: true })
+  if (settling) scroll()
   if (frame instanceof HTMLVideoElement) {
     for (const name of ['pause', 'seeked', 'ratechange']) frame.addEventListener(name, commit, { signal })
     frame.addEventListener('timeupdate', () => {

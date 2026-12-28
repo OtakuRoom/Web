@@ -1,6 +1,7 @@
 import { nextTick, ref } from 'vue'
 import { isNavigationFailure, NavigationFailureType, type RouteLocationNormalized, type Router } from 'vue-router'
 import { historyAlbumKey } from './links'
+import { roots, TabVisits, viewHints, type Destination, type Tab } from './tabs'
 
 let router: Router
 let cancelRestore: (() => void) | undefined
@@ -16,7 +17,97 @@ interface Place {
   shelves: Map<string, number>
   panel?: { name: string; top: number }
 }
-const memory = new Map<number, Place>()
+const visits = new TabVisits<Place>()
+export const activeTab = ref<Tab>('workshop')
+// The marker is shared so that a document returning from another site
+// sees account changes it missed. It contains no account or visit data.
+const resetKey = 'otakuroom-view-reset-v1'
+export const viewRevision = ref('')
+
+function startViewScope(reset = false) {
+  const fresh = crypto.getRandomValues(new Uint32Array(2)).join('-')
+  try {
+    // Remove the obsolete marker before writing. If storage is full, the
+    // next document must not recognize the previous account's entries.
+    if (reset) localStorage.removeItem(resetKey)
+    const saved = localStorage.getItem(resetKey)
+    if (saved && /^\d{1,10}-\d{1,10}$/.test(saved)) return saved
+    localStorage.setItem(resetKey, fresh)
+  } catch { /* No durable marker. Filtering stays local to this document. */ }
+  return fresh
+}
+
+let pendingTab: { key: number; target: Destination<Place> } | undefined
+let sequence = 0
+let returningFrom: string | undefined
+let lastSwitch: { x: number; y: number; time: number } | undefined
+
+export function previousPath() {
+  if (visits.parent) return visits.parent.path
+  if (visits.current?.parent !== undefined || history.state?.tabMove) return
+  const previous = history.state?.back
+  return typeof previous === 'string' && /^\/(?!\/)/.test(previous) ? previous : undefined
+}
+
+export function returnOrigin(): string | undefined {
+  return returningFrom ?? history.state?.forward ?? undefined
+}
+
+export function viewState() {
+  const state = history.state ?? {}
+  return (state.viewRevision ?? '') === viewRevision.value ? state : { ...state, ...emptyFilters() }
+}
+
+export function saveView(patch: Record<string, unknown>) {
+  const state = { ...viewState(), ...patch, viewRevision: viewRevision.value }
+  if (visits.current) visits.current.hints = viewHints(state)
+  try { history.replaceState(state, '') }
+  catch { /* A throttled history API must not interrupt filtering. */ }
+}
+
+function emptyFilters() {
+  // Keep the guards on historical and resume links. Dropping them could
+  // turn an expired review into a normal progress-writing reader.
+  const { resumePath, sceneHistory } = history.state ?? {}
+  return viewHints({ resumePath, sceneHistory })
+}
+
+export function resetVisits(revision = startViewScope(true)) {
+  cancelRestore?.()
+  visits.clear()
+  if (pendingTab) {
+    pendingTab = undefined
+    openPage(router.currentRoute.value.fullPath, true)
+  }
+  viewRevision.value = revision
+  saveView(emptyFilters())
+}
+
+function transfer(target: Destination<Place>, replace = false) {
+  const to = target.saved?.path ?? roots[target.tab]
+  const { path, query, hash } = router.resolve(to)
+  const move = pendingTab = { key: ++sequence, target }
+  // Equal URLs can still change the parent of an account page or reset a
+  // single-source gallery whose filter lives only on its history entry.
+  const force = !!target.saved || (to === roots.workshop && !!viewState().gallery)
+  const state = { ...viewHints(target.saved?.hints ?? {}), tabMove: move.key, viewRevision: viewRevision.value }
+  void router.push({ path, query, hash, state, force, replace }).catch(() => {
+    // router.onError owns the retry notice for all rejected navigations.
+  }).finally(() => {
+    if (pendingTab === move) pendingTab = undefined
+  })
+}
+
+export function switchTab(event: MouseEvent, tab: Tab) {
+  if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return false
+  event.preventDefault()
+  const { clientX: x, clientY: y, timeStamp: time } = event
+  if (activeTab.value === tab && lastSwitch && event.detail && (x || y) && time - lastSwitch.time < 400 &&
+      Math.hypot(x - lastSwitch.x, y - lastSwitch.y) < 16) return true
+  lastSwitch = activeTab.value !== tab && event.detail && (x || y) ? { x, y, time } : undefined
+  transfer(visits.target(tab))
+  return true
+}
 
 function save(route: string) {
   const shelves = new Map<string, number>()
@@ -31,9 +122,7 @@ function save(route: string) {
   const partial = !!item?.closest('[data-loading=true]')
   const row = item ? [...document.querySelectorAll('main [data-place]')].indexOf(item) : -1
   const offset = item && item.closest('main') ? item.getBoundingClientRect().top : undefined
-  memory.delete(position)
-  memory.set(position, { route, top: window.scrollY, partial, focused, offset, row, shelves, panel })
-  if (memory.size > 48) memory.delete(memory.keys().next().value!)
+  if (visits.current) visits.current.place = { route, top: window.scrollY, partial, focused, offset, row, shelves, panel }
 }
 
 // A delayed visit can insert a shelf or move a keyed row after Back restored
@@ -163,7 +252,11 @@ function observePageLoad() {
     clear()
     // History-only resume intent cannot travel in an href. Start from the
     // album so the saved edition is checked again before suggesting a scene.
-    const path = history.state?.resumePath === to.fullPath
+    const parked = pendingTab?.target.saved
+    // On a rejected push, history.state still belongs to the departure page.
+    const hints = parked?.path === to.fullPath ? parked.hints
+      : history.state?.current === to.fullPath ? history.state : undefined
+    const path = hints?.sceneHistory ? '/history' : hints?.resumePath === to.fullPath
       ? historyAlbumKey(to.fullPath) ?? '/'
       : to.fullPath
     failedPage.value = location.origin + (path.startsWith('/') ? path : '/')
@@ -190,15 +283,42 @@ export function openPage(path: string, replace = false) {
 
 export function trackNavigation(instance: Router) {
   router = instance
+  viewRevision.value = startViewScope()
+  function syncScope() {
+    const current = startViewScope()
+    if (viewRevision.value !== current) resetVisits(current)
+  }
+  window.addEventListener('storage', event => {
+    if (event.key === resetKey || event.key === null) syncScope()
+  })
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) syncScope()
+  })
   observePageLoad()
   history.scrollRestoration = 'manual'
+  const traversals = new WeakSet<RouteLocationNormalized>()
+  router.beforeEach(to => {
+    if (position >= 0 && position !== history.state?.position) traversals.add(to)
+    else if (visits.current) visits.current.hints = viewHints(viewState())
+  })
   router.afterEach((to, from, failure) => {
     if (failure) return
     cancelRestore?.()
     const next = Number(history.state?.position ?? 0)
-    if (position >= 0 && next !== position) save(from.fullPath)
-    const previous = memory.get(next)
-    const sameView = to.path === from.path && (next === position || to.name === 'explore')
+    const pop = traversals.has(to)
+    const move = !pop && pendingTab && history.state?.tabMove === pendingTab.key ? pendingTab.target : undefined
+    pendingTab = undefined
+    const sameView = !move && to.path === from.path && (next === position || to.name === 'explore')
+    if (position >= 0 && !sameView) save(from.fullPath)
+    const visit = visits.record(to.fullPath, to.name, next, viewState(), pop, move)
+    // Browser entries can only be rewritten once revisited. Do not leave
+    // retired queries on the newly active entry after rejecting its hints.
+    const state = history.state
+    if (state?.viewRevision !== viewRevision.value &&
+        (state?.gallery || state?.records || state?.sourceVisits || state?.sceneList)) saveView(emptyFilters())
+    activeTab.value = visit.tab
+    const previous = visit.place
+    returningFrom = move?.saved ? from.fullPath : undefined
     position = next
     void nextTick(() => {
       if (router.currentRoute.value !== to || sameView) return
@@ -215,8 +335,10 @@ export function trackNavigation(instance: Router) {
 }
 
 export function goBack(fallback = '/') {
-  const previous = history.state?.back
-  if (typeof previous === 'string' && /^\/(?!\/)/.test(previous)) router.back()
+  const parent = visits.parent
+  if (parent && (parent.position !== position - 1 || history.state?.back !== parent.path)) {
+    transfer({ tab: parent.tab, saved: parent }, true)
+  } else if (previousPath()) router.back()
   else openPage(fallback, true)
 }
 

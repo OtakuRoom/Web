@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 import type { LocationQuery } from 'vue-router'
+import { viewState } from '../app/navigation'
 import { albumPath, historyAlbumKey } from '../app/links'
 import { loadSource, pendingPolicy, previewSourceNames, type SourceView } from '../app/runtime'
 import { saveDirectory, takeDirectory } from '../catalog/snapshots'
@@ -24,7 +25,7 @@ export function activeFilters(query: GalleryQuery, categoryPage = false) {
 
 export function initialQuery(route: LocationQuery, category?: Category | null, search = false, key?: CategoryKey): GalleryQuery {
   const model: GalleryQuery = emptyAlbumQuery()
-  const state = window.history.state
+  const state = viewState()
   // A reload may keep the same history entry while a deployment changes sources.
   const entry = (state?.galleryScope ?? '') === galleryScope.value ? state?.gallery : undefined
   const saved = entry ?? (key && !route.q && !route.tag ? categoryState(key) : undefined)

@@ -77,18 +77,47 @@ export function sameVisit(a?: Position, b?: Position) {
     (!a?.viewport || (!!b?.viewport && sameBinding(a.viewport, b.viewport)))
 }
 
+// Only checkpoints of retained visits may move during confirmation or Undo.
+// Compare the rest of each row, including extension fields, in the same order.
+export function sameRemovalProgress(before: string | null, after: string | null, removes: (path: string) => boolean) {
+  if (before === after) return true
+  try {
+    const expected = decodePositions(before, 'preserve')
+    const current = decodePositions(after, 'preserve')
+    if (expected.length !== current.length) return false
+    for (const [i, row] of expected.entries()) {
+      const live = current[i].viewport
+      if (!row.edition || !row.viewport || !live || removes(row.path)) continue
+      if (savedViewport(row.viewport) && savedViewport(live)) {
+        row.viewport = { ...row.viewport, hint: live.hint }
+      }
+    }
+    return JSON.stringify(expected) === JSON.stringify(current)
+  } catch {
+    // Damaged records or an unavailable scope cannot establish a safe edit.
+    return false
+  }
+}
+
 // Undo restores the same position, but pre-clear tabs must not regain the
 // ability to patch it. Preserve untouched visits and old v1 records exactly.
 export function restoredProgress(original: string | null, remaining: string | null, newToken: () => string) {
   if (!original) return original
-  const kept = new Set(decodePositions(remaining, 'preserve').map(row => row.path))
+  const kept = decodePositions(remaining, 'preserve')
   const rows = decodePositions(original, 'preserve')
+  if (rows.length === kept.length) return remaining
   let changed = false
-  for (const row of rows) {
-    if (!kept.has(row.path) && row.edition && row.viewport && savedViewport(row.viewport)) {
+  let next = 0
+  for (const [i, row] of rows.entries()) {
+    if (row.path === kept[next]?.path) {
+      // A retained movie may have advanced again since the removal.
+      rows[i] = kept[next++]
+      changed ||= JSON.stringify(rows[i]) !== JSON.stringify(row)
+    } else if (row.edition && row.viewport && savedViewport(row.viewport)) {
       row.viewport = { ...row.viewport, token: newToken() }
       changed = true
     }
   }
+  if (next !== kept.length) throw Error('Unexpected reading position during Undo.')
   return changed ? encodePositions(rows) : original
 }

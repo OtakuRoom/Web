@@ -6,6 +6,7 @@ import {
   requireSource, sourceCatalogRevision,
 } from '../app/connection'
 import type { PublicScene } from '../catalog/publications'
+import type { AttachmentCheck } from '../media/attachments'
 import { NativeAssetUnavailableError } from '../media/native-assets'
 import { prepareVideo } from '../media/video-bridge'
 import { videoFile } from '../media/video-range'
@@ -13,6 +14,16 @@ import { abortScope, waitFor } from '../network/abort-scope'
 import type { ReaderAction, SceneLayout } from './state'
 
 export interface SceneContent { layout: SceneLayout; actions: readonly ReaderAction[] }
+
+export interface AttachmentReview {
+  check: AttachmentCheck
+  current(): boolean
+}
+
+function readiness(probes: (() => boolean)[]) {
+  let valid = true
+  return () => valid &&= probes.every(current => current())
+}
 
 /** Pause protected ranges until the newer signed head is verified or the reader is closed. */
 function waitForPolicy(reader: AbortSignal, range: AbortSignal) {
@@ -30,7 +41,7 @@ function waitForPolicy(reader: AbortSignal, range: AbortSignal) {
 }
 
 export async function loadSceneContent(scene: PublicScene, lifetime: AbortSignal, intent: Exclude<ReadIntent, 'open'> = 'scene',
-    beforeSend?: () => void, retryId?: string): Promise<SceneContent> {
+    beforeSend?: () => void, retryId?: string, onAttachmentCheck?: (review: AttachmentReview) => void): Promise<SceneContent> {
   lifetime.throwIfAborted()
   if ((import.meta.env.VITE_NATIVE_CODEC_PRODUCTION !== 'true' && import.meta.env.VITE_NATIVE_CODEC_TEST !== 'true') ||
       !canReadScenes()) throw Error('Scene access is not configured for this build.')
@@ -76,6 +87,8 @@ export async function loadSceneContent(scene: PublicScene, lifetime: AbortSignal
     }
 
     validate()
+    const probes: (() => boolean)[] = []
+    const prepared = readiness(probes)
     const authorize = accountSession.authorizer(item => {
       validate()
       if (item.sourceAddress !== access.sourceAddress || item.sceneIdentity !== access.sceneIdentity ||
@@ -83,6 +96,9 @@ export async function loadSceneContent(scene: PublicScene, lifetime: AbortSignal
           (item.kind === 'scene' && item.packet !== access.sceneEncryptionData)) throw Error('Mismatched reading target.')
       if (intent !== 'reload' && globalThis.navigator?.onLine === false) throw Error('Offline purchase blocked.')
       beforeSend?.()
+      // This guard runs again after the receipt. Rejecting presentation then
+      // leaves the key and receipt in the account for a grant-only reload.
+      if (item.kind === intent && !prepared()) throw Error('Video readiness changed.')
     }, intent)
     const content = await waitFor(loadNativeScene({
       access, signal, retryId: intent === 'reload' ? retryId : undefined,
@@ -110,8 +126,16 @@ export async function loadSceneContent(scene: PublicScene, lifetime: AbortSignal
         validate()
         return result
       },
+      onAttachmentCheck(check) {
+        validate()
+        onAttachmentCheck?.({ check, current: prepared })
+      },
       video: {
-        prepare: type => prepareVideo(signal, type),
+        async prepare(type) {
+          const current = await prepareVideo(signal, type)
+          // The general scene probe is superseded by the per-format checks.
+          if (type || intent === 'scene') probes.push(current)
+        },
         // Only startup has a 60 second budget. Later seeks use the reader lifetime.
         open: (path, size, type) => videoFile(client, videoAllowed, path, size, type),
       },

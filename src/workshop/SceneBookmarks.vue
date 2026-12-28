@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { PublicScene } from '../app/runtime'
 import { t, useLabels } from '../locales'
 import Icon from '../ui/Icon.vue'
@@ -31,8 +31,12 @@ const marks = computed(() => {
 })
 const pages = computed(() => Math.ceil(marks.value.length / pageSize))
 const lastRead = computed(() => props.last !== undefined && props.scenes[props.last] ? props.last : undefined)
+const available = computed(() => marks.value.length > 0 || lastRead.value !== undefined)
 const visible = computed(() => props.matches.length === props.scenes.length
   ? undefined : new Set(props.matches.map(item => item.index)))
+
+// Another tab can remove the last entry. Undo should restore the button only.
+watch(available, value => { if (!value) open.value = false })
 
 function entry(index: number, recent = false) {
   const scene = props.scenes[index]
@@ -64,7 +68,7 @@ function jump(identity: string) {
 </script>
 
 <template>
-  <template v-if="marks.length || lastRead !== undefined">
+  <template v-if="available">
     <button ref="trigger" class="button bookmark-trigger" type="button" aria-haspopup="dialog"
             :aria-expanded="open" :aria-label="marks.length ? labels.bookmark + ' ' + marks.length : labels.bookmark"
             @click="open = true">

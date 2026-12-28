@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { accountState } from '../account/browser'
+import { saveView, viewState } from '../app/navigation'
 import { sourceHintOf } from '../app/links'
 import { canReadScenes, currentPolicy, isProductionReading, previewSourceNames } from '../app/runtime'
 import { fixedSources } from '../catalog/subscriptions'
@@ -29,7 +30,7 @@ export function resumeFor(names: readonly string[], album?: PublicAlbum) {
 // These filters belong to a single browser history entry. Preserve them on
 // Back without putting private queries or saved paths in shareable URLs.
 export function useRecordView() {
-  const saved = window.history.state?.records
+  const saved = viewState().records
   const query = ref<string>(typeof saved?.query === 'string' ? saved.query : '')
   const scenes = ref(saved?.scenes === true)
   const list = ref(saved?.list === true)
@@ -46,8 +47,7 @@ export function useRecordView() {
   })
   watch([query, scenes, list, expanded], ([query, scenes, list, expanded]) => {
     const records = { query, scenes, list, expanded: [...expanded] }
-    try { window.history.replaceState({ ...window.history.state, records }, '') }
-    catch { /* A throttled history API must not interrupt filtering. */ }
+    saveView({ records })
   })
   const needle = computed(() => query.value.trim().toLocaleLowerCase())
   return { query, needle, scenes, expanded, list, online }

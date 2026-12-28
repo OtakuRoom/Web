@@ -86,7 +86,7 @@ export const accountSession = new AccountSession({
       if (key === accountStorageKey) notify('changed')
     },
   },
-  onAccountChangeRequested: () => { accountRevision.value++ },
+  onAccountChange: () => { accountRevision.value++ },
   onWalletChange: () => notify('wallet'),
   onDisplayChange() {
     receiptRevision.value++

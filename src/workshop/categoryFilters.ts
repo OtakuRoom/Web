@@ -1,5 +1,6 @@
 import { computed, shallowRef, watch, type Ref } from 'vue'
 import { accountRevision } from '../account/browser'
+import { viewRevision } from '../app/navigation'
 import { currentPolicy, isProductionReading, previewSourceNames, type SourceView } from '../app/runtime'
 import type { PublicationSource } from '../catalog/publications'
 import { customSources, fixedSources, refreshSubscriptions } from '../catalog/subscriptions'
@@ -13,7 +14,7 @@ const remembered = new Map<CategoryKey, GalleryQuery>()
 export const galleryScope = computed(() => fixedSources.value ? [...fixedSources.value].sort().join(',') : '')
 // Keep the reader's criteria across subscription changes. Recheck
 // those against the current directory before displaying any matches.
-watch([accountRevision, fixedSources], () => remembered.clear(), { flush: 'sync' })
+watch([accountRevision, fixedSources, viewRevision], () => remembered.clear(), { flush: 'sync' })
 
 export function rememberCategory(key: CategoryKey, query: GalleryQuery) {
   remembered.set(key, query)

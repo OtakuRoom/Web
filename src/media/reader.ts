@@ -3,7 +3,7 @@ import type { NativeFrameReference } from './native-frame'
 import { checkDimensions, imageBlob } from './images'
 import { CorruptMediaError, DecodeMediaError, UnsupportedMediaError, waitForNativeAsset } from './native-assets'
 
-export interface ImageLayer {
+interface ImageLayer {
   source: Blob
   x: number
   y: number
@@ -11,9 +11,7 @@ export interface ImageLayer {
   height: number
 }
 
-export interface ImageAction { layers: ImageLayer[] }
-
-async function paint(context: CanvasRenderingContext2D, layer: ImageLayer, replace = false) {
+async function paint(context: CanvasRenderingContext2D, layer: ImageLayer) {
   const { source, x, y, width, height } = layer
   if (!/^image\/(png|jpeg|webp|gif|avif)$/.test(source.type) ||
       ![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
@@ -25,10 +23,8 @@ async function paint(context: CanvasRenderingContext2D, layer: ImageLayer, repla
   })
   try {
     checkDimensions(bitmap.width, bitmap.height)
-    if (replace) {
-      if (bitmap.width !== width || bitmap.height !== height) throw new CorruptMediaError('Unexpected patch dimensions.')
-      context.clearRect(x, y, width, height)
-    }
+    if (bitmap.width !== width || bitmap.height !== height) throw new CorruptMediaError('Unexpected patch dimensions.')
+    context.clearRect(x, y, width, height)
     context.drawImage(bitmap, x, y, width, height)
   } finally {
     bitmap.close()
@@ -43,21 +39,6 @@ function drawingSurface(width: number, height: number) {
   const context = canvas.getContext('2d')
   if (!context) throw new DecodeMediaError('2D canvas is unavailable.')
   return context
-}
-
-/** Commit only a complete composition. Hold at most one decoded layer while drawing. */
-export async function renderAction(canvas: HTMLCanvasElement, action: ImageAction): Promise<void> {
-  if (!action.layers.length || action.layers.length > 129) throw new CorruptMediaError('Invalid layer count.')
-  const dest = canvas.getContext('2d')
-  if (!dest) throw new DecodeMediaError('2D canvas is unavailable.')
-  const scene = drawingSurface(canvas.width, canvas.height)
-  try {
-    for (const layer of action.layers) await paint(scene, layer)
-    dest.clearRect(0, 0, canvas.width, canvas.height)
-    dest.drawImage(scene.canvas, 0, 0)
-  } finally {
-    scene.canvas.width = 0
-  }
 }
 
 interface EncodedImage {
@@ -124,14 +105,14 @@ async function patchedImage(action: DecodedAction, background: Blob, read: ReadI
   const width = action.width!, height = action.height!
   const context = drawingSurface(width, height)
   try {
-    await paint(context, { source: background, x: 0, y: 0, width, height }, true)
+    await paint(context, { source: background, x: 0, y: 0, width, height })
     for (const face of action.faces!) {
       const { left: x, top: y, width: w, height: h } = face
       checkDimensions(w, h)
       if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || x < 0 || y < 0 || x + w > width || y + h > height) {
         throw new CorruptMediaError('Invalid native face rectangle.')
       }
-      await paint(context, { source: await read(face), x, y, width: w, height: h }, true)
+      await paint(context, { source: await read(face), x, y, width: w, height: h })
     }
     return await new Promise<Blob>((resolve, reject) => {
       context.canvas.toBlob(blob => blob ? resolve(blob) : reject(new DecodeMediaError('Cannot compose image.')), 'image/png')

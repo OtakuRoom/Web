@@ -91,6 +91,7 @@ onMounted(reveal)
       <button :aria-pressed="!browse" @click="browse = false">{{ files ? labels.attachment : labels.pageList }}</button>
       <button :aria-pressed="browse" @click="browse = true">{{ t.scene }}</button>
     </div>
+    <slot v-if="!browse || !multiple" />
     <div ref="pane" class="entries">
       <template v-if="browse || !multiple">
         <div v-if="all.length > count" class="spread list-page">

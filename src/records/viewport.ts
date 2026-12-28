@@ -1,6 +1,8 @@
+export const readingDirections = ['auto', 'left', 'right', 'single', 'cascade'] as const
+
 export interface ViewportHint {
   readonly action: string
-  readonly direction: 'auto' | 'left' | 'right' | 'single' | 'cascade'
+  readonly direction: (typeof readingDirections)[number]
   readonly zoom: number
   readonly x: number
   readonly y: number
@@ -30,7 +32,7 @@ export function viewportHint(value: unknown): ViewportHint | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
   const { action, direction, zoom, x, y, video } = value as ViewportHint
   if (typeof action !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(action) ||
-      !['auto', 'left', 'right', 'single', 'cascade'].includes(direction) ||
+      !readingDirections.includes(direction) ||
       !bounded(zoom, 1, 4) || !bounded(x, 0, 1) || !bounded(y, 0, 1)) return
   const hint = { action, direction, zoom, x, y }
   if (video === undefined) return hint
