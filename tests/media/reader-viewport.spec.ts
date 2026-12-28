@@ -192,6 +192,84 @@ test('a waterfall jump stays on the visible page when two neighbors trade height
   expect(ledger).toEqual(['buy_scene'])
 })
 
+test('a transient earlier reflow cannot strand the chosen waterfall page', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url())
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ? route.continue() : route.abort()
+  })
+  await page.goto('/tests/media/fixtures/red.png')
+  const result = await page.evaluate(async () => {
+    const modulePath = '/src/reader/viewport.ts'
+    const { followPage } = await import(modulePath) as typeof import('../../src/reader/viewport')
+    const stage = document.createElement('div')
+    stage.style.cssText = 'position:fixed;top:53px;left:0;width:390px;height:738px;overflow:auto;overflow-anchor:none;scroll-behavior:auto'
+    const content = document.createElement('div')
+    const spacer = document.createElement('div')
+    spacer.style.height = '8905px'
+    const selected = document.createElement('div')
+    selected.dataset.page = '12'
+    selected.style.cssText = 'height:1397.5px;background:#1b628e'
+    const neighbor = document.createElement('div')
+    neighbor.dataset.page = '13'
+    neighbor.style.cssText = 'height:1267.5px;background:#ac5418'
+    content.append(spacer, selected, neighbor)
+    stage.append(content)
+    document.body.replaceChildren(stage)
+    const center = () => {
+      const box = stage.getBoundingClientRect()
+      return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+        ?.closest<HTMLElement>('[data-page]')?.dataset.page ?? null
+    }
+    const frames = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    const alignment = followPage(stage, selected)
+    try {
+      // Establish the actual observer's initial dimensions and a valid displayed point.
+      await frames()
+      alignment.displayed()
+      const initialPage = center()
+      const initialHeight = stage.scrollHeight
+      const initialTop = stage.scrollTop
+      // A preceding page group grows, is aligned, and collapses to the previous
+      // size in the same task, before ResizeObserver can see the intermediate size.
+      spacer.style.height = '10156.25px'
+      alignment.align()
+      const expandedPage = center()
+      const expandedHeight = stage.scrollHeight
+      const expandedTop = stage.scrollTop
+      spacer.style.height = '8905px'
+      const restoredHeight = stage.scrollHeight
+      const transientPage = center()
+      await frames()
+      const finalPage = center()
+      const finalTop = stage.scrollTop
+      // A genuine subsequent pan must still own the scroll point.
+      alignment.align()
+      stage.scrollBy(0, 200)
+      const panned = alignment.scrolled()
+      const panTop = stage.scrollTop
+      await frames()
+      return { initialPage, initialHeight, initialTop, expandedPage, expandedHeight,
+        expandedTop, restoredHeight, transientPage, finalPage, finalTop,
+        panned, panTop, finalPanTop: stage.scrollTop, finalPanPage: center() }
+    } finally {
+      alignment.stop()
+      stage.remove()
+    }
+  })
+  await test.info().attach('waterfall-roundtrip-geometry', { body: JSON.stringify(result), contentType: 'application/json' })
+  expect(result.initialPage).toBe('12')
+  expect(result.expandedPage).toBe('12')
+  expect(result.expandedHeight - result.initialHeight).toBeCloseTo(1251, 0)
+  expect(result.expandedTop - result.initialTop).toBeCloseTo(1251, 0)
+  expect(result.restoredHeight).toBe(result.initialHeight)
+  expect(result.finalPage, 'selected page after the same-frame layout roundtrip').toBe('12')
+  expect(result.finalTop).toBeCloseTo(result.initialTop, 0)
+  expect(result.panned).toBe(true)
+  expect(result.finalPanTop).toBe(result.panTop)
+  expect(result.finalPanPage).toBe('12')
+})
+
 test('a queued pan cannot replace a newly selected page while its image is loading', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 })
   const { ledger } = await open(page, 'cascade', [320,1080,420,680,900,480,590,1280,550,950,300,900,860,780])
@@ -775,12 +853,60 @@ for (const transition of ['rotation', 'Back', 'covered Back', 'reload']) {
     if (transition.endsWith('Back')) await page.goBack()
     else if (transition === 'reload') await authorize(1)
     if (transition === 'covered Back') {
+      // The observer covers the newly mounted stage, not the pending access screen.
+      await page.locator('.reader-stage').waitFor({ state: 'attached' })
       await expect(page.getByRole('dialog')).toBeVisible()
       await image(page, 1).evaluate((el: HTMLImageElement) => el.decode())
       await page.keyboard.press('Escape')
     }
 
-    await expect.poll(() => center(page)).toMatchObject({ page: '1', ...point })
+    if (transition === 'Back') {
+      // Sample the current DOM without waiting for ReaderStage to mount.
+      // A missing stage must distinguish admission/loading from wrong geometry.
+      const started = Date.now()
+      const states: unknown[] = []
+      try {
+        await expect.poll(async () => {
+          const state = await page.evaluate(expected => {
+            const stage = document.querySelector('.reader-stage')
+            const has = (selector: string) => !!document.querySelector(selector)
+            let position
+            if (stage) {
+              const box = stage.getBoundingClientRect()
+              const x = box.left + box.width / 2, y = box.top + box.height / 2
+              const img = document.elementFromPoint(x, y)
+              if (img instanceof HTMLImageElement && img.naturalWidth) {
+                const rect = img.getBoundingClientRect()
+                const scale = Math.min(rect.width / img.naturalWidth, rect.height / img.naturalHeight)
+                position = { page: img.closest<HTMLElement>('[data-page]')?.dataset.page,
+                  x: .5 + (x - rect.left - rect.width / 2) / (img.naturalWidth * scale),
+                  y: .5 + (y - rect.top - rect.height / 2) / (img.naturalHeight * scale) }
+              }
+            }
+            return {
+              routeRestored: location.pathname + location.search === expected,
+              albumLoading: has('.album-view[data-loading="true"], .history-reader [data-loading="true"]'),
+              reader: has('.scene-reader'), stage: !!stage, loading: has('.loading-reader'),
+              access: has('.reader-access'), confirmation: has('[data-testid="confirm-scene"]'),
+              accessAction: has('.access-actions button.primary:not([data-testid])'),
+              accessAlert: has('.reader-access [role="alert"]'),
+              policyPending: has('.reader-policy'),
+              contentReads: Reflect.get(window, 'contentReads') ?? 0,
+              grantDisplayed: Reflect.get(window, 'grant')?.() === 'displayed',
+              decodedImages: Array.from(stage?.querySelectorAll('img') ?? []).filter(img => img.naturalWidth > 0).length,
+              position,
+            }
+          }, scenePath())
+          if (states.length < 20) states.push({ elapsed: Date.now() - started, ...state })
+          return state.position
+        }).toMatchObject({ page: '1', ...point })
+      } finally {
+        await test.info().attach('landscape-back-states', {
+          contentType: 'application/json',
+          body: JSON.stringify({ states, ledger }),
+        })
+      }
+    } else await expect.poll(() => center(page)).toMatchObject({ page: '1', ...point })
     await expect(page.locator('.reader-scale')).toHaveText('400%')
 
     // A new page keeps 4x magnification, but the old scroll offsets can

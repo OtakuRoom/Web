@@ -154,7 +154,6 @@ test('one origin keeps normal and dedicated libraries separate by source set, in
   const normal = '普通选集', single = '单站选集', multi = '双站选集'
   const chips = page.getByRole('group', { name: '过滤项', exact: true }).getByRole('button')
   const explore = page.getByRole('link', { name: '探索' })
-  const tools = page.getByRole('button', { name: /^(添加来源|管理订阅)$/ })
 
   async function visit(indices: number[] | undefined, previous?: string) {
     sources = indices?.map(i => names[i])
@@ -173,8 +172,6 @@ test('one origin keeps normal and dedicated libraries separate by source set, in
     return panel
   }
 
-  await page.goto('/')
-  await expect(tools).toHaveCount(2)
   await createAndEnable(await visit(undefined), normal, 80)
   await button(page, normal).click()
   await expect(button(page, normal)).toHaveAttribute('aria-pressed', 'true')
@@ -184,6 +181,27 @@ test('one origin keeps normal and dedicated libraries separate by source set, in
   for (const indices of [[0], [1, 0]]) {
     const panel = await visit(indices)
     await createAndEnable(panel, indices.length === 1 ? single : multi, 70)
+  }
+
+  await visit([0, 1], multi)
+  await visit([1, 2])
+  await visit([0], single)
+  await visit(undefined, normal)
+  expect(await saved(page)).toBe(ordinary)
+  expect(outside).toEqual([])
+})
+
+test('dedicated deployments redirect exploration and reject foreign source links', async ({ page }) => {
+  const { names, titles, outside } = await prepareCatalog(page)
+  let sources: string[] | undefined
+  await page.route('**/config.json', route => route.fulfill({ json: sources ? { sources } : {} }))
+  const explore = page.getByRole('link', { name: '探索' })
+  const tools = page.getByRole('button', { name: /^(添加来源|管理订阅)$/ })
+
+  await page.goto('/')
+  await expect(tools).toHaveCount(2)
+  for (const indices of [[0], [1, 0]]) {
+    sources = indices.map(i => names[i])
     await page.goto('/explore')
     await expect(page).toHaveURL('/')
     if (indices.length === 1) await expect(page.locator('.source-heading h2')).toHaveText(titles[0])
@@ -194,12 +212,6 @@ test('one origin keeps normal and dedicated libraries separate by source set, in
     await expect(page.getByRole('alert')).toContainText('此链接的来源不在本站范围内')
     await expect(page.getByRole('button', { name: /添加来源/ })).toHaveCount(0)
   }
-
-  await visit([0, 1], multi)
-  await visit([1, 2])
-  await visit([0], single)
-  await visit(undefined, normal)
-  expect(await saved(page)).toBe(ordinary)
   expect(outside).toEqual([])
 })
 

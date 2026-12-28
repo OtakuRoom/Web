@@ -479,15 +479,41 @@ test.describe('overlapping touch controls',()=>{
     const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height*.75)
     // Place the new control under the original tap even if the CI fonts differ.
     await page.addStyleTag({content:'[data-intent="add-source"] { position:fixed; left:'+(x-20)+'px; top:'+(y-20)+'px; }'})
+    let delayedOpenRequest=false
+    // The lazy route can outlast the repeat-tap window before showing consent.
+    await page.route(url=>url.hostname==='127.0.0.1' && url.pathname==='/src/workshop/AlbumPage.vue',async route=>{
+      await new Promise(resolve=>setTimeout(resolve,500))
+      delayedOpenRequest=true
+      await route.continue()
+    },{times:1})
     await page.touchscreen.tap(x,y)
     const add=page.locator('[data-intent="add-source"]')
+    await page.waitForFunction(({x,y})=>{
+      const button=document.querySelector<HTMLButtonElement>('[data-intent="add-source"]')
+      return !!button && !button.disabled && button.getAttribute('aria-disabled')!=='true' &&
+        button.contains(document.elementFromPoint(x,y))
+    },{x,y},{timeout:5000})
     await expect(add).toBeVisible()
+    expect(delayedOpenRequest).toBe(true)
     expect(await add.evaluate((node,{x,y})=>node.contains(document.elementFromPoint(x,y)),{x,y})).toBe(true)
     await page.touchscreen.tap(x,y)
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
     await expect(add).toBeVisible()
-    expect(await page.evaluate(({key,name})=>[localStorage.getItem(key),Reflect.get(window,'sourceCalls')?.[name]??0],
-      {key:savedKey,name:own})).toEqual([null,0])
+    const sourceState=()=>page.evaluate(({key,name})=>[localStorage.getItem(key),Reflect.get(window,'sourceCalls')?.[name]??0],
+      {key:savedKey,name:own})
+    const accessState=()=>page.evaluate(()=>[!!Reflect.get(window,'readAttempt'),localStorage.getItem('test-purchases')])
+    expect(await sourceState()).toEqual([null,0])
+    expect(await accessState()).toEqual([false,null])
+
+    // A fresh touch at the same point can confirm once the guard expires.
+    await page.waitForTimeout(450)
+    expect(await add.isVisible()).toBe(true)
+    expect(await add.isEnabled()).toBe(true)
+    expect(await sourceState()).toEqual([null,0])
+    await page.touchscreen.tap(x,y)
+    await expect(page.getByRole('button',{name:'Read using coins'})).toBeVisible()
+    expect(await sourceState()).toEqual([JSON.stringify([own]),1])
+    expect(await accessState()).toEqual([false,null])
   })
 })
 
