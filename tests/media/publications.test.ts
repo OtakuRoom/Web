@@ -8,6 +8,7 @@ import { Root, parse } from 'protobufjs';
 import { PublicationReader, isNativeSceneAccess } from '../../src/catalog/publications';
 import { decodeScenePackets, loadNativeScene } from '../../src/media/native-scene';
 import { UnsupportedMediaError } from '../../src/media/native-assets';
+import { attachmentDirectory } from '../../src/media/attachments';
 import type { VideoType } from '../../src/media/video-range';
 import { abortScope } from '../../src/network/abort-scope';
 import baseProto from '../../src/content/schema/common/base.proto?raw';
@@ -667,7 +668,7 @@ describe('explicit native fixture authorization',()=>{
     const [scene]=await reader.readScenes(album);
     const access=reader.createNativeSceneAccess(scene);
     const attachmentCid=CID.createV1(0x70,await sha256.digest(encoder.encode('video directory'))).toString();
-    const video=Uint8Array.of(0,0,0,12,102,116,121,112,0,0,0,0);
+    const video=await readFile(new URL('./fixtures/colors-vp9.mp4', import.meta.url));
     const file={type:2,name:'movie.mp4',size:video.length};
     const children=[{type:0,name:'Videos',children:[file]}];
     const tree=(nodes:object[],name='attachment')=>btoa(String.fromCharCode(...proto.lookupType('album.FileTree').encode({root:{type:0,name,children:nodes}}).finish()));
@@ -725,7 +726,7 @@ describe('explicit native fixture authorization',()=>{
       await expect(load(options)).rejects.toThrow('Attachment files exceed limit');
       setVideo('movie.mp4',[]);
       await expect(load(options)).rejects.toThrow('empty');
-      for (const [name,size] of [['movie.avi',100],['movie.mp4',11],['movie.webm',3]] as const) {
+      for (const [name,size] of [['movie.avi',100],['movie.mp4',11],['movie.webm',3],['movie.mov',12],['movie.webm',4]] as const) {
         setVideo(name,[{...file,name,size}]);
         await expect(load(options)).rejects.toThrow('unsupported');
       }
@@ -739,6 +740,78 @@ describe('explicit native fixture authorization',()=>{
       vi.unstubAllGlobals();
     }
   });
+  it('keeps compact standalone files eligible for their separate attachment check', () => {
+    const entries = [
+      ['gray.jpg', 96, 'image'], ['tile.png', 67, 'image'], ['pixel.gif', 28, 'image'], ['alpha.webp', 28, 'image'],
+      ['one.WebM', 128, 'video/webm'], ['one.mkv', 128, 'video/x-matroska'],
+      ['one.mp4', 640, 'video/mp4'], ['one.M4V', 640, 'video/mp4'], ['one.mov', 640, 'video/quicktime'],
+    ] as const
+    const children = entries.map(([name, size]) => ({ type: 2, name, size }))
+    const bytes = proto.lookupType('album.FileTree').encode({ root: { type: 0, name: 'attachment', children } }).finish()
+    const { files } = attachmentDirectory(btoa(String.fromCharCode(...bytes)), false)
+    expect(files.map(file => file.format)).toEqual(entries.map(([, , format]) => format))
+  })
+
+  it.each([
+    ['tiny.jpg', 3], ['tiny.JPEG', 11], ['tiny.jfif', 12], ['tiny.jpg', 14], ['tiny.jpeg', 27], ['tiny.jpg', 95],
+    ['tiny.gif', 13], ['tiny.gif', 27], ['tiny.webp', 25], ['tiny.webp', 27],
+    ['tiny.png', 24], ['tiny.png', 66],
+    ['tiny.mp4', 12], ['tiny.mp4', 256], ['tiny.mp4', 300], ['tiny.mp4', 400], ['tiny.mp4', 639],
+    ['tiny.M4V', 255], ['tiny.M4V', 639], ['tiny.mov', 12], ['tiny.mov', 639],
+    ['tiny.WebM', 4], ['tiny.webm', 64], ['tiny.webm', 127], ['tiny.mkv', 63], ['tiny.mkv', 127],
+  ] as const)(
+    'does not authorize the group for %s (%i bytes) without a readable sibling', async (name, size) => {
+      vi.resetModules()
+      const { PublicationReader } = await import('../../src/catalog/publications')
+      const { loadNativeScene, decodeScenePackets } = await import('../../src/media/native-scene')
+      const { network, sourceName, manifestCid } = await fixture(false, false, false, 1)
+      const reader = new PublicationReader(network, { nativeTestSourceNames: [sourceName], decodeScenePackets })
+      const source = await reader.readSource(sourceName)
+      const [album] = await reader.readAlbums(source, manifestCid)
+      const [scene] = await reader.readScenes(album)
+      const access = reader.createNativeSceneAccess(scene)
+      const directory = CID.createV1(0x70, await sha256.digest(encoder.encode('directory'))).toString()
+      const resolve = vi.fn(() => directory)
+      const video = { prepare: vi.fn(async () => {}), open: vi.fn() }
+      const authorize = vi.fn(async (_request: { kind: string }) => '0123456789abcdef')
+      const decode = vi.fn()
+      vi.stubGlobal('location', { origin: 'http://127.0.0.1' })
+      vi.stubGlobal('window', { decodeNativeTestScene: decode, resolveNativeTestAttachment: resolve })
+      vi.stubGlobal('document', { createElement: () => ({}), head: { append: (script: { onload(): void }) => script.onload() } })
+
+      function load(sibling?: string) {
+        const children: { type: number; name: string; size: number }[] = [{ type: 2, name, size }]
+        if (sibling) children.push({ type: 2, name: sibling, size: 5 })
+        const files = proto.lookupType('album.FileTree').encode({ root: { type: 0, name: 'attachment', children } }).finish()
+        decode.mockReturnValueOnce(JSON.stringify({ layout: 'attachment', actions: [], attachmentPacket: 'BAUG',
+          attachmentTree: btoa(String.fromCharCode(...files)) }))
+        authorize.mockClear()
+        network.readFile.mockClear().mockResolvedValueOnce(new Uint8Array([1])).mockResolvedValueOnce(new Uint8Array([2]))
+        if (sibling === 'note.txt') network.readFile.mockResolvedValueOnce(encoder.encode('hello'))
+        return loadNativeScene({ network, authorize, access, video })
+      }
+
+      try {
+        for (const sibling of [undefined, 'note.bin']) {
+          await expect(load(sibling)).rejects.toThrow('unsupported')
+          expect(authorize.mock.calls.map(([request]) => request.kind)).toEqual(['scene'])
+          expect(video.prepare).not.toHaveBeenCalled()
+          expect(resolve).not.toHaveBeenCalled()
+          expect(network.readFile).toHaveBeenCalledTimes(2)
+        }
+
+        const { actions } = await load('note.txt')
+        expect(authorize.mock.calls.map(([request]) => request.kind)).toEqual(['scene', 'attachment'])
+        expect(video.prepare).not.toHaveBeenCalled()
+        expect(actions[0].problem).toBe('unsupported')
+        expect(await actions[1].media!.text()).toBe('hello')
+        expect(network.readFile.mock.calls.slice(2).map(([path]) => path)).toEqual([`/ipfs/${directory}/note.txt`])
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    },
+  )
+
   it('requires the separate attachment packet before resolving or reading its root',async()=>{
     const {network,sourceName,manifestCid,sceneCid}=await fixture(false,false,false,1);
     const reader=new PublicationReader(network,{nativeTestSourceNames:[sourceName],decodeScenePackets});
@@ -808,9 +881,10 @@ describe('explicit native fixture authorization',()=>{
         open:vi.fn((_path:string,size:number,type:VideoType)=>({size,type,read:vi.fn()})),
       }
       const png=await readFile(new URL('./fixtures/red.png', import.meta.url));
+      const clip=await readFile(new URL('./fixtures/colors-vp9.mp4', import.meta.url));
       for(const sibling of ['note.png','clip.mp4',undefined]) {
-        const files=[{type:2,name:'bad.webm',size:20}]
-        if(sibling)files.push({type:2,name:sibling,size:sibling==='note.png'?png.length:12})
+        const files=[{type:2,name:'bad.webm',size:1024}]
+        if(sibling)files.push({type:2,name:sibling,size:sibling==='note.png'?png.length:clip.length})
         const list=proto.lookupType('album.FileTree').encode({root:{type:0,name:'attachment',children:files}}).finish()
         const fixture=()=>{
           decode.mockReturnValueOnce(JSON.stringify({layout:'attachment',actions:[],attachmentPacket:'BAUG',attachmentTree:btoa(String.fromCharCode(...list))}))

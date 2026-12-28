@@ -141,6 +141,29 @@ four languages.
   stream's codec after authorization. Never label the video ready from a
   poster or the resolution of `play()`.
 
+### Attachment size checks before purchase
+
+The scene supplies file names and byte counts. The reader can rule out a
+header-only file without fetching private bytes. It requests no attachment
+grant when every file is ineligible. A readable sibling still uses the
+normal group confirmation and only eligible files are read.
+
+The Web client uses the following minimum sizes in bytes for standalone
+files. They define the supported purchase profile. A smaller, unusually
+compact encoding can be excluded even if an external player can open it.
+
+| File | Bytes | Space reserved in a compact one-frame example |
+| --- | ---: | --- |
+| JPEG | 96 | SOI, quantization table, a single-component DCT frame, scan and EOI (2 + 69 + 13 + 10 + 2) |
+| PNG | 67 | Signature, IHDR, one IDAT with a tiny compressed scanline, IEND (8 + 25 + 22 + 12) |
+| GIF, WebP | 28 | GIF screen, image descriptor, data and trailer, or RIFF plus a single VP8L stream |
+| WebM, MKV | 128 | EBML header, segment header, info, tracks and a cluster with a sample (20 + 5 + 21 + 32 + 50) |
+| MP4, M4V, MOV | 640 | File type, movie metadata including a video track and sample tables, media data (20 + 576 + 44) |
+
+The video examples use a silent 16×16 VP9 frame. Container layouts and
+codec headers vary. Size alone cannot establish integrity, decodability
+or successful display. Keep the risk notice and verify the actual frame.
+
 ## Verification
 
 Use [the pinned toolchain](../README.md#development) and the same command

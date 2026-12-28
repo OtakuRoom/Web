@@ -281,8 +281,10 @@ An existing worker from another script at the same scope prevents activation.
 For a video scene, the browser checks the playback channel before requesting
 scene access. It then checks the file path and container before asking for
 separate playback authorization. MP4, M4V, MOV, WebM and MKV depend on the
-browser, operating system and codecs. A known unsupported container blocks
-the attachment purchase. Some codec failures are detectable only **after**
+browser, operating system and codecs. The reader excludes files below
+the [standalone media size thresholds](docs/architecture.md#attachment-size-checks-before-purchase)
+and containers known to be unsupported. If no file is eligible, it stops
+before asking for the additional attachment purchase. Some codec failures are detectable only **after**
 authorization and may still incur a charge. The player requests
 ranges, including the tail index when needed, in chunks of at most 256 KiB.
 Playback can start well before the entire file has arrived. A full viewing

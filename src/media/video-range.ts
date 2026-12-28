@@ -16,11 +16,14 @@ function bmff(type: VideoType) {
 
 /** The signed file tree has names and byte counts, but no codec metadata. */
 export function videoType(name: string, size: number): VideoType | undefined {
-  if (!Number.isSafeInteger(size) || size < 4) return
+  // Purchase eligibility needs room for a standalone track and a frame.
+  // See docs/architecture.md for the Web thresholds and their limitations.
+  // Range reads still check the actual container signature after the grant.
+  if (!Number.isSafeInteger(size) || size < 128) return
   const extension = name.slice(name.lastIndexOf('.')).toLowerCase()
   if (extension === '.webm') return 'video/webm'
   if (extension === '.mkv') return 'video/x-matroska'
-  if (size < 12) return
+  if (size < 640) return
   if (extension === '.mov') return 'video/quicktime'
   if (extension === '.mp4' || extension === '.m4v') return 'video/mp4'
 }
