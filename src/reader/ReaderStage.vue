@@ -241,7 +241,15 @@ function snapshot() {
   }, positions)
 }
 
+function discardScrollSample() {
+  if (pendingScroll) cancelAnimationFrame(pendingScroll)
+  pendingScroll = 0
+}
+
 function scrollToPage(keepPoint = false, x = .5) {
+  // A pan sampled on the next animation frame must not overwrite a newer
+  // explicit selection while its page still has placeholder geometry.
+  if (!keepPoint) discardScrollSample()
   seek = undefined
   const stage = el.value
   if (!stage) return
@@ -301,6 +309,7 @@ function applySeek(stage: HTMLElement, value: number) {
 function seekPercent(value: number) {
   const stage = el.value
   if (!stage || props.mode !== 'cascade' || props.blocked || !Number.isFinite(value)) return
+  discardScrollSample()
   releaseAnchor()
   applySeek(stage, value)
   measureProgress()
@@ -468,7 +477,7 @@ onBeforeUnmount(() => {
   releaseAnchor()
   snapshot()
   observer?.disconnect()
-  cancelAnimationFrame(pendingScroll)
+  discardScrollSample()
 })
 defineExpose({ pause, visible, failure, zoomTo, pageKey, turn, snapshot, scrollToPage, percent, seekPercent })
 </script>
