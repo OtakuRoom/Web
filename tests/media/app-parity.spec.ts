@@ -39,13 +39,62 @@ test('a verified scene becomes resumable only after the image is displayed', asy
   await page.getByRole('button', { name: '返回相册' }).click()
   await expect(find).toHaveValue('第一封信')
   await page.getByRole('link', { name: '创意工坊' }).click()
-  await expect(page.locator('.resume-link a')).toHaveAttribute('href', catalog.scene)
+  await expect(page).toHaveURL(catalog.home)
+  await expect(page.locator('.source-grid a')).toHaveText(catalog.titles.slice(0, 6))
+  await expect(page.locator('.resume-link')).toHaveCount(0)
+  expect(await position(page)).toBe(catalog.scene)
+  expect(await purchases(page)).toBe(1)
   await page.getByRole('link', { name: '历史记录' }).click()
-  await page.locator('.record a[href="' + catalog.scene + '"]').click()
+  const resume = page.locator('.resume-link a')
+  await expect(resume).toHaveAttribute('href', catalog.scene)
+  await resume.click()
   await expect(image).toBeVisible()
+  await expect(page).toHaveURL(catalog.scene)
   expect(await purchases(page)).toBe(1)
   expect(catalog.outside).toEqual([])
 })
+
+for (const { fixed, locale, width, firstTab, resumeLabel } of [
+  { fixed: undefined, locale: 'cn', width: 390, firstTab: '订阅', resumeLabel: '继续阅读' },
+  { fixed: 'multiple', locale: 'en', width: 1440, firstTab: 'Source', resumeLabel: 'Continue reading' },
+  { fixed: 'single', locale: 'tw', width: 390, firstTab: '相簿', resumeLabel: '繼續閱讀' },
+  { fixed: 'single', locale: 'ja', width: 1440, firstTab: 'アルバム', resumeLabel: '続きを読む' },
+] as const) {
+  test('subscription home aliases omit the resume card in ' + (fixed ?? 'ordinary') + ' mode (' + locale + ')', async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+    const catalog = await prepareCatalog(page, { locale, fixed })
+    await page.addInitScript(path => {
+      localStorage.setItem('otakuroom-last-read-v1:"test-user"', JSON.stringify({ path, title: 'Previously read' }))
+    }, catalog.scene)
+    for (const alias of ['/', '/workshop', '/workshop/subscriptions']) {
+      await page.goto(alias)
+      await expect(page.locator('.account-enter')).toHaveAttribute('title', 'test-user')
+      await expect(page.locator('.workshop-tabs a[href="/"]')).toHaveAccessibleName(firstTab)
+      await expect(page.locator('.workshop-tabs a[href="/explore"]')).toHaveCount(fixed ? 0 : 1)
+      if (fixed === 'single') {
+        await expect(page.locator('.source-heading h2')).toHaveText(catalog.sourceTitle)
+        await expect(page.locator('.album-tile').first()).toBeVisible()
+        await expect(page.locator('.source-grid')).toHaveCount(0)
+      } else {
+        await expect(page.locator('.source-grid a')).toHaveText(fixed
+          ? [catalog.titles[2], catalog.titles[0], catalog.titles[1]]
+          : catalog.titles.slice(0, 6))
+      }
+      await expect(page.locator('.resume-link')).toHaveCount(0)
+      await expect(page.getByRole('heading', { name: resumeLabel, exact: true })).toHaveCount(0)
+      await expect(page).toHaveURL(alias)
+      await expect(page.locator('.scene-reader, .reader-access')).toHaveCount(0)
+      expect(await purchases(page)).toBe(0)
+      expect(await position(page)).toBe(catalog.scene)
+    }
+    // The same saved and permitted scene still has an explicit history entry.
+    await page.goto('/history')
+    await expect(page.locator('.resume-link a')).toHaveAttribute('href', catalog.scene)
+    await expect(page.getByRole('heading', { name: resumeLabel, exact: true })).toBeVisible()
+    expect(await purchases(page)).toBe(0)
+    expect(catalog.outside).toEqual([])
+  })
+}
 
 test('discovery separates sources from previews and a subscription survives reload', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })

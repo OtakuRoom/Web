@@ -7,7 +7,6 @@ import UnavailablePage from '../app/UnavailablePage.vue'
 import { t, useLabels } from '../locales'
 import { sourceEntry } from '../records/edition'
 import FollowButton from '../records/FollowButton.vue'
-import ResumeLink from '../records/ResumeLink.vue'
 import { favorites, history as visits } from '../records/storage'
 import Artwork from '../ui/Artwork.vue'
 import Icon from '../ui/Icon.vue'
@@ -42,7 +41,7 @@ const selected = computed(() => shelfKeys.find(key => key === route.query.sectio
 const globalSearch = computed(() => route.name === 'search' && !selected.value)
 const readQuery = () => initialQuery(route.query, category?.id, globalSearch.value, category?.key)
 const {
-  query, sources, names, loading, waiting, failed, slow, offline, partial, shown, verified, refresh, entries, results,
+  query, sources, loading, waiting, failed, slow, offline, partial, shown, verified, refresh, entries, results,
   deferred, accept, interact, canAct, currentPublication, invalidate, applied, shelf, updates, filtering, searchFailed, retrySearch,
   enabled, active, missingCriteria, book, read: readFilters, update: updateFilters,
 } = useGallery(route.path, invalid ? '' : scoped, readQuery(), selected, category?.key)
@@ -226,7 +225,6 @@ watch(router.currentRoute, (to, from) => {
   <UnavailablePage v-if="unavailable" :offline="offline" :retryable="!invalid && (failed || partial)" @retry="refresh('all')" />
   <section v-else ref="page" tabindex="-1" class="page search-view" :style="albumLayout" :aria-busy="busy" :data-loading="busy"
            @focusin="interact" @pointerdown="interact" @touchstart.passive="interact">
-    <ResumeLink v-if="dedicated && !selected" :names="names" />
     <article v-if="source && entry && !selected" class="source-heading">
       <div class="source-icon"><Artwork :source="source" /></div>
       <div class="source-info">

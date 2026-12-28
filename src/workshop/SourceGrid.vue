@@ -4,7 +4,6 @@ import { type PublicationSource, currentPolicy, isProductionReading, loadSourceS
 import { customSources, fixedSources } from '../catalog/subscriptions'
 import { t } from '../locales'
 import { retryRead } from '../network/read-retry'
-import ResumeLink from '../records/ResumeLink.vue'
 import Artwork from '../ui/Artwork.vue'
 import Icon from '../ui/Icon.vue'
 import { useDirectory } from './directory'
@@ -15,7 +14,7 @@ import SourceTools from './SourceTools.vue'
 import { sourceLabels as labels } from './sourceLabels'
 
 const editable = computed(() => isProductionReading() && !fixedSources.value)
-const { list, available, loading, waiting, failed, slow, offline, refresh } = useDirectory<PublicationSource>({
+const { list, loading, waiting, failed, slow, offline, refresh } = useDirectory<PublicationSource>({
   select(all) {
     if (!editable.value || !currentPolicy.value) return all
     const included = new Set([...previewSourceNames('official'), ...customSources.value])
@@ -28,7 +27,6 @@ const sources = computed(() => list.value.flatMap(row => row.data ? [row.data] :
 
 <template>
   <section class="page subscriptions" :data-loading="loading">
-    <ResumeLink :names="available" />
     <div v-if="offline || slow || failed && list.length" class="network-status row card" role="status">
       <span>{{ offline ? sources.length ? status.offline : t.offline : slow ? status.slow : labels.failure }}</span>
       <button v-if="failed && !offline && !loading" class="button" @click="refresh('all')">{{ t.retry }}</button>

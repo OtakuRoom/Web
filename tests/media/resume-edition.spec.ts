@@ -25,6 +25,16 @@ for (const origin of ['/', '/account', '/history']) {
       if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(saved))
     }, { key, saved })
     await page.goto(origin)
+    const entry = origin === '/' ? '/history' : origin
+    if (origin === '/') {
+      await expect(page.locator('.source-grid a')).toHaveText(catalog.titles.slice(0, 6))
+      await expect(page.locator('.resume-link')).toHaveCount(0)
+      await expect(page).toHaveURL('/')
+      await expect(page.locator('.scene-reader, .reader-access')).toHaveCount(0)
+      expect(await purchases(page)).toBe(0)
+      await page.getByRole('link', { name: '历史记录' }).click()
+      await expect(page).toHaveURL(entry)
+    }
     const resume = page.locator('.resume-link a')
     await expect(resume).toHaveAttribute('href', catalog.scene)
     await resume.press('Enter')
@@ -35,7 +45,7 @@ for (const origin of ['/', '/account', '/history']) {
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('otakuroom-history') ?? '[]')
       .map((row: { path: string }) => row.path))).toEqual([catalog.album])
     await page.goBack()
-    await expect(page).toHaveURL(origin)
+    await expect(page).toHaveURL(entry)
     await expect(resume).toHaveAttribute('href', catalog.scene)
 
     // The very same public URL is an explicit scene request when pasted or opened in a new tab.
