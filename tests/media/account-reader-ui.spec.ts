@@ -1014,6 +1014,8 @@ for (const layout of ['tileTop', 'tileLeft', 'tileRight']) test(`${layout} keeps
   await page.keyboard.press('Escape')
   await expect(page.locator('.reader-stage img')).toHaveCount(2)
   await expect(page.locator('.reader-stage img').nth(1)).toHaveAttribute('src',sibling!)
+  await expect(stage.locator('[data-page="0"] img')).toBeInViewport()
+  await expect(page.locator('.reader-progress')).toHaveText('1 / 2')
   await expect.poll(progress).toBe(1)
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
 })

@@ -6,7 +6,7 @@ import { mediaIssue, waitForNativeAsset } from '../media/native-assets'
 import Icon from '../ui/Icon.vue'
 import { labels } from './labels'
 import { videoAction } from './session'
-import { visualMedia, type MediaProblem, type ReaderAction, type ReadingPosition } from './state'
+import { canRetryPage, visualMedia, type MediaProblem, type ReaderAction, type ReadingPosition } from './state'
 import VideoPlayer from './VideoPlayer.vue'
 import { hasDisplayableText, hasPixels } from './visibility'
 
@@ -23,6 +23,7 @@ const props = defineProps<{
   zoom: number
 }>()
 const emit = defineEmits<{
+  layout: []
   ready: [element: Element]
   lost: []
   error: [retryable: boolean]
@@ -36,7 +37,7 @@ const body = ref('')
 const rich = ref(false)
 const uri = ref('')
 const issue = ref<MediaProblem | 'blank'>()
-const retryable = computed(() => issue.value === 'read' || issue.value === 'decode')
+const retryable = computed(() => canRetryPage(issue.value))
 const decoded = ref(false)
 const title = computed(() => props.item.label || labels.value.page.replace('{n}', String(props.index + 1)))
 const shape = ref(props.initialRatio ?? 0)
@@ -54,6 +55,8 @@ const hint = computed(() => {
   const ratio = shape.value || 1
   return { '--ratio': ratio, '--height': (100 / ratio) + 'cqw' }
 })
+
+watch([shape, issue], () => emit('layout'), { flush: 'post' })
 
 function fail(reason: MediaProblem | 'blank') {
   clearTimeout(deadline)

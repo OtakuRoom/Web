@@ -17,8 +17,11 @@ export function videoFormat(type: Attachment['format']): type is VideoType {
 function format(name: string, size: number): Attachment['format'] {
   const video = videoType(name, size)
   if (video) return video
-  if (size >= 3 && /\.(?:jpe?g|jfif)$/i.test(name) || size >= 24 && /\.png$/i.test(name) ||
-      size >= 13 && /\.gif$/i.test(name) || size >= 25 && /\.webp$/i.test(name)) return 'image'
+  // Require space for standalone image data, not just the dimensions read by
+  // imageBlob. A one-component DCT JPEG still needs a quantization table.
+  if (size >= 96 && /\.(?:jpe?g|jfif)$/i.test(name) ||
+      size >= 67 && /\.png$/i.test(name) ||
+      size >= 28 && /\.(?:gif|webp)$/i.test(name)) return 'image'
   if (size > 0 && size <= 2 * 1024 ** 2) {
     if (/\.txt$/i.test(name)) return 'text/plain'
     if (/\.(?:md|markdown)$/i.test(name)) return 'text/markdown'

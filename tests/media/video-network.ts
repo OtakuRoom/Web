@@ -4,7 +4,7 @@ import { user } from '../../src/content/schema/user.static.js'
 import type { localClient } from './app-art/network'
 
 declare function readTestRange(offset: number, length: number): Promise<string>
-interface Clip { path: string; cid: string; size: number; source: string }
+interface Clip { path: string; cid: string; size: number; source: string; attachmentScene?: string }
 type Catalog = ReturnType<typeof localClient>
 
 // Extend the signed catalog fixture at its transport boundary. The reader still
@@ -18,7 +18,10 @@ export function withVideo(CatalogClient: Catalog, clip: Clip) {
       const reader = protobuf.Reader.create(bytes)
       reader.discardUnknown = false
       const list = album.SceneMetaList.decode(reader)
-      list.scenes[0].type = album.SceneType.Enum.VIDEO
+      if (clip.attachmentScene) {
+        const scene = list.scenes.find(item => item.identity === clip.attachmentScene)
+        if (scene) scene.type = album.SceneType.Enum.ATTACHMENT
+      } else list.scenes[0].type = album.SceneType.Enum.VIDEO
       return album.SceneMetaList.encode(list).finish()
     }
 

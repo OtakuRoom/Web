@@ -1,6 +1,6 @@
 import type { PublicationSource, PublicAlbum, PublicScene } from '../catalog/publications'
 import { canonicalSource, contentKey } from '../catalog/identity'
-import { currentPublication, forgetPublication, matchedPublisher, matchPublisher, readPublication } from '../catalog/snapshots'
+import { beginPublisherMatch, currentPublication, forgetPublication, matchedPublisher, readPublication } from '../catalog/snapshots'
 import { fixedSources } from '../catalog/subscriptions'
 import { isTransientRead, retryRead } from '../network/read-retry'
 import {
@@ -191,6 +191,7 @@ export function loadSource(name: string, signal: AbortSignal, previous?: SourceV
 export async function loadAlbum(input: string, sourceHint: string | undefined, signal: AbortSignal): Promise<AlbumView> {
   signal.throwIfAborted()
   const cid = contentKey(input)
+  const remember = sourceHint === undefined ? beginPublisherMatch(cid) : undefined
   const permitted = await loadSourceNames(signal)
   const revision = sourceCatalogRevision.value
   const selected = sourceHint === undefined ? matchedPublisher(cid) : canonicalSource(sourceHint)
@@ -212,7 +213,8 @@ export async function loadAlbum(input: string, sourceHint: string | undefined, s
     }
     const [album] = view.albums
     if (!album) continue
-    if (sourceHint === undefined && view.source.signedPath) matchPublisher(cid, name)
+    validate(name, signal, revision)
+    if (view.source.signedPath) remember?.(name)
     // A matching publication owns the result. Its failed directory cannot fall
     // through to another source or be mistaken for an empty album.
     const reader = await publicationReader()

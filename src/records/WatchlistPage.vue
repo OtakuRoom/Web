@@ -27,17 +27,18 @@ const rows = computed(() => entries.value.flatMap(entry => {
 watch(updates, offers => { if (!offers.size) onlyNew.value = false }, { flush: 'sync' })
 
 let index = 0
-function remove(before: FavoriteEntry, at: number) {
+function remove(before: FavoriteEntry, at: number, event: MouseEvent) {
   if (actions.value?.busy) return
   index = at
-  void actions.value?.apply({ before })
+  void actions.value?.apply({ before }, event.currentTarget as HTMLButtonElement)
 }
-function offerUpdate(before: FavoriteEntry, offer: EditionOffer, at: number) {
+function offerUpdate(before: FavoriteEntry, offer: EditionOffer, at: number, event: MouseEvent) {
   index = at
-  actions.value?.confirm(before, offer)
+  actions.value?.confirm(before, offer, event.currentTarget as HTMLButtonElement)
 }
 async function focusRow(edit: FavoriteEdit) {
   await nextTick()
+  if (document.activeElement !== document.body && !document.activeElement?.closest('.favorite-notice')) return
   const links = [...shelf.value?.querySelectorAll<HTMLAnchorElement>('a[data-place]') ?? []]
   const link = links.find(link => link.dataset.place === edit.after?.path) ?? links[Math.min(index, links.length - 1)]
   if (!link) return tools.value?.focus()
@@ -49,9 +50,9 @@ async function focusRow(edit: FavoriteEdit) {
 <template>
   <section class="page stack library-view">
     <RecordTools ref="tools" v-model:query="query" v-model:list="list">
-      <button v-if="checking" class="button" @click="stop"><Icon name="stop" :size="18" />{{ labels.stop }}</button>
-      <button v-else-if="groups.size && !favoritesUnavailable" class="button" :disabled="waiting || !online || actions?.busy" @click="check()">
-        <Icon name="refresh" :size="18" />{{ labels.check }}
+      <button v-if="checking || (groups.size && !favoritesUnavailable)" class="button"
+              :disabled="!checking && (waiting || !online || actions?.busy)" @click="checking ? stop() : check()">
+        <Icon :name="checking ? 'stop' : 'refresh'" :size="18" />{{ checking ? labels.stop : labels.check }}
       </button>
     </RecordTools>
     <div v-if="waiting || favoritesUnavailable || checking || checked || updates.size || incomplete.size" class="row status" role="status">
@@ -83,12 +84,12 @@ async function focusRow(edit: FavoriteEdit) {
         <RecordLink :key="String(checked)" :list="list" :entry="entry">
           <button type="button" class="icon-button remove-favorite" :data-intent="'remove:' + entry.path"
                   :aria-label="t.unfollow + ' · ' + entry.title" :title="t.unfollow"
-                  :aria-disabled="!!actions?.busy || waiting" @click="remove(entry, at)">
+                  :aria-disabled="!!actions?.busy || waiting" @click="remove(entry, at, $event)">
             <Icon name="starFill" :size="20" />
           </button>
         </RecordLink>
         <button v-if="offer" class="button tonal update" aria-haspopup="dialog" :disabled="checking || !online || actions?.busy || waiting"
-                :aria-label="labels.newer + ' · ' + entry.title" @click="offerUpdate(entry, offer, at)">
+                :aria-label="labels.newer + ' · ' + entry.title" @click="offerUpdate(entry, offer, at, $event)">
           {{ labels.newer }}
         </button>
       </li>

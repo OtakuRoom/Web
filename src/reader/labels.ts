@@ -111,7 +111,7 @@ export const labels = useLabels({
   buyScene: ['使用金币阅读', '使用金幣閱讀', 'Read using coins', 'コインで読む'],
   buyVideo: ['使用金币播放', '使用金幣播放', 'Play using coins', 'コインで再生'],
   buyFile: ['使用金币购买附件', '使用金幣購買附件', 'Buy attachment using coins', 'コインで添付ファイルを購入'],
-  notice: ['费用由服务器结算，购买前无法预估。授权仅在当前标签页有效。', '費用由伺服器結算，購買前無法預估。授權僅在目前分頁有效。', 'The server sets the cost at purchase. No advance quote is available. Access is valid only in this tab.', '金額は購入時にサーバーが決定します。事前見積もりはできません。購入はこのタブでのみ有効です。'],
+  notice: ['费用由服务器结算，购买前无法预估。授权仅限本标签页。刷新、关闭或换号后再读可能需要重新付费。', '費用由伺服器結算，購買前無法預估。授權僅限此分頁。重新整理、關閉或切換帳號後再讀可能需要重新付費。', 'The server sets the price at purchase. No advance quote is available. Access is limited to this tab. Refreshing, closing the tab or switching accounts may require another payment.', '金額は購入時にサーバーが決定します。閲覧権限はこのタブでのみ有効です。更新、タブを閉じる操作、アカウントの切り替え後は、再度料金がかかる場合があります。'],
   risk: ['本次仅解锁场景，附件或视频可能另行收费。格式和编码需解锁后才能完全确认，部分内容可能无法播放。', '本次僅解鎖場景，附件或影片可能另行收費。格式和編碼需解鎖後才能完全確認，部分內容可能無法播放。', 'This unlocks only the scene. Files or video may cost extra. Some formats and codecs can only be checked after purchase and may not play.', '今回はシーンのみを解放します。添付ファイルや動画は別料金の場合があります。購入後にのみ確認できる形式やコーデックは再生できない場合があります。'],
   mediaRisk: ['实际编码和文件完整性需授权后验证。浏览器可能无法显示部分内容。', '實際編碼和檔案完整性需授權後驗證。瀏覽器可能無法顯示部分內容。', 'File integrity and codecs can only be verified after purchase. Your browser may not display every file.', '実際の形式と破損の有無は購入後に確認できます。一部のファイルは表示できない場合があります。'],
   videoCharge: ['场景已解锁，视频另计费。', '場景已解鎖，影片另計費。', 'The scene is unlocked. Video playback is charged separately.', 'シーンは解放済みです。動画の再生は別料金です。'],

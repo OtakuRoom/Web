@@ -192,6 +192,85 @@ for (const change of ['verification failure', 'new signed path']) {
   })
 }
 
+const survivingTitles = Array.from({ length: 120 }, (_, i) => 'B' + i)
+
+async function openProvisionalPage(page: Page, section = false) {
+  const body = await catalogModule([
+    { name: 'A', albums: Array.from({ length: 20 }, (_, i) => ({ name: 'A' + i, publishedTimestamp: 200 })) },
+    { name: 'B', albums: survivingTitles.map(name => ({ name, publishedTimestamp: 100 })) },
+  ], `
+    if (label === 'B') return view
+    progress({ ...view, partial: true })
+    await new Promise(resolve => window.finishManifest = resolve)
+    throw Error('Synthetic manifest verification failure')
+  `)
+  await serveCatalog(page, body)
+  await page.setViewportSize(section ? { width: 1440, height: 900 } : phone)
+  await page.goto(section ? '/categories/all?section=published&page=2#results' : '/search?page=2')
+  await expect(page.locator('.grid-heading .muted')).toHaveText('140')
+  await expect(cards(page).first()).toHaveText('B40')
+}
+
+async function withdrawFirstSource(page: Page) {
+  await release(page, 'finishManifest')
+  await expect(page.locator('.catalog-warning')).toBeVisible()
+  await expect(page.locator('.grid-heading .muted')).toHaveText('120')
+}
+
+for (const browsing of ['keyboard', 'scroll', 'section menu']) {
+  test('withdrawing an earlier source keeps the ' + browsing + ' anchor across pages', async ({ page }) => {
+    const section = browsing === 'section menu'
+    await openProvisionalPage(page, section)
+    const links = cards(page)
+    const link = links.filter({ hasText: browsing === 'scroll' ? /^B49$/ : /^B40$/ })
+    const anchor = section ? page.getByRole('button', { name: / · B40$/ }) : link
+    if (browsing === 'scroll') await anchor.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    else await anchor.focus()
+    const before = (await anchor.boundingBox())!.y
+    const historySize = await page.evaluate(() => history.length)
+    await withdrawFirstSource(page)
+    await expect(page).toHaveURL(section ? '/categories/all?section=published#results' : '/search')
+    expect(await page.evaluate(() => history.length)).toBe(historySize)
+    await expect(links).toHaveText(survivingTitles.slice(0, 60))
+    if (browsing === 'scroll') await expect(anchor).not.toBeFocused()
+    else await expect(anchor).toBeFocused()
+    await expect.poll(async () => Math.abs((await anchor.boundingBox())!.y - before)).toBeLessThanOrEqual(2)
+    await page.getByRole('button', { name: 'Next page' }).click()
+    await expect(page).toHaveURL(section ? '/categories/all?section=published&page=2' : '/search?page=2')
+    await expect(links.first()).toHaveText('B60')
+    expect(await purchases(page)).toBe(0)
+  })
+}
+
+test('a withdrawal leaves active search controls on the requested page', async ({ page }) => {
+  await openProvisionalPage(page)
+  await albumQuery(page).focus()
+  await withdrawFirstSource(page)
+  await expect(albumQuery(page)).toBeFocused()
+  await expect(page).toHaveURL('/search?page=2')
+  await expect(cards(page)).toHaveText(survivingTitles.slice(60))
+  expect(await purchases(page)).toBe(0)
+})
+
+test('a withdrawal cannot cancel a pending album navigation', async ({ page }) => {
+  await openProvisionalPage(page)
+  const module = '**/src/workshop/AlbumPage.vue*'
+  let resume!: () => void
+  const gate = new Promise<void>(resolve => { resume = resolve })
+  await page.route(module, async route => { await gate; await route.fallback() })
+  const pending = page.waitForRequest(module)
+  const first = cards(page).first()
+  const path = await first.getAttribute('href')
+  try {
+    await first.press('Enter')
+    await pending
+    await withdrawFirstSource(page)
+  } finally { resume() }
+  await expect(page).toHaveURL(path!)
+  await expect(page.locator('.album-info h2')).toHaveText('B40')
+  expect(await purchases(page)).toBe(0)
+})
+
 test('a late matching source fills an empty active search without requiring acceptance', async ({ page }) => {
   const title = 'Quartz zzzzzzzzzzzzzzz'
   const body = await catalogModule([{ name: 'fast', albums: ['Alpha'] }, { name: 'slow', albums: [title] }], `

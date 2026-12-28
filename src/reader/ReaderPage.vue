@@ -12,12 +12,13 @@ import { albumEntry } from '../records/edition'
 import FollowButton from '../records/FollowButton.vue'
 import { labels as records } from '../records/labels'
 import type { SceneHistory } from '../records/sceneHistory'
+import type { ViewportHint } from '../records/storage'
 import Icon from '../ui/Icon.vue'
 import ShareButton from '../ui/ShareButton.vue'
 import Sheet from '../ui/Sheet.vue'
 import AccessPanel from './AccessPanel.vue'
 import { accessNotice, labels } from './labels'
-import { positionKey, recall } from './position'
+import { positionKey, recall, resumeViewport, type StartingPosition } from './position'
 import ReaderList from './ReaderList.vue'
 import ReaderStage from './ReaderStage.vue'
 import ZoomControls from './ZoomControls.vue'
@@ -29,6 +30,7 @@ const props = defineProps<{ view: AlbumView; scene: PublicScene; visits?: SceneH
 const emit = defineEmits<{ back: []; change: [scene: PublicScene]; visit: [index: number]; displayed: [scene: PublicScene] }>()
 const route = useRoute()
 const root = ref<HTMLElement>()
+const listButton = ref<HTMLButtonElement>()
 const stage = ref<InstanceType<typeof ReaderStage>>()
 const index = ref(0)
 const zoom = ref(1)
@@ -43,6 +45,8 @@ const backLabel = computed(() => props.visits ? t.value.history : labels.value.b
 const position = computed(() => positionKey(props.view, props.scene, accountRevision.value, sourceCatalogRevision.value))
 const account = computed(() => accountState.value.status === 'signed-in' ? accountState.value : undefined)
 const favorite = computed(() => albumEntry(props.view.album, props.scene, props.view.source.signedPath))
+const track = computed(() => !props.visits && !!props.view.album.signer)
+const initial = shallowRef<StartingPosition>()
 const share = computed<PublicShareTarget>(() => ({
   kind: 'scene', albumCid: props.view.album.ipfsHash, sourceName: props.view.source.sourceName,
   sceneIdentity: props.scene.identity,
@@ -83,8 +87,10 @@ const recoveryNote = computed(() => {
   return accessNotice(reader.awaitingDisplay.value, failure.retryable ? action : undefined)
 })
 const files = computed(() => content.value?.layout === 'attachment')
-const canSlide = computed(() => !receiptFailed.value && !!content.value && ['stack', 'tileLeft', 'tileRight'].includes(content.value.layout) &&
-  !video.value && mode.value !== 'cascade' && (index.value + 1 < pages.value.length || slideScenes.value > 0))
+const slideLayout = computed(() => !!content.value && ['stack', 'tileLeft', 'tileRight'].includes(content.value.layout) &&
+  mode.value !== 'cascade')
+const canSlide = computed(() => !receiptFailed.value && slideLayout.value && !video.value &&
+  (index.value + 1 < pages.value.length || slideScenes.value > 0))
 const canTurn = computed(() => content.value?.layout === 'tileLeft' || content.value?.layout === 'tileRight')
 const showList = computed(() => desktop.value && details.value && !full.value)
 const blocked = computed(() => hidden.value || !allowed.value || !!overlay.value)
@@ -106,6 +112,11 @@ function stopSlides() {
 function cancelAdvance() {
   stopSlides()
   reader.cancelConsent()
+}
+// Stop on intent. Waiting for scroll can let the paid timer expire under
+// a held finger. Layout and restore scrolls have no input and may continue.
+function interruptSlides() {
+  if (run.value) cancelAdvance()
 }
 function pause() {
   cancelAdvance()
@@ -157,8 +168,8 @@ function toggleSlides() {
   overlay.value = 'slides'
 }
 
-function presented(page: ReaderAction, element: Element) {
-  if (reader.visible(page, element)) emit('displayed', props.scene)
+function presented(page: ReaderAction, element: Element, hint?: ViewportHint) {
+  if (reader.visible(page, element, hint)) emit('displayed', props.scene)
   slideReady.value = true
   if (run.value) {
     run.value.next = undefined
@@ -178,6 +189,7 @@ function choose(n: number) {
   if (!pages.value[n]) return
   stopSlides()
   overlay.value = undefined
+  if (n === index.value && mode.value === 'cascade') stage.value?.scrollToPage()
   index.value = n
 }
 function gesture(step: 1 | -1) {
@@ -197,8 +209,10 @@ function scale(value: number) {
 }
 function toggleList() {
   pause()
-  if (desktop.value && !full.value) details.value = !details.value
-  else overlay.value = 'list'
+  if (desktop.value && !full.value) {
+    details.value = !details.value
+    if (!details.value) void nextTick(() => listButton.value?.focus({ preventScroll: true }))
+  } else overlay.value = 'list'
 }
 
 function wake() {
@@ -242,16 +256,19 @@ function keydown(event: KeyboardEvent) {
   }
   wake()
   const target = event.target as Element
-  if (!content.value || event.repeat || target.closest('a,button,select,input,textarea,video,[contenteditable]')) return
+  if (target.closest('a,button,select,input,textarea,video,[contenteditable]')) return
+  // A movement key can arrive while the next scene is still waiting to
+  // send its purchase. No frame is mounted yet, but the run is still live.
+  if (run.value && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown',
+    'Home', 'End', ' ', '+', '=', '-', '0'].includes(event.key)) cancelAdvance()
+  if (!content.value || event.repeat) return
   switch (event.key) {
     case 'PageDown':
     case 'PageUp':
-      stopSlides()
       stage.value?.pageKey(event.key === 'PageDown' ? 1 : -1)
       break
     case 'ArrowRight':
     case 'ArrowLeft':
-      stopSlides()
       stage.value?.turn((event.key === 'ArrowRight') !== rtl.value ? 1 : -1)
       break
     case 'Home': choose(0); break
@@ -275,9 +292,15 @@ watch(item, page => {
 }, { flush: 'post' })
 watch(receiptFailed, failed => { if (failed) { stopSlides(); wake() } })
 watch(overlay, value => { if (value) pause(); wake() })
-watch([accountRevision, sourceCatalogRevision, pendingPolicy], () => {
+watch([accountRevision, sourceCatalogRevision, pendingPolicy], ([owner, catalog], [priorOwner, priorCatalog]) => {
   pause()
   overlay.value = undefined
+  // The route can stay mounted when a different account takes over. Carry
+  // reading direction across chapters only inside the same account and catalog.
+  if (owner !== priorOwner || catalog !== priorCatalog) {
+    initial.value = undefined
+    direction.value = 'auto'
+  }
 }, { flush: 'sync' })
 watch(() => props.scene, next => {
   if (next !== run.value?.next) stopSlides()
@@ -290,10 +313,23 @@ watch(phase, status => {
 })
 watch(content, async (data, previous) => {
   if (!data || previous) return
-  const last = recall(position.value, props.visits?.positions)
-  index.value = Math.max(0, data.actions.findIndex(page => page.id === last?.action))
-  zoom.value = last?.zoom ?? 1
-  if (last) direction.value = last.direction
+  // End the slideshow before choosing a file. Its first frame would
+  // otherwise replace the saved position in a video or attachment.
+  if (run.value && !slideLayout.value) stopSlides()
+  // Content already has its own grant. A position can select a decoded
+  // action, never a scene, a purchase or a file to load.
+  const last = track.value
+    ? resumeViewport(position.value, reader.savedViewport())
+    : recall(position.value, props.visits?.positions)
+  const target = last && !run.value ? data.actions.findIndex(page => {
+    if (page.id !== last.action) return false
+    // Keep an unavailable file selected until the reader chooses another.
+    return !!page.problem || !('x' in last) || videoAction(page) === !!last.video
+  }) : -1
+  initial.value = target >= 0 ? last : undefined
+  index.value = Math.max(0, target)
+  zoom.value = initial.value?.zoom ?? 1
+  if (initial.value) direction.value = initial.value.direction
   await nextTick()
   if (!document.querySelector('dialog[open]')) focus()
   wake()
@@ -303,7 +339,7 @@ onMounted(() => {
   const { signal } = lifetime
   onReadingPause(pause, signal)
   window.addEventListener('blur', cancelAdvance, { signal })
-  window.addEventListener('resize', () => { if (run.value) cancelAdvance() }, { signal })
+  window.addEventListener('resize', interruptSlides, { signal })
   document.addEventListener('visibilitychange', () => { hidden.value = document.hidden }, { signal })
   document.addEventListener('fullscreenchange', () => {
     if (!document.fullscreenElement) { full.value = false; hideTools.value = false }
@@ -348,7 +384,8 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="reader-body">
-      <div class="reader-surface" :class="{ suspended: pendingPolicy }" :inert="pendingPolicy">
+      <div class="reader-surface" :class="{ suspended: pendingPolicy }" :inert="pendingPolicy"
+           @pointerdown.capture="interruptSlides" @wheel.capture.passive="interruptSlides">
         <div v-if="receiptFailed && allowed" role="alert" class="receipt-warning row">
           <span>{{ labels.receiptFailed }}</span>
           <button class="button tonal" type="button" data-intent="retry-receipt" :disabled="savingReceipt"
@@ -359,6 +396,7 @@ onBeforeUnmount(() => {
         <p v-else-if="recoveryNote" :id="noteId" class="receipt-warning" role="status">{{ recoveryNote }}</p>
         <ReaderStage v-if="content" :key="position" ref="stage" :content="content" :record-key="position" :positions="visits?.positions"
                      :index="index" :direction="direction" :mode="mode" :rtl="rtl" :zoom="zoom"
+                     :initial="initial" :track="track" :visit-token="reader.visitToken.value" @progress="reader.progress"
                      :app-url="appUrl" :blocked="blocked" :hide-tools="hideTools" :repairing="repairing"
                      @select="choose" @zoom="zoom = $event; stopSlides()" @move="gesture" @visible="presented"
                      @error="slideReady = false; stopSlides()" @toggle="tap" @repair="repair" />
@@ -379,7 +417,7 @@ onBeforeUnmount(() => {
 
     <footer class="reader-controls" :inert="hideTools">
       <div class="reader-adjust">
-        <button class="icon-button" :aria-label="detailTitle" :title="detailTitle" :aria-expanded="showList" @click="toggleList">
+        <button ref="listButton" class="icon-button" :aria-label="detailTitle" :title="detailTitle" :aria-expanded="showList" @click="toggleList">
           <Icon name="list" />
         </button>
         <ZoomControls v-if="content && !video" :zoom="zoom" @scale="scale" />

@@ -611,6 +611,78 @@ test('closing a popover over a collapsed page cannot mark it as read', async ({p
   expect(counts).toEqual({requests:1,debits:1,balance:90,frames:0})
 })
 
+test.describe('interrupting a paid slideshow', () => {
+  test.use({ viewport: { width: 1440, height: 900 }, hasTouch: true })
+
+  for (const input of ['wheel', 'touch']) {
+    test(input + ' on a zoomed last image stops the next purchase', async ({ page, context, browserName }) => {
+      test.skip(input === 'touch' && browserName !== 'chromium', 'Trusted touch motion uses the Chromium input protocol.')
+      const { counts } = await setup(context, 'normal')
+      await page.goto(path)
+      await buy(page).click()
+      await expect.poll(() => counts.frames).toBe(1)
+      const stage = page.locator('.reader-stage')
+      const root = page.locator('.scene-reader')
+      for (let i = 0; i < 4; i++) await root.press('+')
+      await expect(page.locator('.reader-adjust .reader-scale')).toHaveText('200%')
+      await page.clock.install()
+      await startSlides(page, 1)
+      await expect(page.getByRole('button', { name: 'Stop slideshow' })).toBeVisible()
+      const box = (await stage.boundingBox())!
+      const x = box.x + box.width / 2, y = box.y + box.height / 2
+      const top = () => stage.evaluate(el => el.scrollTop)
+      const before = await top()
+      if (input === 'wheel') {
+        await page.mouse.move(x, y)
+        await page.mouse.wheel(0, 80)
+      } else {
+        const cdp = await context.newCDPSession(page)
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+        for (let i = 1; i <= 6; i++) {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - 15 * i }] })
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        await cdp.detach()
+      }
+      await expect.poll(top).toBeGreaterThan(before + 5)
+      await page.clock.runFor(4500)
+      await expect(page).toHaveURL(path)
+      await expect(page.getByRole('button', { name: 'Slideshow', exact: true })).toHaveAttribute('aria-pressed', 'false')
+      await expect(stage.locator('img')).toBeInViewport()
+      expect(counts).toEqual({ requests: 1, debits: 1, balance: 90, frames: 1 })
+    })
+  }
+})
+
+for (const input of ['pointer', 'PageUp', 'ArrowLeft', 'ArrowDown', 'Escape']) {
+  test(input + ' during an automatic scene change cancels the queued debit', async ({ page, context }) => {
+    const { counts } = await setup(context, 'next')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(path)
+    await buy(page).click()
+    await expect.poll(() => counts.frames).toBe(1)
+    await page.clock.install()
+    await startSlides(page, 1)
+    await page.clock.runFor(4500)
+    await page.waitForFunction(() => !!Reflect.get(window, 'releaseScene'))
+    await expect(page).toHaveURL(scenePath('two'))
+    if (input === 'pointer') {
+      const box = (await page.locator('.reader-surface').boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.down()
+    } else {
+      await expect(page.locator('.scene-reader')).toBeFocused()
+      await page.keyboard.press(input)
+    }
+    await page.evaluate(() => Reflect.get(window, 'releaseScene')())
+    await expect(buy(page)).toBeVisible()
+    if (input === 'pointer') await page.mouse.up()
+    await page.clock.runFor(5000)
+    await expect(buy(page)).toBeEnabled()
+    expect(counts).toEqual({ requests: 1, debits: 1, balance: 90, frames: 1 })
+  })
+}
+
 for (const mode of ['normal','next'] as const) test('collapsing the reader stops a paid slideshow during '+mode, async ({page,context}) => {
   const {counts} = await setup(context,mode)
   if (mode === 'next') await page.addInitScript(() => {

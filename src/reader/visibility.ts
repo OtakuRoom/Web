@@ -145,38 +145,51 @@ function textInView(article: Element, left: number, top: number, width: number, 
   return false
 }
 
-/** Use fresh geometry and hit tests at commit, never a cached intersection or a poster. */
-export function frameInView(frame?: Element): boolean {
-  if (!frame?.isConnected || document.hidden || document.querySelector('dialog[open], [aria-modal="true"]')) return false
-  const stage = frame.closest('.reader-stage')?.getBoundingClientRect()
-  if (!stage || Math.min(stage.width, stage.height) < 64) return false
+/** The rendered media, excluding any letterboxing around a contained image. */
+export function paintedBox(frame: Element) {
   const box = frame.getBoundingClientRect()
-  let width = box.width
-  let height = box.height
-  if (!visibleStyle(frame)) return false
   const media = frame instanceof HTMLImageElement || frame instanceof HTMLVideoElement ||
     frame instanceof HTMLCanvasElement ? frame : undefined
   const sourceWidth = media instanceof HTMLImageElement ? media.naturalWidth
     : media instanceof HTMLVideoElement ? media.videoWidth : media?.width
   const sourceHeight = media instanceof HTMLImageElement ? media.naturalHeight
     : media instanceof HTMLVideoElement ? media.videoHeight : media?.height
-  if (media instanceof HTMLVideoElement && (media.seeking || media.error || media.readyState < 2)) return false
+  let { width, height } = box
   if (media && sourceWidth && sourceHeight && getComputedStyle(media).objectFit === 'contain') {
     const scale = Math.min(width / sourceWidth, height / sourceHeight)
     width = scale * sourceWidth
     height = scale * sourceHeight
   }
-  // Clip the centered picture to the stage and the visual viewport, excluding
-  // letterboxing, any pan or zoom overflow and offscreen parts of tall pages.
-  const x = box.left + (box.width - width) / 2
-  const y = box.top + (box.height - height) / 2
+  const left = box.left + (box.width - width) / 2
+  const top = box.top + (box.height - height) / 2
+  return { left, top, width, height, media, sourceWidth, sourceHeight }
+}
+
+/** A large element can intersect the stage while all its pixels are offscreen. */
+export function paintedRegion(stage: DOMRect, box: ReturnType<typeof paintedBox>) {
+  const { left: x, top: y, width, height } = box
+  // Clip the centered picture to the stage and the visual viewport.
   const viewport = window.visualViewport
   const left = Math.max(x, stage.left, viewport?.offsetLeft ?? 0)
   const top = Math.max(y, stage.top, viewport?.offsetTop ?? 0)
   const across = Math.min(x + width, stage.right, viewport ? viewport.offsetLeft + viewport.width : innerWidth) - left
   const down = Math.min(y + height, stage.bottom, viewport ? viewport.offsetTop + viewport.height : innerHeight) - top
   if (across < Math.max(16, Math.min(stage.width, width) * 0.25) ||
-      down < Math.max(16, Math.min(stage.height, height) * 0.25)) return false
+      down < Math.max(16, Math.min(stage.height, height) * 0.25)) return
+  return new DOMRect(left, top, across, down)
+}
+
+/** Use fresh geometry and hit tests at commit, never a cached intersection or a poster. */
+export function frameInView(frame?: Element): boolean {
+  if (!frame?.isConnected || document.hidden || document.querySelector('dialog[open], [aria-modal="true"]')) return false
+  const stage = frame.closest('.reader-stage')?.getBoundingClientRect()
+  if (!stage || Math.min(stage.width, stage.height) < 64 || !visibleStyle(frame)) return false
+  const box = paintedBox(frame)
+  const { left: x, top: y, width, height, media, sourceWidth, sourceHeight } = box
+  if (media instanceof HTMLVideoElement && (media.seeking || media.error || media.readyState < 2)) return false
+  const region = paintedRegion(stage, box)
+  if (!region) return false
+  const { left, top, width: across, height: down } = region
   let hits = 0
   for (const col of [0.25, 0.5, 0.75]) {
     for (const row of [0.25, 0.5, 0.75]) {
@@ -190,5 +203,5 @@ export function frameInView(frame?: Element): boolean {
   const scaleX = sourceWidth / width
   const scaleY = sourceHeight / height
   const crop = new DOMRect((left - x) * scaleX, (top - y) * scaleY, across * scaleX, down * scaleY)
-  return pixelsInView(media, crop, new DOMRect(left, top, across, down))
+  return pixelsInView(media, crop, region)
 }

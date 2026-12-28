@@ -14,7 +14,7 @@ There is no content proxy, local repository, upload or editing endpoint.
 | Search or browse | [gallery](../src/workshop/gallery.ts), [query](../src/workshop/query.ts) | Results contain albums. Apply source and tag identity before ordering. Preserve what the reader is interacting with while other sources arrive. |
 | Edit category filters | [category filters](../src/workshop/categoryFilters.ts), [presets](../src/workshop/presets.ts) | Intersect the selected category, saved filter and current criteria. Reject ambiguous offers and missing dependencies. Recheck the current publisher and stored subscriptions before copying. |
 | Share or follow from a card | [AlbumActions](../src/workshop/AlbumActions.vue), [edition](../src/records/edition.ts), [storage](../src/records/storage.ts) | Use the displayed signed row. Revalidate an edition change only after confirmation and recheck conflicts under the watchlist lock. |
-| Open an album | [albumDetails](../src/workshop/albumDetails.ts), [SceneGrid](../src/workshop/SceneGrid.vue) | A repeated title cannot identify an edition. Locate scenes by their published identity. Never request a purchase on navigation. |
+| Open an album | [albumDetails](../src/workshop/albumDetails.ts), [SceneGrid](../src/workshop/SceneGrid.vue), [SceneBookmarks](../src/workshop/SceneBookmarks.vue) | A repeated title cannot identify an edition. Locate scenes by their published identity. Never request a purchase on navigation. |
 | Read a scene | [session](../src/reader/session.ts), [access](../src/reader/access.ts), [ledger](../src/account/ledger.ts) | Establish account, policy and reader ownership before sending. Keep scene and attachment consent separate. |
 | Resume or return | [navigation](../src/app/navigation.ts), [records](../src/records/storage.ts), [position](../src/reader/position.ts) | Restore the same card and keyboard focus once the directory settles, or as soon as a card originally selected during loading reappears. An explicit gesture cancels restoration. Only a displayed frame advances reading progress. |
 | Review past scenes | [Scene History](../src/records/sceneHistory.ts), [reader](../src/reader/ReaderPage.vue) | Only an opaque selection key goes into browser history. Recheck access for each visit and preserve normal reading progress. An expired selection returns to the list. |
@@ -72,6 +72,18 @@ four languages.
    Do not overwrite or evict normal page, zoom or paused playback positions.
    Replacing the selection, changing accounts or losing catalog access drops
    the review. A shared URL carries only the canonical scene location.
+8. A [saved viewport](../src/records/viewport.ts) is an optional field on a
+   reading position. A [reader session](../src/reader/session.ts) must obtain
+   its grants independently. After decoding, match the account, source, album
+   link and edition, signed path, scene CID, kind and version. Select only a
+   valid action from the decoded scene. A visit token lets later samples
+   update that row under the history lock without reordering the list or
+   reviving cleared visits. Undo creates a fresh token. The [v1 record](../src/records/readingPositions.ts)
+   keeps one scene per album on disk. Returning to a previous scene in the
+   same tab can reuse one of up to 24 in-memory positions while the latest
+   visit still belongs to this reader and publication. Removing the record,
+   undoing removal or starting a visit in another tab breaks this link.
+   Sound preferences belong only to the same visit in the same document.
 
 ## Bounded work
 
@@ -92,6 +104,14 @@ four languages.
 - Above 512 albums the search yields between batches and cancels superseded
   work. Publish results and their criteria together. Withdraw invalid rows
   immediately. Keep only the top 12 matches for each ranked preview.
+- The [bookmark list](../src/workshop/SceneBookmarks.vue) shows at most
+  48 published marks and one last-read shortcut at a time. Selecting one
+  resolves a scene identity, reveals the right list page and focuses the
+  card. This action has no reader session and cannot submit a purchase.
+- [Viewport sampling](../src/reader/viewport.ts) waits for scrolling to
+  settle. Video time updates are sampled at most once every two seconds.
+  Pause, completed seeks and speed changes also request a checkpoint.
+  Recheck ownership and visibility before saving any sample.
 - The watchlist indexes canonical album links and source-scoped identities
   once per saved list. A gallery can offer a newer edition from a complete,
   currently permitted signed directory it already loaded. Resolve identities
@@ -120,6 +140,29 @@ four languages.
   before requesting an attachment. A browser may still reject the encrypted
   stream's codec after authorization. Never label the video ready from a
   poster or the resolution of `play()`.
+
+### Attachment size checks before purchase
+
+The scene supplies file names and byte counts. The reader can rule out a
+header-only file without fetching private bytes. It requests no attachment
+grant when every file is ineligible. A readable sibling still uses the
+normal group confirmation and only eligible files are read.
+
+The Web client uses the following minimum sizes in bytes for standalone
+files. They define the supported purchase profile. A smaller, unusually
+compact encoding can be excluded even if an external player can open it.
+
+| File | Bytes | Space reserved in a compact one-frame example |
+| --- | ---: | --- |
+| JPEG | 96 | SOI, quantization table, a single-component DCT frame, scan and EOI (2 + 69 + 13 + 10 + 2) |
+| PNG | 67 | Signature, IHDR, one IDAT with a tiny compressed scanline, IEND (8 + 25 + 22 + 12) |
+| GIF, WebP | 28 | GIF screen, image descriptor, data and trailer, or RIFF plus a single VP8L stream |
+| WebM, MKV | 128 | EBML header, segment header, info, tracks and a cluster with a sample (20 + 5 + 21 + 32 + 50) |
+| MP4, M4V, MOV | 640 | File type, movie metadata including a video track and sample tables, media data (20 + 576 + 44) |
+
+The video examples use a silent 16×16 VP9 frame. Container layouts and
+codec headers vary. Size alone cannot establish integrity, decodability
+or successful display. Keep the risk notice and verify the actual frame.
 
 ## Verification
 

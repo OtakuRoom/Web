@@ -9,6 +9,7 @@ import { albumLocation } from './albumDetails'
 import { gallery } from './galleryLabels'
 import { types } from './labels'
 import { filterScenes, sceneTitle } from './query'
+import SceneBookmarks from './SceneBookmarks.vue'
 
 const props = defineProps<{ view: AlbumView; selected?: number; last?: number; displayed?: PublicScene }>()
 const labels = useLabels({
@@ -95,21 +96,52 @@ async function changePage(next: number) {
   first?.scrollIntoView({ block: 'start' })
 }
 
+function sceneCard(identity: string) {
+  return grid.value?.querySelector<HTMLElement>('[data-place="scene-' + CSS.escape(identity) + '"]')
+}
+
+function center(card?: HTMLElement | null) {
+  if (!card || document.querySelector('dialog[open]')) return
+  card.focus({ preventScroll: true })
+  card.scrollIntoView({ block: 'center' })
+}
+
+async function jump(identity: string) {
+  let index = matches.value.findIndex(item => item.scene.identity === identity)
+  if (index < 0) {
+    index = props.view.scenes.findIndex(scene => scene.identity === identity)
+    if (index < 0) return
+    query.value = ''
+    kind.value = null
+  }
+  interacted = true
+  page.value = Math.floor(index / pageSize)
+  await nextTick()
+  center(sceneCard(identity))
+}
+
 async function locate(index?: number) {
   if (interacted) return
   if (!restoring && !query.value && kind.value === null && index !== undefined) page.value = Math.floor(index / pageSize)
   await nextTick()
-  if (interacted || !grid.value || document.querySelector('dialog[open]')) return
-  const card = restoring
-    ? !destination && fromReader && typeof previous?.anchor === 'string' && grid.value.querySelector<HTMLElement>('[data-place="scene-' + CSS.escape(previous.anchor) + '"]')
-    : grid.value.querySelector<HTMLElement>('li:has([aria-current])')
-  if (!card) return
-  card.focus({ preventScroll: true })
-  if (!restoring) card.scrollIntoView({ block: 'center' })
+  if (interacted || !grid.value) return
+  if (!restoring) return center(grid.value.querySelector<HTMLElement>('li:has([aria-current])'))
+  if (destination || !fromReader || typeof previous?.anchor !== 'string') return
+  const card = sceneCard(previous.anchor)
+  // Keep the control or exact card offset restored by navigation. Reloading
+  // the reader drops that memory, leaving only the directory's saved anchor.
+  const active = document.activeElement
+  if (!card || (active && active !== card && !active.matches('body, #main'))) return
+  if (active === card) {
+    const box = card.getBoundingClientRect()
+    if (box.bottom > 0 && box.top < innerHeight) return
+  }
+  center(card)
 }
 
-watch([query, kind], () => { page.value = 0; save() })
-watch(page, () => save())
+// Reset before a bookmark chooses its page, without rendering an interim first page.
+watch([query, kind], () => { page.value = 0 }, { flush: 'sync' })
+watch([query, kind, page], () => save())
 watch(() => props.selected, locate)
 onMounted(() => {
   for (const event of ['pointerdown', 'touchstart', 'wheel', 'keydown']) {
@@ -128,6 +160,7 @@ onBeforeUnmount(() => life.abort())
         <input v-model="query" class="list-filter" type="search" autocomplete="off" maxlength="160"
                :aria-label="labels.search" :placeholder="labels.search" data-place="scene-search">
       </label>
+      <SceneBookmarks :scenes="view.scenes" :matches="matches" :last="last" @jump="jump" />
       <div v-if="several" class="scene-types" role="group" :aria-label="labels.type">
         <button class="chip" type="button" :aria-pressed="kind === null" @click="kind = null">{{ types.all }}</button>
         <button v-for="id of choices" :key="id" type="button" class="chip" :aria-pressed="kind === id"
@@ -172,7 +205,7 @@ onBeforeUnmount(() => life.abort())
               <template v-if="scene.actionNum > 1">{{ scene.actionNum }}P</template>
             </span>
           </div>
-          <RouterLink :to="path(scene)" class="gallery-link"
+          <RouterLink :to="path(scene)" class="gallery-link" :data-intent="'open-scene-' + scene.identity"
                       :title="scene.bookmark || t.scene + ' ' + (index + 1)"
                       :aria-label="[t.scene + ' ' + (index + 1), title, index === last && labels.recent].filter(Boolean).join(' · ')"
                       :aria-current="index === selected ? 'location' : undefined"
@@ -245,6 +278,7 @@ onBeforeUnmount(() => life.abort())
 .gallery-link::after { content: ''; position: absolute; inset: 0; border-radius: inherit }
 .gallery-link:hover::after { background: #16111e21 }
 .gallery-card:has([aria-current]) { box-shadow: 0 0 0 3px var(--primary) }
+.gallery-card:focus { outline: 3px solid var(--ink); outline-offset: 2px }
 .gallery-link:focus-visible::after { outline: 3px solid #fff; outline-offset: -4px; box-shadow: inset 0 0 0 6px #2d195e }
 .gallery-link strong {
   padding: 3px 6px; width: 100%; display: -webkit-box; -webkit-line-clamp: 2;
@@ -264,7 +298,15 @@ onBeforeUnmount(() => life.abort())
   .chip span { display: none }
 }
 @container (max-width: 430px) {
+  .find { flex-basis: 120px }
   .scene-types { width: 100%; justify-content: space-between; gap: 0 }
   .chip { flex: 1; padding-inline: 3px }
+}
+@container (max-width: 280px) {
+  .find { flex-basis: 78px; padding-inline: 6px 4px; gap: 4px }
+  .find input { text-overflow: ellipsis }
+}
+@container (width < 220px) {
+  .scene-types:has(:nth-child(5)) .chip { flex-basis: 30% }
 }
 </style>

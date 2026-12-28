@@ -16,17 +16,27 @@ const generation = ref(0)
 // A link without an explicit source stays with the publisher that actually
 // matched. Subscription changes must recheck that choice, not make a new one.
 const matches = new Map<string, string>()
+let matchRevision = 0
 
 export function matchedPublisher(cid: string) { return matches.get(cid) }
 
-export function matchPublisher(cid: string, name: string) {
-  const current = matches.get(cid)
-  if (current && current !== name) throw Error('Another publisher already matched the album.')
-  matches.set(cid, name)
-  if (matches.size > 64) matches.delete(matches.keys().next().value!)
+// Public metadata may finish loading after an account or deployment change.
+// Only a lookup started in the current scope may remember a choice for Back.
+export function beginPublisherMatch(cid: string) {
+  const revision = matchRevision
+  return (name: string) => {
+    if (revision !== matchRevision) return
+    const current = matches.get(cid)
+    if (current && current !== name) throw Error('Another publisher already matched the album.')
+    matches.set(cid, name)
+    if (matches.size > 64) matches.delete(matches.keys().next().value!)
+  }
 }
 
-export function clearMatches() { matches.clear() }
+export function clearMatches() {
+  matchRevision++
+  matches.clear()
+}
 
 // A retained page or component must not be able to restore withdrawn art.
 // Keep only the current signed path per publisher, never the whole publication.
