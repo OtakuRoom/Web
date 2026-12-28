@@ -192,6 +192,73 @@ test('a waterfall jump stays on the visible page when two neighbors trade height
   expect(ledger).toEqual(['buy_scene'])
 })
 
+test('a queued pan cannot replace a newly selected page while its image is loading', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  const { ledger } = await open(page, 'cascade', [320,1080,420,680,900,480,590,1280,550,950,300,900,860,780])
+  const queued = await page.evaluate(() => {
+    const stage = document.querySelector<HTMLElement>('.reader-stage')!
+    const proto = HTMLImageElement.prototype
+    const src = Object.getOwnPropertyDescriptor(proto, 'src')!
+    const pending = new Map<HTMLImageElement, string>()
+    Object.defineProperty(proto, 'src', {
+      ...src,
+      set(this: HTMLImageElement, value: string) {
+        queueMicrotask(() => {
+          if (this.closest<HTMLElement>('.reader-stage [data-page]')?.dataset.page === '13') pending.set(this, value)
+          else src.set!.call(this, value)
+        })
+      },
+    })
+    Reflect.set(window, 'releaseTarget', () => {
+      Object.defineProperty(proto, 'src', src)
+      for (const [img, value] of pending) if (img.isConnected) src.set!.call(img, value)
+    })
+    // Run the scroll event now, but let its scheduled sample arrive after
+    // the next user selection. Keep cancellation available to the reader.
+    const raf = window.requestAnimationFrame.bind(window)
+    const cancel = window.cancelAnimationFrame.bind(window)
+    const held = new Map<number, FrameRequestCallback>()
+    window.requestAnimationFrame = callback => {
+      const id = raf(() => {})
+      cancel(id)
+      held.set(id, callback)
+      return id
+    }
+    window.cancelAnimationFrame = id => { if (!held.delete(id)) cancel(id) }
+    stage.scrollBy(0, 80)
+    stage.dispatchEvent(new Event('scroll'))
+    window.requestAnimationFrame = raf
+    Reflect.set(window, 'releaseOldPan', () => {
+      window.cancelAnimationFrame = cancel
+      for (const callback of held.values()) raf(callback)
+      held.clear()
+    })
+    return held.size
+  })
+  expect(queued).toBeGreaterThan(0)
+  await page.locator('.reader-counter').click()
+  await page.locator('.reader-thumb').nth(13).click()
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
+  await expect(image(page, 13)).toHaveJSProperty('naturalHeight', 0)
+  // The temporary last-page placeholder is shorter than half the viewport;
+  // the scroll limit puts the center over the previous page until it grows.
+  await expect.poll(() => center(page)).toMatchObject({ page: '12' })
+  await page.evaluate(() => Reflect.get(window, 'releaseOldPan')())
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await page.evaluate(() => Reflect.get(window, 'releaseTarget')())
+  await expect.poll(() => center(page)).toMatchObject({ page: '13' })
+  await expect.poll(async () => (await progress(page))?.viewport?.hint.action).toBe('sheet_13')
+  // A real subsequent scroll may still change the selection.
+  await image(page, 12).evaluate(img => {
+    const stage = img.closest('.reader-stage')!
+    const rect = img.getBoundingClientRect(), box = stage.getBoundingClientRect()
+    stage.scrollBy(0, rect.top + rect.height / 2 - box.top - box.height / 2)
+  })
+  await expect.poll(() => center(page)).toMatchObject({ page: '12' })
+  await expect.poll(async () => (await progress(page))?.viewport?.hint.action).toBe('sheet_12')
+  expect(ledger).toEqual(['buy_scene'])
+})
+
 for (const width of [390, 1440]) {
   test('continuous reading keeps the chosen page through delayed sizes and a width change at ' + width, async ({ page }) => {
     const phone = width === 390
