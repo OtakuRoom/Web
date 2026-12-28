@@ -10,7 +10,7 @@ const source: PublicationSource = {
 }
 const entry: AlbumEntry = {
   source, album: {
-    identity: 'fixture', ipfsHash: 'fixture', name: 'Fixture album', version: 1,
+    identity: 'fixture', signer: source.sourceName, ipfsHash: 'fixture', name: 'Fixture album', version: 1,
     sceneNum: 1, thumbnailPath: '', sourceName: source.sourceName,
     systemTagIds: [200, 201], customTagKeys: [],
   },

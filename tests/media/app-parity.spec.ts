@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
+import { base36 } from 'multiformats/bases/base36'
+import { CID } from 'multiformats/cid'
 import { prepareCatalog } from './app-catalog'
 import { holdVisit } from './visit-lock'
 
@@ -60,33 +62,32 @@ for (const { fixed, locale, width, firstTab, resumeLabel } of [
   { fixed: 'single', locale: 'tw', width: 390, firstTab: '相簿', resumeLabel: '繼續閱讀' },
   { fixed: 'single', locale: 'ja', width: 1440, firstTab: 'アルバム', resumeLabel: '続きを読む' },
 ] as const) {
-  test('subscription home aliases omit the resume card in ' + (fixed ?? 'ordinary') + ' mode (' + locale + ')', async ({ page }) => {
+  test('subscription home omits the resume card in ' + (fixed ?? 'ordinary') + ' mode (' + locale + ')', async ({ page }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
     const catalog = await prepareCatalog(page, { locale, fixed })
-    await page.addInitScript(path => {
-      localStorage.setItem('otakuroom-last-read-v1:"test-user"', JSON.stringify({ path, title: 'Previously read' }))
-    }, catalog.scene)
-    for (const alias of ['/', '/workshop', '/workshop/subscriptions']) {
-      await page.goto(alias)
-      await expect(page.locator('.account-enter')).toHaveAttribute('title', 'test-user')
-      await expect(page.locator('.workshop-tabs a[href="/"]')).toHaveAccessibleName(firstTab)
-      await expect(page.locator('.workshop-tabs a[href="/explore"]')).toHaveCount(fixed ? 0 : 1)
-      if (fixed === 'single') {
-        await expect(page.locator('.source-heading h2')).toHaveText(catalog.sourceTitle)
-        await expect(page.locator('.album-tile').first()).toBeVisible()
-        await expect(page.locator('.source-grid')).toHaveCount(0)
-      } else {
-        await expect(page.locator('.source-grid a')).toHaveText(fixed
-          ? [catalog.titles[2], catalog.titles[0], catalog.titles[1]]
-          : catalog.titles.slice(0, 6))
-      }
-      await expect(page.locator('.resume-link')).toHaveCount(0)
-      await expect(page.getByRole('heading', { name: resumeLabel, exact: true })).toHaveCount(0)
-      await expect(page).toHaveURL(alias)
-      await expect(page.locator('.scene-reader, .reader-access')).toHaveCount(0)
-      expect(await purchases(page)).toBe(0)
-      expect(await position(page)).toBe(catalog.scene)
+    await page.addInitScript(saved => {
+      localStorage.setItem('otakuroom-last-read-v1:"test-user"', JSON.stringify(saved))
+    }, { path: catalog.scene, title: 'Previously read',
+      edition: { identity: 'edition-0', signer: CID.parse(catalog.sourceName, base36).toString(), version: 1 } })
+    await page.goto(catalog.home)
+    await expect(page.locator('.account-enter')).toHaveAttribute('title', 'test-user')
+    await expect(page.locator('.workshop-tabs a[href="/"]')).toHaveAccessibleName(firstTab)
+    await expect(page.locator('.workshop-tabs a[href="/explore"]')).toHaveCount(fixed ? 0 : 1)
+    if (fixed === 'single') {
+      await expect(page.locator('.source-heading h2')).toHaveText(catalog.sourceTitle)
+      await expect(page.locator('.album-tile').first()).toBeVisible()
+      await expect(page.locator('.source-grid')).toHaveCount(0)
+    } else {
+      await expect(page.locator('.source-grid a')).toHaveText(fixed
+        ? [catalog.titles[2], catalog.titles[0], catalog.titles[1]]
+        : catalog.titles.slice(0, 6))
     }
+    await expect(page.locator('.resume-link')).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: resumeLabel, exact: true })).toHaveCount(0)
+    await expect(page).toHaveURL(catalog.home)
+    await expect(page.locator('.scene-reader, .reader-access')).toHaveCount(0)
+    expect(await purchases(page)).toBe(0)
+    expect(await position(page)).toBe(catalog.scene)
     // The same saved and permitted scene still has an explicit history entry.
     await page.goto('/history')
     await expect(page.locator('.resume-link a')).toHaveAttribute('href', catalog.scene)
@@ -99,7 +100,7 @@ for (const { fixed, locale, width, firstTab, resumeLabel } of [
 test('discovery separates sources from previews and a subscription survives reload', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const catalog = await prepareCatalog(page)
-  await page.goto('/workshop/explore')
+  await page.goto('/explore')
   await expect(page.locator('.source-list .details')).toHaveCount(6)
   await expect(page.locator('.source-list .album-tile')).toHaveCount(0)
   await page.getByRole('button', { name: new RegExp(catalog.titles[6]) }).click()
@@ -129,12 +130,26 @@ test('a dedicated catalog uses host order and keeps a shared scene a read-only p
   await expect(page.locator('.source-grid a')).toHaveText([catalog.titles[2], catalog.titles[0], catalog.titles[1]])
   await expect(page.getByRole('link', { name: '探索' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '管理订阅' })).toHaveCount(0)
-  await page.goto('/workshop/subscriptions/sources/' + catalog.sourceName + '/albums/' + catalog.cid + '/scenes/' + catalog.sceneId)
+  await page.goto(catalog.scene)
   await expect(page).toHaveURL(catalog.scene)
   await expect(page.getByTestId('confirm-scene')).toBeEnabled()
   await page.reload()
   await expect(page.getByTestId('confirm-scene')).toBeEnabled()
   expect(await position(page)).toBeUndefined()
+  expect(await purchases(page)).toBe(0)
+  expect(catalog.outside).toEqual([])
+})
+
+test('removed Workshop URLs open the ordinary not-found view', async ({ page }) => {
+  const catalog = await prepareCatalog(page)
+  const paths = ['/workshop/subscriptions', '/workshop/watchlist',
+    `/workshop/subscriptions/sources/${catalog.sourceName}/albums/${catalog.cid}/scenes/${catalog.sceneId}`]
+  for (const path of paths) {
+    await page.goto(path)
+    await expect(page.getByRole('alert')).toHaveText('此内容暂时无法加载。')
+    await expect(page).toHaveURL(path)
+    await expect(page.locator('.scene-reader, .reader-access')).toHaveCount(0)
+  }
   expect(await purchases(page)).toBe(0)
   expect(catalog.outside).toEqual([])
 })

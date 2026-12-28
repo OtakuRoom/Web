@@ -3,7 +3,6 @@ import { useLabels } from '../locales'
 export const labels = useLabels({
   albums: ['相册历史记录', '相簿歷史記錄', 'Album History', 'アルバム履歴'],
   scenes: ['场景历史记录', '場景歷史記錄', 'Scene History', 'シーン履歴'],
-  sources: ['来源访问记录', '來源瀏覽記錄', 'Source Visits', 'ソースの閲覧履歴'],
   emptyWatchlist: ['还没有关注的内容', '還沒有關注的內容', 'Your watchlist is empty', 'ウォッチリストは空です'],
   emptyHistory: ['暂无历史记录', '暫無歷史記錄', 'No history yet', '履歴はまだありません'],
   noMatches: ['没有符合条件的相册', '沒有符合條件的相簿', 'No matching albums found', '条件に一致するアルバムがありません'],
@@ -14,7 +13,6 @@ export const labels = useLabels({
   removeBook: ['移除本相册记录', '移除此相簿記錄', 'Remove album history', 'このアルバムの履歴を削除'],
   removeOne: ['从历史记录移除', '從歷史記錄移除', 'Remove from History', '履歴から削除'],
   removeBookInfo: ['将移除此来源中该相册的全部访问记录和当前账号的阅读进度。', '將移除此來源中該相簿的所有瀏覽記錄及目前帳號的閱讀進度。', 'Remove all visits to this album from this source and the current account’s reading position.', 'このソースのアルバムの全閲覧履歴と、現在のアカウントの読書位置を削除します。'],
-  removeSourceInfo: ['仅移除这条来源访问记录，保留订阅和阅读进度。', '僅移除此來源瀏覽記錄，保留訂閱及閱讀進度。', 'Remove this visit only. Subscriptions and reading positions stay unchanged.', 'このソースの閲覧履歴だけを削除します。購読と読書位置はそのままです。'],
   removeOneInfo: ['仅移除这条记录及当前账号在此处的阅读进度。', '僅移除此記錄及目前帳號在此處的閱讀進度。', 'Remove just this visit and any reading position here for the current account.', 'この履歴と現在のアカウントの該当する読書位置だけを削除します。'],
   clear: ['清除历史', '清除歷史', 'Clear history', '履歴を消去'],
   all: ['全部清除', '全部清除', 'Clear all', 'すべて消去'],

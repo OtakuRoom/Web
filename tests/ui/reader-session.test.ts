@@ -34,7 +34,7 @@ const source = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
 const key = 'otakuroom-last-read-v1:"reader"'
 const view: AlbumView = {
   album: {
-    sourceName: source, name: 'Day', identity: 'day', ipfsHash: 'edition', version: 2, sceneNum: 1,
+    sourceName: source, signer: source, name: 'Day', identity: 'day', ipfsHash: 'bafybeidb5ab6uyemabuut4zlmmzpbbmdd5vnbopnp6wriwrlqmavplglky', version: 2, sceneNum: 1,
     thumbnailPath: '', customTagKeys: [], systemTagIds: [],
   },
   source: {
@@ -43,7 +43,6 @@ const view: AlbumView = {
   },
   scenes: [{ identity: 'clip', ipfsHash: 'content', version: 1, kind: 2, bookmark: 'Show', actionNum: 1 }],
 }
-const signed = { ...view, album: { ...view.album, signer: source } }
 const [scene] = view.scenes
 const point: ViewportHint = { action: 'clip', direction: 'auto', zoom: 1, x: .5, y: .5, video: { time: 17, rate: 1 } }
 const content: SceneContent = { layout: 'video', actions: [
@@ -111,7 +110,7 @@ it('requires separate consent, ignores repeated taps and does not re-enter on a 
   expect(displayed).toHaveBeenCalledTimes(1)
   expect(displayed).toHaveBeenCalledWith({
     sourceAddress: source, sceneIdentity: 'clip', sceneIpfsHash: 'content',
-    edition: JSON.stringify(['day', '', 'edition', 2, 1, 2]),
+    edition: JSON.stringify(['day', source, view.album.ipfsHash, 2, 1, 2]),
   }, undefined)
   expect(rememberLastRead).toHaveBeenCalledTimes(1)
 })
@@ -224,8 +223,8 @@ it('invalidates consent at policy suspension and aborts the old account before a
 })
 
 it.each(['access', 'content', 'frame'] as const)('does not overwrite a peer while waiting for %s, but still confirms delivery', async stage => {
-  const entry = albumEntry(signed.album, scene, signed.source.signedPath)
-  rememberLastRead('reader', entry, signed.album, { binding: viewportBinding(signed, scene), hint: point, current: () => true })
+  const entry = albumEntry(view.album, scene, view.source.signedPath)
+  rememberLastRead('reader', entry, view.album, { binding: viewportBinding(view, scene), hint: point, current: () => true })
   const initial = JSON.parse(localStorage.getItem(key)!)
   let release!: () => void
   const blocked = new Promise<void>(resolve => { release = resolve })
@@ -237,7 +236,7 @@ it.each(['access', 'content', 'frame'] as const)('does not overwrite a peer whil
     if (stage === 'content') await blocked
     return content
   })
-  const reader = active.run(() => useReaderSession({ view: signed, scene }, () => false))!
+  const reader = active.run(() => useReaderSession({ view, scene }, () => false))!
   if (stage === 'access') expect(access).toHaveBeenCalledOnce()
   if (stage === 'content') await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
   if (stage === 'frame') {
@@ -278,18 +277,18 @@ function holdHistoryLock() {
   }
 }
 
-for (const write of ['admission', 'patch', 'unsigned'] as const) {
+for (const write of ['admission', 'patch', 'without a viewport'] as const) {
   it.each(['unchanged', 'withdrawn', 'replaced'] as const)('rechecks a queued ' + write + ' after leaving with a %s publication', async change => {
     access.mockResolvedValue('authorized')
     read.mockResolvedValue(content)
-    const reader = await mount(write === 'unsigned' ? view : signed)
+    const reader = await mount()
     const clip = content.actions[1]
     const frame = {} as Element
     if (write === 'patch') reader.visible(clip, frame, point)
     const before = localStorage.getItem(key)
     const unlock = holdHistoryLock()
     if (write === 'patch') reader.progress(clip, frame, { ...point, zoom: 2 })
-    else reader.visible(clip, frame, write === 'unsigned' ? undefined : point)
+    else reader.visible(clip, frame, write === 'without a viewport' ? undefined : point)
     active.stop()
     if (change === 'withdrawn') forgetPublication(source, view.source.signedPath)
     if (change === 'replaced') {
@@ -298,7 +297,10 @@ for (const write of ['admission', 'patch', 'unsigned'] as const) {
     await unlock()
     const saved = localStorage.getItem(key)
     if (change !== 'unchanged') expect(saved).toBe(before)
-    else if (write === 'unsigned') expect(JSON.parse(saved!)).toEqual(albumEntry(view.album, scene))
+    else if (write === 'without a viewport') expect(JSON.parse(saved!)).toEqual({
+      ...albumEntry(view.album, scene),
+      edition: { signer: view.album.signer, identity: view.album.identity, version: view.album.version },
+    })
     else expect(JSON.parse(saved!).viewport.hint.zoom).toBe(write === 'patch' ? 2 : 1)
     expect(displayed).toHaveBeenCalledOnce()
     expect(read).toHaveBeenCalledOnce()

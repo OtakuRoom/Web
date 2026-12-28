@@ -47,7 +47,7 @@ const backLabel = computed(() => props.visits ? t.value.history : labels.value.b
 const position = computed(() => positionKey(props.view, props.scene, accountRevision.value, sourceCatalogRevision.value))
 const account = computed(() => accountState.value.status === 'signed-in' ? accountState.value : undefined)
 const favorite = computed(() => albumEntry(props.view.album, props.scene, props.view.source.signedPath))
-const track = computed(() => !props.visits && !!props.view.album.signer)
+const track = computed(() => !props.visits)
 const initial = shallowRef<StartingPosition>()
 const share = computed<PublicShareTarget>(() => ({
   kind: 'scene', albumCid: props.view.album.ipfsHash, sourceName: props.view.source.sourceName,

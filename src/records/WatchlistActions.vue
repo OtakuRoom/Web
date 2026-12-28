@@ -7,10 +7,10 @@ import { abortScope, waitFor } from '../network/abort-scope'
 import Icon from '../ui/Icon.vue'
 import Sheet from '../ui/Sheet.vue'
 import { forgetPublication } from '../catalog/snapshots'
-import { favoriteSource, previousEdition, verifyEdition, type EditionOffer, type FollowChoice } from './edition'
+import { previousEdition, verifyEdition, type EditionOffer, type FollowChoice } from './edition'
 import { labels } from './labels'
 import { inScope, waiting } from './scope'
-import { editFavorite, favorites, sameFavorite, type FavoriteEdit, type FavoriteEntry } from './storage'
+import { editFavorite, favoriteSource, favorites, sameFavorite, type FavoriteEdit, type FavoriteEntry } from './storage'
 
 const props = defineProps<{
   announceAdd?: boolean

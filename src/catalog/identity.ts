@@ -5,7 +5,7 @@ import type { PublicAlbum, PublicScene } from './metadata'
 
 /** A signed album can reuse a scene CID. Its grant is still edition-specific. */
 export function readingEdition(album: PublicAlbum, scene: PublicScene) {
-  return JSON.stringify([album.identity, album.signer ?? '', album.ipfsHash, album.version, scene.version, scene.kind])
+  return JSON.stringify([album.identity, album.signer, album.ipfsHash, album.version, scene.version, scene.kind])
 }
 
 /** Canonical keys are shared by Operation, subscriptions, signed manifests and links. */

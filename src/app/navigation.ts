@@ -323,7 +323,7 @@ export function trackNavigation(instance: Router) {
     // retired queries on the newly active entry after rejecting its hints.
     const state = history.state
     if (state?.viewRevision !== viewRevision.value &&
-        (state?.gallery || state?.records || state?.sourceVisits || state?.sceneList)) saveView(emptyFilters())
+        (state?.gallery || state?.records || state?.sceneList)) saveView(emptyFilters())
     activeTab.value = visit.tab
     const previous = visit.place
     returningFrom = move?.saved ? from.fullPath : undefined

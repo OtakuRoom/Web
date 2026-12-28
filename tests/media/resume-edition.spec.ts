@@ -3,6 +3,7 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { prepareCatalog } from './app-catalog'
 import { albumPath, fixtureModule, purchases, scenePath } from './reader-actions'
+import { fixtureSigner } from './reader-fixture'
 
 const key = 'otakuroom-last-read-v1:"test-user"'
 
@@ -95,7 +96,7 @@ test('admitted resume survives a later progress event and manual scene changes',
   expect(catalog.outside).toEqual([])
 })
 
-test('legacy resume rechecks the active account after a delayed directory read', async ({ page }) => {
+test('signed resume rechecks the active account after a delayed directory read', async ({ page }) => {
   const body = fixtureModule
     .replace('await accountSession.start()', `
       if (sessionStorage.getItem('delayLogin')) await new Promise(resolve => window.releaseLogin = resolve)
@@ -106,8 +107,8 @@ test('legacy resume rechecks the active account after a delayed directory read',
       return {source,album,scenes}
     }`)
   await page.route('**/src/app/runtime.ts*', route => route.fulfill({ contentType: 'text/javascript', body }))
-  await page.addInitScript(({ key, path }) => localStorage.setItem(key, JSON.stringify({ path, title: 'Old' })),
-    { key, path: scenePath() })
+  const signed = { path: scenePath(), title: 'Saved progress', edition: { identity: 'fixture', signer: fixtureSigner, version: 1 } }
+  await page.addInitScript(({ key, signed }) => localStorage.setItem(key, JSON.stringify(signed)), { key, signed })
   await page.goto('/history')
   const resume = page.locator('.resume-link a')
   await resume.click()

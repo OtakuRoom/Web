@@ -220,8 +220,8 @@ remove a broken link in **Watchlist** and undo the removal. Choose **Check for
 updates** to check saved albums by source. You can stop the check or retry
 incomplete sources. Confirming **Update watchlist** rechecks the signed source,
 publishing key, album identity and exact edition before replacing a single link.
-The catalog must be complete and unambiguous. Older links without identity data
-remain separate. Confirming one update keeps other verified offers available.
+The catalog must be complete and unambiguous. Source and scene bookmarks
+have their own entries. Confirming one update keeps other verified offers available.
 
 An **Update available** label in a gallery opens the new edition’s details.
 Viewing the details leaves the saved link intact. No charge, reading grant
@@ -243,17 +243,17 @@ scrolling scene the control shows a percentage of the available scroll
 distance. On a narrow screen, open the counter, choose a position and
 select **Jump**. Canceling a drag leaves your reading position unchanged.
 
-For a signed edition, the browser also saves the current page, layout,
-zoom and relative position. A video can resume paused at the last recorded
-time and speed. Reopening a page still requires access to the same account,
-publication and scene version. Check any new charge before confirming.
+The reading position binds to the signed edition and includes the current
+page, layout, zoom and relative position when available. A video can resume
+paused at the last recorded time and speed. Reopening a page still requires
+access to the same account, publication and scene version. Check any new
+charge before confirming.
 Only the latest scene in each album survives a reload. This tab can also
 remember earlier scenes until the album’s reading record changes elsewhere.
 The saved position contains no media, authorization keys or volume settings.
 
-**History** separates albums and scenes. Source visits saved by older versions
-appear in their own section. Until source permissions are verified, saved
-titles and links stay hidden. The browser keeps up to
+**History** separates albums and scenes. Until source permissions are
+verified, saved titles and links stay hidden. The browser keeps up to
 100 links, favoring the latest visit to each album. Confirm removal of one album
 or clear history for the site's permitted sources, including entries hidden
 by the search filter. This also clears the corresponding reading positions
@@ -368,7 +368,7 @@ live advertisements.
 关注列表保存在当前浏览器，新增关注不会挤掉早期条目。保存失败会保留原记录。
 失效链接可在关注列表移除或撤销移除。“检查新版”按源核对相册，可随时停止或只重试未完成项。
 选择“更新关注”时会再次核对完整来源目录、发布者签名、相册身份和指定版本，仅替换已确认的条目。
-旧记录缺少身份信息时保持独立，阅读授权和进度不会转移。
+来源和场景书签各自保存。更新后，阅读授权和进度留在原版本。
 
 在多场景相册中，“书签”按原顺序列出发布者标注的场景，并在有记录时显示最近阅读的场景。
 选择书签只定位到对应卡片。若目标被筛选条件隐藏，列表会提前提示定位时将清除筛选。
@@ -378,12 +378,12 @@ live advertisements.
 多页图片可直接按页码跳转。瀑布阅读按可滚动的距离显示百分比。小屏上点开进度读数，
 选择位置后点“跳转”。取消拖动会保留原位置。
 
-对已核验签名的版本，浏览器还会保存页码、阅读布局、缩放和页内位置。视频可按上次记录的时间和倍速暂停。
+阅读位置会关联已核验签名的版本，并在可用时保存页码、阅读布局、缩放和页内位置。视频可按上次记录的时间和倍速暂停。
 再次打开时，需要同一账户取得对应发布路径和场景版本的授权。如需再次付费，请先核对提示。
 刷新后每本相册仅保留最近一个场景的位置。当前标签页还可恢复之前的场景，其他标签页更新这本相册的阅读记录后会失效。
 阅读位置中不保存媒体、密钥或音量。
 
-“历史记录”分开显示相册和场景。旧版保留的来源访问记录单独列出。
+“历史记录”分开显示相册和场景。
 未能核对来源权限时会隐藏相应标题和链接。浏览器最多保存 100 条访问记录，优先保留各相册最近一次访问。
 可移除单本相册，或在确认后清除本站允许访问的来源下的历史，包括筛选外的记录。
 这也会清除当前账号在相应范围内的阅读进度。其他账号的进度、范围外的记录和关注列表会保留。
@@ -607,6 +607,6 @@ by this workflow. Do not place credentials in the repository. A failed or
 unverified publishing run is not a successful deployment; inspect the exact
 Pages deployment before any retry. To revert, temporarily disable this
 workflow's publishing job or environment access and use the Pages rollback
-control to the previous verified production deployment. A page that was
-already open may require reloading if its old versioned asset is no longer
-available; an unknown account or debit must never be replayed automatically.
+control to the previous verified production deployment. If a reader asset is
+unavailable, the reader stops. An account operation or debit with an unknown
+outcome stays on hold for explicit recovery.

@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import { generateKeyPairFromSeed } from '@libp2p/crypto/keys'
 import { base36 } from 'multiformats/bases/base36'
+import { CID } from 'multiformats/cid'
 import type { PublicationSource, PublicAlbum } from '../../src/catalog/publications'
 import { fixtureCid, fixtureModule, sourceName } from './reader-actions'
 
@@ -38,7 +39,7 @@ export async function catalogModule(directories: Directory[], read = 'return vie
       const identity = value.identity ?? 'album-' + n
       return {
         identity, ipfsHash: fixtureCid(address + '/' + identity), version: 1, sceneNum: 2,
-        thumbnailPath: '', systemTagIds: [], customTagKeys: [], ...value, sourceName: address,
+        thumbnailPath: '', systemTagIds: [], customTagKeys: [], ...value, sourceName: address, signer: value.signer ?? CID.parse(address, base36).toString(),
       }
     })
     return { source, albums: entries }

@@ -79,7 +79,7 @@ for (const action of ['remove', 'replace']) {
 it('drops changed, missing or ambiguous bindings and never revives them after another tab undoes its edit', async () => {
   const edits: FavoriteEntry[][] = [
     [], [{ ...b.saved, title: 'changed' }], [b.next], [b.saved, b.saved],
-    [b.saved, { path: b.next.path, title: 'legacy' }],
+    [b.saved, { ...b.next, title: 'Another tab' }],
     [b.saved, { ...b.saved, path: b.saved.path.replace(cids[2], CID.parse(cids[2]).toV0().toString()) }],
     ...[{ signer: 'different' }, { identity: 'different' }, { version: 2 }].map(delta =>
       [{ ...b.saved, album: { ...b.saved.album, ...delta } }]),

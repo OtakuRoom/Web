@@ -32,8 +32,8 @@ afterEach(() => {
   for (const fn of [loadSource, loadSourceNames, rememberArtwork, rememberSource]) expect(fn).not.toHaveBeenCalled()
 })
 
-it('keeps source links, scenes, selected scenes and old plain links individually removable', () => {
-  const links = [scene, selection, sourceLink, { path: '/album/view/old', title: 'Moon' }]
+it('keeps source links, scenes and selected scenes individually removable', () => {
+  const links = [scene, selection, sourceLink]
   expect(choose(links)).toEqual({ action: 'add' })
   for (const link of links) {
     expect(choose([album, ...links], link)).toEqual({ action: 'remove', saved: link })
@@ -42,14 +42,12 @@ it('keeps source links, scenes, selected scenes and old plain links individually
   }
 })
 
-it('accepts one matching edition or one bare legacy link, including CIDv0 spelling', () => {
+it('accepts one matching signed edition, including CIDv0 spelling', () => {
   for (const cid of [current, current.toV0()]) {
-    const bare = { path: path(cid), title: 'Renamed' }
-    for (const saved of [bare, { ...bare, album: metadata }]) {
-      const choice = choose([sourceLink, saved, selection, scene])
-      expect(choice).toEqual({ action: 'remove', saved })
-      if (choice.action === 'remove') expect(choice.saved).toBe(saved)
-    }
+    const saved = { path: path(cid), title: 'Renamed', album: metadata }
+    const choice = choose([sourceLink, saved, selection, scene])
+    expect(choice).toEqual({ action: 'remove', saved })
+    if (choice.action === 'remove') expect(choice.saved).toBe(saved)
   }
 })
 
@@ -84,9 +82,7 @@ it('only offers the unique older signed edition with a different CID for confirm
 it('rejects ambiguous current and prior editions independently of row order', () => {
   const alias = { ...album, path: path(current.toV0()) }
   const oldAlias = { ...previous, path: path(old.toV0()), album: { ...metadata, identity: 'another' } }
-  const bare = { path: album.path, title: album.title }
-  for (const rows of [[album, alias], [album, previous], [bare, previous], [previous, oldAlias],
-    [album, bare], [previous, { ...previous }]]) {
+  for (const rows of [[album, alias], [album, previous], [previous, oldAlias], [previous, { ...previous }]]) {
     for (const stored of [rows, [...rows].reverse()]) {
       expect(choose(stored)).toEqual({ action: 'conflict' })
       expect(previousEdition(album)).toBeUndefined()

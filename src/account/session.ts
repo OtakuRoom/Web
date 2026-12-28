@@ -245,7 +245,7 @@ export class AccountSession {
     await this.disconnect()
     const adapter = this.options.adapter()
     const recovery = !id && record.phase === 'creating'
-    if (!adapter || (recovery && !record.creationPeerId)) {
+    if (!adapter) {
       this.publish({ status: recovery ? 'creation-uncertain' : 'error' })
       return
     }

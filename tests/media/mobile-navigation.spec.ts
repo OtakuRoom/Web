@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { holdVisit } from './visit-lock'
+import { fixtureSigner } from './reader-fixture'
 import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, purchases, scenePath } from './reader-actions'
 
 const second = fixtureCid('second-album')
@@ -123,9 +124,13 @@ for (const [section, moveFocus] of [['favorites', false], ['history', false], ['
 test('filter, focus and scroll survive an account visit in ' + section + (moveFocus ? ' then refocusing search' : ''), async ({ page }) => {
   await installReader(page)
   await page.setViewportSize({ width: 390, height: 640 })
-  const entries = Array.from({ length: 32 }, (_, i) => ({
-    path: albumPath.replace(albumCid, fixtureCid('garden-' + i)), title: 'Garden ' + String(i).padStart(2, '0'),
-  }))
+  const entries = Array.from({ length: 32 }, (_, i) => {
+    const identity = 'garden-' + i
+    const entry = {
+      path: albumPath.replace(albumCid, fixtureCid(identity)), title: 'Garden ' + String(i).padStart(2, '0'),
+    }
+    return section === 'favorites' ? { ...entry, album: { signer: fixtureSigner, identity, version: 1 } } : entry
+  })
   await page.addInitScript(({ section, entries }) => {
     localStorage.setItem('otakuroom-' + section, JSON.stringify(entries))
   }, { section, entries })
@@ -263,8 +268,9 @@ test.describe('quick taps across routes', () => {
     (saved ? 'remove a favorite' : 'purchase the scene under the gift panel'), async ({ page }) => {
     await installReader(page)
     if (!saved) await page.setViewportSize({ width: 768, height: 1024 })
-    if (saved) await page.addInitScript(path => localStorage.setItem('otakuroom-favorites',
-      JSON.stringify([{ path, title: '春日' }])), albumPath)
+    if (saved) await page.addInitScript(({ path, signer }) => localStorage.setItem('otakuroom-favorites',
+      JSON.stringify([{ path, title: '春日', album: { signer, identity: 'fixture', version: 1 } }])),
+    { path: albumPath, signer: fixtureSigner })
     await page.goto(saved ? '/favorites' : scenePath('item0'))
     // Gifts have a distinct top-level route. The in-reader gift panel and the
     // watchlist's link dialog both leave active controls beneath their backdrops.

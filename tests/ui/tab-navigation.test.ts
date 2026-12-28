@@ -81,11 +81,11 @@ describe('site navigation', () => {
 
   it('transfers browsing hints only, excluding playback, account and confirmation state', () => {
     const data = viewHints({
-      records: { query: 'winter' }, sourceVisits: true, resumePath: '/scene', sceneHistory: 'list',
+      records: { query: 'winter' }, resumePath: '/scene', sceneHistory: 'list',
       tabMove: 12, forward: '/private', slideApproval: true, account: 'user', grant: 'no', playing: true,
     })
     expect(JSON.parse(JSON.stringify(data))).toEqual({
-      records: { query: 'winter' }, sourceVisits: true, resumePath: '/scene', sceneHistory: 'list',
+      records: { query: 'winter' }, resumePath: '/scene', sceneHistory: 'list',
     })
   })
 })

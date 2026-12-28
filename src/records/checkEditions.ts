@@ -4,9 +4,9 @@ import { loadSource, loadSourceNames, pendingPolicy, previewSourceNames, sourceC
 import { currentPath, forgetPublication, readPublication, rememberArtwork } from '../catalog/snapshots'
 import { abortScope, waitFor } from '../network/abort-scope'
 import { isTransientRead } from '../network/read-retry'
-import { favoriteSource, groupEditions, previousEdition, sourceEditions, type EditionOffer } from './edition'
+import { groupEditions, previousEdition, sourceEditions, type EditionOffer } from './edition'
 import { inScope, waiting } from './scope'
-import { favorites, favoritesUnavailable, sameFavorite, type FavoriteEntry } from './storage'
+import { favoriteSource, favorites, favoritesUnavailable, sameFavorite, type FavoriteEntry } from './storage'
 
 export function useEditionCheck(online: Ref<boolean>) {
   const entries = computed(() => favorites.value.filter(row => inScope(row.path)))

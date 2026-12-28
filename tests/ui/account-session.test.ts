@@ -326,7 +326,7 @@ describe('account identity and authoritative wallet',()=>{
     expect(a.createTemporary).toHaveBeenCalledTimes(2)
     expect(a.signIn).toHaveBeenCalledExactlyOnceWith('local-installation',id)
   })
-  it('never retries uncertain creation for a changed, missing or unavailable authenticated peer',async()=>{
+  it('never retries uncertain creation for a changed or unavailable authenticated peer',async()=>{
     const {make,adapter,raw}=fixture()
     const a=adapter(); a.createTemporary.mockRejectedValueOnce(new Error('Timeout'))
     await make(a).session.start()
@@ -338,12 +338,41 @@ describe('account identity and authoritative wallet',()=>{
     const unavailable=make(a); await unavailable.session.start()
     expect(unavailable.state()).toEqual({status:'creation-uncertain'})
     expect(raw.get(accountStorageKey)).toBe(saved)
-    raw.set(accountStorageKey,JSON.stringify({installationId:'local-installation',phase:'creating'}))
-    const legacy=make(a); await legacy.session.start()
-    expect(legacy.state()).toEqual({status:'creation-uncertain'})
     expect(a.createTemporary).toHaveBeenCalledTimes(1)
     expect(a.signIn).not.toHaveBeenCalled()
-    expect(await legacy.session.signIn(otherId)).toBe(true)
+  })
+  it.each([undefined, '', 'x'.repeat(257), 7])('fails closed when a creation record has peer %j', async creationPeerId => {
+    const { make, adapter, raw, storage } = fixture()
+    const activeAdapter = adapter(), reloadAdapter = adapter()
+    const active = make(activeAdapter), reload = make(reloadAdapter)
+    await active.session.start()
+    const authorize = active.session.authorizer()
+    raw.set(accountStorageKey, JSON.stringify({ installationId: 'local-installation', phase: 'creating', creationPeerId }))
+    raw.set('otakuroom-pending-purchases-v1', JSON.stringify([JSON.stringify(['user-a', 'source', 'one', 'cid', 'scene'])]))
+    raw.set('otakuroom-pending-invitations-v1', JSON.stringify([['user-b', {
+      code: 'io2r' + 'b'.repeat(26), attempt: '00000000-0000-4000-8000-000000000001',
+    }]]))
+    const persisted = new Map(raw)
+    const writes = vi.spyOn(storage, 'setItem')
+
+    await expect(authorize({ kind: 'scene', sourceAddress: 'source', sceneIdentity: 'one', sceneIpfsHash: 'cid',
+      edition: 'album-1', packet: 'packet' })).rejects.toThrow('Account storage unavailable')
+    expect(active.state()).toEqual({ status: 'error' })
+    await expect(active.session.revealSignInId('user-a')).rejects.toThrow('not signed in')
+    await reload.session.start()
+    expect(reload.state()).toEqual({ status: 'error' })
+    expect(await reload.session.signIn(otherId)).toBe(false)
+    expect(reload.state()).toEqual({ status: 'sign-in-failed' })
+    await reload.session.signOut()
+    expect(reload.state()).toEqual({ status: 'error' })
+
+    expect(activeAdapter.createTemporary).toHaveBeenCalledTimes(1)
+    expect(activeAdapter.purchase).not.toHaveBeenCalled()
+    expect(reloadAdapter.peerIdentity).not.toHaveBeenCalled()
+    expect(reloadAdapter.createTemporary).not.toHaveBeenCalled()
+    expect(reloadAdapter.signIn).not.toHaveBeenCalled()
+    expect(writes).not.toHaveBeenCalled()
+    expect(raw).toEqual(persisted)
   })
   it('a failed switch requires an explicit return to the original wallet or a fresh login',async()=>{
     const {make,adapter,raw}=fixture()

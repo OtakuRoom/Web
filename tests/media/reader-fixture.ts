@@ -1,3 +1,9 @@
+import { base36 } from 'multiformats/bases/base36'
+import { CID } from 'multiformats/cid'
+
+const source = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
+export const fixtureSigner = CID.parse(source, base36).toString()
+
 // Replace only publication/network access in this browser test. The real Vue
 // routing, scene reader, AccountSession, Web Locks and IndexedDB are unchanged.
 // The counters are real encoded UserServer methods on an injected fake local channel, not actual server purchases.
@@ -6,9 +12,9 @@ import {readingEdition} from '/src/catalog/identity.ts'
 import {accountSession,installAccountAdapter} from '/src/account/browser.ts'
 import {UserAccountClient} from '/src/network/user-account.ts'
 import {user} from '/src/content/schema/user.static.js'
-const name='k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
+const name='${source}'
 const source={sourceName:name,signedPath:'/ipfs/fixture',name:'Test source',publisherName:'Test',description:'',manifests:[],tagIds:[],tags:{},filters:[]}
-const album={identity:'fixture',ipfsHash:'fixture',sourceName:name,name:'Test album',version:1,sceneNum:2,thumbnailPath:'',systemTagIds:[],customTagKeys:[]}
+const album={identity:'fixture',ipfsHash:'fixture',sourceName:name,name:'Test album',signer:'${fixtureSigner}',version:1,sceneNum:2,thumbnailPath:'',systemTagIds:[],customTagKeys:[]}
 const scenes=[{identity:'one',bookmark:'Scene one',ipfsHash:'scene-one',version:1,kind:0,actionNum:1},{identity:'two',bookmark:'Scene two',ipfsHash:'scene-two',version:1,kind:0,actionNum:1}]
 const image=async()=>await (await fetch('/tests/media/fixtures/red.png')).blob()
 let started

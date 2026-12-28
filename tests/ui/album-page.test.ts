@@ -28,7 +28,7 @@ const path = albumPath(cid, source)
 const view: AlbumView = {
   source: { sourceName: source, signedPath: '/ipfs/' + cid, name: 'Garden', publisherName: 'A', description: '',
     manifests: [], tags: {}, tagIds: [], filters: [] },
-  album: { sourceName: source, ipfsHash: cid, name: 'Winter', sceneNum: 2, identity: 'book', version: 1,
+  album: { sourceName: source, signer: source, ipfsHash: cid, name: 'Winter', sceneNum: 2, identity: 'book', version: 1,
     thumbnailPath: '', systemTagIds: [], customTagKeys: [] },
   scenes: ['snow', 'ice'].map((identity, index) => ({
     identity, ipfsHash: CID.createV1(0x55, digest(4 + index)).toString(),

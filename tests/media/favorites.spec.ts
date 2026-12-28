@@ -4,7 +4,7 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { fixtureModule } from './reader-fixture'
-import { purchases } from './reader-actions'
+import { fixtureCid, purchases } from './reader-actions'
 
 const key='otakuroom-favorites'
 test.beforeEach(async({context,page,baseURL})=>{
@@ -17,11 +17,10 @@ test.beforeEach(async({context,page,baseURL})=>{
 })
 
 test('adding the 101st favorite never discards the first',async({page})=>{
-  await page.addInitScript(key=>{
-    if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(Array.from({length:100},(_,i)=>({
-      path:'/album/view/old'+i,title:'Garden '+i
-    }))))
-  },key)
+  const rows = Array.from({ length: 100 }, (_, i) => savedAlbum('old-' + i, 'Garden ' + i))
+  await page.addInitScript(({ key, rows }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(rows))
+  }, { key, rows })
   await page.goto(editions[0].path)
   await page.locator('.bookmark').click()
   await expect(page.locator('.bookmark')).toHaveAttribute('aria-pressed','true')
@@ -65,9 +64,9 @@ test('quota errors keep the previous state and retry the same action across tabs
 })
 
 test('remove and undo unavailable favorites without opening or paying for them',async({page})=>{
-  await page.addInitScript(key=>localStorage.setItem(key,JSON.stringify([
-    {path:'/album/view/retired',title:'Gone'},{path:'/album/view/still',title:'Still here'}
-  ])),key)
+  await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)), {
+    key, rows: [savedAlbum('retired', 'Gone'), savedAlbum('still', 'Still here')],
+  })
   await page.goto('/favorites')
   const remove=page.locator('.saved-list button')
   await expect(remove).toHaveCount(2,{timeout:1300})
@@ -81,9 +80,9 @@ test('remove and undo unavailable favorites without opening or paying for them',
 })
 
 test('a fixed site can remove and restore only visible favorites, also when the catalog is offline',async({page})=>{
-  const source='k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
-  const hidden={path:'/album/view/another',title:'Outside'}
-  const visible={path:'/album/view/retired?source='+source,title:'Local'}
+  const source = publisher
+  const hidden = savedAlbum('outside', 'Outside', CID.parse(otherSigner).toString(base36))
+  const visible = savedAlbum('retired', 'Local')
   await page.route('**/config.json',route=>route.fulfill({json:{sources:[source]}}))
   await page.addInitScript(({key,hidden,visible})=>localStorage.setItem(key,JSON.stringify([hidden,visible])),{key,hidden,visible})
   await page.goto('/favorites')
@@ -99,14 +98,14 @@ test('a fixed site can remove and restore only visible favorites, also when the 
 })
 
 test('a storage read failure has a recovery action and never reports an empty library',async({page})=>{
-  await page.addInitScript(key=>{
-    localStorage.setItem(key,JSON.stringify([{path:'/album/view/retired',title:'Local'}]))
+  await page.addInitScript(({ key, row }) => {
+    localStorage.setItem(key, JSON.stringify([row]))
     const read=Storage.prototype.getItem
     Storage.prototype.getItem=function(k){
       if(k===key && !sessionStorage.getItem('available'))throw new DOMException('Blocked','SecurityError')
       return read.call(this,k)
     }
-  },key)
+  }, { key, row: savedAlbum('retired', 'Local') })
   await page.goto('/favorites')
   await expect(page.getByText('Couldn’t load the watchlist.')).toBeVisible()
   await expect(page.locator('.library-view .empty-state')).toHaveCount(0)
@@ -126,6 +125,10 @@ const editions=hashes.map((ipfsHash,i)=>({
 }))
 const saved=[editions[0],editions[1],{path:'/source/view/'+publisher,title:'本机来源'}]
 const positionKey='otakuroom-last-read-v1:"test-user"'
+function savedAlbum(identity: string, title: string, source = publisher) {
+  return { path: '/album/view/' + fixtureCid('favorites/' + identity) + '?source=' + source, title,
+    album: { signer: CID.parse(source, base36).toString(), identity, version: 1 } }
+}
 
 // Only the publication directory is simulated here. The session, cross-tab
 // coordination, edition verification and storage use the production code.
@@ -164,7 +167,7 @@ for(const mode of ['update','changed','reissued','partial','stopped','other tab'
     await page.setViewportSize(mode==='changed'||mode==='other tab'?{width:1440,height:900}:{width:390,height:844})
     const body=watchlistCatalog(mode)
     await page.route('**/src/app/runtime.ts*',r=>r.fulfill({contentType:'text/javascript',body}))
-    const position={path:editions[1].path.replace('?','/scene/first?'),title:'夏 · 一'}
+    const position={path:editions[1].path.replace('?','/scene/first?'),title:'夏 · 一', edition: editions[1].album }
     await page.addInitScript(({key,saved,positionKey,position})=>{
       if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(saved))
       if(!localStorage.getItem(positionKey))localStorage.setItem(positionKey,JSON.stringify(position))

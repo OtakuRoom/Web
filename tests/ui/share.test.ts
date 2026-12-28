@@ -3,6 +3,8 @@ import { nativeShare, parseSceneHint, parseShare, publicShareUrl, sharedSource, 
 import { peerIdFromString } from '@libp2p/peer-id'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { routes } from '../../src/app/routes'
 
 describe('native sharing links', () => {
   it('preserves the app route without invitation rewards or unrelated URL data', () => {
@@ -54,6 +56,30 @@ describe('native sharing links', () => {
 
 const source = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
 const cid = CID.createV1(0x55, await sha256.digest(new TextEncoder().encode('synthetic album'))).toString()
+
+describe('public content routes', () => {
+  const router = createRouter({ history: createMemoryHistory(), routes })
+
+  it('routes retired Workshop addresses to the same view as any unknown path', () => {
+    const unknown = router.resolve('/unknown-route').matched[0]
+    expect(unknown.name).toBe('not-found')
+    for (const path of ['/workshop', '/workshop/subscriptions', '/workshop/explore', '/workshop/categories/art',
+      '/workshop/search', '/workshop/watchlist', '/workshop/history', `/workshop/subscriptions/sources/${source}`,
+      `/workshop/explore/sources/${source}/albums/${cid}/scenes/one`, `/workshop/search/sections/new/albums/${cid}`]) {
+      expect(router.resolve(path).matched).toEqual([unknown])
+    }
+  })
+
+  it('resolves canonical source, album and scene links, including App scene selection', () => {
+    const selection = parseShare(`https://go.otakuroom.net/album/view/${cid}?scene=one`)
+    expect(selection).toBe(`/album/view/${cid}?scene=one`)
+    expect(router.resolve(selection!)).toMatchObject({ name: 'album', params: { cid }, query: { scene: 'one' } })
+    expect(router.resolve(`/source/view/${source}`)).toMatchObject({ name: 'source', params: { name: source } })
+    expect(router.resolve(`/album/view/${cid}/scene/one?source=${source}`)).toMatchObject({
+      name: 'scene', params: { cid, sceneIdentity: 'one' }, query: { source },
+    })
+  })
+})
 
 describe('public Web sharing', () => {
   afterEach(() => vi.unstubAllGlobals())

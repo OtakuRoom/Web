@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { accountRevision, accountState } from '../account/browser'
 import { historyAlbumKey, parseShare } from '../app/links'
-import { preserveListFocus, saveView, viewState } from '../app/navigation'
+import { preserveListFocus } from '../app/navigation'
 import { canReadScenes, pendingPolicy, previewSourceNames, sourceCatalogRevision } from '../app/runtime'
 import { fixedSources } from '../catalog/subscriptions'
 import { languageTag, t } from '../locales'
@@ -28,18 +28,6 @@ const visible = computed(() => history.value.filter(row => inScope(row.path)))
 const hasRecords = computed(() => !!(visible.value.length || latest.value))
 const limited = computed(() => !!fixedSources.value || visible.value.length !== history.value.length)
 
-// Older Web clients also recorded source visits. Keep those links reachable
-// without exposing a category for unavailable sources or mixing them with albums.
-const hasSources = computed(() => visible.value.some(item => parseShare(item.path)?.startsWith('/source/')))
-const sourceVisits = ref(viewState().sourceVisits === true)
-const category = computed(() => sourceVisits.value && hasSources.value ? 'sources' : scenes.value ? 'scenes' : 'albums')
-
-function select(kind: 'albums' | 'scenes' | 'sources') {
-  scenes.value = kind === 'scenes'
-  sourceVisits.value = kind === 'sources'
-  saveView({ sourceVisits: sourceVisits.value })
-}
-
 interface Group {
   key: string
   album?: string
@@ -59,23 +47,21 @@ function edition(path: string) {
 // A visit can stop at the purchase prompt. Only the reader's displayed
 // position belongs in Continue reading, independently of visit order.
 const matchesTitle = (entry: LibraryEntry) => entry.title.toLocaleLowerCase().includes(needle.value)
-const showResume = computed(() => category.value === 'albums' && latest.value && matchesTitle(latest.value))
+const showResume = computed(() => !scenes.value && latest.value && matchesTitle(latest.value))
 const savedTitles = computed(() => new Map(favorites.value.map(entry => [entry.path, entry.title])))
 const records = computed(() => {
   const rows = new Map<string, Group>()
   const displayed = new Set<string>()
   // A saved position can outlive its visit in the bounded history.
-  const items = category.value === 'scenes' && latest.value ? [...visible.value, latest.value] : visible.value
+  const items = scenes.value && latest.value ? [...visible.value, latest.value] : visible.value
   for (const item of items) {
     const path = parseShare(item.path)
-    if (!path || displayed.has(path)) continue
-    if (path.startsWith('/source/') !== (category.value === 'sources')) continue
-    if (category.value === 'scenes' && !path.includes('/scene/')) continue
+    if (!path || displayed.has(path) || (scenes.value && !path.includes('/scene/'))) continue
+    const albumKey = historyAlbumKey(path)
+    if (!albumKey) continue
     displayed.add(path)
-    const album = category.value === 'albums' ? historyAlbumKey(path) : undefined
-    // Old scene links without a resolvable edition remain in Scene History.
-    if (category.value === 'albums' && !album && path.includes('/scene/')) continue
-    const key = album || path
+    const album = scenes.value ? undefined : albumKey
+    const key = album ?? path
     let group = rows.get(key)
     if (!group) {
       const title = (album && savedTitles.value.get(album)?.trim()) || item.title
@@ -91,8 +77,7 @@ const records = computed(() => {
   const titles = new Map<string, Group>()
   for (const group of rows.values()) {
     if (!group.album) continue
-    // Prefer the verified album name, then an album visit. Legacy titles
-    // can contain any separator, so keep a scene-only fallback intact.
+    // Prefer the verified album name, then the complete saved title.
     const preview = recordPreview(group.album)
     if (preview && 'album' in preview && preview.album.name.trim()) group.entry.title = preview.album.name
     const title = group.entry.title.trim()
@@ -106,7 +91,7 @@ const records = computed(() => {
 })
 const groups = computed(() => records.value.filter(group => matchesTitle(group.entry) || group.visits.some(matchesTitle)))
 
-const visitList = computed(() => category.value === 'scenes' ? groups.value.map(row => row.entry) : undefined)
+const visitList = computed(() => scenes.value ? groups.value.map(row => row.entry) : undefined)
 
 watch(history, preserveListFocus)
 
@@ -140,8 +125,7 @@ function ask(group?: Group) {
   if (busy.value || waiting.value || connecting.value || retry.value) return
   const matches = (path: string) => inScope(path) && (!group ||
     (group.album ? historyAlbumKey(path) === group.album : parseShare(path) === group.key))
-  const user = group?.key.startsWith('/source/') ? '' : owner.value
-  confirmation.value = { group, action: prepareRemoval(user, matches) }
+  confirmation.value = { group, action: prepareRemoval(owner.value, matches) }
 }
 
 async function apply(action: Operation, undo = false) {
@@ -179,9 +163,8 @@ const notice = computed(() => {
 <template>
   <section class="page stack library-view">
     <div role="group" :aria-label="t.history" class="history-tabs row">
-      <button :aria-pressed="category === 'albums'" @click="select('albums')">{{ labels.albums }}</button>
-      <button :aria-pressed="category === 'scenes'" @click="select('scenes')">{{ labels.scenes }}</button>
-      <button v-if="hasSources" :aria-pressed="category === 'sources'" @click="select('sources')">{{ labels.sources }}</button>
+      <button :aria-pressed="!scenes" @click="scenes = false">{{ labels.albums }}</button>
+      <button :aria-pressed="scenes" @click="scenes = true">{{ labels.scenes }}</button>
     </div>
     <RecordTools ref="tools" v-model:query="query" v-model:list="list">
       <button v-if="hasRecords && !retry" class="icon-button" :title="labels.clear" :aria-label="labels.clear"
@@ -227,8 +210,7 @@ const notice = computed(() => {
             <dt>{{ t.source }}</dt><dd translate="no">{{ confirmation.group.edition.source }}</dd>
             <dt>CID</dt><dd translate="no">{{ confirmation.group.edition.cid }}</dd>
           </dl>
-          <p v-if="confirmation.group.key.startsWith('/source/')">{{ labels.removeSourceInfo }}</p>
-          <p v-else>{{ confirmation.group.album ? labels.removeBookInfo : labels.removeOneInfo }}</p>
+          <p>{{ confirmation.group.album ? labels.removeBookInfo : labels.removeOneInfo }}</p>
         </template>
         <p v-else>{{ limited ? labels.clearSite : labels.clearInfo }} {{ owner ? labels.clearProgress : '' }}</p>
       </div>

@@ -1,3 +1,5 @@
+import { base36 } from 'multiformats/bases/base36'
+import { CID } from 'multiformats/cid'
 import { expect, test } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 
@@ -154,8 +156,11 @@ for (const intent of ['explicit', 'resume'] as const) {
   test('a failed ' + intent + ' scene module retries the correct destination', async ({ page }) => {
     const catalog = await prepareCatalog(page, { locale: 'en' })
     await page.route('**/src/workshop/AlbumPage.vue*', request => request.abort('failed'))
-    await page.addInitScript(path => localStorage.setItem('otakuroom-last-read-v1:"test-user"',
-      JSON.stringify({ path, title: 'Last read' })), catalog.scene)
+    await page.addInitScript(row => localStorage.setItem('otakuroom-last-read-v1:"test-user"', JSON.stringify(row)), {
+      path: catalog.scene, title: 'Last read', edition: {
+        signer: CID.parse(catalog.sourceName, base36).toString(), identity: 'edition-0', version: 1,
+      },
+    })
     await page.goto('/history')
     const resume = page.locator('.resume-link a')
     await expect(resume).toHaveAttribute('href', catalog.scene)

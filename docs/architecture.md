@@ -21,9 +21,9 @@ There is no content proxy, local repository, upload or editing endpoint.
 | Review a purchase | [WalletRow](../src/account/WalletRow.vue), [ledger](../src/account/ledger.ts) | Read markers under the current account lock. Never send a payment, query the server or infer a balance from a marker. |
 | Manage an account or open Gift | [account session](../src/account/session.ts), [GiftPanel](../src/account/GiftPanel.vue) | Revalidate the current identity. Show only permitted text inventory. Never send a reward request from the gift screen. |
 
-The route names in [routes.ts](../src/app/routes.ts) are shared by direct
-loads, browser history and App-compatible Workshop aliases. Existing
-`/favorites` links open Watchlist. Labels in [locales](../src/locales/index.ts)
+The routes in [routes.ts](../src/app/routes.ts) serve direct loads and browser
+history. App share links open the matching source, album or scene route.
+`/favorites` opens Watchlist. Labels in [locales](../src/locales/index.ts)
 and feature-local tables follow simplified Chinese, traditional Chinese,
 English and Japanese in that order. Keep reading and payment notices in all
 four languages.
@@ -141,8 +141,8 @@ automatic playback.
   currently permitted signed directory it already loaded. Resolve identities
   across the directory before filtering. A different signer, duplicate identity or conflicting
   version blocks replacement. A confirmed change rereads the complete signed
-  catalog. The storage lock then checks the latest saved list. Keep plain
-  legacy links and scene bookmarks independent.
+  catalog. The storage lock then checks the latest saved list. Source and
+  scene bookmarks remain independent of album editions.
 - [Public snapshots](../src/catalog/snapshots.ts) keep one directory for
   offline Back and up to 96 previews of each kind (sources and album or
   scene covers). A new signed path or a definitive refusal retires earlier
@@ -206,7 +206,7 @@ build and its browser tests before the production codec build replaces
 | `corepack pnpm exec playwright test -c tests/media/playwright.config.ts` | Actual Vue entry point, synthetic accounts, signed catalogs, billing, navigation and media. Requires FFmpeg and a browser with WebGL for the layered renderer. |
 | `corepack pnpm exec playwright test -c tests/network/playwright.config.ts` | Local Kubo peers, native browser transport, range and tab isolation |
 | [Native publication tests](../tests/native/README.md) | Signed source discovery, opaque packet provenance, inventory and partial manifests |
-| `corepack pnpm build:native-production` and `corepack pnpm test:native-production` | [Production codec](../native-scene-codec/README.md), isolated issuer, actual service worker, upgrade and recovery |
+| `corepack pnpm build:native-production` and `corepack pnpm test:native-production` | [Production codec](../native-scene-codec/README.md), isolated issuer, actual service worker, and missing reader assets |
 | `node --test scripts/prepare-pages.test.mjs` | Deployment manifest validation and artifact integrity |
 
 For cross-engine checks, install the matching Playwright browsers and pass

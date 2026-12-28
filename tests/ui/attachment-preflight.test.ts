@@ -12,7 +12,7 @@ const origin = 'https://reader.invalid'
 const view: AlbumView = {
   source: { sourceName: source, signedPath: '/ipfs/catalog', name: 'Series', description: '', publisherName: 'Publisher',
     manifests: [], tagIds: [], tags: {}, filters: [] },
-  album: { sourceName: source, identity: 'album', version: 1, ipfsHash: root, name: 'Album',
+  album: { sourceName: source, signer: source, identity: 'album', version: 1, ipfsHash: root, name: 'Album',
     thumbnailPath: '', customTagKeys: [], systemTagIds: [], sceneNum: 1 },
   scenes: [{ identity: 'page', kind: 1, ipfsHash: 'scene', version: 1, bookmark: 'Page', actionNum: 1 }],
 }

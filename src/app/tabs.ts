@@ -6,8 +6,8 @@ export const roots: Record<Tab, string> = { workshop: '/', settings: '/settings'
 // Only hints the existing pages validate. In particular, never park forms,
 // permission results, wallet data or live reader components in a tab.
 export function viewHints(state: HistoryState): HistoryState {
-  const { gallery, galleryScope, records, sourceVisits, sceneList, fromExplore, sceneHistory, resumePath } = state
-  return { gallery, galleryScope, records, sourceVisits, sceneList, fromExplore, sceneHistory, resumePath }
+  const { gallery, galleryScope, records, sceneList, fromExplore, sceneHistory, resumePath } = state
+  return { gallery, galleryScope, records, sceneList, fromExplore, sceneHistory, resumePath }
 }
 
 interface Visit<T> {
