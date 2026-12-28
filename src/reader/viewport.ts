@@ -81,12 +81,26 @@ export function viewportAt(stage: HTMLElement, frame: Element, action: string, d
 export function followPage(stage: HTMLElement, page: HTMLElement, initial?: Point | 'current') {
   let point = initial === 'current' ? centerPoint(stage, page) : initial
   let left: number, top: number, width: number, height: number
-  function align() {
+  let verification = 0
+  function position() {
     place(stage, page, point)
     left = stage.scrollLeft
     top = stage.scrollTop
     width = stage.clientWidth
     height = stage.clientHeight
+  }
+  function cancelVerification() {
+    if (verification) cancelAnimationFrame(verification)
+    verification = 0
+  }
+  function align() {
+    position()
+    // A transient reflow may return to its previous observed size before
+    // ResizeObserver runs. Check the chosen point once on the next frame.
+    if (!verification) verification = requestAnimationFrame(() => {
+      verification = 0
+      position()
+    })
   }
   const resize = new ResizeObserver(align)
   resize.observe(stage)
@@ -102,12 +116,16 @@ export function followPage(stage: HTMLElement, page: HTMLElement, initial?: Poin
         align()
         return false
       }
+      cancelVerification()
       left = stage.scrollLeft
       top = stage.scrollTop
       point = centerPoint(stage, page)
       return true
     },
-    stop: () => resize.disconnect(),
+    stop() {
+      resize.disconnect()
+      cancelVerification()
+    },
   }
 }
 

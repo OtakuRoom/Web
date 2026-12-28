@@ -297,11 +297,19 @@ export function trackNavigation(instance: Router) {
   observePageLoad()
   history.scrollRestoration = 'manual'
   const traversals = new WeakSet<RouteLocationNormalized>()
+  const routeTaps = new WeakMap<RouteLocationNormalized, TapInput>()
   router.beforeEach(to => {
-    if (position >= 0 && position !== history.state?.position) traversals.add(to)
+    const pop = position >= 0 && position !== history.state?.position
+    if (pop) traversals.add(to)
     else if (visits.current) visits.current.hints = viewHints(viewState())
+    if (tapInput?.sameTurn) {
+      if (!pop) routeTaps.set(to, tapInput)
+      tapInput.sameTurn = false
+    }
   })
   router.afterEach((to, from, failure) => {
+    const input = routeTaps.get(to)
+    routeTaps.delete(to)
     if (failure) return
     cancelRestore?.()
     const next = Number(history.state?.position ?? 0)
@@ -322,6 +330,9 @@ export function trackNavigation(instance: Router) {
     position = next
     void nextTick(() => {
       if (router.currentRoute.value !== to || sameView) return
+      // A lazy route can outlast the initial tap window. Its new actions
+      // need the same protection when this click's destination renders.
+      if (input && tapInput === input && !pop && !move) input.tap.time = performance.now()
       if (previous?.route === to.fullPath) restore(previous)
       else {
         window.scrollTo(0, 0)
@@ -344,6 +355,7 @@ export function goBack(fallback = '/') {
 
 /** A second tap after a route or sheet change must not confirm a different action. */
 export function guardIntent(event: MouseEvent) {
+  tapInput = undefined
   if (!event.detail || !(event.target instanceof Element)) return
   const { clientX: x, clientY: y, timeStamp: time } = event
   const intent = event.target.closest<HTMLElement>('[data-intent]')?.dataset.intent
@@ -355,5 +367,13 @@ export function guardIntent(event: MouseEvent) {
     return
   }
   tap = { x, y, time, action }
+  if (!event.isTrusted || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const input: TapInput = { tap, sameTurn: true }
+  tapInput = input
+  // Include the click's form submission and router microtasks in this turn.
+  setTimeout(() => { input.sameTurn = false }, 0)
 }
-let tap: { x: number; y: number; time: number; action?: string } | undefined
+interface IntentTap { x: number; y: number; time: number; action?: string }
+interface TapInput { tap: IntentTap; sameTurn: boolean }
+let tap: IntentTap | undefined
+let tapInput: TapInput | undefined
