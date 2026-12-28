@@ -40,6 +40,7 @@ export function useDirectory<T extends PublicationSource | { source: Publication
   const partial = computed(() => list.value.some(row => row.failed || row.data && options.partial?.(row.data)))
   const lifetime = new AbortController()
   let attempt: AbortController | undefined
+  let retryInAttempt: ((name: string) => Promise<void>) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let delay: ReturnType<typeof setTimeout> | undefined
 
@@ -54,7 +55,12 @@ export function useDirectory<T extends PublicationSource | { source: Publication
   }
 
   async function refresh(mode: 'retry' | 'all' | 'membership' = 'retry', only?: string) {
+    if (only && mode === 'retry') {
+      if (!navigator.onLine || !names.value.includes(only) || !retained(only)?.failed) return
+      if (retryInAttempt && !attempt?.signal.aborted) return retryInAttempt(only)
+    }
     attempt?.abort()
+    retryInAttempt = undefined
     clearTimeout(delay)
     clearTimeout(timer)
     waiting.value = false
@@ -67,6 +73,12 @@ export function useDirectory<T extends PublicationSource | { source: Publication
     const run = new AbortController()
     attempt = run
     const signal = run.signal
+    const requested = new Set(only ? [only] : [])
+    let complete!: () => void
+    const completion = new Promise<void>(resolve => { complete = resolve })
+    // Row retries belong to the current verified directory attempt, including
+    // requests arriving while its membership is still being refreshed.
+    retryInAttempt = name => { requested.add(name); return completion }
     loading.value = true
     slow.value = false
     failed.value = false
@@ -83,7 +95,11 @@ export function useDirectory<T extends PublicationSource | { source: Publication
       for (const name of names.value) {
         const previous = retained(name)
         const data = previous?.data
-        if (data && !previous?.loading && (mode === 'membership' || only && name !== only ||
+        if (only && !requested.has(name)) {
+          if (previous) next.set(name, previous)
+          continue
+        }
+        if (!requested.has(name) && data && !previous?.loading && (mode === 'membership' ||
             mode === 'retry' && !previous?.failed && !options.partial?.(data))) {
           next.set(name, previous)
           continue
@@ -117,11 +133,31 @@ export function useDirectory<T extends PublicationSource | { source: Publication
           } finally { read.dispose() }
         }
       }
-      await Promise.all(Array.from({ length: Math.min(4, pending.length) }, worker))
+      const workers = new Set<Promise<void>>()
+      function startWorkers() {
+        while (!signal.aborted && cursor < pending.length && workers.size < 4) {
+          const work = worker().finally(() => { workers.delete(work) })
+          workers.add(work)
+        }
+      }
+      retryInAttempt = name => {
+        const previous = retained(name)
+        if (!signal.aborted && previous?.failed && names.value.includes(name)) {
+          const row = { name, data: previous.data, loading: true }
+          pending.push(row)
+          set(row)
+          startWorkers()
+        }
+        return completion
+      }
+      startWorkers()
+      while (workers.size) await Promise.race(workers)
     } catch {
       if (!signal.aborted) failed.value = true
     } finally {
+      complete()
       if (attempt === run) {
+        retryInAttempt = undefined
         loading.value = false
         waiting.value = false
         clearTimeout(delay)

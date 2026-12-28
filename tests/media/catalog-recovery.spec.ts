@@ -63,6 +63,45 @@ test('a delayed first directory cannot block the fifth, and recovery only reads 
   expect(await purchases(page)).toBe(0)
 })
 
+test('retrying one source does not restart another in-flight source', async ({ page }) => {
+  const module = await catalogModule(['failed', 'waiting', 'ready'].map(name => ({ name, albums: [name] })))
+  const body = module.replace('loadSourceSummary=async address=>directory(address).source', `loadSourceSummary=async (address,signal)=>{
+    const {source}=directory(address), label=source.name
+    const log=window.sourceRetryLog ??= {calls:{},aborted:0,running:0,peak:0}
+    log.calls[label]=(log.calls[label]??0)+1
+    log.peak=Math.max(++log.running,log.peak)
+    try {
+      if (label==='failed' && log.calls[label]===1) throw Error('Synthetic unavailable source')
+      if (label==='waiting') await new Promise((resolve,reject)=>{
+        const abort=()=>{log.aborted++;reject(signal.reason)}
+        window.releaseWaitingSource=()=>{signal.removeEventListener('abort',abort);resolve()}
+        if (signal.aborted) abort()
+        else signal.addEventListener('abort',abort,{once:true})
+      })
+      return source
+    } finally { --log.running }
+  }`)
+  await serveCatalog(page, body)
+  await page.setViewportSize(phone)
+  await page.goto('/')
+  const grid = page.locator('.source-grid')
+  const retry = grid.getByRole('button', { name: 'Retry', exact: true })
+  await expect(grid.locator('a')).toHaveText(['ready'])
+  await expect(retry).toBeVisible()
+  await page.waitForFunction(() => typeof Reflect.get(window, 'releaseWaitingSource') === 'function')
+  const ready = await grid.getByRole('link', { name: 'ready' }).elementHandle()
+  await retry.click()
+  await expect(grid.locator('a')).toHaveText(['failed', 'ready'])
+  const during = await page.evaluate(() => Reflect.get(window, 'sourceRetryLog'))
+  expect(during.calls).toEqual({ failed: 2, waiting: 1, ready: 1 })
+  expect(during.aborted).toBe(0)
+  expect(during.peak).toBeLessThanOrEqual(4)
+  expect(await ready?.evaluate(node => node.isConnected)).toBe(true)
+  await release(page, 'releaseWaitingSource')
+  await expect(grid.locator('a')).toHaveText(['failed', 'waiting', 'ready'])
+  expect(await purchases(page)).toBe(0)
+})
+
 for (const interaction of ['scroll', 'focus', 'touch', 'search', 'sort', 'early-focus', 'early-touch']) {
   test.describe('late source after ' + interaction, () => {
     test.use({ viewport: phone, hasTouch: interaction.endsWith('touch') })
