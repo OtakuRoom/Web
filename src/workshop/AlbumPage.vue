@@ -436,7 +436,6 @@ function backToAlbum() {
 .album-info .album-tags :is(a, .choose) { flex: none; max-width: 85%; min-width: 0 }
 .album-links { color: var(--muted); font-size: 13px; justify-content: space-between }
 .album-links:only-child { width: 100% }
-.album-links:only-child a span { display: inline }
 .album-detail dl { display: grid; grid-template-columns: minmax(5em, max-content) minmax(0, 1fr); gap: 10px 16px; font-size: 14px }
 .album-detail dt { color: var(--muted) }
 .album-detail a { color: var(--primary) }
@@ -447,6 +446,9 @@ function backToAlbum() {
   display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(170px, (100% - 10px) / 2), 1fr));
 }
 .placeholders i { aspect-ratio: 4/3 }
+@media (min-width: 381px) {
+  .album-links:only-child a span { display: inline }
+}
 @media (max-width: 519px) {
   .album-info .cover { grid-row: auto }
   .album-actions { grid-column: 1 / -1 }

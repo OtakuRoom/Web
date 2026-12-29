@@ -23,17 +23,16 @@ function letters(text: string) {
   return new Set([...text].filter(c => c.codePointAt(0)! > 127 && /\p{L}/u.test(c)))
 }
 
-// The App also matches reordered non-ASCII titles. Keep ordinary Web search
-// unchanged and weight shared letters by the length of the whole title.
+// Shared letters can surface reordered titles without changing ordinary search.
 function overlap(seed: Set<string>, title: string, length: number) {
   let shared = 0
   if (seed.size) for (const c of letters(title)) if (seed.has(c)) shared++
   return 100 * shared / length
 }
 
-// Web has no local Workshop index. Scan only the last verified gallery and
-// never fetch more metadata. Undefined means insufficient evidence, not zero
-// matches. Aborting rejects so a closed sheet cannot publish either outcome.
+// Compare only the current verified list to avoid extra downloads and bound
+// work on mobile. Undefined means the comparison was inconclusive. An empty
+// list means no matches. Aborting rejects so a closed sheet gets no result.
 export async function findSimilarAlbums(seed: AlbumEntry, directory: readonly SourceView[], signal: AbortSignal) {
   signal.throwIfAborted()
   let count = 0
