@@ -13,6 +13,8 @@ import SourceFacts from './SourceFacts.vue'
 import SourceTools from './SourceTools.vue'
 import { sourceLabels as labels } from './sourceLabels'
 
+// Custom subscriptions belong to this site and browser profile so tabs can
+// share a list without syncing it to a reader's account.
 const editable = computed(() => isProductionReading() && !fixedSources.value)
 const { list, loading, waiting, failed, slow, offline, refresh } = useDirectory<PublicationSource>({
   select(all) {

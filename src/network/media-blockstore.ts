@@ -15,6 +15,8 @@ export class MediaBlockstore implements Blockstore {
   private used = 0
   private lifetime = new AbortController()
 
+  // Limit both bytes and block count so even many tiny blocks cannot
+  // grow the cache indefinitely on a phone.
   constructor(private readonly maxBytes = 48 * 1024 ** 2, private readonly maxEntries = 512) {
     if (![maxBytes, maxEntries].every(limit => Number.isSafeInteger(limit) && limit >= 0)) {
       throw new RangeError('Invalid block cache capacity')

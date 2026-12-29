@@ -11,6 +11,8 @@ export const canSignIn = computed(() => !['idle', 'connecting'].includes(account
 
 // A tab may be suspended with its rendered document intact. Clear sensitive
 // fields immediately and abort any pending reads before they can repopulate it.
+// This only hides fields in one tab. Use device or browser profile protection
+// on shared devices because a page lock cannot cover every tab.
 export function onAccountExit(clear: () => void) {
   const route = useRoute()
   const hidden = () => { if (document.hidden) clear() }

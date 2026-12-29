@@ -4,6 +4,10 @@ const gallery = () => import('../workshop/GalleryPage.vue')
 const publication = () => import('../workshop/AlbumPage.vue')
 const missing = () => import('./UnavailablePage.vue')
 
+// Reading a published work gives no right to edit or publish it. Keep plugins
+// out of the reader to protect reading data and account actions.
+// Browsers can suspend tabs and evict cached files, so the site offers
+// neither a background download queue nor a permanent local library.
 export const routes: RouteRecordRaw[] = [
   { path: '/', name: 'home', component: () => import('../workshop/SubscriptionsPage.vue') },
   { path: '/explore', name: 'explore', component: () => import('../workshop/ExplorePage.vue') },

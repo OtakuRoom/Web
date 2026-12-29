@@ -4,6 +4,8 @@ import { validInvitationCode } from './invitation'
 
 const homepage = 'https://www.otakuroom.net'
 
+// Share only the public code so an invitation cannot disclose a private
+// sign-in ID or what the sender was reading.
 export function invitationLink(code: string) {
   if (!validInvitationCode(code)) throw Error('Invalid invitation code.')
   return homepage + '/?invitation=' + code

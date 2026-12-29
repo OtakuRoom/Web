@@ -3,6 +3,8 @@ import Icon from '../ui/Icon.vue'
 import { useLabels } from '../locales'
 import { appearance, blurCover, blurStrength, coverUnsaved } from './preferences'
 
+// Blur only changes how album covers look. Turning it off cannot admit a
+// restricted source or album because the catalog already excludes them.
 defineProps<{ menu?: boolean }>()
 const labels = useLabels({
   blur: ['封面毛玻璃', '封面毛玻璃', 'Blur Cover', 'カバーぼかし'],

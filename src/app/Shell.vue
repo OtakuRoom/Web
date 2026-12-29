@@ -94,6 +94,8 @@ watch(() => route.path, () => {
   if (!reading.value) checkPolicy()
 })
 
+// Updates arrive with the site. Load its current settings before opening a
+// saved link because a deployment can narrow the available catalog.
 async function start() {
   if (stage.value === 'config' || stage.value === 'ready') return
   stage.value = 'config'
@@ -125,6 +127,7 @@ watch(currentPolicy, (next, previous) => { if (previous && !next) clearSnapshots
 onMounted(() => {
   window.addEventListener('pagehide', clearSnapshots, { signal })
   document.addEventListener('click', guardIntent, { capture: true, signal })
+  // A suspended tab can miss policy changes while its refresh timer is paused.
   document.addEventListener('visibilitychange', () => checkPolicy(), { signal })
   window.addEventListener('online', () => {
     if (stage.value === 'offline') void start()
@@ -211,6 +214,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .site-start { min-height: 100dvh; display: grid; place-items: center; padding: 24px; color: var(--primary) }
 .site-config-error { justify-items: center; color: var(--ink); text-align: center }
+/* Use browser zoom for the whole page to avoid applying a second scale. */
 .shell {
   min-height: 100dvh;
   padding-inline: calc(var(--rail) + env(safe-area-inset-left)) env(safe-area-inset-right);

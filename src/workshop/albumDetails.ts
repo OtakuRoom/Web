@@ -38,6 +38,8 @@ export function sameAlbum(location: AlbumLocation, view: AlbumView) {
   catch { return false } // An unparseable spelling cannot identify this edition.
 }
 
+// Resolve scene hints across the whole album so the grid can show just
+// the matching page of cards without starting a potentially paid read.
 export function sceneIndex(scenes: readonly PublicScene[]) {
   const index = new Map<string, number>()
   for (const [n, scene] of scenes.entries()) {
@@ -55,6 +57,8 @@ export function useAlbum(path: () => string) {
   const offline = ref(!navigator.onLine)
   const suspended = ref(false)
   const slow = ref(false)
+  // Report this load's outcome. A count of peers reachable from the browser
+  // cannot establish whether they can deliver this edition.
   const phase = ref<'loading' | 'blocked' | 'failed' | 'ready'>('loading')
   const life = new AbortController()
   let run: AbortController | undefined

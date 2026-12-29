@@ -6,6 +6,7 @@ Access to content remains subject to its publisher's authorization.
 
 御宅室的开源只读网页版，支持浏览相册、搜索筛选、阅读场景、播放视频和查看附件。
 内容访问仍须遵守发布者的授权。
+See [App and Web differences / 手机 App 与网页版的功能差异](docs/app-parity.md).
 
 The Web source code is licensed under the MIT License. You are welcome to use,
 adapt, and contribute. Third-party components retain their original licenses,

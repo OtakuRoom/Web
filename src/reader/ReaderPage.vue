@@ -60,9 +60,13 @@ const online = ref(navigator.onLine)
 const hidden = ref(document.hidden)
 const full = defineModel<boolean>('full', { default: false })
 const hideTools = ref(false)
+// On small screens the directory opens on demand. Keep the toolbar compact
+// and leave the clock to the device to preserve room for reading.
 const wide = matchMedia('(min-width: 1024px) and (min-height: 540px)')
 const desktop = ref(wide.matches)
 const details = defineModel<boolean>('sidebar', { default: true })
+// Use one interval from the first slide onward to keep setup brief.
+// Only this run can use the reader's approval, and it never covers attachments.
 const duration = ref(4)
 const paid = ref(false)
 const slideReady = ref(false)
@@ -121,6 +125,8 @@ const canSlide = computed(() => !receiptFailed.value && slideLayout.value && !vi
 const canTurn = computed(() => content.value?.layout === 'tileLeft' || content.value?.layout === 'tileRight')
 const showList = computed(() => desktop.value && details.value && !full.value)
 const blocked = computed(() => hidden.value || !allowed.value || !!overlay.value)
+// Opening a location in another app cannot transfer this tab's login or
+// reading authorization. The device decides how to open the link.
 const appUrl = computed(() => allowed.value
   ? nativeShare(albumPath(props.view.album.ipfsHash, props.view.source.sourceName, props.scene.identity)) : undefined)
 const sceneName = computed(() => props.scene.bookmark || t.value.scene + ' ' + (albumIndex.value + 1))

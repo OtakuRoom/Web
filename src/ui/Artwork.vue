@@ -180,6 +180,7 @@ function offline() {
   state.value = 'offline'
 }
 
+// Retry just this image. Activating the surrounding scene link could spend coins.
 function retryImage() {
   if (manual.value || busy.value) return
   manual.value = true

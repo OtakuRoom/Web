@@ -67,6 +67,8 @@ export function canAddSource(policy: SourcePolicy, name: string, country: string
   return permitted(policy, name, country, true)
 }
 
+// Official sources are defaults, so listing one requires only permission
+// to view it. Other sources must also allow adding.
 export function canListSource(policy: SourcePolicy, name: string, country: string) {
   return canViewSource(policy, name, country) && (policy.official.includes(name) || canAddSource(policy, name, country))
 }
@@ -75,6 +77,7 @@ export function catalogSources(policy: SourcePolicy, country: string, options: {
   fixed?: readonly string[]
   custom?: readonly string[]
 } = {}): CatalogSources {
+  // A fixed site limits discovery. Saved choices and recommendations cannot widen it.
   const candidates = options.fixed ?? [...policy.official, ...policy.great, ...options.custom ?? []]
   const all: string[] = [], official: string[] = [], great: string[] = []
   for (const name of new Set(candidates)) {

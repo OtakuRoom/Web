@@ -263,6 +263,8 @@ export class UserAccountClient implements AccountAdapter {
     return { coin: result.coin, invitation: result.invitation }
   }
 
+  // Readers approve coin spending only. Never substitute a voucher or
+  // prepay a download when they ask to read online.
   async purchase(request: PurchaseRequest, signal?: AbortSignal, beforeSend?: Guard): Promise<PurchaseReceipt> {
     const channel = this.channel()
     const packet = packetBytes(request)
