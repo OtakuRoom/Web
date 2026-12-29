@@ -64,6 +64,9 @@ export interface PublicScene {
   kind: number
   bookmark: string
   actionNum: number
+  materialNum?: number
+  sizeBytes?: number
+  attachmentSizeBytes?: number
   thumbnailSize?: ImageDimensions
   attachmentTooLarge?: boolean
   missingPacket?: true
@@ -212,10 +215,16 @@ export function sceneDirectory(bytes: Uint8Array): PublicScene[] {
     const kind = item.type ?? 0
     const width = thumbnailSize && measure(thumbnailSize, 'width')
     const height = thumbnailSize && measure(thumbnailSize, 'height')
+    const materials = measure(item, 'materialNum')
+    const size = measure(item, 'size')
+    const attachmentSize = measure(item, 'attachmentSize')
     const scene: PublicScene = {
       identity, version, kind, ipfsHash: contentKey(item.ipfsHash),
       bookmark: item.bookmark ?? '', actionNum: measure(item, 'actionNum') ?? 0,
     }
+    if (materials) scene.materialNum = materials
+    if (size) scene.sizeBytes = size
+    if (attachmentSize) scene.attachmentSizeBytes = attachmentSize
     if (width && height) scene.thumbnailSize = Object.freeze({ width, height })
     if (kind === 1 && Number(item.attachmentSize) > maxAttachmentBytes) scene.attachmentTooLarge = true
     return Object.freeze(scene)

@@ -84,8 +84,8 @@ export const labels = useLabels({
   ad: ['广告', '廣告', 'Advertisement', '広告'],
   publisher: ['发布者', '發布者', 'Publisher', '投稿者'],
   target: ['目标网站', '目標網站', 'Destination', 'リンク先'],
-  displayOnly: ['网页版暂未开放奖励领取。此广告仅供展示。', '網頁版尚未開放獎勵領取。此廣告僅供展示。', 'Rewards are not available on the web. This ad is for display only.', 'ウェブ版では報酬を受け取れません。この広告は表示のみです。'],
-  loadingAds: ['正在加载广告。网页版暂未开放奖励领取。', '正在載入廣告。網頁版尚未開放獎勵領取。', 'Loading ad inventory. Rewards are not available on the web.', '広告を読み込んでいます。ウェブ版では報酬を受け取れません。'],
+  displayOnly: ['此广告仅供展示，查看后不会获得礼物奖励。', '此廣告僅供展示，查看後不會獲得禮物獎勵。', 'This ad is for display only. Viewing it won’t earn you a gift.', 'この広告は表示のみです。見てもギフトはもらえません。'],
+  loadingAds: ['正在加载广告。查看广告不会获得礼物奖励。', '正在載入廣告。查看廣告不會獲得禮物獎勵。', 'Loading ad inventory. Viewing this ad won’t earn you a gift.', '広告を読み込んでいます。広告を見てもギフトはもらえません。'],
   noAds: ['暂无符合条件的广告。', '目前沒有符合條件的廣告。', 'No eligible ads are available.', '表示できる広告はありません。'],
   failedAds: ['暂时无法加载广告。', '暫時無法載入廣告。', 'Ad inventory is temporarily unavailable.', '現在、広告を読み込めません。'],
 })

@@ -234,7 +234,7 @@ export class UserAccountClient implements AccountAdapter {
 
   async userDetail(signal?: AbortSignal): Promise<Wallet> {
     const channel = this.channel()
-    // Requesting user info via Ping would enter the server's reward path.
+    // Keep needUserInfo off. Refreshing a balance must not claim a reward.
     await rpc(channel, 'ping', { needUserInfo: false }, signal)
     signal?.throwIfAborted()
     if (this.active !== channel) throw new UserServiceError('not-signed-in')

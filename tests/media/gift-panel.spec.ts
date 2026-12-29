@@ -168,7 +168,7 @@ test('a sole eligible official gift inventory displays only its publisher and do
   await expect(dialog.getByText('Advertisement',{exact:true})).toBeVisible()
   await expect(dialog.getByText('Synthetic publisher',{exact:true})).toBeVisible()
   await expect(dialog.getByText('example.com',{exact:true}).first()).toBeVisible()
-  await expect(dialog.getByRole('status')).toHaveText('Rewards are not available on the web. This ad is for display only.')
+  await expect(dialog.getByRole('status')).toHaveText('This ad is for display only. Viewing it won’t earn you a gift.')
   await expect(dialog.getByRole('status')).toHaveAttribute('aria-live','polite')
   await expect(dialog).not.toHaveAttribute('aria-describedby',/.+/)
   await expect(dialog.getByText('Sample ad',{exact:true})).toHaveCount(0)
@@ -263,7 +263,7 @@ test('an unchanged verified gift source refresh preserves the loading and displa
   await page.keyboard.press('Enter')
   const dialog=page.getByRole('dialog',{name:'Gift'}), cancel=dialog.getByRole('button',{name:'Cancel'})
   const status=dialog.getByRole('status')
-  await expect(status).toHaveText('Loading ad inventory. Rewards are not available on the web.')
+  await expect(status).toHaveText('Loading ad inventory. Viewing this ad won’t earn you a gift.')
   await expect(status).toHaveAttribute('aria-live','polite')
   await expect(dialog).not.toHaveAttribute('aria-describedby',/.+/)
   const live=await status.elementHandle()
@@ -275,7 +275,7 @@ test('an unchanged verified gift source refresh preserves the loading and displa
   expect(await layout()).toEqual(before)
   await giftEvent(page,'fixture-release-gift')
   await expect(dialog.getByText('example.com',{exact:true})).toBeVisible()
-  await expect(status).toHaveText('Rewards are not available on the web. This ad is for display only.')
+  await expect(status).toHaveText('This ad is for display only. Viewing it won’t earn you a gift.')
   expect(await live?.evaluate(el=>el.isConnected)).toBe(true)
   await expect(dialog).not.toHaveAttribute('aria-describedby',/.+/)
   await giftEvent(page,'fixture-refresh-gift')
@@ -322,7 +322,7 @@ for(const fail of [false,true]) test('gift inventory distinguishes '+(fail?'read
   await page.getByRole('button',{name:'View ad'}).click()
   const dialog=page.getByRole('dialog',{name:'Gift'}), empty=dialog.getByText('No eligible ads are available.'), unavailable=dialog.getByText('Ad inventory is temporarily unavailable.')
   const status=dialog.getByRole('status'), cancel=dialog.getByRole('button',{name:'Cancel'})
-  await expect(status).toHaveText('Loading ad inventory. Rewards are not available on the web.')
+  await expect(status).toHaveText('Loading ad inventory. Viewing this ad won’t earn you a gift.')
   await expect(dialog.getByText('Sample ad',{exact:true})).toHaveCount(0)
   await expect(dialog).not.toHaveAttribute('aria-describedby',/.+/)
   const live=await status.elementHandle()
@@ -360,10 +360,10 @@ test('gift loading messages are neutral and reachable in every language',async({
   const source=await syntheticSource()
   const unexpected=await prepare(page,{official:[source],inventory:[],delay:true})
   for(const [language,title,action,loading] of [
-    ['en','Gift','View ad','Loading ad inventory. Rewards are not available on the web.'],
-    ['cn','礼物','查看广告','正在加载广告。网页版暂未开放奖励领取。'],
-    ['tw','禮物','查看廣告','正在載入廣告。網頁版尚未開放獎勵領取。'],
-    ['ja','ギフト','広告を見る','広告を読み込んでいます。ウェブ版では報酬を受け取れません。'],
+    ['en','Gift','View ad','Loading ad inventory. Viewing this ad won’t earn you a gift.'],
+    ['cn','礼物','查看广告','正在加载广告。查看广告不会获得礼物奖励。'],
+    ['tw','禮物','查看廣告','正在載入廣告。查看廣告不會獲得禮物獎勵。'],
+    ['ja','ギフト','広告を見る','広告を読み込んでいます。広告を見てもギフトはもらえません。'],
   ]){
     await page.locator('.language select').selectOption(language)
     const trigger=page.getByRole('button',{name:action})

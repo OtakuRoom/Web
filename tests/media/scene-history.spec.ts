@@ -22,6 +22,49 @@ async function sceneHistory(page: Page, entries?: { path: string; title: string 
 }
 
 for (const width of [390, 1440] as const) {
+  test('scene details follow the verified visit without loading or buying the attachment at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+    const runtime = fixtureModule + `
+      Object.assign(scenes[0], { kind: 1, actionNum: 0 })
+      Object.assign(scenes[1], { kind: 1, actionNum: 2, materialNum: 7, sizeBytes: 2048, attachmentSizeBytes: 3145728 })
+    `
+    await page.route('**/src/app/runtime.ts*', route => route.fulfill({ contentType: 'text/javascript', body: runtime }))
+    await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'cn'))
+    const rows = await sceneHistory(page, [
+      { path: scenePath('two'), title: 'Second' }, { path: scenePath(), title: 'First' },
+    ])
+    await rows.first().click()
+    await expect(page).toHaveURL(scenePath('two'))
+    const consent = page.getByTestId('confirm-scene')
+    await expect(consent).toBeEnabled()
+    const requests: string[] = []
+    page.on('request', request => requests.push(request.url()))
+    const options = page.locator('.reader-options')
+    await options.click()
+    const sheet = page.getByRole('dialog')
+    const summary = sheet.getByText('场景详情', { exact: true })
+    await expect(summary).toBeVisible()
+    const facts = sheet.locator('dl')
+    await expect(facts).toBeHidden()
+    await summary.press('Enter')
+    await expect(facts).toBeVisible()
+    await expect(facts.locator('dt')).toHaveText(['动作数', '素材数', '场景大小（不含附件）', '附件大小'])
+    await expect(facts.locator('dd')).toHaveText(['2', '7', '2 KiB', '3 MiB'])
+    await sheet.locator('.language select').selectOption('ja')
+    await expect(sheet.getByText('シーンの詳細')).toBeVisible()
+    expect(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(consent).toBeEnabled()
+    expect(requests).toEqual([])
+    await page.locator('[data-intent=next-scene]').click()
+    await expect(page).toHaveURL(scenePath())
+    await expect(consent).toBeEnabled()
+    await options.click()
+    await expect(sheet).toBeVisible()
+    await expect(sheet.locator('summary, dl')).toHaveCount(0)
+    expect(await purchases(page)).toBe(0)
+  })
+
   test('Scene History unlocks each explicit scene once and returns in one Back at ' + width, async ({ page }) => {
     const { a, b, consent, next, previous, outside } = await prepare(page, width)
     for (const path of [a(2), b(3), a(36)]) {

@@ -105,7 +105,7 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     const dialog=page.getByRole('dialog',{name:'Gift'})
     await expect(dialog.locator('.gift-ad')).toContainText('Local synthetic publisher')
     await expect(dialog.locator('.gift-ad')).toContainText('example.com')
-    await expect(dialog).toContainText('Rewards are not available on the web. This ad is for display only.')
+    await expect(dialog).toContainText('This ad is for display only. Viewing it won’t earn you a gift.')
     await expect(dialog).not.toContainText(/opaque|campaign=|Private editor text|example.org|unpublished-ad-media/)
     await expect(dialog.locator('a,img,video,audio,iframe')).toHaveCount(0)
     const verified=await page.evaluate(()=>(window as unknown as {giftFixture:Fixture}).giftFixture.evidence())

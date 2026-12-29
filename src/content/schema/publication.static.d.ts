@@ -1560,6 +1560,12 @@ export namespace album {
         /** SceneMeta actionNum. */
         actionNum: number;
 
+        /** SceneMeta materialNum. */
+        materialNum: number;
+
+        /** SceneMeta size. */
+        size: number;
+
         /** SceneMeta thumbnailSize. */
         thumbnailSize?: (common.Size.$Properties|null);
 
@@ -1667,6 +1673,12 @@ export namespace album {
 
             /** SceneMeta actionNum */
             actionNum?: (number|null);
+
+            /** SceneMeta materialNum */
+            materialNum?: (number|null);
+
+            /** SceneMeta size */
+            size?: (number|null);
 
             /** SceneMeta thumbnailSize */
             thumbnailSize?: (common.Size.$Properties|null);

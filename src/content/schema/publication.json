@@ -309,6 +309,15 @@
               "id": 20,
               "protoName": "action_num"
             },
+            "materialNum": {
+              "type": "int32",
+              "id": 21,
+              "protoName": "material_num"
+            },
+            "size": {
+              "type": "int32",
+              "id": 30
+            },
             "thumbnailSize": {
               "type": "common.Size",
               "id": 31,

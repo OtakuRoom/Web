@@ -17,6 +17,7 @@ import { readingDirections, type ViewportHint } from '../records/viewport'
 import Icon from '../ui/Icon.vue'
 import ShareButton from '../ui/ShareButton.vue'
 import Sheet from '../ui/Sheet.vue'
+import { fileSize } from '../workshop/metadataFormat'
 import AccessPanel from './AccessPanel.vue'
 import { isOrdinaryScene } from './browseIntent'
 import { accessNotice, labels } from './labels'
@@ -131,6 +132,17 @@ const appUrl = computed(() => allowed.value
   ? nativeShare(albumPath(props.view.album.ipfsHash, props.view.source.sourceName, props.scene.identity)) : undefined)
 const sceneName = computed(() => props.scene.bookmark || t.value.scene + ' ' + (albumIndex.value + 1))
 const sceneCounter = computed(() => (indexOfScene.value + 1) + ' / ' + sceneCount.value)
+// Opening details must not fetch a protected file to fill in missing publication data.
+const sceneFacts = computed(() => {
+  const { actionNum, materialNum, sizeBytes, attachmentSizeBytes } = props.scene
+  const text = labels.value
+  return ([
+    [text.actions, actionNum],
+    [text.materials, materialNum],
+    [text.sceneSize, fileSize(sizeBytes)],
+    [text.attachmentSize, fileSize(attachmentSizeBytes)],
+  ] as const).filter(([, value]) => value)
+})
 const detailTitle = computed(() => props.visits ? records.value.scenes : labels.value.detail)
 const overlayTitle = computed(() => overlay.value === 'slides' ? labels.value.slides : overlay.value === 'list'
   ? detailTitle.value : overlay.value === 'gift' ? t.value.gifts : t.value.more)
@@ -254,6 +266,12 @@ async function jump(value: number) {
   await nextTick()
   if (stage.value === current && !blocked.value) current.seekPercent(value)
 }
+async function jumpText(edge: 'Home' | 'End') {
+  const current = stage.value
+  overlay.value = undefined
+  await nextTick()
+  if (current && stage.value === current && !blocked.value && current.seekText(edge)) focus()
+}
 function gesture(step: 1 | -1, event?: Event) {
   const next = moveAction(index.value, pages.value.length, step, indexOfScene.value, sceneCount.value)
   if (!next) return
@@ -351,8 +369,13 @@ function keydown(event: KeyboardEvent) {
     case 'ArrowLeft':
       stage.value?.turn((event.key === 'ArrowRight') !== rtl.value ? 1 : -1, event)
       break
-    case 'Home': choose(0); break
-    case 'End': choose(pages.value.length - 1); break
+    case 'Home':
+    case 'End':
+      if (stage.value?.canSeekText()) {
+        if (event.shiftKey || event.isComposing || document.getSelection()?.isCollapsed === false) return
+        stage.value.seekText(event.key)
+      } else choose(event.key === 'Home' ? 0 : pages.value.length - 1)
+      break
     case '+':
     case '=': scale(zoom.value + .25); break
     case '-': scale(zoom.value - .25); break
@@ -578,6 +601,18 @@ onBeforeUnmount(() => {
         <div v-if="content && !video" class="reader-scale-menu spread">
           <ZoomControls :zoom="zoom" @scale="scale" />
         </div>
+        <div v-if="allowed && !hidden && stage?.canSeekText()" class="spread">
+          <button class="button" type="button" @click="jumpText('Home')">{{ labels.textStart }}</button>
+          <button class="button" type="button" @click="jumpText('End')">{{ labels.textEnd }}</button>
+        </div>
+        <details v-if="allowed && sceneFacts.length" :key="position" class="scene-facts">
+          <summary>{{ labels.sceneDetails }}</summary>
+          <dl>
+            <template v-for="[label, value] in sceneFacts" :key="label">
+              <dt>{{ label }}</dt><dd>{{ value }}</dd>
+            </template>
+          </dl>
+        </details>
         <label v-if="canTurn" class="list-row">
           <Icon name="swap" :size="21" />{{ labels.direction }}
           <select v-model="direction" class="field">
@@ -602,3 +637,13 @@ onBeforeUnmount(() => {
     </Sheet>
   </section>
 </template>
+
+<style scoped>
+.scene-facts summary { min-height: 48px; padding-inline: 12px; align-content: center }
+.scene-facts dl {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px;
+  padding: 8px 12px 12px; font-size: 14px; font-variant-numeric: tabular-nums;
+}
+.scene-facts dt { color: var(--muted) }
+.scene-facts dd { text-align: end }
+</style>
