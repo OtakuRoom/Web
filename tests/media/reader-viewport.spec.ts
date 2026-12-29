@@ -63,16 +63,21 @@ async function open(
       window.contentReads=(window.contentReads??0)+1
       window.grant=()=>accountSession.readingGrants({sourceAddress:name,sceneIdentity:scene.identity,
         sceneIpfsHash:scene.ipfsHash,edition:readingEdition(album,scene)})?.scene
-      const actions=await Promise.all(${JSON.stringify(heights ?? [320,1080,420,680])}.map(async (height,n)=>{
+      // Encode these small fixtures synchronously. Waiting for idle time to
+      // finish even one PNG can stall the entire scene before any page appears.
+      const art=document.createElement('canvas')
+      art.width=${heights ? 240 : 180}
+      const ctx=art.getContext('2d')
+      const actions=${JSON.stringify(heights ?? [320,1080,420,680])}.map((height,n)=>{
         const id=change==='action'&&n===1?'other':'sheet_'+n
-        const art=new OffscreenCanvas(${heights ? 240 : 180},height)
-        const ctx=art.getContext('2d')
+        art.height=height
         ctx.fillStyle=['#1b628e','#ac5418','#c84769','#329178'][n%4]
         ctx.fillRect(0,0,art.width,height)
         const broken=(${!heights}&&n===2)||(n===${options.repairPage ?? -1}&&intent!=='reload')
-        const media=broken?new Blob(['bad png'],{type:'image/png'}):await art.convertToBlob()
+        const bytes=broken?'bad png':Uint8Array.from(atob(art.toDataURL('image/png').split(',')[1]),c=>c.charCodeAt(0))
+        const media=new Blob([bytes],{type:'image/png'})
         return {id,media,label:'private-label-'+n,path:['private-folder',n+'.png']}
-      }))
+      })
       return {layout:'tileLeft',actions}`)
   await page.context().route('**/*', route => {
     const url = new URL(route.request().url())

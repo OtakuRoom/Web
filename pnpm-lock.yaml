@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   '@helia/bitswap@4.0.23':
-    hash: 8e6deef29f4cab0670b402a09d871e38572b343a4f6d07de80472f94a9075b21
+    hash: 0fa01987e78ae1ad74cb614c2fe08bf1ba6d96e0781432e0a7702e670f2ab00e
     path: patches/@helia__bitswap@4.0.23.patch
 
 importers:
@@ -15,7 +15,7 @@ importers:
     dependencies:
       '@helia/bitswap':
         specifier: 4.0.23
-        version: 4.0.23(patch_hash=8e6deef29f4cab0670b402a09d871e38572b343a4f6d07de80472f94a9075b21)
+        version: 4.0.23(patch_hash=0fa01987e78ae1ad74cb614c2fe08bf1ba6d96e0781432e0a7702e670f2ab00e)
       '@helia/ipns':
         specifier: 10.2.5
         version: 10.2.5
@@ -2264,7 +2264,7 @@ snapshots:
       '@leichtgewicht/ip-codec': 2.0.5
       utf8-codec: 1.0.0
 
-  '@helia/bitswap@4.0.23(patch_hash=8e6deef29f4cab0670b402a09d871e38572b343a4f6d07de80472f94a9075b21)':
+  '@helia/bitswap@4.0.23(patch_hash=0fa01987e78ae1ad74cb614c2fe08bf1ba6d96e0781432e0a7702e670f2ab00e)':
     dependencies:
       '@helia/interface': 7.1.3
       '@helia/libp2p': 2.2.1
@@ -4023,7 +4023,7 @@ snapshots:
 
   helia@7.2.2:
     dependencies:
-      '@helia/bitswap': 4.0.23(patch_hash=8e6deef29f4cab0670b402a09d871e38572b343a4f6d07de80472f94a9075b21)
+      '@helia/bitswap': 4.0.23(patch_hash=0fa01987e78ae1ad74cb614c2fe08bf1ba6d96e0781432e0a7702e670f2ab00e)
       '@helia/http': 4.1.2
       '@helia/interface': 7.1.3
       '@helia/libp2p': 2.2.1

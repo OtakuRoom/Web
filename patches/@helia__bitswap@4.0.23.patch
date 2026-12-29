@@ -72,6 +72,441 @@ index 5c8e5777b079ccf02942d736cee74ec4ed5d6d5f..ec915905fbb42d6ecb0e0b5dc21e5075
      /**
       * This is the maximum number of concurrent inbound bitswap streams that are
       * allowed
+diff --git a/dist/src/network.d.ts b/dist/src/network.d.ts
+index 6e8589b4857b2b7f7a06916ecb6724ba115e658e..6918e6153574e7ad1a3b390716d991180a6834a0 100644
+--- a/dist/src/network.d.ts
++++ b/dist/src/network.d.ts
+@@ -97,7 +97,9 @@ export declare class Network extends TypedEventEmitter<NetworkEvents> {
+     /**
+      * Connect to the specified peer and send the given message
+      */
+-    sendMessage(peerId: PeerId, message: QueuedBitswapMessage, options?: AbortOptions & ProgressOptions<BitswapNetworkWantProgressEvents>): Promise<void>;
++    sendMessage(peerId: PeerId, message: QueuedBitswapMessage, options?: AbortOptions & ProgressOptions<BitswapNetworkWantProgressEvents> & {
++        guarded?: boolean;
++    }): Promise<void>;
+     /**
+      * Connects to another peer
+      */
+diff --git a/dist/src/network.js b/dist/src/network.js
+index e9b533bb6f40df22b4510fab35f5ebc586c10caf..b653fbb5c97de6a57655dfd77036b77f03964117 100644
+--- a/dist/src/network.js
++++ b/dist/src/network.js
+@@ -3,6 +3,7 @@ import { InvalidParametersError, NotStartedError, TimeoutError, TypedEventEmitte
+ import { peerIdFromCID } from '@libp2p/peer-id';
+ import { PeerQueue } from '@libp2p/utils';
+ import { isMultiaddr } from '@multiformats/multiaddr';
++import { anySignal } from 'any-signal';
+ import drain from 'it-drain';
+ import * as lp from 'it-length-prefixed';
+ import map from 'it-map';
+@@ -231,14 +232,22 @@ export class Network extends TypedEventEmitter {
+         if (!this.running) {
+             throw new Error('network isn\'t running');
+         }
+-        const existingJob = this.sendQueue.queue.find(job => {
+-            return peerId.equals(job.options.peerId) && job.status === 'queued';
++        // Merging a guarded send would detach its entries from their lifetime.
++        const guarded = options?.guarded === true;
++        const existingJob = guarded ? undefined : this.sendQueue.queue.find(job => {
++            return job.options.guarded !== true && peerId.equals(job.options.peerId) && job.status === 'queued';
+         });
+         if (existingJob != null) {
+             existingJob.options.message = mergeMessages(existingJob.options.message, message);
+             await existingJob.join(options);
+             return;
+         }
++        const demand = guarded ? options?.signal : undefined;
++        demand?.throwIfAborted();
++        const cancelled = guarded ? new AbortController() : undefined;
++        const revoke = () => { cancelled?.abort(); };
++        demand?.addEventListener('abort', revoke);
++        const deadline = guarded ? anySignal([cancelled?.signal, AbortSignal.timeout(this.messageSendTimeout)]) : undefined;
+         await this.sendQueue.add(async (options) => {
+             const message = options.message;
+             if (message == null) {
+@@ -246,15 +255,39 @@ export class Network extends TypedEventEmitter {
+             }
+             this.log('sendMessage to %p', peerId);
+             options.onProgress?.(new CustomProgressEvent('bitswap:send-wantlist', peerId));
++            if (guarded) {
++                options.signal?.throwIfAborted();
++                // A transport may still be opening a raw stream when aborted. Keep
++                // its queue slot until the dial returns or the send deadline expires.
++                demand?.removeEventListener('abort', revoke);
++            }
+             const stream = await this.libp2p.dialProtocol(peerId, BITSWAP_120, {
+                 ...options,
+                 runOnLimitedConnection: this.runOnLimitedConnections
+             });
+-            await stream.closeRead(options);
++            const signal = guarded ? options.signal : undefined;
++            if (!guarded) {
++                await stream.closeRead(options);
++            }
++            let released = false;
++            const release = () => {
++                released = true;
++                stream.abort(signal?.reason);
++            };
+             try {
+-                for (const buf of splitMessage(message, this.maxOutgoingMessageSize)) {
++                if (signal != null) {
++                    signal.throwIfAborted();
++                    demand?.throwIfAborted();
++                    demand?.addEventListener('abort', revoke);
++                    signal.addEventListener('abort', release);
++                    await stream.closeRead(options);
++                    signal.throwIfAborted();
++                }
++                for (const buf of splitMessage(message, this.maxOutgoingMessageSize, guarded)) {
++                    signal?.throwIfAborted();
+                     if (!stream.send(lp.encode.single(buf))) {
+                         await stream.onDrain(options);
++                        signal?.throwIfAborted();
+                     }
+                 }
+                 await stream.close(options);
+@@ -265,14 +298,26 @@ export class Network extends TypedEventEmitter {
+                     peer: peerId,
+                     error: err
+                 }));
+-                stream.abort(err);
++                if (!released) {
++                    stream.abort(err);
++                }
++                if (guarded) {
++                    throw err;
++                }
++            }
++            finally {
++                signal?.removeEventListener('abort', release);
+             }
+             this._updateSentStats(message.blocks);
+         }, {
+             onProgress: options?.onProgress,
+             peerId,
+-            signal: options?.signal ?? AbortSignal.timeout(this.messageSendTimeout),
++            signal: deadline ?? options?.signal ?? AbortSignal.timeout(this.messageSendTimeout),
++            guarded,
+             message
++        }).finally(() => {
++            demand?.removeEventListener('abort', revoke);
++            deadline?.clear();
+         });
+     }
+     /**
+diff --git a/dist/src/utils/split-message.d.ts b/dist/src/utils/split-message.d.ts
+index 7bc00bed9b2cc6ce1de9ca132558830c7aaf5b3b..62939cf624131660f0c2f6107e2263496829305f 100644
+--- a/dist/src/utils/split-message.d.ts
++++ b/dist/src/utils/split-message.d.ts
+@@ -14,5 +14,5 @@ export declare const MAX_BLOCK_SIZE = 4193648;
+  * If a block is encountered that is larger than the max message size an error
+  * will be thrown.
+  */
+-export declare function splitMessage(message: QueuedBitswapMessage, maxSize: number): Generator<Uint8Array>;
++export declare function splitMessage(message: QueuedBitswapMessage, maxSize: number, guarded?: boolean): Generator<Uint8Array>;
+ //# sourceMappingURL=split-message.d.ts.map
+\ No newline at end of file
+diff --git a/dist/src/utils/split-message.js b/dist/src/utils/split-message.js
+index 1dbf9332111092f7789a5e60a15a1c6ef10954d6..a8c49cf4425c007d97417d4ec7d8679eafa89e6e 100644
+--- a/dist/src/utils/split-message.js
++++ b/dist/src/utils/split-message.js
+@@ -17,7 +17,7 @@ const MAX_ENCODED_BLOCK_SIZE = MAX_BLOCK_SIZE + 16;
+  * If a block is encountered that is larger than the max message size an error
+  * will be thrown.
+  */
+-export function* splitMessage(message, maxSize) {
++export function* splitMessage(message, maxSize, guarded = false) {
+     const wantListEntries = [...message.wantlist.values()];
+     const blockPresences = [...message.blockPresences.values()];
+     const blocks = [...message.blocks.values()];
+@@ -50,10 +50,16 @@ export function* splitMessage(message, maxSize) {
+         const haveMoreWantlistEntries = hasMore;
+         doneSending = !haveMoreBlocks && !haveMorePresences && !haveMoreWantlistEntries;
+         // if we're sending multiple messages this is no longer the full wantlist
+-        if (!doneSending) {
++        if (!doneSending || (guarded && wantListIndex > added)) {
+             subMessage.wantlist.full = false;
+         }
+-        yield BitswapMessage.encode(subMessage);
++        // A guarded wantlist can lose readers while the previous frame drains.
++        if (guarded) {
++            subMessage.wantlist.entries = subMessage.wantlist.entries.filter(entry => entry.cancel !== true);
++        }
++        if (!guarded || subMessage.wantlist.entries.length > 0) {
++            yield BitswapMessage.encode(subMessage);
++        }
+         if (doneSending) {
+             break;
+         }
+diff --git a/dist/src/want-list.d.ts b/dist/src/want-list.d.ts
+index b6963557c59526dab0778863c9f5ed5c9b31292a..01e64de6ff11234caef5a6624a67278a8c33675c 100644
+--- a/dist/src/want-list.d.ts
++++ b/dist/src/want-list.d.ts
+@@ -15,6 +15,7 @@ export interface WantListComponents {
+     metrics?: Metrics;
+ }
+ export interface WantListInit {
++    serveBlocks?: boolean;
+     sendWantlistDebounce?: number;
+ }
+ export interface ProgressCallback {
+@@ -90,10 +91,15 @@ export declare class WantList extends TypedEventEmitter<WantListEvents> implemen
+     private readonly sendWantlistDebounce;
+     private sendMessagesTimeout?;
+     private readonly getHasher;
++    private lifetime?;
+     private sendingMessages?;
+     constructor(components: WantListComponents, init?: WantListInit);
+     private addEntry;
++    private readBlock;
++    private retire;
++    private flush;
+     private sendMessagesDebounced;
++    private scheduleSend;
+     private sendMessages;
+     has(cid: CID): boolean;
+     /**
+diff --git a/dist/src/want-list.js b/dist/src/want-list.js
+index 071832b59b63b15e66c9e775646e450f88e83682..16cfdc158f019216ac30622854aa481f522fe5bb 100644
+--- a/dist/src/want-list.js
++++ b/dist/src/want-list.js
+@@ -1,6 +1,7 @@
+ import { TypedEventEmitter, setMaxListeners } from '@libp2p/interface';
+ import { trackedPeerMap } from '@libp2p/peer-collections';
+ import { trackedMap } from '@libp2p/utils';
++import { anySignal } from 'any-signal';
+ import { CID } from 'multiformats/cid';
+ import { sha256 } from 'multiformats/hashes/sha2';
+ import pDefer from 'p-defer';
+@@ -11,6 +12,12 @@ import { DEFAULT_WANTLIST_SEND_DEBOUNCE } from "./constants.js";
+ import { BlockPresenceType, WantType } from "./pb/message.js";
+ import { QueuedBitswapMessage } from "./utils/bitswap-message.js";
+ import vd from "./utils/varint-decoder.js";
++// One full or incremental send per connected peer. Its wire entries are
++// private to this send, even when a later reader requests the same multihash.
++class ReceivingPeer extends Set {
++    active;
++    dirty = false;
++}
+ export class WantList extends TypedEventEmitter {
+     /**
+      * Tracks what CIDs we've previously sent to which peers
+@@ -22,6 +29,7 @@ export class WantList extends TypedEventEmitter {
+     sendWantlistDebounce;
+     sendMessagesTimeout;
+     getHasher;
++    lifetime;
+     sendingMessages;
+     constructor(components, init = {}) {
+         super();
+@@ -35,6 +43,10 @@ export class WantList extends TypedEventEmitter {
+             metrics: components.metrics
+         });
+         this.network = components.network;
++        if (init.serveBlocks === false) {
++            this.lifetime = new AbortController();
++            setMaxListeners(Infinity, this.lifetime.signal);
++        }
+         this.sendWantlistDebounce = init.sendWantlistDebounce ?? DEFAULT_WANTLIST_SEND_DEBOUNCE;
+         this.log = components.logger.forComponent('helia:bitswap:wantlist');
+         this.getHasher = components.getHasher;
+@@ -68,6 +80,9 @@ export class WantList extends TypedEventEmitter {
+             };
+             this.wants.set(cidStr, entry);
+         }
++        if (this.lifetime != null && options.wantType === WantType.WantBlock) {
++            return this.readBlock(cidStr, entry, options, this.lifetime.signal);
++        }
+         if (options.onProgress != null) {
+             entry.onProgress.push({
+                 onProgress: options.onProgress,
+@@ -108,11 +123,126 @@ export class WantList extends TypedEventEmitter {
+             }
+         }
+     }
++    async readBlock(key, entry, options, lifetime) {
++        const signal = anySignal([options.signal, lifetime]);
++        // Progress is optional. Every reader holds a separate interest in the block.
++        const reader = { onProgress: options.onProgress ?? (() => { }), signal };
++        entry.onProgress.push(reader);
++        const release = () => {
++            const index = entry.onProgress.indexOf(reader);
++            if (index !== -1) {
++                entry.onProgress.splice(index, 1);
++            }
++            if (entry.onProgress.length === 0) {
++                this.retire(key, entry);
++            }
++        };
++        try {
++            signal.throwIfAborted();
++            signal.addEventListener('abort', release);
++            // A reply can arrive while the outbound stream is still draining.
++            const reply = raceEvent(this, 'block', signal, {
++                filter: event => uint8ArrayEquals(entry.cid.multihash.bytes, event.detail.cid.multihash.bytes)
++            });
++            if (entry.onProgress.length === 1) {
++                this.scheduleSend();
++            }
++            return (await reply).detail;
++        }
++        finally {
++            signal.removeEventListener('abort', release);
++            signal.clear();
++            release();
++        }
++    }
++    retire(key, entry) {
++        if (this.wants.get(key) !== entry) {
++            return;
++        }
++        this.wants.delete(key);
++        for (const peer of this.peers.values()) {
++            peer.delete(key);
++            const active = peer instanceof ReceivingPeer ? peer.active : undefined;
++            const wire = active?.pending.get(key);
++            if (active != null && wire != null) {
++                // Filter unsent entries locally. Do not disclose a cancelled request.
++                wire.cancel = true;
++                active.pending.delete(key);
++                if (active.pending.size === 0) {
++                    active.controller.abort();
++                }
++            }
++        }
++    }
++    async flush(peerId, peer, full) {
++        if (peer.active != null) {
++            peer.dirty = true;
++            return;
++        }
++        const pending = new Map();
++        const message = new QueuedBitswapMessage(full);
++        for (const [key, entry] of this.wants) {
++            if (peer.has(key)) {
++                continue;
++            }
++            const wire = {
++                cid: entry.cid.bytes,
++                priority: entry.priority,
++                wantType: entry.wantType,
++                cancel: false,
++                sendDontHave: !full
++            };
++            pending.set(key, wire);
++            message.addWantlistEntry(entry.cid, wire);
++            // An attempt belongs to this peer and demand until disconnect or
++            // retirement. An unrelated delta must not retry a failed send.
++            peer.add(key);
++        }
++        if (pending.size === 0) {
++            return;
++        }
++        const controller = new AbortController();
++        peer.active = { controller, pending };
++        try {
++            await this.network.sendMessage(peerId, message, {
++                guarded: true,
++                signal: controller.signal,
++                onProgress: evt => {
++                    for (const key of pending.keys()) {
++                        this.wants.get(key)?.onProgress.forEach(reader => reader.onProgress(evt));
++                    }
++                }
++            });
++        }
++        catch (err) {
++            if (!controller.signal.aborted) {
++                this.log.error('error sending wantlist to peer %p - %e', peerId, err);
++            }
++        }
++        finally {
++            peer.active = undefined;
++            if (peer.dirty && this.peers.get(peerId) === peer) {
++                peer.dirty = false;
++                void this.flush(peerId, peer, false);
++            }
++        }
++    }
+     async sendMessagesDebounced() {
+         await this.sendingMessages?.promise;
++        this.scheduleSend();
++    }
++    scheduleSend() {
+         // broadcast changes
+         clearTimeout(this.sendMessagesTimeout);
+         this.sendMessagesTimeout = setTimeout(() => {
++            if (this.lifetime != null) {
++                for (const [peerId, peer] of this.peers) {
++                    if (peer instanceof ReceivingPeer) {
++                        void this.flush(peerId, peer, false);
++                    }
++                }
++                return;
++            }
+             void this.sendMessages()
+                 .catch(err => {
+                 this.log('error sending messages to peers - %e', err);
+@@ -237,6 +367,11 @@ export class WantList extends TypedEventEmitter {
+      */
+     async receivedBlock(cid, options) {
+         const cidStr = uint8ArrayToString(cid.multihash.bytes, 'base64');
++        // A completed storage write has no request identity. It can belong to a
++        // previous read while a fresh miss for the same CID is already pending.
++        if (this.lifetime != null) {
++            return;
++        }
+         const entry = this.wants.get(cidStr);
+         if (entry == null) {
+             return;
+@@ -294,6 +429,10 @@ export class WantList extends TypedEventEmitter {
+             if (entry == null) {
+                 continue;
+             }
++            if (this.lifetime != null) {
++                this.retire(cidStr, entry);
++                continue;
++            }
+             // since we received the block, flip the cancel flag to send cancels to
+             // any peers on the next message sending iteration, this will remove it
+             // from the internal want list
+@@ -320,6 +459,14 @@ export class WantList extends TypedEventEmitter {
+      * Invoked when the network topology notices a new peer that supports Bitswap
+      */
+     async peerConnected(peerId) {
++        if (this.lifetime != null) {
++            if (!this.lifetime.signal.aborted && !this.peers.has(peerId)) {
++                const peer = new ReceivingPeer();
++                this.peers.set(peerId, peer);
++                await this.flush(peerId, peer, true);
++            }
++            return;
++        }
+         const sentWants = new Set();
+         const message = new QueuedBitswapMessage(true);
+         // new peer, give them the full wantlist
+@@ -362,11 +509,20 @@ export class WantList extends TypedEventEmitter {
+      * disconnected
+      */
+     peerDisconnected(peerId) {
++        const peer = this.peers.get(peerId);
+         this.peers.delete(peerId);
++        if (peer instanceof ReceivingPeer) {
++            peer.active?.controller.abort();
++        }
+     }
+     start() {
++        if (this.lifetime?.signal.aborted === true) {
++            this.lifetime = new AbortController();
++            setMaxListeners(Infinity, this.lifetime.signal);
++        }
+     }
+     stop() {
++        this.lifetime?.abort();
+         this.peers.clear();
+         clearTimeout(this.sendMessagesTimeout);
+     }
 diff --git a/src/bitswap.ts b/src/bitswap.ts
 index 1c59ca8da18d85254b911b70918472b3ee52758f..4c16bbac4ab31dac1c8181a99568ffab27970540 100644
 --- a/src/bitswap.ts
@@ -143,3 +578,423 @@ index 815c8fbd37c906859c0de0fce74f25462f187835..68887a800b70a96a6f3cd2bce3eb83a5
    /**
     * This is the maximum number of concurrent inbound bitswap streams that are
     * allowed
+diff --git a/src/network.ts b/src/network.ts
+index a29fe9f39dc6f08fb03591a81566d7d5bc506037..261ef6c25f87aacbf939cc07ea5ca4d87fcb2479 100644
+--- a/src/network.ts
++++ b/src/network.ts
+@@ -3,6 +3,7 @@ import { InvalidParametersError, NotStartedError, TimeoutError, TypedEventEmitte
+ import { peerIdFromCID } from '@libp2p/peer-id'
+ import { PeerQueue } from '@libp2p/utils'
+ import { isMultiaddr } from '@multiformats/multiaddr'
++import { anySignal } from 'any-signal'
+ import drain from 'it-drain'
+ import * as lp from 'it-length-prefixed'
+ import map from 'it-map'
+@@ -102,6 +103,7 @@ export interface NetworkEvents {
+
+ interface SendMessageJobOptions extends AbortOptions, ProgressOptions<BitswapNetworkWantProgressEvents>, PeerQueueJobOptions {
+   message: QueuedBitswapMessage
++  guarded?: boolean
+ }
+
+ function toDialable (peer: CID | PeerId | Multiaddr | Multiaddr[]): PeerId | Multiaddr | Multiaddr[] {
+@@ -358,13 +360,15 @@ export class Network extends TypedEventEmitter<NetworkEvents> {
+   /**
+    * Connect to the specified peer and send the given message
+    */
+-  async sendMessage (peerId: PeerId, message: QueuedBitswapMessage, options?: AbortOptions & ProgressOptions<BitswapNetworkWantProgressEvents>): Promise<void> {
++  async sendMessage (peerId: PeerId, message: QueuedBitswapMessage, options?: AbortOptions & ProgressOptions<BitswapNetworkWantProgressEvents> & { guarded?: boolean }): Promise<void> {
+     if (!this.running) {
+       throw new Error('network isn\'t running')
+     }
+
+-    const existingJob = this.sendQueue.queue.find(job => {
+-      return peerId.equals(job.options.peerId) && job.status === 'queued'
++    // Merging a guarded send would detach its entries from their lifetime.
++    const guarded = options?.guarded === true
++    const existingJob = guarded ? undefined : this.sendQueue.queue.find(job => {
++      return job.options.guarded !== true && peerId.equals(job.options.peerId) && job.status === 'queued'
+     })
+
+     if (existingJob != null) {
+@@ -375,6 +379,12 @@ export class Network extends TypedEventEmitter<NetworkEvents> {
+       return
+     }
+
++    const demand = guarded ? options?.signal : undefined
++    demand?.throwIfAborted()
++    const cancelled = guarded ? new AbortController() : undefined
++    const revoke = (): void => { cancelled?.abort() }
++    demand?.addEventListener('abort', revoke)
++    const deadline = guarded ? anySignal([cancelled?.signal, AbortSignal.timeout(this.messageSendTimeout)]) : undefined
+     await this.sendQueue.add(async (options) => {
+       const message = options.message
+
+@@ -386,16 +396,39 @@ export class Network extends TypedEventEmitter<NetworkEvents> {
+
+       options.onProgress?.(new CustomProgressEvent<PeerId>('bitswap:send-wantlist', peerId))
+
++      if (guarded) {
++        options.signal?.throwIfAborted()
++        // A transport may still be opening a raw stream when aborted. Keep
++        // its queue slot until the dial returns or the send deadline expires.
++        demand?.removeEventListener('abort', revoke)
++      }
+       const stream = await this.libp2p.dialProtocol(peerId, BITSWAP_120, {
+         ...options,
+         runOnLimitedConnection: this.runOnLimitedConnections
+       })
+-      await stream.closeRead(options)
+-
++      const signal = guarded ? options.signal : undefined
++      if (!guarded) {
++        await stream.closeRead(options)
++      }
++      let released = false
++      const release = (): void => {
++        released = true
++        stream.abort(signal?.reason)
++      }
+       try {
+-        for (const buf of splitMessage(message, this.maxOutgoingMessageSize)) {
++        if (signal != null) {
++          signal.throwIfAborted()
++          demand?.throwIfAborted()
++          demand?.addEventListener('abort', revoke)
++          signal.addEventListener('abort', release)
++          await stream.closeRead(options)
++          signal.throwIfAborted()
++        }
++        for (const buf of splitMessage(message, this.maxOutgoingMessageSize, guarded)) {
++          signal?.throwIfAborted()
+           if (!stream.send(lp.encode.single(buf))) {
+             await stream.onDrain(options)
++            signal?.throwIfAborted()
+           }
+         }
+
+@@ -406,15 +439,26 @@ export class Network extends TypedEventEmitter<NetworkEvents> {
+           peer: peerId,
+           error: err
+         }))
+-        stream.abort(err)
++        if (!released) {
++          stream.abort(err)
++        }
++        if (guarded) {
++          throw err
++        }
++      } finally {
++        signal?.removeEventListener('abort', release)
+       }
+
+       this._updateSentStats(message.blocks)
+     }, {
+       onProgress: options?.onProgress,
+       peerId,
+-      signal: options?.signal ?? AbortSignal.timeout(this.messageSendTimeout),
++      signal: deadline ?? options?.signal ?? AbortSignal.timeout(this.messageSendTimeout),
++      guarded,
+       message
++    }).finally(() => {
++      demand?.removeEventListener('abort', revoke)
++      deadline?.clear()
+     })
+   }
+
+diff --git a/src/utils/split-message.ts b/src/utils/split-message.ts
+index 2ececf6ef0dc9d0a458dcd23cb55f4b14164a418..2da0398fbfe1665514dbdd619d6adc1ad650eecc 100644
+--- a/src/utils/split-message.ts
++++ b/src/utils/split-message.ts
+@@ -20,7 +20,7 @@ const MAX_ENCODED_BLOCK_SIZE = MAX_BLOCK_SIZE + 16
+  * If a block is encountered that is larger than the max message size an error
+  * will be thrown.
+  */
+-export function * splitMessage (message: QueuedBitswapMessage, maxSize: number): Generator<Uint8Array> {
++export function * splitMessage (message: QueuedBitswapMessage, maxSize: number, guarded = false): Generator<Uint8Array> {
+   const wantListEntries = [...message.wantlist.values()]
+   const blockPresences = [...message.blockPresences.values()]
+   const blocks = [...message.blocks.values()]
+@@ -64,11 +64,17 @@ export function * splitMessage (message: QueuedBitswapMessage, maxSize: number):
+     doneSending = !haveMoreBlocks && !haveMorePresences && !haveMoreWantlistEntries
+
+     // if we're sending multiple messages this is no longer the full wantlist
+-    if (!doneSending) {
++    if (!doneSending || (guarded && wantListIndex > added)) {
+       subMessage.wantlist.full = false
+     }
+
+-    yield BitswapMessage.encode(subMessage)
++    // A guarded wantlist can lose readers while the previous frame drains.
++    if (guarded) {
++      subMessage.wantlist.entries = subMessage.wantlist.entries.filter(entry => entry.cancel !== true)
++    }
++    if (!guarded || subMessage.wantlist.entries.length > 0) {
++      yield BitswapMessage.encode(subMessage)
++    }
+
+     if (doneSending) {
+       break
+diff --git a/src/want-list.ts b/src/want-list.ts
+index 21a78dd8a952d65717586699740dfbf6754e3090..a50f5ed2efc3345446ca0ac537b323943e374e62 100644
+--- a/src/want-list.ts
++++ b/src/want-list.ts
+@@ -1,6 +1,7 @@
+ import { TypedEventEmitter, setMaxListeners } from '@libp2p/interface'
+ import { trackedPeerMap } from '@libp2p/peer-collections'
+ import { trackedMap } from '@libp2p/utils'
++import { anySignal } from 'any-signal'
+ import { CID } from 'multiformats/cid'
+ import { sha256 } from 'multiformats/hashes/sha2'
+ import pDefer from 'p-defer'
+@@ -13,7 +14,7 @@ import { QueuedBitswapMessage } from './utils/bitswap-message.ts'
+ import vd from './utils/varint-decoder.ts'
+ import type { BitswapNotifyProgressEvents } from './index.ts'
+ import type { BitswapNetworkWantProgressEvents, Network } from './network.ts'
+-import type { BitswapMessage } from './pb/message.ts'
++import type { BitswapMessage, WantlistEntry } from './pb/message.ts'
+ import type { HasherLoader } from '@helia/interface'
+ import type { ComponentLogger, PeerId, Startable, AbortOptions, Libp2p, TypedEventTarget, Metrics, Connection } from '@libp2p/interface'
+ import type { Logger } from '@libp2p/logger'
+@@ -30,6 +31,7 @@ export interface WantListComponents {
+ }
+
+ export interface WantListInit {
++  serveBlocks?: boolean
+   sendWantlistDebounce?: number
+ }
+
+@@ -108,6 +110,13 @@ export interface WantListEvents {
+   presence: CustomEvent<WantPresenceResult>
+ }
+
++// One full or incremental send per connected peer. Its wire entries are
++// private to this send, even when a later reader requests the same multihash.
++class ReceivingPeer extends Set<string> {
++  active?: { controller: AbortController, pending: Map<string, WantlistEntry> }
++  dirty = false
++}
++
+ export class WantList extends TypedEventEmitter<WantListEvents> implements Startable, TypedEventTarget<WantListEvents> {
+   /**
+    * Tracks what CIDs we've previously sent to which peers
+@@ -119,6 +128,7 @@ export class WantList extends TypedEventEmitter<WantListEvents> implements Start
+   private readonly sendWantlistDebounce: number
+   private sendMessagesTimeout?: ReturnType<typeof setTimeout>
+   private readonly getHasher: HasherLoader
++  private lifetime?: AbortController
+   private sendingMessages?: DeferredPromise<void>
+
+   constructor (components: WantListComponents, init: WantListInit = {}) {
+@@ -134,6 +144,10 @@ export class WantList extends TypedEventEmitter<WantListEvents> implements Start
+       metrics: components.metrics
+     })
+     this.network = components.network
++    if (init.serveBlocks === false) {
++      this.lifetime = new AbortController()
++      setMaxListeners(Infinity, this.lifetime.signal)
++    }
+     this.sendWantlistDebounce = init.sendWantlistDebounce ?? DEFAULT_WANTLIST_SEND_DEBOUNCE
+     this.log = components.logger.forComponent('helia:bitswap:wantlist')
+     this.getHasher = components.getHasher
+@@ -174,6 +188,10 @@ export class WantList extends TypedEventEmitter<WantListEvents> implements Start
+       this.wants.set(cidStr, entry)
+     }
+
++    if (this.lifetime != null && options.wantType === WantType.WantBlock) {
++      return this.readBlock(cidStr, entry, options, this.lifetime.signal)
++    }
++
+     if (options.onProgress != null) {
+       entry.onProgress.push({
+         onProgress: options.onProgress,
+@@ -220,12 +238,127 @@ export class WantList extends TypedEventEmitter<WantListEvents> implements Start
+     }
+   }
+
++  private async readBlock (key: string, entry: WantListEntry, options: WantOptions, lifetime: AbortSignal): Promise<WantBlockResult> {
++    const signal = anySignal([options.signal, lifetime])
++    // Progress is optional. Every reader holds a separate interest in the block.
++    const reader = { onProgress: options.onProgress ?? (() => {}), signal }
++    entry.onProgress.push(reader)
++    const release = (): void => {
++      const index = entry.onProgress.indexOf(reader)
++      if (index !== -1) {
++        entry.onProgress.splice(index, 1)
++      }
++      if (entry.onProgress.length === 0) {
++        this.retire(key, entry)
++      }
++    }
++    try {
++      signal.throwIfAborted()
++      signal.addEventListener('abort', release)
++      // A reply can arrive while the outbound stream is still draining.
++      const reply = raceEvent<CustomEvent<WantBlockResult>>(this, 'block', signal, {
++        filter: event => uint8ArrayEquals(entry.cid.multihash.bytes, event.detail.cid.multihash.bytes)
++      })
++      if (entry.onProgress.length === 1) {
++        this.scheduleSend()
++      }
++      return (await reply).detail
++    } finally {
++      signal.removeEventListener('abort', release)
++      signal.clear()
++      release()
++    }
++  }
++
++  private retire (key: string, entry: WantListEntry): void {
++    if (this.wants.get(key) !== entry) {
++      return
++    }
++    this.wants.delete(key)
++    for (const peer of this.peers.values()) {
++      peer.delete(key)
++      const active = peer instanceof ReceivingPeer ? peer.active : undefined
++      const wire = active?.pending.get(key)
++      if (active != null && wire != null) {
++        // Filter unsent entries locally. Do not disclose a cancelled request.
++        wire.cancel = true
++        active.pending.delete(key)
++        if (active.pending.size === 0) {
++          active.controller.abort()
++        }
++      }
++    }
++  }
++
++  private async flush (peerId: PeerId, peer: ReceivingPeer, full: boolean): Promise<void> {
++    if (peer.active != null) {
++      peer.dirty = true
++      return
++    }
++    const pending = new Map<string, WantlistEntry>()
++    const message = new QueuedBitswapMessage(full)
++    for (const [key, entry] of this.wants) {
++      if (peer.has(key)) {
++        continue
++      }
++      const wire = {
++        cid: entry.cid.bytes,
++        priority: entry.priority,
++        wantType: entry.wantType,
++        cancel: false,
++        sendDontHave: !full
++      }
++      pending.set(key, wire)
++      message.addWantlistEntry(entry.cid, wire)
++      // An attempt belongs to this peer and demand until disconnect or
++      // retirement. An unrelated delta must not retry a failed send.
++      peer.add(key)
++    }
++    if (pending.size === 0) {
++      return
++    }
++    const controller = new AbortController()
++    peer.active = { controller, pending }
++    try {
++      await this.network.sendMessage(peerId, message, {
++        guarded: true,
++        signal: controller.signal,
++        onProgress: evt => {
++          for (const key of pending.keys()) {
++            this.wants.get(key)?.onProgress.forEach(reader => reader.onProgress(evt))
++          }
++        }
++      })
++    } catch (err) {
++      if (!controller.signal.aborted) {
++        this.log.error('error sending wantlist to peer %p - %e', peerId, err)
++      }
++    } finally {
++      peer.active = undefined
++      if (peer.dirty && this.peers.get(peerId) === peer) {
++        peer.dirty = false
++        void this.flush(peerId, peer, false)
++      }
++    }
++  }
++
+   private async sendMessagesDebounced (): Promise<void> {
+     await this.sendingMessages?.promise
++    this.scheduleSend()
++  }
+
++  private scheduleSend (): void {
+     // broadcast changes
+     clearTimeout(this.sendMessagesTimeout)
+     this.sendMessagesTimeout = setTimeout(() => {
++      if (this.lifetime != null) {
++        for (const [peerId, peer] of this.peers) {
++          if (peer instanceof ReceivingPeer) {
++            void this.flush(peerId, peer, false)
++          }
++        }
++        return
++      }
+       void this.sendMessages()
+         .catch(err => {
+           this.log('error sending messages to peers - %e', err)
+@@ -375,6 +508,11 @@ export class WantList extends TypedEventEmitter<WantListEvents> implements Start
+   async receivedBlock (cid: CID, options: ProgressOptions<BitswapNotifyProgressEvents> & AbortOptions): Promise<void> {
+     const cidStr = uint8ArrayToString(cid.multihash.bytes, 'base64')
+
++    // A completed storage write has no request identity. It can belong to a
++    // previous read while a fresh miss for the same CID is already pending.
++    if (this.lifetime != null) {
++      return
++    }
+     const entry = this.wants.get(cidStr)
+
+     if (entry == null) {
+@@ -448,6 +586,10 @@ export class WantList extends TypedEventEmitter<WantListEvents> implements Start
+       if (entry == null) {
+         continue
+       }
++      if (this.lifetime != null) {
++        this.retire(cidStr, entry)
++        continue
++      }
+
+       // since we received the block, flip the cancel flag to send cancels to
+       // any peers on the next message sending iteration, this will remove it
+@@ -480,6 +622,14 @@ export class WantList extends TypedEventEmitter<WantListEvents> implements Start
+    * Invoked when the network topology notices a new peer that supports Bitswap
+    */
+   async peerConnected (peerId: PeerId): Promise<void> {
++    if (this.lifetime != null) {
++      if (!this.lifetime.signal.aborted && !this.peers.has(peerId)) {
++        const peer = new ReceivingPeer()
++        this.peers.set(peerId, peer)
++        await this.flush(peerId, peer, true)
++      }
++      return
++    }
+     const sentWants = new Set<string>()
+     const message = new QueuedBitswapMessage(true)
+
+@@ -529,14 +679,22 @@ export class WantList extends TypedEventEmitter<WantListEvents> implements Start
+    * disconnected
+    */
+   peerDisconnected (peerId: PeerId): void {
++    const peer = this.peers.get(peerId)
+     this.peers.delete(peerId)
++    if (peer instanceof ReceivingPeer) {
++      peer.active?.controller.abort()
++    }
+   }
+
+   start (): void {
+-
++    if (this.lifetime?.signal.aborted === true) {
++      this.lifetime = new AbortController()
++      setMaxListeners(Infinity, this.lifetime.signal)
++    }
+   }
+
+   stop (): void {
++    this.lifetime?.abort()
+     this.peers.clear()
+     clearTimeout(this.sendMessagesTimeout)
+   }
