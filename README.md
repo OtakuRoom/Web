@@ -24,11 +24,12 @@ layout, trust boundaries and isolated test paths.
 
 **Workshop** and **Settings** each remember their last page while you
 stay in this tab. From the reader, use **More → Settings**. Select
-**Workshop** to return to the scene. The in-page Back button follows the
-current section. Browser Back follows the order of your visits. Selecting
-the current section again opens its start page. Signing out or switching
-accounts clears the parked pages and their filters. Public visit history
-and the watchlist belong to this browser profile.
+**Workshop** to return to the scene. Both the in-page and browser Back
+buttons follow the active section's own navigation history. At its start
+page, browser Back may leave the app rather than return to another section.
+Selecting the current section again opens its start page. Signing out or
+switching accounts clears the parked pages and their filters. Public visit
+history and the watchlist belong to this browser profile.
 
 The standard build previews configured public catalogs. The production reader
 includes the native decoder and uses the fixed signed Operation. It requires
@@ -43,10 +44,15 @@ The account service uses only the signed `user_server.web_peer_id` and
 sending the request. Without a valid Web endpoint it cannot sign in or create
 an account. The client offers no top-ups, vouchers or rewards for sharing.
 
-Opening a scene, following a link or refreshing a tab does not buy content.
-**Read using coins** requests access to the scene. A video or file may need
-a separate confirmation. The service determines each charge and returns the
-cost in its receipt. There is no advance price quote. A slideshow starts
+An explicit selection of a verified ordinary image or text scene (such as
+opening its card or deliberately moving to the next scene) can request access
+and incur a charge without a separate scene confirmation. Opening a scene
+address or share link directly, refreshing, going Back or Forward, or
+restoring a tab's page does not start a new purchase. When manual scene
+confirmation is shown, **Read using coins** requests access. Video and
+attachment scenes retain scene confirmation; separately charged files or
+playback require separate confirmation. The service determines each charge
+and returns the cost in its receipt. There is no advance price quote. A slideshow starts
 with unlocked content only. To allow further scene purchases, explicitly opt
 in for that run and review the maximum number of scenes shown. This consent
 does not cover attachments. See the reading recovery section below
@@ -57,17 +63,21 @@ before leaving a tab with an unresolved purchase.
 正式阅读构建包含原生解码器，使用固定的签名 Operation 和正常的账号授权。
 
 “创意工坊”和“设置”各自保留当前标签页中的浏览位置。阅读时从“更多”进入“设置”，
-再点“创意工坊”可回到原场景。页面内的返回按钮沿当前栏目的路径逐级返回，
-浏览器后退按访问顺序返回。再次点选已选中的栏目可回到该栏首页。
-换号或退出登录会清除暂存的页面和筛选。公开访问记录和关注列表由本浏览器配置文件共享。
+再点“创意工坊”可回到原场景。页面内返回与浏览器后退均沿当前栏目的路径逐级返回，
+在该栏首页使用浏览器后退可能离开应用，而不会返回另一栏的旧页面。
+再次点选已选中的栏目可回到该栏首页。换号或退出登录会清除暂存的页面和筛选。
+公开访问记录和关注列表由本浏览器配置文件共享。
 
 首次成功登录可能创建真实临时账号。也可用 App 的私密登录 ID 恢复原账号和钱包，
 请妥善保管。首次登录中断时，网页会核对创建记录和已认证的节点身份，不会擅自新建钱包。
 账号服务只使用签名 Operation 指定的独立 Web 节点。连接首选 WSS，发送请求前可尝试
 WebTransport。缺少有效端点时无法登录或创建账号。网页不提供充值、兑换券或分享奖励。
 
-打开场景、访问分享链接或刷新页面均不自动购买。选择“使用金币阅读”才会请求场景授权。
-播放视频或读取附件可能需要另行确认。服务端不提供购买前报价，实际费用以认证回执为准。
+主动选择已验证的普通图片或文字场景（例如点击场景卡片或明确切换到下一场景）可直接请求授权，
+可能产生费用，无需另行确认场景。直接打开场景地址或分享链接、刷新、前进后退或恢复栏目页面
+不会发起新的购买。出现手动确认时，选择“使用金币阅读”请求场景授权。
+视频或附件场景仍须确认场景授权；单独计费的文件或播放需要另行确认。
+服务端不提供购买前报价，实际费用以认证回执为准。
 幻灯播放默认只展示已解锁内容。允许本次自动消费前，请查看最多购买的场景数。
 这项同意不包含附件。消费结果未明时，请保留原标签页，参阅下文的恢复阅读说明。
 
@@ -246,8 +256,8 @@ select **Jump**. Canceling a drag leaves your reading position unchanged.
 The reading position binds to the signed edition and includes the current
 page, layout, zoom and relative position when available. A video can resume
 paused at the last recorded time and speed. Reopening a page still requires
-access to the same account, publication and scene version. Check any new
-charge before confirming.
+access to the same account, publication and scene version. A restored
+location is not consent to a new purchase.
 Only the latest scene in each album survives a reload. This tab can also
 remember earlier scenes until the album’s reading record changes elsewhere.
 The saved position contains no media, authorization keys or volume settings.
@@ -379,7 +389,7 @@ live advertisements.
 选择位置后点“跳转”。取消拖动会保留原位置。
 
 阅读位置会关联已核验签名的版本，并在可用时保存页码、阅读布局、缩放和页内位置。视频可按上次记录的时间和倍速暂停。
-再次打开时，需要同一账户取得对应发布路径和场景版本的授权。如需再次付费，请先核对提示。
+再次打开时，需要同一账户取得对应发布路径和场景版本的授权。恢复阅读位置不代表同意新的购买。
 刷新后每本相册仅保留最近一个场景的位置。当前标签页还可恢复之前的场景，其他标签页更新这本相册的阅读记录后会失效。
 阅读位置中不保存媒体、密钥或音量。
 
