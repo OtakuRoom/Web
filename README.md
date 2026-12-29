@@ -576,10 +576,11 @@ require two distinct SHA-256 certificate hashes. When both transports are
 advertised, the browser tries at most two WSS routes to leave time for
 WebTransport. After a disconnect the browser checks for fresh addresses,
 limiting Pin lookups to one per 30 seconds. Each project anchor can add one
-background peer for block discovery. Operation reads wait up to
-five seconds for Pin before continuing with normal Bitswap discovery. Public
-bootstrap peers, IPNS verification and CID checks remain in place. Isolated
-fixtures skip both project lookups.
+background peer for block discovery. Once the browser verifies the Operation
+record, it requests the body through Bitswap without waiting for Pin. Peers
+that connect later can still supply blocks within the original 30-second
+read deadline. Public bootstrap peers, IPNS verification and CID checks
+remain in place. Isolated fixtures skip both project lookups.
 
 The local Vite preview can exercise this same HTTP header by setting
 `OTAKU_TEST_CSP=true`. For an isolated native test build, set

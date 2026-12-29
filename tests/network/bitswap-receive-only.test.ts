@@ -130,3 +130,125 @@ it.each([false, true])('receives mixed messages without disclosing cached blocks
   expect(transport.unregister).toHaveBeenCalledOnce()
   expect(transport.unregister).toHaveBeenCalledWith('fixture')
 })
+
+// Let reads register before flushing sends. Keep the clock still between a
+// reply and the next read so delayed cleanup cannot mask a lost request.
+async function flushWants() {
+  await vi.advanceTimersByTimeAsync(0)
+  await vi.runOnlyPendingTimersAsync()
+}
+
+it.each(['clear', 'restart'])('requests the same block again immediately after %s', async reset => {
+  const client = new NetworkClient()
+  const path = small.cid.toString()
+  const offline = {offset: 0, length: 1, offline: true}
+  async function answer(index: number) {
+    await flushWants()
+    expect(transport.messages()).toHaveLength(index + 1)
+    expect(transport.messages()[index]).toMatchObject({
+      wantlist: {entries: [{cid: small.cid.bytes, wantType: 'WantBlock', cancel: false}]},
+      blocks: [], blockPresences: [],
+    })
+    transport.receive({blocks: [small], wantlist})
+  }
+  async function read(index: number) {
+    const [bytes] = await Promise.all([client.readFile(path, {maxBytes: 1}), answer(index)])
+    expect(bytes).toEqual(small.data)
+  }
+
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+  try {
+    await client.start()
+    await read(0)
+    await expect(client.readFileRange(path, offline)).resolves.toEqual(small.data)
+    if (reset === 'clear') client.clearMediaCache()
+    else {
+      await client.stop()
+      await client.start()
+    }
+    await expect(client.readFileRange(path, offline)).rejects.toMatchObject({name: 'BlockNotFoundWhileOfflineError'})
+    await read(1)
+    await vi.runOnlyPendingTimersAsync()
+    expect(transport.messages()).toHaveLength(2)
+  } finally {
+    await client.stop()
+    vi.useRealTimers()
+  }
+})
+
+it('keeps a second reader when the first aborts before the request stream closes', async () => {
+  const client = new NetworkClient()
+  const path = small.cid.toString()
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const dial = transport.dialProtocol
+  transport.dialProtocol = async () => ({...await dial(), close: () => held})
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+  try {
+    await client.start()
+    const cancel = new AbortController()
+    const first = client.readFile(path, {maxBytes: 1, signal: cancel.signal})
+    const aborted = expect(first).rejects.toMatchObject({name: 'AbortError'})
+    await flushWants()
+    expect(transport.send).toHaveBeenCalledOnce()
+
+    const received = vi.fn()
+    const second = client.readFile(path, {maxBytes: 1}).then(received, received)
+    await vi.advanceTimersByTimeAsync(0)
+    cancel.abort()
+    transport.receive({blocks: [small], wantlist})
+    await vi.advanceTimersByTimeAsync(0)
+    release()
+    await vi.runOnlyPendingTimersAsync()
+    await aborted
+    expect(received).toHaveBeenCalledWith(small.data)
+    await second
+    expect(transport.send).toHaveBeenCalledOnce()
+  } finally {
+    release()
+    await client.stop()
+    vi.useRealTimers()
+  }
+})
+
+it.each(['clear', 'cancel one'])('drops stale wants during a held dial after %s', async action => {
+  const client = new NetworkClient()
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const dial = transport.dialProtocol
+  transport.dialProtocol = vi.fn(async () => {
+    await held
+    return dial()
+  })
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+  try {
+    await client.start()
+    const cancel = new AbortController()
+    const first = client.readFile(small.cid.toString(), {maxBytes: 1, signal: cancel.signal})
+    const aborted = expect(first).rejects.toMatchObject({name: 'AbortError'})
+    const readOther = () => client.readFile(missing.cid.toString(), {maxBytes: 1})
+    const joint = action === 'cancel one' ? readOther() : undefined
+    await flushWants()
+    if (joint) cancel.abort()
+    else client.clearMediaCache()
+    await aborted
+    async function answerOther() {
+      await flushWants()
+      expect(transport.send).not.toHaveBeenCalled()
+      expect(transport.dialProtocol).toHaveBeenCalledOnce()
+      release()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(transport.messages()).toMatchObject([{
+        wantlist: {entries: [{cid: missing.cid.bytes, cancel: false}]},
+        blocks: [], blockPresences: [],
+      }])
+      transport.receive({blocks: [missing], wantlist})
+    }
+    const [bytes] = await Promise.all([joint ?? readOther(), answerOther()])
+    expect(bytes).toEqual(missing.data)
+  } finally {
+    release()
+    await client.stop()
+    vi.useRealTimers()
+  }
+})

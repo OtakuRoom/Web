@@ -2,7 +2,7 @@ import type { HeliaWithLibp2p } from '@helia/libp2p/light'
 import { peerIdFromString } from '@libp2p/peer-id'
 import type { Multiaddr } from '@multiformats/multiaddr'
 import { CID } from 'multiformats/cid'
-import { abortScope, waitFor } from './abort-scope'
+import { abortScope } from './abort-scope'
 import { browserAddresses } from './browser-addresses'
 
 const pin = peerIdFromString('12D3KooWFhSEiH4U5EzsEXgAuVkvhnG4V4QSDi8rFpRqFwAh997J')
@@ -69,9 +69,9 @@ async function findProvider(network: Network, cid: CID, lifetime: AbortSignal) {
   }
 }
 
-/** Begin independent routing hints. Only a short Pin wait is on the Operation path. */
+/** Refresh optional Pin discovery in the node's lifetime without delaying Bitswap reads. */
 export function startProjectPeering(network: Network, lifetime: AbortSignal) {
-  let pending: Promise<void> | undefined
+  let pending = false
   let nextLookup = 0
   let reconnect: ReturnType<typeof setTimeout> | undefined
 
@@ -81,9 +81,10 @@ export function startProjectPeering(network: Network, lifetime: AbortSignal) {
       link.status === 'open' && browserAddresses(pin, [link.remoteAddr]).length > 0)
     if (connected) return
     nextLookup = Date.now() + 30_000
-    pending = findPin(network, lifetime).catch(() => {
+    pending = true
+    void findPin(network, lifetime).catch(() => {
       // Pin is optional. The normal verified Bitswap path remains available.
-    }).finally(() => { pending = undefined })
+    }).finally(() => { pending = false })
   }
 
   if (!lifetime.aborted) {
@@ -103,20 +104,5 @@ export function startProjectPeering(network: Network, lifetime: AbortSignal) {
     }
   }
 
-  return async (signal: AbortSignal) => {
-    signal.throwIfAborted()
-    lifetime.throwIfAborted()
-    refresh()
-    if (!pending) return
-    const grace = abortScope(5_000, signal, lifetime)
-    try {
-      await waitFor(pending, grace.signal)
-    } catch (error) {
-      signal.throwIfAborted()
-      lifetime.throwIfAborted()
-      if (!grace.signal.aborted) throw error
-    } finally {
-      grace.dispose()
-    }
-  }
+  return refresh
 }

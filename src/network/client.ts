@@ -109,7 +109,7 @@ export class NetworkClient {
   private lifetime = new AbortController()
   private starting?: Promise<void>
   private stopping?: Promise<void>
-  private waitForPin?: ReturnType<typeof startProjectPeering>
+  private refreshPin?: ReturnType<typeof startProjectPeering>
 
   private head?: Head
   private published?: {endpoint?: ReturnType<typeof operationEndpoint>}
@@ -169,7 +169,7 @@ export class NetworkClient {
     }
     await this.node.start()
     signal.throwIfAborted()
-    if (!isolated) this.waitForPin = startProjectPeering(this.node.libp2p, signal)
+    if (!isolated) this.refreshPin = startProjectPeering(this.node.libp2p, signal)
     const attempts = await Promise.allSettled(addresses.map(async address => {
       const dial = abortScope(10_000, signal)
       try {
@@ -188,7 +188,7 @@ export class NetworkClient {
     if (this.stopping) return this.stopping
     this.lifetime.abort()
     this.clearMediaCache()
-    this.waitForPin = undefined
+    this.refreshPin = undefined
     const running = this.starting ?? Promise.resolve()
     this.stopping = running.then(async () => { await this.node?.stop() }, () => {
       // Failed starts already stop the node and report the error to their callers.
@@ -233,8 +233,8 @@ export class NetworkClient {
         } else {
           observed = peerHead
         }
-        await this.waitForPin?.(request)
         request.throwIfAborted()
+        this.refreshPin?.()
         const bytes = await this.readFile(observed.path, {maxBytes: 1024 ** 2, signal: request, [policyRead]: true})
         request.throwIfAborted()
         if (observed !== this.head) throw new Error('Operation changed during the read.')
