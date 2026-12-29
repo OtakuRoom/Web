@@ -39,6 +39,8 @@ test('local comparison performs no candidate reads and Back restores the origina
   await search.fill('Frame')
   await pages.selectOption('1')
   await similar(page).focus()
+  // Returning from page two can restart the original cover load before comparison begins.
+  await expect(page.locator('.album-info .cover .card-artwork[aria-busy="false"] img')).toBeInViewport()
   const before = await page.evaluate(() => ({ y: scrollY, reads: Reflect.get(window, 'reads') }))
   expect(before.reads).toContain('album')
   await similar(page).press('Enter')
