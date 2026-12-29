@@ -9,6 +9,7 @@ import { galleryWatchlist } from '../records/edition'
 import { favoriteSource, favoritesUnavailable, history as visits, type FavoriteEntry } from '../records/storage'
 import { categoryState, criteriaAvailable, galleryScope, useCategoryFilters } from './categoryFilters'
 import { useDirectory } from './directory'
+import { validTag } from './tags'
 import { rankedShelf, categories, emptyAlbumQuery, filterAlbums, filterAlbumsAsync, type AlbumEntry, type AlbumQuery, type Category, type CategoryKey } from './query'
 
 export const pageSize = 60
@@ -23,12 +24,17 @@ export function activeFilters(query: GalleryQuery, categoryPage = false) {
     Number(query.minRating > 1) + Number(!!query.minScenes || !!query.maxScenes)
 }
 
-export function initialQuery(route: LocationQuery, category?: Category | null, search = false, key?: CategoryKey): GalleryQuery {
+export function initialQuery(route: LocationQuery, category?: Category | null, search = false, key?: CategoryKey, scoped?: string): GalleryQuery {
   const model: GalleryQuery = emptyAlbumQuery()
   const state = viewState()
   // A reload may keep the same history entry while a deployment changes sources.
   const entry = (state?.galleryScope ?? '') === galleryScope.value ? state?.gallery : undefined
-  const saved = entry ?? (key && !route.q && !route.tag ? categoryState(key) : undefined)
+  // A shared tag takes precedence over an unrelated history entry. Only
+  // filters saved on this particular link may further narrow it on Back.
+  const linked = Object.hasOwn(route, 'tag')
+  const tag = route.tag
+  const saved = linked ? (typeof tag === 'string' && entry?.linkedTag === tag ? entry : undefined)
+    : entry ?? (key && !route.q ? categoryState(key) : undefined)
   if (saved && typeof saved === 'object') {
     const valid = (n: number) => Number.isSafeInteger(n) && n >= 0
     if (typeof saved.name === 'string') model.name = saved.name.slice(0, 8192)
@@ -46,16 +52,17 @@ export function initialQuery(route: LocationQuery, category?: Category | null, s
       const values = saved[key]
       if (values === undefined) continue
       if (Array.isArray(values) && values.length <= 8192 &&
-          values.every(value => typeof value === 'string' && value.length > 0 && value.length <= 512)) {
+          values.every(value => typeof value === 'string' && value.length > 0 && value.length <= 512 &&
+            (key === 'sources' || value === 'system:100' || validTag(value)))) {
         model[key] = [...values]
       } else model.invalidCriteria = true
     }
-  } else {
-    if (typeof route.q === 'string') model.name = route.q.slice(0, 160)
-    const tag = route.tag
-    if (typeof tag === 'string' && /^(?:system:\d{1,10}|source:[a-z0-9]{1,256}:[^:]{1,160})$/i.test(tag)) {
-      model.required = [tag]
-    }
+  }
+  if (typeof route.q === 'string') model.name = route.q.slice(0, 160)
+  if (linked) {
+    if (typeof tag !== 'string' || !validTag(tag, scoped) || (tag.startsWith('source:') && !scoped)) {
+      model.invalidCriteria = true
+    } else if (!model.required.includes(tag)) model.required.push(tag)
   }
   if (category !== undefined) model.category = category
   return model
@@ -173,7 +180,13 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
     const visible = new Map(views.map(view => [view.source, view.albums]))
     const previous = settled.value
     const retired = new Set(previous.views.filter(view => visible.get(view.source) !== view.albums).map(view => view.source))
-    if (retired.size) {
+    const before = previous.criteria
+    const changed = (['category', 'minRating', 'minScenes', 'maxScenes', 'scope', 'preset'] as const)
+      .some(key => before[key] !== criteria[key]) ||
+      (['sources', 'required', 'any', 'excluded'] as const).some(key =>
+        before[key].length !== criteria[key].length || before[key].some((value, i) => value !== criteria[key][i]))
+    if (changed) publish([])
+    else if (retired.size) {
       settled.value = { views, criteria: previous.criteria, matches: previous.matches.filter(row => !retired.has(row.source)) }
     }
     void filterAlbumsAsync(rows, criteria, task.signal, preset).then(result => {
@@ -245,10 +258,8 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
   onBeforeUnmount(() => {
     life.abort()
     const permitted = previewSourceNames()
-    if (entries.value.length && entries.value.length <= 4000 &&
-        shown.value.every(row => permitted.includes(row.source.sourceName))) {
-      saveDirectory(path, shown.value)
-    }
+    const allowed = shown.value.every(row => permitted.includes(row.source.sourceName))
+    saveDirectory(path, allowed ? shown.value : [], verified.value)
   })
   return { ...directory, shown, sources, verified, canAct, currentPublication, invalidate, query, entries, results, deferred, accept, interact,
     ...presets, missingCriteria, applied, shelf, updates, filtering, searchFailed, retrySearch }
