@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { catalogModule, serveCatalog } from './catalog-fixture'
-import { albumPath, fixtureModule, purchases, scenePath } from './reader-actions'
+import { expectAccountWithoutResume, albumPath, fixtureModule, purchases, scenePath } from './reader-actions'
 
 const workshop = (page: Page) => page.locator('.site-nav').getByRole('link', { name: '创意工坊' })
 const settings = (page: Page) => page.locator('.site-nav').getByRole('link', { name: '设置' })
@@ -217,10 +217,9 @@ test('a switch in another browser tab retires history filters, resume and a prev
   await expect(frame).toBeInViewport()
   await expect(account(page)).toHaveAttribute('title', 'test-user')
   await page.locator('.reader-balance').click()
-  await expect(page.locator('.profile')).toContainText('test-user')
+  await expectAccountWithoutResume(page, scenePath())
   const profile = page.url()
   const resume = page.locator('.resume-link a')
-  await expect(resume).toHaveAttribute('href', scenePath())
   expect(await purchases(page)).toBe(1)
   await workshop(page).click()
   await expect(page).toHaveURL('/')

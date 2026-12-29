@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { prepareCatalog } from './app-catalog'
-import { albumPath, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath } from './reader-actions'
+import { expectAccountWithoutResume, openReaderHistory, albumPath, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath } from './reader-actions'
 import { fixtureSigner } from './reader-fixture'
 
 const key = 'otakuroom-last-read-v1:"test-user"'
@@ -14,7 +14,7 @@ async function reloadEntry(page: Page) {
 }
 
 for (const origin of ['/', '/account', '/history']) {
-  test('Continue reading from ' + origin + ' checks the signed edition before entering the reader', async ({ page }) => {
+  test('Continue reading after opening ' + origin + ' checks the signed edition before entering the reader', async ({ page }) => {
     await page.setViewportSize(origin === '/account' ? { width: 1440, height: 900 } : { width: 390, height: 844 })
     const catalog = await prepareCatalog(page)
     const edition = { identity: 'edition-0', signer: CID.parse(catalog.sourceName, base36).toString(), version: 1 }
@@ -26,8 +26,12 @@ for (const origin of ['/', '/account', '/history']) {
       if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(saved))
     }, { key, saved })
     await page.goto(origin)
-    const entry = origin === '/' ? '/history' : origin
-    if (origin === '/') {
+    const entry = '/history'
+    if (origin === '/account') {
+      await expectAccountWithoutResume(page, catalog.scene)
+      await page.locator('.site-nav a[href="/"]').click()
+    }
+    if (origin !== '/history') {
       await expect(page.locator('.source-grid a')).toHaveText(catalog.titles.slice(0, 6))
       await expect(page.locator('.resume-link')).toHaveCount(0)
       await expect(page).toHaveURL('/')
@@ -66,7 +70,7 @@ test('admitted resume survives a later progress event and manual scene changes',
   await page.getByTestId('confirm-scene').click()
   const image = page.locator('.reader-action img')
   await expect(image).toBeVisible()
-  await page.locator('.reader-balance').click()
+  await openReaderHistory(page)
   const resume = page.locator('.resume-link a')
   await expect(resume).toHaveAttribute('href', catalog.scene)
   await resume.click()

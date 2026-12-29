@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { CID } from 'multiformats/cid'
 import { album } from '../../src/content/schema/scene-access.static.js'
 import { prepareCatalog } from './app-catalog'
-import { fixtureCid, ordinaryScene, purchases } from './reader-actions'
+import { expectAccountWithoutResume, fixtureCid, ordinaryScene, purchases } from './reader-actions'
 
 async function prepareAttachments(page: Page, video?: Buffer, names = ['first.txt', video ? 'second.mp4' : 'second.txt']) {
   const book = await prepareCatalog(page, { fixed: 'single' })
@@ -235,7 +235,7 @@ test('a fully authorized attachment keeps its retry offline without another purc
   await page.getByTestId('confirm-attachment').click()
   await expect(page.locator('.reader-text')).toContainText('second.txt')
   await page.locator('.reader-balance').click()
-  await expect(page.locator('.resume-link a')).toHaveAttribute('href', catalog.scene)
+  await expectAccountWithoutResume(page, catalog.scene)
   await offline(page, true)
   await page.goBack()
   const reload = page.getByRole('button', { name: '重新加载内容' })
@@ -281,7 +281,7 @@ for (const action of ['retry', 'skip']) {
     await expect.poll(async () => (await progress(page))?.viewport?.hint.action).toBe('1')
     await expect.poll(async () => (await progress(page))?.viewport?.hint.y).toBeGreaterThan(.3)
     await page.locator('.reader-balance').click()
-    await expect(page.locator('.resume-link a')).toHaveAttribute('href', catalog.scene)
+    await expectAccountWithoutResume(page, catalog.scene)
     const saved = await progress(page)
     await offline(page, true)
     await page.goBack()
@@ -350,7 +350,7 @@ test('a mixed directory keeps the saved video position when format support is lo
   const visit = await bookmarkVideo(page)
   const { catalog, video } = visit
   await page.locator('.reader-balance').click()
-  await expect(page.locator('.resume-link a')).toHaveAttribute('href', catalog.scene)
+  await expectAccountWithoutResume(page, catalog.scene)
   const saved = await progress(page)
 
   // Only the format probe changes. The same scene, file tree and grants are still valid.
@@ -367,7 +367,7 @@ test('a mixed directory keeps the saved video position when format support is lo
   expect(await purchases(page)).toBe(2)
 
   await page.locator('.reader-balance').click()
-  await expect(page.locator('.resume-link a')).toHaveAttribute('href', catalog.scene)
+  await expectAccountWithoutResume(page, catalog.scene)
   expect(await progress(page)).toEqual(saved)
   await page.evaluate(original => { HTMLMediaElement.prototype.canPlayType = original }, probe)
   await page.goBack()

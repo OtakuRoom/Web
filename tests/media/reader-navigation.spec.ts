@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
-import { fixtureCid, fixtureModule, ordinaryScene, purchases, scenePath, sourceName } from './reader-actions'
+import { expectAccountWithoutResume, fixtureCid, fixtureModule, ordinaryScene, purchases, scenePath, sourceName } from './reader-actions'
 
 const pageSlider = (page: Page) => page.getByRole('slider', { name: '页码' })
 const progressSlider = (page: Page) => page.getByRole('slider', { name: '阅读进度' })
@@ -279,7 +279,7 @@ test.describe('long reader navigation', () => {
     await centerAndSave(page, 64, .5625)
     await ledger()
     await page.locator('.reader-balance').click()
-    await expect(page.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+    await expectAccountWithoutResume(page, scenePath())
     await page.goBack()
     await centerAndSave(page, 64, .5625)
     await slider.press('End')
@@ -426,7 +426,7 @@ test.describe('waterfall progress', () => {
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())))))
     })
     await page.locator('.reader-balance').click()
-    await expect(page.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+    await expectAccountWithoutResume(page, scenePath())
     await expect.poll(() => saved(page)).toMatchObject({ action: 'sheet_8' })
     await page.goBack()
     await centerAndSave(page, 8, .5)

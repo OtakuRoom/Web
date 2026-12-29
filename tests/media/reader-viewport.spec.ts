@@ -3,7 +3,7 @@ import { generateKeyPairFromSeed } from '@libp2p/crypto/keys'
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { holdVisit } from './visit-lock'
-import { albumPath, fixtureCid, fixtureModule, purchases, scenePath, sourceName } from './reader-actions'
+import { expectAccountWithoutResume, openReaderHistory, albumPath, fixtureCid, fixtureModule, purchases, scenePath, sourceName } from './reader-actions'
 
 const key = 'otakuroom-last-read-v1:"test-user"'
 const signer = CID.parse(sourceName, base36).toString()
@@ -423,7 +423,7 @@ for (const mode of ['single', 'cascade'] as const) {
     await expect.poll(() => center(page)).toEqual(point)
     await expect(page.locator('.reader-scale')).toHaveText(single ? '150%' : '100%')
     await page.locator('.reader-balance').click()
-    await expect(page.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+    await expectAccountWithoutResume(page, scenePath())
     await page.goBack()
     await expect.poll(() => center(page)).toEqual(point)
     expect(ledger).toEqual(['buy_scene', 'buy_scene'])
@@ -454,13 +454,53 @@ for (const change of ['publication', 'signer', 'edition', 'scene', 'version', 'k
   })
 }
 
+for (const width of [390, 1440]) {
+  test('signed account omits a reading shortcut and preserves the reader on Back at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+    const { ledger } = await open(page, 'single', [320, 1080, 420, 680])
+    await page.locator('.scene-reader').press('=')
+    const saved = await committed(page, 'single', 1.25)
+    await expect.poll(() => center(page)).toMatchObject({ page: '1' })
+    const point = (await center(page))!
+    const balance = page.locator('.reader-balance')
+    await balance.press('Enter')
+    await expect(page).toHaveURL(/\/account(?:[?#]|$)/)
+    await expect(page.locator('.account-links .profile')).toContainText('test-user')
+    for (const place of ['security', 'invitations', 'gifts', 'switch-user']) {
+      await expect(page.locator('.account-links [data-place="' + place + '"]')).toBeVisible()
+    }
+    await expect(page.locator('.resume-link')).toHaveCount(0)
+    expect(await progress(page)).toMatchObject({ path: saved.path, viewport: { hint: saved.viewport.hint } })
+    expect(ledger).toEqual(['buy_scene'])
+    await page.goBack()
+    await expect(page).toHaveURL(scenePath())
+    await expect(balance).toBeVisible()
+    await expect.poll(() => center(page)).toMatchObject({
+      page: point.page, x: expect.closeTo(point.x, 2), y: expect.closeTo(point.y, 2),
+    })
+    await expect.poll(() => progress(page)).toMatchObject({ path: scenePath(), viewport: { hint: saved.viewport.hint } })
+    expect(ledger).toEqual(['buy_scene'])
+    // The original explicit History entry is still available in the same account.
+    await page.locator('.reader-options').click()
+    await page.getByRole('dialog').locator('a[href="/history"]').click()
+    const resume = page.locator('.resume-link a')
+    await expect(resume).toHaveAttribute('href', scenePath())
+    await resume.press('Enter')
+    await expect(page).toHaveURL(scenePath())
+    await expect.poll(() => center(page)).toMatchObject({
+      page: point.page, x: expect.closeTo(point.x, 2), y: expect.closeTo(point.y, 2),
+    })
+    expect(ledger).toEqual(['buy_scene'])
+  })
+}
+
 test('a live reader drops its paid page and reading mode when a second tab changes the account', async ({ page, context }) => {
   const { authorize } = await open(page)
   await page.locator('.scene-reader').press('=')
   const saved = await committed(page, 'single', 1.25)
   const peer = await context.newPage()
   await peer.goto('/account')
-  await expect(peer.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+  await expectAccountWithoutResume(peer, scenePath())
   expect(await peer.evaluate(async () => {
     const { accountSession } = await import('/src/account/browser.ts' as string)
     return accountSession.signIn('z'.repeat(32))
@@ -566,8 +606,8 @@ test('clearing in another tab supports Undo and stops later turns from recreatin
   await page.clock.runFor(1500)
   expect(await progress(page)).toBeNull()
   await page.locator('.reader-balance').click()
-  await expect(page).toHaveURL(/\/account/)
-  await expect(page.locator('.resume-link')).toHaveCount(0)
+  await expectAccountWithoutResume(page)
+  expect(await progress(page)).toBeNull()
   await page.goto(scenePath())
   await expect(page.getByTestId('confirm-scene')).toBeEnabled()
   expect(await progress(page)).toBeNull()
@@ -786,7 +826,7 @@ test('a peer removes the active tab’s memory-only position after a quota failu
     }
   }, key)
   const { ledger } = await open(page, 'single', [320, 1080, 420, 680])
-  await page.locator('.reader-balance').click()
+  await openReaderHistory(page)
   await expect(page.locator('.resume-link a')).toHaveAttribute('href', scenePath())
   expect(await progress(page)).toBeNull()
   const peer = await context.newPage()
@@ -852,7 +892,7 @@ for (const transition of ['rotation', 'Back', 'covered Back', 'reload']) {
 
     if (transition.endsWith('Back')) {
       await page.locator('.reader-balance').click()
-      await expect(page.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+      await expectAccountWithoutResume(page, scenePath())
     } else if (transition === 'reload') await reload(page)
     await page.setViewportSize({ width: 844, height: 390 })
     if (transition === 'covered Back') await coverNextStage(page)
@@ -961,7 +1001,7 @@ for (const mode of ['left', 'right'] as const) {
         await page.locator('.reader-counter').click()
         await page.locator('.reader-thumb').nth(9).click()
         await expect.poll(async () => (await progress(page))?.viewport?.hint?.action).toBe('sheet_9')
-        await page.locator('.reader-balance').click()
+        await openReaderHistory(page)
         await expect(page.locator('.resume-link a')).toHaveAttribute('href', scenePath())
       }
 
@@ -1134,7 +1174,7 @@ for (const exit of ['account', 'reload', 'away', 'persisted', 'covered'] as cons
     const before = await committed(page, 'cascade')
     await panAndLeave(page, exit)
     if (exit === 'account' || exit === 'away') {
-      await expect(page.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+      await expectAccountWithoutResume(page, scenePath())
       await page.goBack()
       await expect(page).toHaveURL(scenePath())
     }
@@ -1155,7 +1195,7 @@ test('a tab leaving during a pan never overwrites a locked visit or overrides a 
   const peer = await context.newPage()
   await peer.setViewportSize(page.viewportSize()!)
   await peer.goto('/account')
-  await expect(peer.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+  await expectAccountWithoutResume(peer, scenePath())
   await page.bringToFront()
   const held = await holdVisit(peer)
   await panAndLeave(page, 'reload')
@@ -1186,7 +1226,7 @@ test('Back with a delayed history edit restores a fast pan', async ({ page }) =>
   const before = await committed(page, 'cascade')
   const held = await holdVisit(page)
   await panAndLeave(page, 'account')
-  await expect(page.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+  await expectAccountWithoutResume(page, scenePath())
   await held.queued()
   expect(await progress(page)).toEqual(before)
   await page.goBack()
