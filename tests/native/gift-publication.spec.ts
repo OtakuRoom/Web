@@ -261,8 +261,12 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     expect(await saved()).toEqual([first])
     await page.locator('.language select').selectOption('en')
     await page.goBack()
+    await expect(page).toHaveURL(base)
     await expect(card).toHaveCount(1)
-    await page.goBack()
+    // Reselecting Workshop retired the old branch. Enter the source from home
+    // instead of asking root Back to revive a discarded catalog visit.
+    await card.click()
+    await expect(page).toHaveURL(new URL('/source/view/'+network.sourceName,base).href)
     await expect(titles).toHaveText(['River revised','Garden'],{timeout:15_000})
     await titles.first().click()
     const update=page.getByRole('button',{name:'Update watchlist'})
