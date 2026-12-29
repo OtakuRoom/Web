@@ -4,6 +4,7 @@ import { sha256 } from 'multiformats/hashes/sha2'
 
 import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, purchases, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
 import { swipeReader } from './reader-touch'
+import { holdVisit } from './visit-lock'
 
 async function historyFromReader(page: Page) {
   await page.locator('.reader-options').click()
@@ -55,6 +56,118 @@ test('page controls stop at the scene boundary and navigation alone never spends
   await expect(page.locator('.reader-stage img')).toBeVisible()
   expect(await purchases(page)).toBe(2)
 })
+
+for (const delay of ['visible sample', 'history write'] as const) {
+  test('returning to a visible page preserves it before the ' + delay, async ({ page }) => {
+    const fixture = fixtureModule.replaceAll('actionNum:1', 'actionNum:2')
+      .replace("actions:[{id:'one',media:await image()}]", "actions:[{id:'one',media:await image()},{id:'two',media:await image()}]")
+      .replace("if(new TextDecoder().decode(body.sceneEncryptionData??body.attachmentEncryptionData)==='two')throw Error('fake response lost');", '')
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url())
+      if (url.origin === 'http://127.0.0.1:4179' || url.protocol === 'blob:') return route.continue()
+      return route.abort()
+    })
+    await page.route('**/src/app/runtime.ts*', route => route.fulfill({ contentType: 'text/javascript', body: fixture }))
+    await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'en'))
+    await page.goto(scenePath())
+    await confirmScene(page, 0)
+    const stage = page.locator('.reader-stage img')
+    const stored = () => page.evaluate(() => {
+      const row = JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"test-user"') ?? 'null')
+      return row?.viewport?.hint?.action ?? null
+    })
+    await expect(stage).toHaveAttribute('alt', 'Page 1')
+    await expect.poll(stored).toBe('one')
+
+    const lock = delay === 'history write' ? await holdVisit(page) : undefined
+    if (delay === 'visible sample') {
+      // Keep the app's queued callbacks pending, but let the browser actually
+      // paint the new image using the original frame scheduler.
+      await page.evaluate(() => {
+        const request = window.requestAnimationFrame.bind(window)
+        const cancel = window.cancelAnimationFrame.bind(window)
+        const pending = new Map<number, FrameRequestCallback>()
+        const released = new Map<number, number>()
+        let holding = true, id = 1_000_000_000
+        window.requestAnimationFrame = callback => {
+          if (!holding) return request(callback)
+          pending.set(++id, callback)
+          return id
+        }
+        window.cancelAnimationFrame = ticket => {
+          if (pending.delete(ticket)) return
+          const actual = released.get(ticket)
+          released.delete(ticket)
+          cancel(actual ?? ticket)
+        }
+        Reflect.set(window, 'readerNavFrames', {
+          paint: () => new Promise<void>(resolve => request(() => request(() => resolve()))),
+          queued: () => pending.size,
+          release() {
+            holding = false
+            for (const [key, callback] of pending) {
+              released.set(key, request(time => { released.delete(key); callback(time) }))
+            }
+            pending.clear()
+          },
+        })
+      })
+    }
+    const timeline: unknown[] = []
+    let lockReleased = false
+    try {
+      const next = page.getByRole('button', { name: 'Next image' })
+      await next.click()
+      await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
+      await expect(next).toBeDisabled()
+      await expect(stage).toHaveAttribute('alt', 'Page 2')
+      await stage.evaluate((image: HTMLImageElement) => image.decode())
+      if (lock) await lock.queued()
+      else await page.evaluate(() => Reflect.get(window, 'readerNavFrames').paint())
+      const geometry = await stage.evaluate((image: HTMLImageElement) => {
+        const rect = image.getBoundingClientRect()
+        const clip = image.closest('.reader-stage')!.getBoundingClientRect()
+        const left = Math.max(rect.left, clip.left), right = Math.min(rect.right, clip.right)
+        const top = Math.max(rect.top, clip.top), bottom = Math.min(rect.bottom, clip.bottom)
+        return {
+          visible: image.complete && image.naturalWidth > 0 &&
+            right - left >= 1 && bottom - top >= 1 &&
+            document.elementFromPoint((left + right) / 2, (top + bottom) / 2) === image,
+          queuedFrame: Reflect.get(window, 'readerNavFrames')?.queued() ?? 0,
+        }
+      })
+      expect(geometry.visible).toBe(true)
+      if (!lock) expect(geometry.queuedFrame).toBeGreaterThan(0)
+      expect(await stored()).toBe('one')
+      const waiting = await page.evaluate(async () => (await navigator.locks.query()).pending?.some(item => item.name === 'otakuroom-history'))
+      expect(waiting).toBe(!!lock)
+      timeline.push({ before: 'scene change', ...geometry, lockQueued: waiting, diskAction: await stored() })
+      await page.locator('.scene-reader').press('ArrowRight')
+      await expect(page).toHaveURL(scenePath('two'))
+      if (!lock) await page.evaluate(() => Reflect.get(window, 'readerNavFrames').release())
+      await expect(page.getByTestId('confirm-scene')).toBeVisible()
+      expect(await purchases(page)).toBe(1)
+      await page.getByRole('button', { name: 'Previous scene' }).press('Enter')
+      await expect(page).toHaveURL(scenePath())
+      await expect(page.locator('.reader-stage img')).toBeVisible()
+      timeline.push({ before: 'restored progress', diskAction: await stored(),
+        progress: await page.locator('.reader-progress').innerText(), purchases: await purchases(page) })
+      await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
+      await expect(stage).toHaveAttribute('alt', 'Page 2')
+      expect(await purchases(page)).toBe(1)
+      if (lock) {
+        await lock.finish()
+        lockReleased = true
+      }
+      await expect.poll(stored).toBe('two')
+      expect(await purchases(page)).toBe(1)
+    } finally {
+      if (lock && !lockReleased) await lock.finish()
+      if (!lock) await page.evaluate(() => Reflect.get(window, 'readerNavFrames')?.release())
+      await test.info().attach('scene-return-timeline', { body: JSON.stringify(timeline), contentType: 'application/json' })
+    }
+  })
+}
 
 test('RTL page keys and an actual touch tap followed by a native or simulated swipe reach only a purchase prompt', async ({browser, browserName})=>{
   const context=await browser.newContext({hasTouch:true,viewport:{width:390,height:844}})

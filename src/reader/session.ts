@@ -365,6 +365,14 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
     else if (!current.value && !leaving) activation.value++
   })
   const life = new AbortController()
+  function snapshotBeforeSceneChange() {
+    if (leaving) return
+    // The current scene may disappear before its queued history edit runs.
+    // Reuse the exact visit's tab-local exit hint; the new scene owns its grant.
+    leaving = 'exit'
+    try { snapshot?.() }
+    finally { leaving = undefined }
+  }
   function leave(event?: PageTransitionEvent) {
     leaving = event?.persisted ? 'freeze' : 'exit'
     // A child pagehide listener can run after stop has discarded its visit.
@@ -386,6 +394,7 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
   onScopeDispose(() => { life.abort(); leave() })
   return {
     phase, content, notice, allowed, repairing, confirm, retry, repair, visible, progress, cancelConsent, visitToken, savedViewport,
+    snapshotBeforeSceneChange,
     receiptFailed, savingReceipt, retryReceipt, awaitingDisplay, sceneOnly, attachmentCheck,
   }
 }

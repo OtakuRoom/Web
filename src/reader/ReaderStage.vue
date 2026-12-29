@@ -221,10 +221,17 @@ function pause() {
   children.get(props.index)?.pause()
 }
 function snapshot() {
-  if (props.track) checkpoint?.()
   const stage = el.value
-  const action = current.value?.id
-  if (!stage || !action) return
+  const item = current.value
+  const action = item?.id
+  if (!stage || !item || !action) return
+  // A selected frame can already be painted before its normal observer
+  // installs the checkpoint. The session still verifies actual visibility.
+  const node = frame.value
+  if (props.track && node && !props.blocked && !errors.has(props.index)) {
+    const hint = viewportAt(stage, node, action, props.direction, props.zoom)
+    if (hint) emit('progress', item, node, hint)
+  }
   const video = children.get(props.index)?.snapshot() ?? playback.get(action)
   if (props.track) {
     if (props.visitToken) keepSound(key, props.visitToken, action, video)

@@ -180,6 +180,7 @@ function schedule() {
       // Leaving the scene discards its only receipt retry. End this run even
       // if a delayed save later succeeds, so no further debit is automatic.
       if (props.visits || savingReceipt.value || receiptFailed.value) return stopSlides()
+      reader.snapshotBeforeSceneChange()
       plan.next = props.view.scenes[indexOfScene.value + 1]
       emit('change', plan.next)
     }
@@ -213,6 +214,7 @@ function presented(page: ReaderAction, element: Element, hint?: ViewportHint) {
 
 function changeScene(n: number) {
   if (n < 0 || n >= sceneCount.value || !allowed.value) return
+  if (n !== indexOfScene.value) reader.snapshotBeforeSceneChange()
   pause()
   overlay.value = undefined
   if (n === indexOfScene.value) return
