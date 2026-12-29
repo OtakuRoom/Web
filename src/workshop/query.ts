@@ -42,6 +42,7 @@ export function titleScore(query: string, title: string) {
 function titleMatcher(term: string) {
   const titleLimit = 240
   const left = [...term.slice(0, 160)].map(c => c.codePointAt(0))
+  const characters = new Set(left)
   const costs = new Uint16Array(titleLimit + 1)
   return (name: string) => {
     if (!term || name === term) return 100
@@ -50,7 +51,7 @@ function titleMatcher(term: string) {
     if (term.includes(name)) return 90
     const right = [...name.slice(0, titleLimit)].map(c => c.codePointAt(0))
     const length = Math.max(left.length, right.length)
-    if (Math.min(left.length, right.length) < .15 * length || !left.some(c => right.includes(c))) return 0
+    if (Math.min(left.length, right.length) < .15 * length || !right.some(c => characters.has(c))) return 0
     for (let j = 0; j <= right.length; j++) costs[j] = j
     for (let i = 0; i < left.length; i++) {
       let prior = costs[0]++

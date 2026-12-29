@@ -335,7 +335,9 @@ function backToAlbum() {
           <RouterLink v-if="eligible(item)" class="list-row result" :to="albumPath(item.album.ipfsHash, item.source.sourceName)"
                       @click.capture="checkLink($event, item)">
             <span dir="auto">{{ item.album.name }}</span>
-            <small class="ellipsis muted" dir="auto">{{ item.source.name || item.source.sourceName }}</small>
+            <small class="ellipsis muted" dir="auto">
+              {{ item.source.name && item.source.name.length <= 160 ? item.source.name : item.source.sourceName }}
+            </small>
           </RouterLink>
         </template>
         <RouterLink v-if="!comparing && album.name.length <= 160 && album.name.trim()" class="button tonal"
@@ -343,7 +345,6 @@ function backToAlbum() {
         <RouterLink v-else-if="!comparing" class="button tonal" to="/search">{{ gallery.search }}</RouterLink>
       </div>
       <div v-else-if="panel === 'scope'" class="stack">
-        <!-- Keep the current dialog when choosing a tag from Details. -->
         <template v-if="choice">
           <h3 dir="auto">{{ choice.name }}</h3>
           <RouterLink v-for="(to, i) in choice.targets" :key="to.path" class="button tonal" :to="to">

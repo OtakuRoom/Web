@@ -164,6 +164,12 @@ function random() {
   const choice = results.value[Math.floor(Math.random() * results.value.length)]
   if (choice) openPage(pathFor(choice))
 }
+function backToGallery() {
+  // A section opened directly may have no parent visit. Its fallback must
+  // retain even invalid public conditions until the reader clears them.
+  const { tag, q } = route.query
+  goBack(router.resolve({ path: route.path, query: { tag, q } }).fullPath)
+}
 function navigate(section?: Shelf, to?: number) {
   if (section === 'relevance' && !query.value.name.trim()) return
   const target = { path: route.path, query: { section, tag: linkedTag(), page: to && to > 1 ? to : undefined }, state: snapshot() }
@@ -288,7 +294,7 @@ watch(router.currentRoute, (to, from) => {
     </template>
     <div v-if="selected || results.length" ref="gridHead" tabindex="-1" class="grid-heading row"
          :class="{ 'sr-only': !selected && !overview && pageCount <= 1 }">
-      <button v-if="selected" type="button" class="icon-button" :aria-label="t.back" @click="goBack(route.path)"><Icon name="back" /></button>
+      <button v-if="selected" type="button" class="icon-button" :aria-label="t.back" @click="backToGallery"><Icon name="back" /></button>
       <h2>{{ titles[selected ?? applied.scope ?? 'all'] }}</h2>
       <span v-if="results.length || !(loading || partial || failed || offline)" class="muted">{{ results.length }}</span>
     </div>

@@ -108,6 +108,18 @@ test('sections and page links retain a required tag and invalid URLs stay closed
   }
 })
 
+test('cold section Back retains the original tag, including malformed conditions', async ({ page }) => {
+  await serveCatalog(page, await catalogModule([first]))
+  for (const query of ['tag=system:2', 'tag=', 'tag', 'tag=system:0&tag=system:2']) {
+    await page.goto(sourcePath + '?section=published&' + query)
+    await settled(page)
+    await page.locator('.grid-heading button').click()
+    await expect(page).toHaveURL(sourcePath + '?' + query)
+    await settled(page)
+    await expect(cards(page)).toHaveText(query === 'tag=system:2' ? ['星空物语'] : [])
+  }
+})
+
 test('revoking the signed head during a yielded comparison prevents late links', async ({ page }) => {
   const albums = [...first.albums, ...Array.from({ length: 128 }, (_, i) => '星空 ' + i)]
   const body = await catalogModule([{ ...first, albums }])
@@ -145,7 +157,7 @@ async function holdBatch(page: Page) {
   })
 }
 
-test('a pending tag filter retires cards and actions before the next batch', async ({ page }) => {
+for (const filter of ['category', 'tag']) test('a pending ' + filter + ' filter retires cards and actions before the next batch', async ({ page }) => {
   const albums = Array.from({ length: 4200 }, (_, i) => ({ name: 'Row ' + i, systemTagIds: [i === 4199 ? 2 : 0] }))
   await serveCatalog(page, await catalogModule([{ name: 'Atlas', albums }]))
   await page.goto('/search')
@@ -153,8 +165,11 @@ test('a pending tag filter retires cards and actions before the next batch', asy
   await expect(cards(page)).toHaveCount(60)
   await page.getByRole('button', { name: 'Advanced Search' }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('combobox', { name: 'Tag', exact: true }).selectOption('system:2')
-  await dialog.getByRole('button', { name: 'Add tag' }).click()
+  if (filter === 'category') await dialog.getByRole('button', { name: 'Manga' }).click()
+  else {
+    await dialog.getByRole('combobox', { name: 'Tag', exact: true }).selectOption('system:2')
+    await dialog.getByRole('button', { name: 'Add tag' }).click()
+  }
   await holdBatch(page)
   await dialog.getByRole('button', { name: 'Apply' }).press('Enter')
   await page.waitForFunction(() => Reflect.has(window, 'resumeBatch'))

@@ -181,9 +181,11 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
     const previous = settled.value
     const retired = new Set(previous.views.filter(view => visible.get(view.source) !== view.albums).map(view => view.source))
     const before = previous.criteria
-    const changed = (['sources', 'required', 'any', 'excluded'] as const).some(key =>
-      before[key].length !== criteria[key].length || before[key].some((value, i) => value !== criteria[key][i]))
-    if (changed || before.preset !== criteria.preset || before.scope !== criteria.scope) publish([])
+    const changed = (['category', 'minRating', 'minScenes', 'maxScenes', 'scope', 'preset'] as const)
+      .some(key => before[key] !== criteria[key]) ||
+      (['sources', 'required', 'any', 'excluded'] as const).some(key =>
+        before[key].length !== criteria[key].length || before[key].some((value, i) => value !== criteria[key][i]))
+    if (changed) publish([])
     else if (retired.size) {
       settled.value = { views, criteria: previous.criteria, matches: previous.matches.filter(row => !retired.has(row.source)) }
     }
