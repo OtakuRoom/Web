@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
-import { purchases } from './reader-actions'
+import { expectAccountWithoutResume, purchases } from './reader-actions'
 
 const settings = (page: Page) => page.locator('.site-nav').getByRole('link', { name: '设置' })
 const workshop = (page: Page) => page.locator('.site-nav').getByRole('link', { name: '创意工坊' })
@@ -174,8 +174,14 @@ for (const policy of ['withdraw', 'unavailable']) {
     await expect(frame).toBeInViewport()
     await expect(frame).toHaveJSProperty('naturalWidth', 864)
     await page.locator('.reader-balance').click()
-    const resume = page.locator('.resume-link a')
-    await expect(resume).toHaveAttribute('href', catalog.scene)
+    await expectAccountWithoutResume(page, catalog.scene)
+    // Preserve the real positive History eligibility before changing the policy.
+    const eligibleResume = () => page.evaluate(async () => {
+      const { resumeFor } = await import('/src/records/scope.ts' as string)
+      const { previewSourceNames } = await import('/src/app/runtime.ts' as string)
+      return resumeFor(previewSourceNames())?.path ?? null
+    })
+    await expect.poll(eligibleResume).toBe(catalog.scene)
     const profile = page.url()
     await settings(page).click()
     await expect(page).toHaveURL('/settings')
@@ -196,8 +202,10 @@ for (const policy of ['withdraw', 'unavailable']) {
     await expect.poll(() => page.evaluate(() => Reflect.get(window, 'lastPolicy'))).toBe(policy)
     await workshop(page).click()
     await expect(page).toHaveURL(profile)
-    await expect(page.locator('.profile')).toContainText('test-user')
-    await expect(resume).toHaveCount(0)
+    await expectAccountWithoutResume(page)
+    // The account deliberately has no resume card, so inspect the same real
+    // scoped History eligibility after the policy actually changed.
+    await expect.poll(eligibleResume).toBeNull()
     await back(page).click()
     await expect(page).toHaveURL(catalog.scene)
     await expect(page.getByRole('alert')).toHaveText('此内容暂时无法加载。')

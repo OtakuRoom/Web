@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CID } from 'multiformats/cid'
 import { base36 } from 'multiformats/bases/base36'
-import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, ordinaryScene, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
+import { expectAccountWithoutResume, albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, ordinaryScene, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
 
 // The checked-in two-second VP9 clip was generated with ffmpeg and has no audio.
 const sample = "await (await fetch('/tests/media/fixtures/colors-vp9.mp4')).blob()"
@@ -1220,7 +1220,7 @@ for (const exit of ['reload', 'account', 'persisted'] as const) {
       await confirmScene(page, 2)
       await page.getByRole('button', { name: 'Play using coins' }).press('Enter')
     } else if (exit === 'account') {
-      await expect(page.locator('.resume-link a')).toHaveAttribute('href', scenePath())
+      await expectAccountWithoutResume(page, scenePath())
       await page.goBack()
     }
     await expect.poll(() => videoSnapshot(video)).toMatchObject({ frame: 'blue', paused: true, seeking: false })

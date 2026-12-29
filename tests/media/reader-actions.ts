@@ -21,6 +21,22 @@ export const fixtureModule = runtime
 
 export const purchases = (page: Page) => page.evaluate(() => Number(localStorage.getItem('test-purchases') ?? 0))
 
+/** Account is not a second resume surface. Verify the existing signed-in page
+ * and, when requested, the same saved reading record independently of its UI. */
+export async function expectAccountWithoutResume(page: Page, scene?: string) {
+  await expect(page).toHaveURL(/\/account(?:[?#]|$)/)
+  await expect(page.locator('.account-links .profile')).toContainText('test-user')
+  await expect(page.locator('.resume-link')).toHaveCount(0)
+  if (scene) await expect.poll(() => page.evaluate(() =>
+    JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"test-user"') ?? '{}').path)).toBe(scene)
+}
+
+export async function openReaderHistory(page: Page) {
+  await page.locator('.reader-options').click()
+  await page.getByRole('dialog').locator('a[href="/history"]').click()
+  await expect(page).toHaveURL('/history')
+}
+
 export async function confirmScene(page: Page, before: number) {
   const read = page.getByRole('button', { name: 'Read using coins' })
   await expect(read).toBeEnabled()

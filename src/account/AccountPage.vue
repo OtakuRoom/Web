@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { useRoute } from 'vue-router'
-import { previewSourceNames } from '../app/runtime'
 import { t } from '../locales'
-import ResumeLink from '../records/ResumeLink.vue'
 import Icon from '../ui/Icon.vue'
 import AccountNotice from './AccountNotice.vue'
 import { labels } from './labels'
@@ -53,7 +51,6 @@ const route = useRoute()
           </RouterLink>
         </section>
       </nav>
-      <ResumeLink :names="previewSourceNames()" />
     </template>
   </div>
 </template>
@@ -67,5 +64,4 @@ a.list-row > :last-child { margin-inline-start: auto }
 .profile > div { flex: 1; min-width: 0 }
 .avatar { display: grid; place-items: center; flex: none; width: 56px; aspect-ratio: 1; background: var(--tonal); color: var(--on-tonal); border-radius: 50% }
 .profile .muted { font-size: .91rem }
-.account-card > :deep(.resume-link) { max-width: none }
 </style>
