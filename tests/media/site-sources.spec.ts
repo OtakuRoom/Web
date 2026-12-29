@@ -64,7 +64,7 @@ async function prepare(context: BrowserContext, settings: object, featured:strin
       if(cid!==albums[0].ipfsHash) throw Error('Unknown album')
       return {source,album:albums[0],scenes:[{identity:'one',ipfsHash:'${sceneId}',version:1,kind:0,actionNum:1,bookmark:'First page'}]}
     }
-    export async function loadSceneContent() {window.readAttempt=true;throw Error('No content access in this test')}
+    export async function loadSceneContent() {window.readAttempt=Number(window.readAttempt??0)+1;throw Error('No content access in this test')}
   `
   await context.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1' ? route.continue() : route.abort())
   if (signedIn) await context.route('**/fixture-account.js',route=>route.fulfill({contentType:'text/javascript',body:fixtureModule}))
@@ -459,13 +459,10 @@ test('a second Enter after adding a source cannot activate the selected paid sce
   await expect(target).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(sceneLink)
-  const confirm=page.getByRole('button',{name:'Read using coins'})
-  await expect(confirm).toBeEnabled()
-  await expect(confirm).not.toBeFocused()
-  await page.keyboard.press('Enter')
-  expect(await page.evaluate(()=>[!!Reflect.get(window,'readAttempt'),localStorage.getItem('test-purchases')])).toEqual([false,null])
-  await confirm.press('Enter')
+  // The earlier non-activating card was safe. This deliberate focused scene
+  // link can now begin ordinary reading; the synthetic loader itself cannot debit.
   await expect.poll(()=>page.evaluate(()=>!!Reflect.get(window,'readAttempt'))).toBe(true)
+  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
 })
 
 test.describe('overlapping touch controls',()=>{
@@ -730,13 +727,17 @@ test('Back in history reveals the selected visit even when it moved within a lon
   await page.reload()
   await page.locator('.saved-list summary').click()
   const link=page.locator('.saved-list a[href="'+sceneLink+'"]')
+  const attempted = () => page.evaluate(()=>[Number(Reflect.get(window,'readAttempt')??0),localStorage.getItem('test-purchases')])
   await link.evaluate(node=>node.scrollIntoView({block:'center'}))
+  expect(await attempted()).toEqual([0,null])
   await link.click()
-  await expect(page.locator('.reader-access button')).toBeVisible()
+  await expect(page.getByTestId('confirm-scene')).toBeEnabled()
+  await expect(page.locator('.reader-stage')).toHaveCount(0)
+  expect(await attempted()).toEqual([1,null])
   await page.goBack()
   await expect(link).toBeFocused()
   await expect(link).toBeInViewport()
-  expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBeNull()
+  expect(await attempted()).toEqual([1,null])
 })
 
 test('ordering subscriptions keeps the official shelf, hidden entries and current catalog',async({page,context})=>{

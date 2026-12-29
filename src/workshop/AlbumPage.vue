@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { accountRevision, accountState } from '../account/browser'
 import { albumPath, nativeShare } from '../app/links'
-import { goBack, previousPath, viewRevision } from '../app/navigation'
+import { browseControlsReady, goBack, previousPath, viewRevision } from '../app/navigation'
 import { canReadScenes, pendingPolicy, previewSourceNames, type PublicScene } from '../app/runtime'
 import UnavailablePage from '../app/UnavailablePage.vue'
 import { languageTag, locale, t, useLabels } from '../locales'
 import { labels as readerLabels } from '../reader/labels'
 import ReaderPage from '../reader/ReaderPage.vue'
+import { beginBrowse, beginBrowseRecord, isOrdinaryScene, revokeBrowse } from '../reader/browseIntent'
 import { albumEntry } from '../records/edition'
 import FollowButton from '../records/FollowButton.vue'
 import { useSceneHistory } from '../records/sceneHistory'
@@ -83,6 +84,12 @@ const view = computed(() => checkingResume.value || expired.value ? undefined : 
 const album = computed(() => view.value?.album)
 const entry = computed(() => album.value && albumEntry(album.value, undefined, view.value?.source.signedPath))
 const missing = computed(() => !!location.value?.scene && hinted.value === undefined)
+watch([phase, missing], ([status, absent]) => {
+  if (status === 'failed' || status === 'blocked' || (status === 'ready' && absent)) {
+    revokeBrowse()
+    void nextTick(browseControlsReady)
+  }
+})
 const reading = computed(() => route.name === 'scene')
 const displayed = shallowRef<PublicScene>()
 watch([reading, accountRevision], ([entered]) => { if (entered) displayed.value = undefined }, { flush: 'sync' })
@@ -127,24 +134,27 @@ function retry() {
 function replacePublication(to: string, sceneHistory: string | null = null) {
   // Vue Router merges state on replace, including when turning to another scene.
   const { path, query } = router.resolve(to)
-  void router.replace({ path, query, state: { resumePath: null, sceneHistory } })
+  return router.replace({ path, query, state: { resumePath: null, sceneHistory } })
 }
 
-function visit(index: number) {
+function visit(index: number, event?: Event) {
   const next = visits.value?.entries[index]
   if (!next || expired.value || pendingPolicy.value || next.path === route.fullPath) return
-  replacePublication(next.path, window.history.state.sceneHistory)
+  const cancel = beginBrowseRecord(router, next.path, event)
+  const result = replacePublication(next.path, window.history.state.sceneHistory)
+  if (cancel) void result.then(failure => { if (failure) cancel() }, cancel)
 }
 
-function read(item: PublicScene, replace = false) {
+function read(item: PublicScene, replace = false, event?: Event) {
   const snapshot = current.value
   if (!snapshot || pendingPolicy.value) return
   const { album, scenes } = snapshot.view
   const n = snapshot.index.get(item.identity)
   if (n === undefined || scenes[n] !== item) return
   const to = albumPath(album.ipfsHash, album.sourceName, item.identity)
-  if (replace) replacePublication(to)
-  else void router.push(to)
+  const cancel = beginBrowse(router, snapshot.view, item, event)
+  const result = replace ? replacePublication(to) : router.push(to)
+  if (cancel) void result.then(failure => { if (failure) cancel() }, cancel)
 }
 
 function backToAlbum() {
@@ -173,15 +183,15 @@ function backToAlbum() {
       </template>
       <div class="row">
         <button class="icon-button" :aria-label="readerLabels.previous" data-intent="previous-scene"
-                :disabled="!visits.index || pendingPolicy" @click="visit(visits.index - 1)"><Icon name="previous" /></button>
+                :disabled="!visits.index || pendingPolicy" :data-browse-entry="!!visits.entries[visits.index - 1] || undefined" @click="visit(visits.index - 1, $event)"><Icon name="previous" /></button>
         <span>{{ visits.index + 1 }} / {{ visits.entries.length }}</span>
         <button class="icon-button" :aria-label="readerLabels.next" data-intent="next-scene"
-                :disabled="visits.index + 1 >= visits.entries.length || pendingPolicy" @click="visit(visits.index + 1)"><Icon name="next" /></button>
+                :disabled="visits.index + 1 >= visits.entries.length || pendingPolicy" :data-browse-entry="!!visits.entries[visits.index + 1] || undefined" @click="visit(visits.index + 1, $event)"><Icon name="next" /></button>
       </div>
       <button class="button" @click="backToAlbum"><Icon name="back" />{{ t.history }}</button>
     </div>
   </section>
-  <ReaderPage v-else-if="view && scene" :view="view" :scene="scene" @change="read($event, true)"
+  <ReaderPage v-else-if="view && scene" :view="view" :scene="scene" @change="(item, event) => read(item, true, event)"
               @displayed="displayed = $event" @back="backToAlbum" />
   <section v-else-if="view && reading" class="narrow empty-state">
     <Icon name="alert" :size="36" />
@@ -211,8 +221,8 @@ function backToAlbum() {
         </div>
       </div>
       <div class="album-actions">
-        <button v-if="target && canReadScenes()" class="button primary" type="button" data-place="album-open"
-                @click="read(target)">
+        <button v-if="target && canReadScenes()" class="button primary" type="button" data-place="album-open" data-intent="album-open" :data-browse-entry="isOrdinaryScene(target) || undefined"
+                @click="read(target, false, $event)">
           <Icon name="book" :size="19" />
           <span>{{ !location?.scene && last !== undefined ? t.resume : labels.open }}</span>
           <span v-if="selected !== undefined">{{ selected + 1 }}</span>

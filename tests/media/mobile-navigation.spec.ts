@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { holdVisit } from './visit-lock'
 import { fixtureSigner } from './reader-fixture'
-import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, purchases, scenePath } from './reader-actions'
+import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, ordinaryScene, purchases, scenePath } from './reader-actions'
 
 const second = fixtureCid('second-album')
 const scenes = Array.from({ length: 42 }, (_, i) => ({
@@ -222,9 +222,9 @@ test('visible pages save one position per album and account, behind explicit sce
   expect(await latest()).toBeUndefined()
   await read(scenePath('item31'), 0)
   await page.locator('.scene-reader').press('PageDown')
-  await expect(page.getByTestId('confirm-scene')).toBeEnabled()
-  expect(await latest()).toBe(scenePath('item31'))
-  await read(scenePath('item32'), 1)
+  await expect(page).toHaveURL(scenePath('item32'))
+  await ordinaryScene(page, 1)
+  await expect.poll(latest).toBe(scenePath('item32'))
   await page.getByRole('button', { name: 'Back to album' }).click()
   await expect(scene(32)).toBeFocused()
   await expect(scene(32)).toBeInViewport()
@@ -323,26 +323,31 @@ test.describe('quick taps across routes', () => {
     const target = () => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('a')?.getAttribute('href'), [x, y])
     const album = await target()
     expect(album).toMatch(/^\/album\/view\/[^/]+\?source=/)
+    let delayed = false
+    await page.route(url => url.pathname === '/src/workshop/SceneGrid.vue', async route => {
+      // The route shell can render before the verified scene actions arrive.
+      await new Promise(resolve => setTimeout(resolve, 600))
+      delayed = true
+      await route.continue()
+    }, { times: 1 })
     await tap()
     await expect(page).toHaveURL(album!)
     await expect(page.locator('.scene-grid a').first()).toBeVisible()
+    expect(delayed).toBe(true)
     const scene = await target()
     expect(scene).toContain('/scene/')
+    // Explicitly cross the generic 400ms tap barrier after the slow
+    // directory is usable. The first coincident activation is still unsafe.
+    await page.waitForTimeout(450)
     await tap()
-    // A fast directory shows the scene within the accidental tap guard.
-    // A slow one may already have advanced to consent. Neither may pay.
     await page.waitForTimeout(450)
     expect(await purchases(page)).toBe(0)
-    if (new URL(page.url()).pathname === album!.split('?')[0]) {
-      await expect(page).toHaveURL(album!)
-      expect(await target()).toBe(scene)
-      await tap()
-    }
+    await expect(page).toHaveURL(album!)
+    expect(await target()).toBe(scene)
+    await tap()
     await expect(page).toHaveURL(scene!)
-    await expect(page.getByTestId('confirm-scene')).toBeEnabled()
-    expect(await purchases(page)).toBe(0)
-    await confirmScene(page, 0)
     await expect(page.locator('.reader-stage img')).toBeVisible()
+    await expect(page.getByTestId('confirm-scene')).toHaveCount(0)
     expect(await purchases(page)).toBe(1)
     expect(catalog.outside).toEqual([])
   })

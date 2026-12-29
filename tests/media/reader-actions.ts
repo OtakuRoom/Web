@@ -29,6 +29,23 @@ export async function confirmScene(page: Page, before: number) {
   await read.press('Enter')
 }
 
+export async function ordinaryScene(page: Page, before: number) {
+  await expect.poll(() => purchases(page)).toBe(before + 1)
+  await expect(page.locator('.reader-stage')).toBeVisible()
+  await expect(page.getByTestId('confirm-scene')).toHaveCount(0)
+  expect(await purchases(page)).toBe(before + 1)
+}
+
+export async function holdAccount(page: Page) {
+  await page.evaluate(() => new Promise<void>(ready => {
+    void navigator.locks.request('otakuroom-account-v1', () => new Promise<void>(release => {
+      Reflect.set(window, 'releaseTestAccountLock', release)
+      ready()
+    }))
+  }))
+  return async () => page.evaluate(() => Reflect.get(window, 'releaseTestAccountLock')())
+}
+
 export async function readerLanguage(page: Page, language: string) {
   await page.locator('.reader-options').click()
   const sheet = page.getByRole('dialog')

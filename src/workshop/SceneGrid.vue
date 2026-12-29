@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { returnOrigin, saveView, viewRevision, viewState } from '../app/navigation'
+import { returnOrigin, saveView, browseControlsReady, viewRevision, viewState } from '../app/navigation'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { beginBrowse, isOrdinaryScene } from '../reader/browseIntent'
 import { albumPath, historyAlbumKey } from '../app/links'
 import { canReadScenes, type AlbumView, type PublicScene } from '../app/runtime'
 import { t, useLabels } from '../locales'
@@ -24,7 +25,7 @@ const labels = useLabels({
   recent: ['最近阅读', '最近閱讀', 'Last read', '前回の閲覧'],
   noMatch: ['没有匹配的场景', '沒有符合的場景', 'No matching scenes', '該当するシーンはありません'],
   empty: ['空相册', '空相簿', 'Empty album', '空のアルバム'],
-  cost: ['阅读可能消耗金币，购买前会请你确认。', '閱讀可能消耗金幣，購買前會請你確認。', 'Reading may cost coins. You’ll be asked before purchase.', '閲覧にはコインが必要な場合があります。購入前に確認します。'],
+  cost: ['打开场景可能消耗金币，文件与视频需要另行确认。', '開啟場景可能消耗金幣，檔案與影片需要另行確認。', 'Opening a scene may cost coins. Files and video require separate approval.', 'シーンを開くとコインを消費する場合があります。ファイルと動画は別途確認が必要です。'],
 })
 
 const pageSize = 96
@@ -35,7 +36,8 @@ const tools = ref<HTMLElement>()
 const history = window.history
 const saved = viewState().sceneList
 const previous = saved?.album === path() && saved.route === history.state?.current ? saved : undefined
-const browser = useRouter().options.history
+const router = useRouter()
+const browser = router.options.history
 const entry = history.state
 const forward = entry?.forward
 // A cold Back has no in-memory tab parent. Retain only the saved card's
@@ -88,11 +90,16 @@ function save(anchor?: string) {
 }
 
 function choose(scene: PublicScene, event: MouseEvent) {
-  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0) return
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0) return
   // Restore focus to the non-activating card, so a repeated Enter cannot reopen it.
   const link = event.currentTarget as HTMLElement
   link.closest('li')?.focus({ preventScroll: true })
   save(scene.identity)
+  const cancel = beginBrowse(router, props.view, scene, event)
+  if (cancel) {
+    event.preventDefault()
+    void router.push(path(scene)).then(failure => { if (failure) cancel() }, cancel)
+  }
 }
 
 function clear() {
@@ -158,6 +165,7 @@ watch([query, kind], () => { page.value = 0 }, { flush: 'sync' })
 watch([query, kind, page], () => save())
 watch(() => props.selected, locate)
 onMounted(() => {
+  browseControlsReady()
   // A restored reader can land on a different page before the watchers
   // start. Park the displayed card, never a pending purchase.
   if (destination || (!previous && page.value)) save(destination?.identity)
@@ -222,7 +230,7 @@ onBeforeUnmount(() => life.abort())
               <template v-if="scene.actionNum > 1">{{ scene.actionNum }}P</template>
             </span>
           </div>
-          <RouterLink :to="path(scene)" class="gallery-link" :data-intent="'open-scene-' + scene.identity"
+          <RouterLink :to="path(scene)" class="gallery-link" :data-intent="'open-scene-' + scene.identity" :data-browse-entry="isOrdinaryScene(scene) || undefined"
                       :title="scene.bookmark || t.scene + ' ' + (index + 1)"
                       :aria-label="[t.scene + ' ' + (index + 1), title, index === last && labels.recent].filter(Boolean).join(' · ')"
                       :aria-current="index === selected ? 'location' : undefined"

@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
-import { fixtureCid, fixtureModule, purchases, scenePath, sourceName } from './reader-actions'
+import { fixtureCid, fixtureModule, ordinaryScene, purchases, scenePath, sourceName } from './reader-actions'
 
 const pageSlider = (page: Page) => page.getByRole('slider', { name: '页码' })
 const progressSlider = (page: Page) => page.getByRole('slider', { name: '阅读进度' })
@@ -263,9 +263,7 @@ test.describe('long reader navigation', () => {
     await tabTo(sidebar.getByRole('button', { name: /Earlier scene/ }))
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(scenePath('before'))
-    await expect(page.getByTestId('confirm-scene')).toBeEnabled()
-    await expect(page.locator('.access-body')).toContainText('费用由服务器结算，购买前无法预估')
-    expect(await purchases(page)).toBe(1)
+    await ordinaryScene(page, 1)
   })
 
   test('waterfall midpoint in unequal pages survives an account detour and a hidden sidebar', async ({ page }) => {

@@ -29,7 +29,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   select: [index: number]
   zoom: [value: number]
-  move: [step: 1 | -1]
+  move: [step: 1 | -1, event?: Event]
   visible: [item: ReaderAction, element: Element, hint?: ViewportHint]
   progress: [item: ReaderAction, element: Element, hint: ViewportHint]
   repair: [item: ReaderAction]
@@ -425,20 +425,20 @@ function wheel(event: WheelEvent) {
   void zoomTo(props.zoom - Math.sign(event.deltaY) * .25, event)
 }
 
-function turn(step: 1 | -1) {
+function turn(step: 1 | -1, event?: Event) {
   if (props.blocked || props.zoom !== 1 || video.value) return
   if (pages.value[props.index + step]) emit('select', props.index + step)
   else if (gestureAvailable.value && visible() && el.value &&
            el.value.scrollWidth <= el.value.clientWidth + 1 && el.value.scrollHeight <= el.value.clientHeight + 1) {
-    emit('move', step)
+    emit('move', step, event)
   }
 }
 
-function pageKey(step: 1 | -1) {
+function pageKey(step: 1 | -1, event?: Event) {
   const stage = el.value
   if (!stage || video.value) return
   const distance = step > 0 ? stage.scrollHeight - stage.clientHeight - stage.scrollTop : stage.scrollTop
-  if (distance <= 1) return turn(step)
+  if (distance <= 1) return turn(step, event)
   if (props.mode !== 'cascade') releaseAnchor()
   stage.scrollBy(0, step * stage.clientHeight * .9)
 }
@@ -467,7 +467,7 @@ function pointerUp(event: PointerEvent) {
   if (!start || start.id !== event.pointerId || start.frame !== frame.value || start.page !== props.index ||
       !gestureAvailable.value || !visible() || event.timeStamp - start.start > 800) return
   const dx = event.clientX - start.x
-  if (Math.abs(dx) >= 48) emit('move', (dx < 0) !== props.rtl ? 1 : -1)
+  if (Math.abs(dx) >= 48) emit('move', (dx < 0) !== props.rtl ? 1 : -1, event)
 }
 
 function tap(event: MouseEvent) {

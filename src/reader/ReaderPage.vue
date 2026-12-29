@@ -5,7 +5,7 @@ import { accountRevision, accountState } from '../account/browser'
 import GiftPanel from '../account/GiftPanel.vue'
 import { accountLink } from '../account/links'
 import { albumPath, nativeShare, type PublicShareTarget } from '../app/links'
-import { closeNavigationLayer, registerReaderBackLayer, switchTab, viewRevision } from '../app/navigation'
+import { browseControlsReady, closeNavigationLayer, registerReaderBackLayer, switchTab, viewRevision } from '../app/navigation'
 import { appearance } from '../app/preferences'
 import { pendingPolicy, sourceCatalogRevision, type AlbumView, type PublicScene } from '../app/runtime'
 import { locale, localeOptions, t } from '../locales'
@@ -18,6 +18,7 @@ import Icon from '../ui/Icon.vue'
 import ShareButton from '../ui/ShareButton.vue'
 import Sheet from '../ui/Sheet.vue'
 import AccessPanel from './AccessPanel.vue'
+import { isOrdinaryScene } from './browseIntent'
 import { accessNotice, labels } from './labels'
 import { positionKey, recall, resumeViewport, type StartingPosition } from './position'
 import PageSlider from './PageSlider.vue'
@@ -29,7 +30,7 @@ import { moveAction, onReadingPause, presentation, readingPaused, rightToLeft, v
 import './reader.css'
 
 const props = defineProps<{ view: AlbumView; scene: PublicScene; visits?: SceneHistory }>()
-const emit = defineEmits<{ back: []; change: [scene: PublicScene]; visit: [index: number]; displayed: [scene: PublicScene] }>()
+const emit = defineEmits<{ back: []; change: [scene: PublicScene, event?: Event]; visit: [index: number, event?: Event]; displayed: [scene: PublicScene] }>()
 const route = useRoute()
 const router = useRouter()
 const root = ref<HTMLElement>()
@@ -213,14 +214,17 @@ function presented(page: ReaderAction, element: Element, hint?: ViewportHint) {
   }
 }
 
-function changeScene(n: number) {
+function possibleOrdinary(n: number) {
+  return props.visits ? !!props.visits.entries[n] : isOrdinaryScene(props.view.scenes[n])
+}
+function changeScene(n: number, event?: Event) {
   if (n < 0 || n >= sceneCount.value || !allowed.value) return
   if (n !== indexOfScene.value) reader.snapshotBeforeSceneChange()
   pause()
   overlay.value = undefined
   if (n === indexOfScene.value) return
-  if (props.visits) emit('visit', n)
-  else emit('change', props.view.scenes[n])
+  if (props.visits) emit('visit', n, event)
+  else emit('change', props.view.scenes[n], event)
 }
 function choose(n: number) {
   if (!pages.value[n]) return
@@ -244,11 +248,11 @@ async function jump(value: number) {
   await nextTick()
   if (stage.value === current && !blocked.value) current.seekPercent(value)
 }
-function gesture(step: 1 | -1) {
+function gesture(step: 1 | -1, event?: Event) {
   const next = moveAction(index.value, pages.value.length, step, indexOfScene.value, sceneCount.value)
   if (!next) return
   if ('action' in next) choose(next.action)
-  else changeScene(indexOfScene.value + next.scene)
+  else changeScene(indexOfScene.value + next.scene, event)
 }
 async function repair(page: ReaderAction) {
   stopSlides()
@@ -335,11 +339,11 @@ function keydown(event: KeyboardEvent) {
   switch (event.key) {
     case 'PageDown':
     case 'PageUp':
-      stage.value?.pageKey(event.key === 'PageDown' ? 1 : -1)
+      stage.value?.pageKey(event.key === 'PageDown' ? 1 : -1, event)
       break
     case 'ArrowRight':
     case 'ArrowLeft':
-      stage.value?.turn((event.key === 'ArrowRight') !== rtl.value ? 1 : -1)
+      stage.value?.turn((event.key === 'ArrowRight') !== rtl.value ? 1 : -1, event)
       break
     case 'Home': choose(0); break
     case 'End': choose(pages.value.length - 1); break
@@ -378,6 +382,7 @@ watch(() => props.scene, next => {
   wake()
 })
 watch(phase, status => {
+  if (status !== 'loading') void nextTick(() => { if (phase.value === status) browseControlsReady() })
   if (status !== 'ready' && status !== 'loading') stopSlides()
   if (status !== 'ready') hideTools.value = false
 })
@@ -499,7 +504,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="reader-navigation">
         <button class="icon-button" :disabled="indexOfScene < 1 || !allowed" :aria-label="labels.previous" :title="labels.previous"
-                data-intent="previous-scene" @click="changeScene(indexOfScene - 1)"><Icon name="previous" :size="21" /></button>
+                data-intent="previous-scene" :data-browse-entry="possibleOrdinary(indexOfScene - 1) || undefined" @click="changeScene(indexOfScene - 1, $event)"><Icon name="previous" :size="21" /></button>
         <button v-if="pages.length > 1" class="icon-button" :disabled="index === 0"
                 :aria-label="files ? labels.previousFile : labels.previousImage" :title="files ? labels.previousFile : labels.previousImage"
                 data-intent="previous-page" @click="choose(index - 1)"><Icon name="left" /></button>
@@ -518,7 +523,7 @@ onBeforeUnmount(() => {
                 :aria-label="files ? labels.nextFile : labels.nextImage" :title="files ? labels.nextFile : labels.nextImage"
                 data-intent="next-page" @click="choose(index + 1)"><Icon name="right" /></button>
         <button class="icon-button" :disabled="!remaining || !allowed" :aria-label="labels.next" :title="labels.next"
-                data-intent="next-scene" @click="changeScene(indexOfScene + 1)"><Icon name="next" :size="21" /></button>
+                data-intent="next-scene" :data-browse-entry="possibleOrdinary(indexOfScene + 1) || undefined" @click="changeScene(indexOfScene + 1, $event)"><Icon name="next" :size="21" /></button>
       </div>
       <div class="reader-end">
         <button v-if="canSlide || run" class="icon-button" :disabled="!slideReady && !run" :aria-pressed="!!run" :aria-label="run ? labels.stopSlides : labels.slides"

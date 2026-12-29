@@ -2,7 +2,7 @@ import {expect,test,type Page} from '@playwright/test'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 
-import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, purchases, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
+import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, purchases, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
 import { swipeReader } from './reader-touch'
 import { holdVisit } from './visit-lock'
 
@@ -28,7 +28,7 @@ async function zoom(page: Page, times: number) {
   if (compact) await page.keyboard.press('Escape')
 }
 
-test('page controls stop at the scene boundary and navigation alone never spends', async ({page}) => {
+test('page controls never spend and explicit scene changes unlock once', async ({page}) => {
   const fixture=fixtureModule.replaceAll('actionNum:1','actionNum:2')
     .replace("actions:[{id:'one',media:await image()}]", "actions:[{id:'one',media:await image()},{id:'two',media:await image()}]")
     .replace("if(new TextDecoder().decode(body.sceneEncryptionData??body.attachmentEncryptionData)==='two')throw Error('fake response lost');", '')
@@ -43,16 +43,16 @@ test('page controls stop at the scene boundary and navigation alone never spends
   await expect(next).toBeDisabled()
   await expect(page.locator('.reader-stage img')).toHaveAttribute('alt','Page 2')
   await page.locator('.reader-stage img').evaluate((image:HTMLImageElement)=>image.decode())
+  expect(await purchases(page)).toBe(1)
   await page.locator('.scene-reader').press('ArrowRight')
   await expect(page).toHaveURL(scenePath('two'))
-  await expect(page.getByTestId('confirm-scene')).toBeVisible()
-  expect(await purchases(page)).toBe(1)
+  await ordinaryScene(page,1)
   await page.getByRole('button',{name:'Previous scene'}).press('Enter')
   await expect(page).toHaveURL(scenePath())
   await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
+  expect(await purchases(page)).toBe(2)
   await page.getByRole('button',{name:'Next scene'}).press('Enter')
   await expect(page).toHaveURL(scenePath('two'))
-  await confirmScene(page,1)
   await expect(page.locator('.reader-stage img')).toBeVisible()
   expect(await purchases(page)).toBe(2)
 })
@@ -115,6 +115,7 @@ for (const delay of ['visible sample', 'history write'] as const) {
     }
     const timeline: unknown[] = []
     let lockReleased = false
+    let releaseAccount: (() => Promise<void>) | undefined
     try {
       const next = page.getByRole('button', { name: 'Next image' })
       await next.click()
@@ -142,13 +143,17 @@ for (const delay of ['visible sample', 'history write'] as const) {
       const waiting = await page.evaluate(async () => (await navigator.locks.query()).pending?.some(item => item.name === 'otakuroom-history'))
       expect(waiting).toBe(!!lock)
       timeline.push({ before: 'scene change', ...geometry, lockQueued: waiting, diskAction: await stored() })
+      releaseAccount = await holdAccount(page)
       await page.locator('.scene-reader').press('ArrowRight')
       await expect(page).toHaveURL(scenePath('two'))
       if (!lock) await page.evaluate(() => Reflect.get(window, 'readerNavFrames').release())
-      await expect(page.getByTestId('confirm-scene')).toBeVisible()
+      await expect(page.locator('.loading-reader')).toBeVisible()
+      await expect.poll(() => page.evaluate(async () => (await navigator.locks.query()).pending?.some(item => item.name === 'otakuroom-account-v1'))).toBe(true)
       expect(await purchases(page)).toBe(1)
       await page.getByRole('button', { name: 'Previous scene' }).press('Enter')
       await expect(page).toHaveURL(scenePath())
+      await releaseAccount()
+      releaseAccount = undefined
       await expect(page.locator('.reader-stage img')).toBeVisible()
       timeline.push({ before: 'restored progress', diskAction: await stored(),
         progress: await page.locator('.reader-progress').innerText(), purchases: await purchases(page) })
@@ -162,6 +167,7 @@ for (const delay of ['visible sample', 'history write'] as const) {
       await expect.poll(stored).toBe('two')
       expect(await purchases(page)).toBe(1)
     } finally {
+      if (releaseAccount) await releaseAccount()
       if (lock && !lockReleased) await lock.finish()
       if (!lock) await page.evaluate(() => Reflect.get(window, 'readerNavFrames')?.release())
       await test.info().attach('scene-return-timeline', { body: JSON.stringify(timeline), contentType: 'application/json' })
@@ -191,8 +197,7 @@ test('RTL page keys and an actual touch tap followed by a native or simulated sw
     await expect(stage.locator('img').last()).toBeInViewport()
     await page.keyboard.press('ArrowLeft')
     await expect(page).toHaveURL(scenePath('two'))
-    await expect(page.getByTestId('confirm-scene')).toBeVisible()
-    expect(await purchases(page)).toBe(1)
+    await ordinaryScene(page,1)
     await page.getByRole('button',{name:'Previous scene'}).press('Enter')
     await expect(page).toHaveURL(scenePath())
     await expect(page.locator('.reader-progress')).toHaveText('2 / 2')
@@ -200,7 +205,6 @@ test('RTL page keys and an actual touch tap followed by a native or simulated sw
     const rect=(await stage.boundingBox())!,y=rect.y+rect.height/2,x=rect.x+rect.width/4
     await swipeReader(page, browserName, [{x,y}, {x:x+120,y}])
     await expect(page).toHaveURL(scenePath('two'))
-    await confirmScene(page,1)
     await expect(stage.locator('img')).toHaveCount(2)
     expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('2')
     await page.getByRole('button',{name:'Previous scene'}).click()
@@ -220,8 +224,9 @@ test('only fresh reading gestures consume coins; history, reload and unknown tar
   await expect(read).toBeVisible()
   expect(await count()).toBe(0)
   await page.goto(albumPath)
+  await expect(page.locator('.account-enter')).toHaveAttribute('title','test-user')
   await page.locator('a[href*="/scene/one"]').click()
-  await confirmScene(page,0)
+  await ordinaryScene(page,0)
   await expect(page.locator('.reader-stage img')).toBeVisible()
   await expect(page.locator('.reader-stage img')).toHaveAttribute('alt','Page 1')
   await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('otakuroom-last-read-v1:')))).toBe(true)
@@ -240,7 +245,6 @@ test('only fresh reading gestures consume coins; history, reload and unknown tar
   expect(await count()).toBe(1)
   await page.goBack()
   await page.locator('a[href*="/scene/two"]').click()
-  await confirmScene(page,1)
   await expect(page.getByText('The previous purchase could not be confirmed. It will not be repeated automatically.')).toBeVisible()
   expect(await count()).toBe(2)
   await expect(read).toHaveCount(0)
@@ -303,10 +307,19 @@ test('missing pinned reader resources are not reloaded or repurchased by the old
   await expectMissingReader(page)
   await expect(page.getByRole('button',{name:'Read using coins'})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'Reload content'})).toHaveCount(0)
-  await page.getByRole('button',{name:'Next scene'}).press('Enter')
-  await expect(page.getByTestId('confirm-scene')).toBeVisible()
-  await page.getByRole('button',{name:'Previous scene'}).press('Enter')
+  const releaseAccount = await holdAccount(page)
+  try {
+    await page.getByRole('button',{name:'Next scene'}).press('Enter')
+    await expect(page).toHaveURL(scenePath('two'))
+    await expect(page.locator('.loading-reader')).toBeVisible()
+    await expect.poll(() => page.evaluate(async () => (await navigator.locks.query()).pending?.some(item => item.name === 'otakuroom-account-v1'))).toBe(true)
+    expect(await purchases(page)).toBe(1)
+    await page.getByRole('button',{name:'Previous scene'}).press('Enter')
+    await expect(page).toHaveURL(scenePath())
+  } finally { await releaseAccount() }
   await expectMissingReader(page)
+  await expect(page.getByRole('button',{name:'Read using coins'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Reload content'})).toHaveCount(0)
   expect(await page.evaluate(()=>[localStorage.getItem('test-purchases'),localStorage.getItem('test-page-loads')])).toEqual(['1','1'])
 })
 
@@ -768,8 +781,9 @@ test('return from reading to the same album scene filters without carrying them 
   const query=page.locator('.list-filter[type=search]')
   await query.fill('Scene one')
   await expect(page.locator('.scene-grid li')).toHaveCount(1)
+  await expect(page.locator('.account-enter')).toHaveAttribute('title','test-user')
   await page.getByRole('link',{name:/Scene one/}).click()
-  await confirmScene(page,0)
+  await ordinaryScene(page,0)
   await expect(page.locator('.reader-stage img')).toBeVisible()
   await page.getByRole('button',{name:'Back to album'}).click()
   await expect(query).toHaveValue('Scene one')
@@ -926,8 +940,8 @@ test('changing accounts during navigation cannot spend from the replacement wall
   await page.goto(albumPath)
   await expect(page.locator('.account-enter')).toHaveAccessibleDescription('9 Coins')
   await page.locator('a[href*="/scene/one"]').click()
-  await confirmScene(page,0)
   await page.waitForFunction(()=>!!Reflect.get(window,'releaseScene'))
+  expect(await purchases(page)).toBe(0)
   await page.evaluate(async()=>{
     const {accountSession} = await import('/src/account/browser.ts' as string)
     await accountSession.signIn('z'.repeat(32))
@@ -964,8 +978,8 @@ test('the first confirmation reserves a scene while its authorization packet is 
     await tab.goto(albumPath)
     await expect(tab.locator('.account-enter')).toHaveAccessibleDescription('9 Coins')
     await tab.locator('a[href*="/scene/one"]').click()
-    await confirmScene(tab,0)
     if (tab===page) await tab.waitForFunction(()=>!!Reflect.get(window,'releaseScene'))
+    expect(await purchases(tab)).toBe(0)
   }
   await expect(other.getByText(/open in another tab/)).toBeVisible()
   await page.evaluate(()=>Reflect.get(window,'releaseScene')())
@@ -982,9 +996,10 @@ test('opening and closing the gift panel during a delayed scene transition cance
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.goto(albumPath)
   await expect(page.getByRole('link',{name:'Gift',exact:true})).toBeVisible()
+  await expect(page.locator('.account-enter')).toHaveAccessibleDescription('9 Coins')
   await page.locator('a[href*="/scene/one"]').click()
-  await confirmScene(page,0)
   await page.waitForFunction(()=>!!Reflect.get(window,'releaseScene'))
+  expect(await purchases(page)).toBe(0)
   await page.getByRole('button',{name:'Gift',exact:true}).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.keyboard.press('Escape')
@@ -1438,7 +1453,7 @@ test('portrait pages fit the reading area, keep RTL in single mode and scroll in
   await setDirection(page,'single')
   await page.getByRole('button',{name:'Next scene'}).click()
   await expect(page).toHaveURL(scenePath('p4'))
-  await confirmScene(page,1)
+  await ordinaryScene(page,1)
   await expect(stage.locator('img')).toHaveCount(1)
   await page.locator('.reader-options').click()
   await expect(direction).toHaveValue('single')
@@ -1467,9 +1482,9 @@ test('shortcuts and swipes cannot purchase from an unreadable page but explicit 
   }
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('1')
   await page.getByRole('button',{name:'Next scene'}).click()
-  await confirmScene(page,1)
-  await expect(page.locator('.reader-stage img')).toBeVisible()
   await expect(page).toHaveURL(scenePath('p4'))
+  await ordinaryScene(page,1)
+  await expect(page.locator('.reader-stage img')).toBeVisible()
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('2')
 })
 
@@ -1507,11 +1522,8 @@ test('a held navigation key cannot spend its way through successive scenes', asy
     await stage.evaluate((img:HTMLImageElement)=>img.decode())
     await page.keyboard.down(key)
     await expect(page).toHaveURL(scenePath('p'+index))
-    if(before<3) {
-      await expect(page.getByTestId('confirm-scene')).toBeVisible()
-      for(let repeat=0; repeat<4; repeat++) await page.keyboard.down(key)
-      await confirmScene(page,before)
-    }
+    if(before<3) await ordinaryScene(page,before)
+    else expect(await purchases(page)).toBe(3)
     await expect(stage).toBeVisible()
     await expect(page.locator('.scene-reader')).toBeFocused()
     for(let repeat=0; repeat<4; repeat++) await page.keyboard.down(key)
@@ -1550,7 +1562,9 @@ for (const close of [true,false]) {
 }
 
 test('a second click landing on a newly mounted Next button cannot unlock another scene', async ({page}) => {
-  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:sequentialScenes}))
+  const delayed = sequentialScenes.replace('return {layout:',
+    "if(scene.identity==='p4' && intent!=='reload') await new Promise(resolve=>window.releaseNextFrame=resolve);return {layout:")
+  await page.route('**/src/app/runtime.ts*',route=>route.fulfill({contentType:'text/javascript',body:delayed}))
   await page.addInitScript(()=>localStorage.setItem('otakuroom-language','en'))
   await page.setViewportSize({width:390,height:844})
   await page.goto(scenePath('p3'))
@@ -1560,8 +1574,8 @@ test('a second click landing on a newly mounted Next button cannot unlock anothe
   await expect(next).toBeEnabled()
   await page.clock.install()
   await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)))
-  // A locked scene has no slideshow or fullscreen buttons, so the center of
-  // Next moves. Hit its adjacent edge twice, within the same physical tap area.
+  // An admitted but still-loading scene has no slideshow or fullscreen
+  // buttons. Hit the shifted Next at the same point while its frame is held.
   const before=(await next.boundingBox())!
   const x=before.x+before.width-2, y=before.y+before.height/2
   const onNext = (point: number) => next.evaluate((button, [x,y]) =>
@@ -1569,22 +1583,26 @@ test('a second click landing on a newly mounted Next button cannot unlock anothe
   expect(await onNext(x)).toBe(true)
   await page.mouse.click(x,y)
   await expect(page).toHaveURL(scenePath('p4'))
-  await expect(page.getByTestId('confirm-scene')).toBeVisible()
-  expect(await purchases(page)).toBe(1)
+  await page.waitForFunction(()=>typeof Reflect.get(window,'releaseNextFrame')==='function')
+  expect(await purchases(page)).toBe(2)
+  await expect(page.locator('.reader-stage')).toHaveCount(0)
   const after=(await next.boundingBox())!
   const nextX=Math.max(x,after.x+2)
   expect(nextX).toBeLessThan(after.x+after.width)
   expect(Math.abs(nextX-x)).toBeLessThan(16)
-  await page.clock.fastForward(150)
+  // Cross the old generic 400ms barrier, while the selected destination
+  // still has not presented its first frame.
+  await page.clock.fastForward(450)
   expect(await onNext(nextX)).toBe(true)
   await page.mouse.click(nextX,y)
   await expect(page).toHaveURL(scenePath('p4'))
-  await confirmScene(page,1)
+  expect(await purchases(page)).toBe(2)
+  await page.evaluate(()=>Reflect.get(window,'releaseNextFrame')())
   await expect(page.locator('.reader-stage img')).toBeVisible()
   await page.clock.fastForward(450)
   await next.click()
   await expect(page).toHaveURL(scenePath('p5'))
-  await confirmScene(page,2)
+  await ordinaryScene(page,2)
   await expect(page.locator('.reader-stage img')).toBeVisible()
   expect(await page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe('3')
 })
@@ -1638,8 +1656,10 @@ for (const mode of ['toolbar','attachment','text','zoom','tall image']) test('na
     await reader.press('ArrowRight')
   } else await next.press('Enter')
   await expect(page).toHaveURL(scenePath('p4'))
-  await confirmScene(page,spent)
-  if (mode === 'attachment') await buyAttachment(page,spent+1)
+  if (mode === 'attachment') {
+    await confirmScene(page,spent)
+    await buyAttachment(page,spent+1)
+  } else await ordinaryScene(page,spent)
   await expect.poll(()=>purchases(page)).toBe(spent*2)
 })
 
@@ -1661,7 +1681,7 @@ test('a swipe starting on a failed tile cannot spend on behalf of the visible pa
     await page.mouse.move(box.x+3,box.y+box.height*.7,{steps:5})
     await page.mouse.up()
     await expect(page).toHaveURL(scenePath(scene))
-    if(scene==='p4') await confirmScene(page,1)
+    if(scene==='p4') await ordinaryScene(page,1)
     await expect.poll(()=>page.evaluate(()=>localStorage.getItem('test-purchases'))).toBe(count)
   }
 })

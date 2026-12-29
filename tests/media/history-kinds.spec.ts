@@ -3,6 +3,7 @@ import { peerIdFromString } from '@libp2p/peer-id'
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { prepareCatalog } from './app-catalog'
+import { holdAccount, ordinaryScene, purchases } from './reader-actions'
 
 const key = 'otakuroom-history'
 const progress = 'otakuroom-last-read-v1:"test-user"'
@@ -13,7 +14,7 @@ async function openHistory(page: Page) {
   await expect(page).toHaveURL('/history')
 }
 
-test('a visit to a locked scene opens its album from history without authorizing a read', async ({ page }) => {
+test('a locked visit opens its album for free and only explicit selection unlocks the scene', async ({ page }) => {
   const catalog = await prepareCatalog(page)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(catalog.scene)
@@ -31,21 +32,23 @@ test('a visit to a locked scene opens its album from history without authorizing
   await expect(page).toHaveURL(catalog.album)
   await expect(page.locator('.scene-grid li')).toHaveCount(36)
   await expect(consent).toHaveCount(0)
+  expect(await purchases(page)).toBe(0)
   await page.goBack()
   await expect(card).toBeFocused()
   await page.locator('.saved-list summary').click()
   await expect(visit).toBeVisible()
   await visit.press('Enter')
   await expect(page).toHaveURL(catalog.scene)
-  await expect(consent).toBeEnabled()
+  await ordinaryScene(page, 0)
+  await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}').path, progress)).toBe(catalog.scene)
   await page.goBack()
   await expect(visit).toBeFocused()
   await page.getByRole('button', { name: '场景历史记录' }).click()
   await expect(card).toHaveAttribute('href', catalog.scene)
   await expect(card).toContainText(catalog.sceneTitle)
   await expect(page.getByText('继续阅读')).toHaveCount(0)
-  expect(await page.evaluate(key => [localStorage.getItem(key), localStorage.getItem('test-purchases')], progress))
-    .toEqual([null, null])
+  expect(await page.evaluate(key => [JSON.parse(localStorage.getItem(key) ?? '{}').path, localStorage.getItem('test-purchases')], progress))
+    .toEqual([catalog.scene, '1'])
   expect(catalog.outside).toEqual([])
 })
 
@@ -61,9 +64,14 @@ test('history separates the last displayed page from a newer unpurchased scene a
     JSON.parse(localStorage.getItem(key) ?? '{}').path, Number(localStorage.getItem('test-purchases')),
   ], progress)
   await expect.poll(ledger).toEqual([catalog.scene, 1])
+  const release = await holdAccount(page)
   await page.locator('.scene-reader').press('PageDown')
   const next = catalog.scene.replace(catalog.sceneId, catalog.sceneId.replace(/-1$/, '-2'))
   await expect(page).toHaveURL(next)
+  await page.locator('.reader-options').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await release()
+  await page.keyboard.press('Escape')
   await expect(consent).toBeEnabled()
   await openHistory(page)
   const resume = page.locator('.resume-link a')

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
-import { purchases } from './reader-actions'
+import { holdAccount, ordinaryScene, purchases } from './reader-actions'
 
 async function sharedAlbum(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -12,11 +12,26 @@ async function sharedAlbum(page: Page) {
     contentType: 'text/javascript',
     body: `
       import { localClient as fixture } from '/tests/media/app-art/network.ts?fixture'
+      import { user } from '/src/content/schema/user.static.js'
       export function localClient([first, second]) {
         const a = first.manifest.sourceAddress, b = second.manifest.sourceAddress
         const shared = { ...second, meta: first.meta, stats: first.stats, manifest: { ...first.manifest, sourceAddress: b } }
         window.reads = { names: [], scenes: 0 }
+        window.publisherBuyAttempts = []
         return class extends fixture([first, shared]) {
+          async openUserChannel() {
+            const channel = await super.openUserChannel()
+            const request = channel.request.bind(channel)
+            return { ...channel, request: (...args) => {
+              if (args[0] === 'buy_scene') {
+                const buy = user.UserServerRequest.decode(args[1]).buySceneRequest
+                window.publisherBuyAttempts.push({ source: buy?.sourceAddress === a ? 'A' : buy?.sourceAddress === b ? 'B' : 'other',
+                  expectedScene: new TextDecoder().decode(buy?.sceneEncryptionData ?? new Uint8Array()) === 'edition-0-1',
+                  browse: buy?.sceneAccess === user.SceneAccess.Enum.BROWSE })
+              }
+              return request(...args)
+            } }
+          }
           async resolveName(name) {
             window.reads.names.push(name)
             if (name === a && !window.reads.names.includes(b)) throw Error('Source unavailable')
@@ -32,6 +47,7 @@ async function sharedAlbum(page: Page) {
     `,
   }))
   const reads = () => page.evaluate(() => Reflect.get(window, 'reads'))
+  const attempts = () => page.evaluate(() => Reflect.get(window, 'publisherBuyAttempts'))
   const source = page.locator('[data-place=album-source]')
   const firstScene = page.locator('.scene-grid .gallery-link').first()
   const scene = (name: string) => path + '/scene/' + catalog.sceneId + '?source=' + name
@@ -46,11 +62,11 @@ async function sharedAlbum(page: Page) {
     await dialog.getByRole('button', { name: '打开链接' }).click()
     await expect(page).toHaveURL(link)
   }
-  return { catalog, a, b, path, reads, check, open, scene, firstScene }
+  return { catalog, a, b, path, reads, attempts, check, open, scene, firstScene }
 }
 
 test('Back to a source-less album keeps its first publisher when a second source serves the same CID', async ({ page }) => {
-  const { catalog, a, b, path, reads, check, open, scene, firstScene } = await sharedAlbum(page)
+  const { catalog, a, b, path, reads, attempts, check, open, scene, firstScene } = await sharedAlbum(page)
   const explicit = (name: string) => path + '?source=' + name
   await page.goto(path)
   await check(b)
@@ -75,11 +91,44 @@ test('Back to a source-less album keeps its first publisher when a second source
   await page.goBack()
   await expect(page).toHaveURL(path)
   await check(b)
+  let releaseAccount: (() => Promise<void>) | undefined = await holdAccount(page)
+  try {
+    await firstScene.click()
+    await expect(page).toHaveURL(scene(b))
+    await expect(page.locator('.loading-reader')).toBeVisible()
+    await expect.poll(() => page.evaluate(async () => (await navigator.locks.query()).pending?.some(item => item.name === 'otakuroom-account-v1'))).toBe(true)
+    await page.locator('.reader-options').click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await releaseAccount()
+    releaseAccount = undefined
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('confirm-scene')).toBeEnabled()
+  } finally { if (releaseAccount) await releaseAccount() }
+  expect(await reads()).toEqual(before)
+  expect(await attempts()).toEqual([])
+  expect(await purchases(page)).toBe(0)
+  expect(catalog.outside).toEqual([])
+})
+
+test('explicit ordinary reading through B uses only B after both publishers serve one scene', async ({ page }) => {
+  const { catalog, a, b, path, reads, attempts, check, open, scene, firstScene } = await sharedAlbum(page)
+  await page.goto(path)
+  await check(b)
+  await open(path + '?source=' + a)
+  await check(a)
+  await page.goBack()
+  await expect(page).toHaveURL(path)
+  await check(b)
+  const before = await reads()
+  expect(await purchases(page)).toBe(0)
+  expect(await attempts()).toEqual([])
   await firstScene.click()
   await expect(page).toHaveURL(scene(b))
-  await expect(page.getByTestId('confirm-scene')).toBeEnabled()
+  await ordinaryScene(page, 0)
+  await expect(page.locator('.reader-stage img')).toBeVisible()
+  expect(await attempts()).toEqual([{ source: 'B', expectedScene: true, browse: true }])
   expect(await reads()).toEqual(before)
-  expect(await purchases(page)).toBe(0)
+  expect(await purchases(page)).toBe(1)
   expect(catalog.outside).toEqual([])
 })
 

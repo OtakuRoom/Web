@@ -5,6 +5,7 @@ import { parseShare } from '../app/links'
 import { failedPage, viewRevision } from '../app/navigation'
 import { previewSourceNames, sourceCatalogRevision } from '../app/runtime'
 import { fixedSources } from '../catalog/subscriptions'
+import { beginBrowseRecord } from '../reader/browseIntent'
 import type { Viewports } from '../reader/position'
 import { inScope, resumeFor } from './scope'
 import { history, historyUnavailable, type LibraryEntry } from './storage'
@@ -39,12 +40,14 @@ watch([history, historyUnavailable, () => active.value && resumeFor(previewSourc
 
 export function openVisit(event: MouseEvent, router: Router, target: string, entries: readonly LibraryEntry[]) {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+  const cancel = beginBrowseRecord(router, target, event)
   event.preventDefault()
   const key = crypto.getRandomValues(new Uint32Array(4)).join('-')
   // A review must neither overwrite nor evict the normal resume viewport.
   active.value = { key, entries, positions: new Map() }
   const { path, query } = router.resolve(target)
-  void router.push({ path, query, state: { sceneHistory: key, sceneHistoryScope: viewRevision.value, viewRevision: viewRevision.value } }).catch(() => {
+  void router.push({ path, query, state: { sceneHistory: key, sceneHistoryScope: viewRevision.value, viewRevision: viewRevision.value } }).then(failure => { if (failure) cancel?.() }).catch(() => {
+    cancel?.()
     // router.onError handles every rejected push. Its new tab cannot carry
     // an uncommitted review key, so retry this visit from history.
     if (active.value && active.value.key !== key) return

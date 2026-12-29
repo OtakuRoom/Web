@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { CID } from 'multiformats/cid'
 import { album } from '../../src/content/schema/scene-access.static.js'
 import { prepareCatalog } from './app-catalog'
-import { fixtureCid, purchases } from './reader-actions'
+import { fixtureCid, ordinaryScene, purchases } from './reader-actions'
 
 async function prepareAttachments(page: Page, video?: Buffer, names = ['first.txt', video ? 'second.mp4' : 'second.txt']) {
   const book = await prepareCatalog(page, { fixed: 'single' })
@@ -383,7 +383,7 @@ for (const blocked of [false, true]) {
     await page.setViewportSize({ width: 1440, height: 900 })
     const visit = await bookmarkVideo(page)
     await page.locator('[data-intent=previous-scene]').click()
-    await page.getByTestId('confirm-scene').click()
+    await ordinaryScene(page, 2)
     await expect(page.locator('.reader-action img')).toBeInViewport()
     await expect.poll(async () => (await progress(page))?.viewport?.hint.action).toBe('0')
     const saved = await progress(page)

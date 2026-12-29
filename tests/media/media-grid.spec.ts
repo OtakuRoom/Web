@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { catalogModule, serveCatalog } from './catalog-fixture'
-import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, purchases, scenePath } from './reader-actions'
+import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath } from './reader-actions'
 
 const dimensions = [[90, 120], [140, 90], [120, 120], [90, 130], [120, 90], [105, 130], [192, 72], [90, 115]]
 
@@ -389,9 +389,10 @@ test('scene rows reserve portrait and landscape bounds before decoding and keep 
   const art = page.locator('.scene-grid .card-artwork').nth(5)
   await art.evaluate(el => el.scrollIntoView({ block: 'center' }))
   const box = (await art.boundingBox())!
+  expect(await purchases(page)).toBe(0)
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
   await expect(page).toHaveURL(scenePath('frame-5'))
-  await confirmScene(page, 0)
+  await ordinaryScene(page, 0)
   await expect(page.locator('.reader-stage img')).toBeVisible()
   expect(await purchases(page)).toBe(1)
 })
@@ -454,9 +455,11 @@ test('611 scenes stay reachable in batches of 96 without overlap or scroll drift
   await expect(last.locator('[aria-busy="false"] img')).toBeVisible()
   checkGrid(await measure(page), 2)
   expect(await page.evaluate(() => scrollY)).toBe(scroll)
+  const release = await holdAccount(page)
   await last.getByRole('link').tap()
-  await expect(page.getByTestId('confirm-scene')).toBeEnabled()
+  await expect(page).toHaveURL(scenePath('frame-610'))
   await page.getByRole('button', { name: 'Back to album' }).click()
+  await release()
   await expect(pager).toHaveValue('6')
   await expect(last).toBeFocused()
   await expect(last).toBeInViewport()

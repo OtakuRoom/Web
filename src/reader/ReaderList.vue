@@ -7,6 +7,7 @@ import type { LibraryEntry } from '../records/storage'
 import Artwork from '../ui/Artwork.vue'
 import Icon from '../ui/Icon.vue'
 import { labels } from './labels'
+import { isOrdinaryScene } from './browseIntent'
 import { attachmentParentKeys, attachmentRows, visualMedia, type ReaderAction } from './state'
 
 const props = defineProps<{
@@ -16,7 +17,7 @@ const props = defineProps<{
   index: number
   content?: SceneContent
 }>()
-const emit = defineEmits<{ scene: [index: number]; select: [index: number] }>()
+const emit = defineEmits<{ scene: [index: number, event: MouseEvent]; select: [index: number] }>()
 const pane = ref<HTMLElement>()
 const files = computed(() => props.content?.layout === 'attachment')
 const pages = computed(() => props.content?.actions ?? [])
@@ -34,6 +35,9 @@ const scenes = computed(() => all.value.slice(first.value, first.value + count).
     : { key: item.identity, title: item.bookmark || item.identity, preview: { scene: item } },
 ))
 
+function possibleOrdinary(n: number) {
+  return props.visits ? !!props.visits[n] : isOrdinaryScene(props.scenes[n])
+}
 function toggle(key: string) {
   if (expanded.value.has(key)) expanded.value.delete(key)
   else expanded.value.add(key)
@@ -104,7 +108,7 @@ onMounted(reveal)
             <Artwork v-if="scene.preview" v-bind="scene.preview" />
             <Icon v-else name="history" />
           </div>
-          <button :aria-current="first + i === sceneIndex" :data-intent="'go-scene-' + scene.key" @click="emit('scene', first + i)">
+          <button :aria-current="first + i === sceneIndex" :data-intent="'go-scene-' + scene.key" :data-browse-entry="possibleOrdinary(first + i) || undefined" @click="emit('scene', first + i, $event)">
             <span>{{ first + i + 1 }}</span>{{ scene.title }}
           </button>
         </div>

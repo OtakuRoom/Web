@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { serveCatalog } from './catalog-fixture'
-import { albumPath, fixtureCid, fixtureModule, purchases, scenePath, sourceName } from './reader-actions'
+import { albumPath, fixtureCid, fixtureModule, holdAccount, purchases, scenePath, sourceName } from './reader-actions'
 
 const progressKey = 'otakuroom-last-read-v1:"test-user"'
 const edition = { identity: 'fixture', version: 1, signer: CID.parse(sourceName, base36).toString() }
@@ -107,7 +107,13 @@ test('touch locates duplicate and numeric bookmarks across scene pages and filte
   await expect(page).toHaveURL(albumPath)
   await expect.poll(() => visits(page)).toEqual([albumPath])
 
+  const release = await holdAccount(page)
   await card(page, 501).getByRole('link').tap()
+  await expect(page).toHaveURL(scenePath('frame-501'))
+  await page.locator('.reader-options').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await release()
+  await page.keyboard.press('Escape')
   const consent = page.getByTestId('confirm-scene')
   await expect(consent).toBeEnabled()
   await Promise.all([page.waitForEvent('load'), page.evaluate(() => location.reload())])
