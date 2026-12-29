@@ -83,6 +83,14 @@ async function open(
   await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'cn'))
   await page.goto(scenePath())
 
+  async function unlocked(before: number, priorReads = 0) {
+    await page.waitForFunction(reads => Reflect.get(window, 'contentReads') === reads + 1 &&
+      Reflect.get(window, 'grant')?.() === 'displayed', priorReads, { timeout: 5000 })
+    await expect(page.getByTestId('confirm-scene')).toHaveCount(0)
+    await expect(page.locator('.reader-balance')).toHaveText(String(8 - before))
+    expect(await purchases(page)).toBe(before + 1)
+    expect(ledger).toEqual(Array(before + 1).fill('buy_scene'))
+  }
   async function authorize(before: number, priorReads = 0) {
     await expect(page.getByTestId('confirm-scene')).toBeEnabled()
     await expect(page.locator('.access-body')).toContainText('费用由服务器结算，购买前无法预估')
@@ -92,11 +100,7 @@ async function open(
     expect(await purchases(page)).toBe(before)
     expect(ledger).toEqual(Array(before).fill('buy_scene'))
     await page.getByTestId('confirm-scene').click()
-    await page.waitForFunction(reads => Reflect.get(window, 'contentReads') === reads + 1 &&
-      Reflect.get(window, 'grant')?.() === 'displayed', priorReads, { timeout: 5000 })
-    await expect(page.locator('.reader-balance')).toHaveText(String(8 - before))
-    expect(await purchases(page)).toBe(before + 1)
-    expect(ledger).toEqual(Array(before + 1).fill('buy_scene'))
+    await unlocked(before, priorReads)
   }
 
   await expect(page.getByTestId('confirm-scene')).toBeEnabled()
@@ -112,7 +116,7 @@ async function open(
     await expect.poll(async () => (await progress(page))?.viewport?.hint.action).toBe('sheet_1')
     await waterfallCounter(page)
   } else await expect(page.locator('.reader-progress')).toHaveText('2 / ' + (heights?.length ?? 4))
-  return { authorize, ledger, held }
+  return { authorize, unlocked, ledger, held }
 }
 
 async function reload(page: Page) {
@@ -676,13 +680,13 @@ for (const action of ['ordinary reading', 'Scene History', 'album removal', 'rem
   test('Previous scene ' + (removed ? 'resets' : 'restores') + ' the paid page and zoom after ' + action, async ({ page, context }) => {
     await page.setViewportSize(action === 'ordinary reading' || action === 'album removal'
       ? { width: 390, height: 844 } : { width: 1440, height: 900 })
-    const { authorize, ledger } = await open(page, 'single', [320,1080,420,680])
+    const { authorize, unlocked, ledger } = await open(page, 'single', [320,1080,420,680])
     await page.locator('.scene-reader').press('=')
     await committed(page, 'single', 1.25)
 
     await page.locator('[data-intent=next-scene]').click()
     await expect(page).toHaveURL(scenePath('two'))
-    await authorize(1, 1)
+    await unlocked(1, 1)
     await expect.poll(() => center(page)).toMatchObject({ page: '0' })
     await expect.poll(() => progress(page)).toMatchObject({
       path: scenePath('two'), viewport: { sceneCID: fixtureCid('reader-two'), hint: { action: 'sheet_0', zoom: 1 } },
@@ -754,15 +758,17 @@ for (const action of ['ordinary reading', 'Scene History', 'album removal', 'rem
   })
 }
 
-test('the previous scene can finish saving while the next scene awaits confirmation', async ({ page }) => {
-  const { authorize, ledger, held } = await open(page, 'single', undefined, { delayFirst: true })
+test('the previous scene can finish saving before the next unlocked scene is displayed', async ({ page }) => {
+  const { unlocked, ledger, held } = await open(page, 'single', undefined, { delayFirst: true })
   await held!.queued()
+  await coverNextStage(page)
   await page.locator('[data-intent=next-scene]').click()
-  await expect(page.getByTestId('confirm-scene')).toBeEnabled()
+  await expect(page.getByRole('dialog')).toBeVisible()
   expect(await progress(page)).toBeNull()
   await held!.finish()
   await expect.poll(async () => (await progress(page))?.path).toBe(scenePath())
-  await authorize(1, 1)
+  await page.keyboard.press('Escape')
+  await unlocked(1, 1)
   await page.locator('[data-intent=next-page]').click()
   await expect(image(page, 1)).toBeInViewport()
   await expect.poll(() => progress(page)).toMatchObject({
@@ -802,11 +808,11 @@ test('a peer removes the active tab’s memory-only position after a quota failu
 for (const undo of [false, true]) {
   test('removing a displaced scene before it reappears cannot replace the current bookmark' +
     (undo ? ' after Undo' : ''), async ({ page, context }) => {
-    const { authorize, ledger } = await open(page, 'single', [320, 1080, 420, 680])
+    const { authorize, unlocked, ledger } = await open(page, 'single', [320, 1080, 420, 680])
     await page.locator('.scene-reader').press('=')
     await committed(page, 'single', 1.25)
     await page.locator('[data-intent=next-scene]').click()
-    await authorize(1, 1)
+    await unlocked(1, 1)
     await expect.poll(async () => (await progress(page))?.path).toBe(scenePath('two'))
     const saved = await progress(page)
 

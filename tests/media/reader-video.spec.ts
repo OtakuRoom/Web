@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CID } from 'multiformats/cid'
 import { base36 } from 'multiformats/bases/base36'
-import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
+import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, ordinaryScene, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
 
 // The checked-in two-second VP9 clip was generated with ffmpeg and has no audio.
 const sample = "await (await fetch('/tests/media/fixtures/colors-vp9.mp4')).blob()"
@@ -679,7 +679,7 @@ for (const layout of ['video','stack']) test('video playback cannot use reader k
   expect(await videoLedger(page)).toEqual([1,1,1])
   await page.getByRole('button',{name:'Next scene'}).press('Enter')
   await expect(page).toHaveURL(scenePath('two'))
-  await confirmScene(page,2)
+  await ordinaryScene(page,2)
   await expect.poll(()=>videoLedger(page)).toEqual([2,1,1])
 })
 
@@ -1175,7 +1175,7 @@ test('an unlocked slideshow stops on the same paused frame without a second play
   const video = await bookmarkBlueFrame(page, body)
   const saved = await videoSnapshot(video)
   await page.getByRole('button', { name: 'Previous scene' }).click()
-  await confirmScene(page, 2)
+  await ordinaryScene(page, 2)
   await expect.poll(async () => (await videoBookmark(page)).path).toBe(scenePath('two'))
   expect(await videoLedger(page)).toEqual([2, 1, 1])
   await startSlides(page, 0)

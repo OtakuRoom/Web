@@ -49,6 +49,12 @@ export function currentPath(name: string, signedPath?: string) {
   return !!head?.verified && head.path === signedPath
 }
 
+/** A historical link has no authority by itself. Observe the existing signed
+ * head without starting a lookup, including an in-progress/refused verdict. */
+export function observedPublication(name: string): Readonly<Head> | null | undefined {
+  return heads.get(name)
+}
+
 export function currentPublication(source: PublicationSource) {
   return currentPath(source.sourceName, source.signedPath)
 }

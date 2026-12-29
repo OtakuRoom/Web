@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { catalogModule } from './catalog-fixture'
-import { purchases } from './reader-actions'
+import { holdAccount, purchases } from './reader-actions'
 
 const settings = (page: Page) => page.locator('.site-nav').getByRole('link', { name: '设置' })
 const workshop = (page: Page) => page.locator('.site-nav').getByRole('link', { name: '创意工坊' })
@@ -106,6 +106,7 @@ async function sceneReview(page: Page) {
   await page.goto(catalog.scene)
   await expect(page.getByTestId('confirm-scene')).toBeEnabled()
   await page.goto('/history')
+  await expect(page.locator('.account-enter')).toHaveAttribute('title', 'test-user')
   await page.getByRole('button', { name: '场景历史记录' }).click()
   const visit = page.locator('.saved-list .record a')
   await expect(visit).toHaveAttribute('href', catalog.scene)
@@ -125,8 +126,15 @@ test('a failed scene history import never offers a normal progress-writing scene
 
 test('a failed first Settings transfer from scene history retries Settings and preserves the review', async ({ page }) => {
   const { catalog, visit } = await sceneReview(page)
+  const release = await holdAccount(page)
   await visit.click()
+  await expect(page).toHaveURL(catalog.scene)
+  await page.getByRole('button', { name: '更多', exact: true }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await release()
+  await page.keyboard.press('Escape')
   await expect(page.getByTestId('confirm-scene')).toBeEnabled()
+  expect(await purchases(page)).toBe(0)
   await page.route(settingsModule, route => route.abort('failed'), { times: 1 })
   await page.getByRole('button', { name: '更多', exact: true }).click()
   await page.getByRole('dialog').getByRole('link', { name: '设置', exact: true }).click()

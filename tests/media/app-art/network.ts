@@ -40,7 +40,7 @@ export function localClient(issues: Issue[]) {
   }).finish()
   const files = new Map<string, () => Uint8Array | Promise<Uint8Array>>()
   const published = new Map<string, string>()
-  const packets = new Map<string, string>()
+  const packets = new Map<string, Set<string>>()
   const thumbnails = new Map<string, Uint8Array>()
 
   async function directory(item: album.IAlbumMeta, owner: string, seed: number) {
@@ -50,15 +50,27 @@ export function localClient(issues: Issue[]) {
       const [width, height] = formats[i % formats.length]
       const art: Art = { seed: seed + i, width, height }
       const prefix = '/ipfs/' + ipfsHash
+      const selectedKind = identity === 'edition-0-1' ? Number(sessionStorage.getItem('ordinary-entry-test-kind')) : 0
+      const kind = [1, 2, 3].includes(selectedKind) ? selectedKind : 0
       files.set(prefix + '/sharing_box.hive', () => box(bytes(illustration(art))))
-      files.set(prefix + '/data_box.hive', () => text.encode(JSON.stringify({
-        layout: 'stack', actions: [{ id: '0', bytes: illustration({ seed: art.seed, width: width * 3, height: height * 3 }) }],
-      })))
-      packets.set(identity, owner)
+      files.set(prefix + '/data_box.hive', () => {
+        if (kind === 1 || kind === 2) {
+          sessionStorage.setItem('ordinary-entry-test-special-body', 'read')
+          throw Error('Synthetic special body must wait for explicit consent')
+        }
+        if (sessionStorage.getItem('ordinary-entry-test-body-error')) throw new DOMException('Synthetic content outage', 'NetworkError')
+        return text.encode(JSON.stringify(kind === 3
+          ? { layout: 'text', actions: [{ id: '0', mime: 'text/plain', bytes: btoa('A small original text for the reader.') }] }
+          : { layout: 'stack', actions: [{ id: '0', bytes: illustration({ seed: art.seed, width: width * 3, height: height * 3 }) }] }))
+      })
+      // One immutable scene may be published by more than one source.
+      const publishers = packets.get(identity) ?? new Set<string>()
+      publishers.add(owner)
+      packets.set(identity, publishers)
       // The decoder reads the encryption packet from its separate, private projection.
       const packet = access.SceneMeta.encode({ encryptionDataBytes: text.encode(identity) }).finish()
       return {
-        identity, ipfsHash, type: 0, version: 1, actionNum: 1, thumbnailSize: { width, height },
+        identity, ipfsHash, type: kind, version: 1, actionNum: 1, thumbnailSize: { width, height },
         bookmark: titles[i] ?? ('第 ' + (i + 1) + ' 话'), $unknowns: sessionStorage.getItem('missing-packet') === identity ? [] : [packet],
       }
     }))
@@ -142,14 +154,26 @@ export function localClient(issues: Issue[]) {
         if (method === 'sign_in') return response({ signInResponse: {
           userId: 'test-user', signInId: request.signInRequest?.signInId || 'x'.repeat(32), ...wallet,
         } })
-        if (method === 'user_detail') return response({ userDetailResponse: wallet })
+        if (method === 'user_detail') {
+          if (sessionStorage.getItem('ordinary-entry-test-wallet-error')) throw Error('Synthetic wallet unavailable')
+          if (sessionStorage.getItem('ordinary-entry-test-wallet-hold')) {
+            sessionStorage.removeItem('ordinary-entry-test-wallet-hold')
+            await new Promise<void>(release => Reflect.set(window, 'releaseOrdinaryEntryWallet', release))
+          }
+          return response({ userDetailResponse: wallet })
+        }
         if (method === 'ping' && !request.pingRequest?.needUserInfo) return response({ pingResponse: {} })
         if (method === 'sign_out') return response({ signOutResponse: {} })
         if (method === 'disconnect') return response({ disconnectResponse: {} })
         const buy = request.buySceneRequest
         if (method === 'buy_scene' && buy?.sourceAddress && buy.sceneAccess === user.SceneAccess.Enum.BROWSE &&
-            packets.get(new TextDecoder().decode(buy.sceneEncryptionData!)) === buy.sourceAddress) {
+            packets.get(new TextDecoder().decode(buy.sceneEncryptionData!))?.has(buy.sourceAddress)) {
+          if (sessionStorage.getItem('ordinary-entry-test-deny')) {
+            sessionStorage.setItem('ordinary-entry-test-denied-attempts', String(Number(sessionStorage.getItem('ordinary-entry-test-denied-attempts')) + 1))
+            return response({ errorCode: { code: 10004 } })
+          }
           localStorage.setItem('test-purchases', String(purchases + 1))
+          if (sessionStorage.getItem('ordinary-entry-test-lost-receipt')) throw Error('Synthetic receipt lost after debit')
           return response({ buyResourceResponse: { costCoin: 1, costVoucher: 0, coinInfo: { coin: 127 - purchases },
             encryptionKey: '0123456789abcdef' } })
         }

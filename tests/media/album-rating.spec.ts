@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
+import { holdAccount, purchases } from './reader-actions'
 
 async function holdRatings(page: Page) {
   const catalog = await prepareCatalog(page)
@@ -80,11 +81,15 @@ test('reader entry cancels the rating and late results do not leak into another 
   })
   await page.goto(catalog.album)
   await expect.poll(() => signals(page)).toEqual([false])
+  // Cancel the ordinary scene while its purchase is waiting on the account lock.
+  const releaseAccount = await holdAccount(page)
   await page.getByRole('link', { name: new RegExp(catalog.sceneTitle) }).click()
   await expect(page).toHaveURL(catalog.scene)
-  await expect(page.getByTestId('confirm-scene')).toBeEnabled()
+  await expect(page.locator('.loading-reader')).toBeVisible()
   expect(await signals(page)).toEqual([true])
+  expect(await purchases(page)).toBe(0)
   await page.getByRole('button', { name: '返回相册' }).click()
+  await releaseAccount()
   await expect.poll(() => signals(page)).toEqual([true, false])
   const score = page.getByTitle('评分', { exact: true })
   await expect(score).toHaveCount(0)

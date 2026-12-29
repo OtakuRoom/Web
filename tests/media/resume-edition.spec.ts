@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { prepareCatalog } from './app-catalog'
-import { albumPath, fixtureModule, purchases, scenePath } from './reader-actions'
+import { albumPath, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath } from './reader-actions'
 import { fixtureSigner } from './reader-fixture'
 
 const key = 'otakuroom-last-read-v1:"test-user"'
@@ -88,11 +88,11 @@ test('admitted resume survives a later progress event and manual scene changes',
   await expect(image).toBeVisible()
   await page.locator('[data-intent=next-scene]').click()
   await expect(page).toHaveURL(catalog.scene.replace(catalog.sceneId, 'edition-0-2'))
-  await expect(page.getByTestId('confirm-scene')).toBeEnabled()
+  await ordinaryScene(page, 1)
   await page.locator('[data-intent=previous-scene]').click()
   await expect(page).toHaveURL(catalog.scene)
   await expect(image).toBeVisible()
-  expect(await purchases(page)).toBe(1)
+  expect(await purchases(page)).toBe(2)
   expect(catalog.outside).toEqual([])
 })
 
@@ -111,7 +111,14 @@ test('signed resume rechecks the active account after a delayed directory read',
   await page.addInitScript(({ key, signed }) => localStorage.setItem(key, JSON.stringify(signed)), { key, signed })
   await page.goto('/history')
   const resume = page.locator('.resume-link a')
+  await expect(page.locator('.account-enter')).toHaveAttribute('title', 'test-user')
+  const release = await holdAccount(page)
   await resume.click()
+  await expect(page).toHaveURL(scenePath())
+  await page.locator('.reader-options').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await release()
+  await page.keyboard.press('Escape')
   await expect(page.getByTestId('confirm-scene')).toBeEnabled()
   await page.evaluate(() => {
     sessionStorage.setItem('delayLogin', '1')

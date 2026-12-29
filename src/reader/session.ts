@@ -1,4 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { takeBrowse, type BrowsePermit } from './browseIntent'
 import { accountRevision, accountSession, accountState, receiptRevision } from '../account/browser'
 import { MissingAuthorization, PurchaseBlockedBeforeSend, PurchaseDenied, type ReadingTarget } from '../account/session'
 import {
@@ -75,6 +77,7 @@ function makeSession({ view, scene, visits }: Publication, owner: string) {
 type Session = ReturnType<typeof makeSession>
 
 export function useReaderSession(props: Publication, allowSlide: (scene: PublicScene) => boolean, snapshot?: () => void) {
+  const router = useRouter()
   const phase = ref<ReaderPhase>('loading')
   const notice = ref<ReaderNotice>()
   const content = shallowRef<SceneContent>()
@@ -151,16 +154,18 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
       return
     }
     const session = current.value = makeSession(props, user.value)
+    const browse = takeBrowse(router, props.view, props.scene)
     phase.value = 'loading'
     try {
       const result = await access(session)
       if (!active(session)) return
+      if (result === 'new' && browse?.current()) return await load(session, 'scene', false, browse)
       if (result === 'authorized') return load(session, 'reload')
       if (result === 'new' && allowSlide(session.scene)) return load(session, 'scene', true)
       phase.value = result === 'new' ? 'scene' : result
     } catch {
       if (active(session)) phase.value = 'retry'
-    }
+    } finally { browse?.finish() }
   }
 
   async function refused(session: Session, error: unknown, request: Purchase | 'reload', ticket: number,
@@ -212,7 +217,7 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
     phase.value = grant === 'authorized' ? 'reload' : request === 'scene' ? 'scene' : 'interrupted'
   }
 
-  async function load(session: Session, request: Purchase | 'reload', automatic = false) {
+  async function load(session: Session, request: Purchase | 'reload', automatic = false, browse?: BrowsePermit) {
     if (!active(session) || !allowed.value || (request !== 'reload' && readingPaused())) {
       if (active(session)) phase.value = 'retry'
       return
@@ -225,7 +230,7 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
     const beforeSend = () => {
       signal.throwIfAborted()
       if (!active(session) || !allowed.value || (request !== 'reload' &&
-          (ticket !== intent || readingPaused() || (automatic && !allowSlide(session.scene))))) {
+          (ticket !== intent || readingPaused() || (automatic && !allowSlide(session.scene)) || (browse && !browse.current())))) {
         throw Error('Reading permission changed.')
       }
     }
@@ -255,7 +260,8 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
   }
 
   function confirm(kind: Purchase) {
-    if (phase.value !== kind || !current.value || !allowed.value || readingPaused()) return
+    if (phase.value !== kind || !current.value || !allowed.value || readingPaused() ||
+        accountState.value.status !== 'signed-in' || accountState.value.coin === undefined) return
     void load(current.value, kind)
   }
 

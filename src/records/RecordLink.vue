@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { resumeReading } from '../app/navigation'
 import { parseShare } from '../app/links'
+import { openBrowseRecord } from '../reader/browseIntent'
 import { t } from '../locales'
 import Artwork from '../ui/Artwork.vue'
 import Icon from '../ui/Icon.vue'
@@ -28,6 +29,10 @@ const hue = computed(() => {
   return hash
 })
 const initial = computed(() => String.fromCodePoint(title.value.codePointAt(0)!))
+function openRecord(event: MouseEvent) {
+  if (kind.value !== 'scene') return
+  openBrowseRecord(router, path.value, event)
+}
 </script>
 
 <template>
@@ -47,7 +52,7 @@ const initial = computed(() => String.fromCodePoint(title.value.codePointAt(0)!)
          @click="resumeReading($event, path)"><span dir="auto">{{ title }}</span></a>
       <a v-else-if="visits" :href="path" :data-place="path" :title="title"
          @click="openVisit($event, router, path, visits)"><span dir="auto">{{ title }}</span></a>
-      <RouterLink v-else :to="path" :data-place="path" :title="title"
+      <RouterLink v-else :to="path" :data-place="path" :title="title" @click.capture="openRecord"
                   :aria-description="detail"><span dir="auto">{{ title }}</span></RouterLink>
     </div>
     <div v-if="$slots.default" class="actions"><slot /></div>

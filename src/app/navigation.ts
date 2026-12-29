@@ -1,5 +1,6 @@
 import { nextTick, ref } from 'vue'
 import { isNavigationFailure, NavigationFailureType, type RouteLocationNormalized, type Router } from 'vue-router'
+import { beginBrowseRecord, browseNavigation, observeBrowse, revokeBrowse, settleBrowse } from '../reader/browseIntent'
 import { fixedSources } from '../catalog/subscriptions'
 import { historyAlbumKey } from './links'
 import { roots, TabVisits, viewHints, type Destination, type Tab } from './tabs'
@@ -241,6 +242,8 @@ function emptyFilters() {
 }
 
 export function resetVisits(revision = startViewScope(true)) {
+  revokeBrowse()
+  sceneCardsPending = sceneCardOverlap = undefined
   cancelRestore?.()
   visits.clear()
   ++sequence
@@ -265,6 +268,7 @@ export function resetVisits(revision = startViewScope(true)) {
 }
 
 function transfer(target: Destination<Place>) {
+  revokeBrowse()
   if (projection) {
     const key = ++sequence
     const revision = viewRevision.value
@@ -437,6 +441,7 @@ function observePageLoad() {
     if (!failure || pending === to || isNavigationFailure(failure, NavigationFailureType.duplicated)) clear()
   })
   router.onError((_error, to) => {
+    settleBrowse(to, true)
     if (to !== pending) return
     clear()
     // History-only resume intent cannot travel in an href. Start from the
@@ -456,9 +461,11 @@ function observePageLoad() {
 // carries its resume intent only on the history entry used by this tab.
 export function resumeReading(event: MouseEvent, scene: string) {
   if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+  const cancel = beginBrowseRecord(router, scene, event)
   event.preventDefault()
   const { path, query } = router.resolve(scene)
-  void router.push({ path, query, state: { resumePath: scene } }).catch(() => {
+  void router.push({ path, query, state: { resumePath: scene } }).then(failure => { if (failure) cancel?.() }).catch(() => {
+    cancel?.()
     // On a rejected push, history.state still refers to the previous page.
     if (failedPage.value !== location.origin + scene) return
     failedPage.value = location.origin + (historyAlbumKey(scene) ?? '/')
@@ -467,6 +474,7 @@ export function resumeReading(event: MouseEvent, scene: string) {
 
 /** Programmatic equivalents of RouterLink. The load observer reports failures. */
 export function openPage(path: string, replace = false) {
+  revokeBrowse()
   void (replace ? router.replace(path) : router.push(path)).catch(() => {})
 }
 
@@ -483,7 +491,12 @@ export function trackNavigation(instance: Router) {
   window.addEventListener('pageshow', event => {
     if (event.persisted) syncScope()
   })
-  window.addEventListener('popstate', completeProjection)
+  window.addEventListener('popstate', () => {
+    // A record-only projection may finish at its proved owned start; a
+    // real/unknown traversal can never finish an earlier ordinary selection.
+    if (!projection || !owns(projection.start)) revokeBrowse()
+    completeProjection()
+  })
   window.addEventListener('pagehide', () => {
     const move = projection
     if (move && endProjection(move)) {
@@ -492,6 +505,7 @@ export function trackNavigation(instance: Router) {
     }
   })
   observePageLoad()
+  observeBrowse(router)
   history.scrollRestoration = 'manual'
   const traversals = new WeakSet<RouteLocationNormalized>()
   const departureStarts = new WeakMap<RouteLocationNormalized, OwnedEntry>()
@@ -500,6 +514,7 @@ export function trackNavigation(instance: Router) {
     if (projection) await projection.done
     const next = historyPosition()
     const pop = position >= 0 && next !== position
+    const explicitEntry = browseNavigation(to, from, pop || !!pendingTab)
     const mustReturn = requiredBack
     requiredBack = undefined
     if (pop) {
@@ -534,9 +549,11 @@ export function trackNavigation(instance: Router) {
       if (start) departureStarts.set(to, start)
       if (visits.current) visits.current.hints = viewHints(viewState())
     }
-    if (tapInput?.sameTurn) {
-      if (!pop) routeTaps.set(to, tapInput)
-      tapInput.sameTurn = false
+    const input = tapInput
+    if (input && (input.sameTurn || (input.from === from &&
+        (explicitEntry || input.destination === to.fullPath)))) {
+      if (!pop) routeTaps.set(to, input)
+      input.sameTurn = false
     }
   })
   router.afterEach((to, from, failure) => {
@@ -544,6 +561,7 @@ export function trackNavigation(instance: Router) {
     const departure = departureStarts.get(to)
     departureStarts.delete(to)
     routeTaps.delete(to)
+    settleBrowse(to, !!failure)
     if (failure) return
     cancelRestore?.()
     const next = historyPosition() ?? -1
@@ -553,6 +571,8 @@ export function trackNavigation(instance: Router) {
     const move = transition?.target
     pendingTab = undefined
     const sameView = !move && to.path === from.path && (next === position || to.name === 'explore')
+    sceneCardOverlap = undefined
+    sceneCardsPending = input && !pop && !move && (to.name === 'album' || to.name === 'scene') ? { route: to, input } : undefined
     if (position >= 0 && !sameView) save(from.fullPath)
     if (pop && !owns(owned.get(next))) {
       // Reloads or unknown entries have no proved parent chain.
@@ -647,6 +667,7 @@ function contextualAccountBack() {
 let requiredBack: OwnedEntry | undefined
 
 export function goBack(fallback = '/', reason?: 'expired' | 'route-layer') {
+  revokeBrowse()
   if (!reason && closeNavigationLayer()) return
   const parent = visits.parent
   const adjacent = parent?.position === position - 1 && owns(owned.get(position))
@@ -678,11 +699,26 @@ export function goBack(fallback = '/', reason?: 'expired' | 'route-layer') {
 
 /** A second tap after a route or sheet change must not confirm a different action. */
 export function guardIntent(event: MouseEvent) {
+  const waiting = sceneCardsPending
+  const overlap = sceneCardOverlap ?? (waiting && { route: waiting.route, tap: waiting.input.tap, ready: undefined })
+  sceneCardsPending = sceneCardOverlap = undefined
   tapInput = undefined
   if (!event.detail || !(event.target instanceof Element)) return
   const { clientX: x, clientY: y, timeStamp: time } = event
   const intent = event.target.closest<HTMLElement>('[data-intent]')?.dataset.intent
   const action = intent && router.currentRoute.value.fullPath + ' ' + intent
+  // The first coincident activation of a newly exposed potential ordinary
+  // purchase is ambiguous while the destination is loading, and briefly
+  // after its controls settle. This is not purchase consent: the reader also
+  // requires a fresh, trusted press on the actual control and exact edition.
+  if (overlap?.route === router.currentRoute.value && event.target.closest('[data-browse-entry="true"]') &&
+      (overlap.ready === undefined || time - overlap.ready < 1000) &&
+      Math.hypot(x - overlap.tap.x, y - overlap.tap.y) < 16) {
+    overlap.tap.time = time
+    event.stopImmediatePropagation()
+    event.preventDefault()
+    return
+  }
   if (action && tap && tap.action !== action && time - tap.time < 400 && Math.hypot(x - tap.x, y - tap.y) < 16) {
     tap.time = time
     event.stopImmediatePropagation()
@@ -691,12 +727,32 @@ export function guardIntent(event: MouseEvent) {
   }
   tap = { x, y, time, action }
   if (!event.isTrusted || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-  const input: TapInput = { tap, sameTurn: true }
+  const from = router.currentRoute.value
+  const anchor = event.target.closest<HTMLAnchorElement>('a[href]')
+  // Capture the actual local album/scene link, not a guessed previous URL.
+  // A lazy guard may outlast the click's original microtask.
+  let destination: string | undefined
+  if (anchor?.origin === location.origin) {
+    const target = router.resolve(anchor.pathname + anchor.search + anchor.hash)
+    if (target.name === 'album' || target.name === 'scene') destination = target.fullPath
+  }
+  const input: TapInput = { tap, sameTurn: true, from, destination }
   tapInput = input
   // Include the click's form submission and router microtasks in this turn.
   setTimeout(() => { input.sameTurn = false }, 0)
 }
 interface IntentTap { x: number; y: number; time: number; action?: string }
-interface TapInput { tap: IntentTap; sameTurn: boolean }
+interface TapInput { tap: IntentTap; sameTurn: boolean; from: RouteLocationNormalized; destination?: string }
 let tap: IntentTap | undefined
 let tapInput: TapInput | undefined
+let sceneCardsPending: { route: RouteLocationNormalized; input: TapInput } | undefined
+let sceneCardOverlap: { route: RouteLocationNormalized; ready: number; tap: IntentTap } | undefined
+export function browseControlsReady() {
+  const ready = sceneCardsPending
+  sceneCardsPending = undefined
+  if (ready?.route === router.currentRoute.value && tapInput === ready.input) {
+    const now = performance.now()
+    ready.input.tap.time = now
+    sceneCardOverlap = { route: ready.route, ready: now, tap: ready.input.tap }
+  }
+}

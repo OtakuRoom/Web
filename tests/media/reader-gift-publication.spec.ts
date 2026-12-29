@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { p2p } from '../../src/content/schema/publication.static.js'
 import { prepareCatalog } from './app-catalog'
-import { fixtureCid, purchases } from './reader-actions'
+import { fixtureCid, holdAccount, purchases } from './reader-actions'
 
 for (const verdict of ['restricted', 'replaced', 'changed then timed out', 'timeout']) {
   test('the reader and saved covers follow a Gift publication lookup with outcome ' + verdict, async ({ page }) => {
@@ -51,33 +51,41 @@ for (const verdict of ['restricted', 'replaced', 'changed then timed out', 'time
     const saved = page.locator('.saved-list .record').filter({ has: page.locator('a[href="' + catalog.album + '"]') })
     await saved.locator('a').click()
     await expect(page.locator('.album-info img')).toBeVisible()
-    await page.locator('.scene-grid a').first().click()
-    await expect(page).toHaveURL(catalog.scene)
-    await expect(page.getByTestId('confirm-scene')).toBeEnabled()
-    await page.evaluate(() => sessionStorage.setItem('publication', 'gift'))
-    await page.getByRole('button', { name: '礼物' }).click()
+    // Keep the ordinary scene purchase pending until Gift has cancelled or invalidated it.
+    const releaseAccount = await holdAccount(page)
     const retry = page.locator('main .empty-state').getByRole('button', { name: '重试' })
-    const dialog = page.getByRole('dialog', { name: '礼物' })
-    if (verdict === 'timeout') {
-      await expect(dialog.getByRole('status')).toContainText('暂时无法加载广告')
-      expect(await page.evaluate(() => Reflect.get(window, 'giftReads'))).toEqual(['original', 'original'])
-      await dialog.getByRole('button', { name: '取消' }).click()
-      await page.locator('[data-intent=next-scene]').click()
-      await expect(page).toHaveURL(catalog.scene.replace(catalog.sceneId, 'edition-0-2'))
-      await page.getByRole('button', { name: '返回相册' }).click()
-      await expect(page.locator('.album-info img')).toBeVisible()
-    } else {
-      await expect(retry).toBeVisible()
-      expect(await page.evaluate(() => Reflect.get(window, 'giftReads'))).toEqual(['new'])
-      await expect(dialog).toHaveCount(0)
-      await expect(page.locator('.scene-reader, [data-intent=next-scene]')).toHaveCount(0)
+    try {
+      await page.locator('.scene-grid a').first().click()
+      await expect(page).toHaveURL(catalog.scene)
+      await expect(page.locator('.loading-reader')).toBeVisible()
+      await expect.poll(() => page.evaluate(async () => (await navigator.locks.query()).pending?.some(item => item.name === 'otakuroom-account-v1'))).toBe(true)
+      expect(await purchases(page)).toBe(0)
+      await page.evaluate(() => sessionStorage.setItem('publication', 'gift'))
+      await page.getByRole('button', { name: '礼物' }).click()
+      const dialog = page.getByRole('dialog', { name: '礼物' })
+      if (verdict === 'timeout') {
+        await expect(dialog.getByRole('status')).toContainText('暂时无法加载广告')
+        expect(await page.evaluate(() => Reflect.get(window, 'giftReads'))).toEqual(['original', 'original'])
+        await dialog.getByRole('button', { name: '取消' }).click()
+        await page.locator('[data-intent=next-scene]').click()
+        await expect(page).toHaveURL(catalog.scene.replace(catalog.sceneId, 'edition-0-2'))
+        await page.getByRole('button', { name: '返回相册' }).click()
+        await expect(page.locator('.album-info img')).toBeVisible()
+      } else {
+        await expect(retry).toBeVisible()
+        expect(await page.evaluate(() => Reflect.get(window, 'giftReads'))).toEqual(['new'])
+        await expect(dialog).toHaveCount(0)
+        await expect(page.locator('.scene-reader, [data-intent=next-scene]')).toHaveCount(0)
+        await page.goBack()
+        await expect(page).toHaveURL(catalog.album)
+        await expect(retry).toBeVisible()
+        await expect(page.locator('.album-info, .scene-grid')).toHaveCount(0)
+      }
       await page.goBack()
-      await expect(page).toHaveURL(catalog.album)
-      await expect(retry).toBeVisible()
-      await expect(page.locator('.album-info, .scene-grid')).toHaveCount(0)
-    }
-    await page.goBack()
-    await expect(page).toHaveURL('/history')
+      await expect(page).toHaveURL('/history')
+      expect(await purchases(page)).toBe(0)
+    } finally { await releaseAccount() }
+    expect(await purchases(page)).toBe(0)
     if (verdict !== 'timeout') {
       await expect(saved.locator('.initial')).toBeVisible()
       await expect(saved.locator('.card-artwork, img')).toHaveCount(0)

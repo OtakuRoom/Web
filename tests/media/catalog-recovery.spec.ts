@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { catalogModule, serveCatalog, sourcePath } from './catalog-fixture'
-import { albumPath, confirmScene, fixtureCid, fixtureModule, purchases, scenePath, sourceName } from './reader-actions'
+import { albumPath, confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath, sourceName } from './reader-actions'
 
 const phone = { width: 390, height: 844 }
 const cards = (page: Page) => page.locator('.album-grid .gallery-link')
@@ -513,9 +513,10 @@ test('returning to a long album restores the same page, card, focus and scroll w
   const top = () => card.evaluate(node => node.getBoundingClientRect().top)
   const before = await top()
   await link.evaluate(el => (el as HTMLElement).focus({ preventScroll: true }))
+  expect(await purchases(page)).toBe(0)
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(scenePath('s530'))
-  await confirmScene(page, 0)
+  await ordinaryScene(page, 0)
   const displayed = page.locator('.reader-stage img')
   await expect(displayed).toBeVisible()
   await expect.poll(() => purchases(page)).toBe(1)
@@ -656,11 +657,14 @@ test('leaving a filtered video for another kind returns to the matching card', a
   await card.click()
   await confirmScene(page, 0)
   await expect(page.locator('.reader-stage img')).toBeVisible()
+  const releaseAccount = await holdAccount(page)
   await page.locator('.scene-reader').press('PageDown')
   await expect(page).toHaveURL(scenePath('two'))
-  await expect(page.getByRole('button', { name: 'Read using coins' })).toBeEnabled()
+  await expect(page.locator('.loading-reader')).toBeVisible()
+  await expect(page.locator('.reader-stage')).toHaveCount(0)
   expect(await purchases(page)).toBe(1)
   await page.getByRole('button', { name: 'Back to album' }).click()
+  await releaseAccount()
   await expect(filter).toHaveAttribute('aria-pressed', 'true')
   await expect(card).toHaveCount(1)
   await expect(card).toHaveText('Video A')
@@ -779,19 +783,29 @@ for (const read of [true, false]) {
     await page.setViewportSize(phone)
     await page.goto(albumPath)
     const card = (i: number) => page.locator('[data-place="scene-s' + i + '"]')
+    await expect(page.locator('[data-place=account-enter]')).toHaveAttribute('title', 'test-user')
+    const lastRead = () => page.evaluate(() =>
+      JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"test-user"') ?? '{}').path)
+    expect(await purchases(page)).toBe(0)
     await card(95).locator('a').click()
-    await confirmScene(page, 0)
+    await ordinaryScene(page, 0)
     await expect(page.locator('.reader-stage img')).toBeVisible()
+    await expect.poll(lastRead).toBe(scenePath('s95'))
+    const releaseAccount = read ? undefined : await holdAccount(page)
     await page.locator('.scene-reader').press('PageDown')
     await expect(page).toHaveURL(scenePath('s96'))
-    await expect(page.getByRole('button', { name: 'Read using coins' })).toBeEnabled()
     if (read) {
-      await confirmScene(page, 1)
+      await ordinaryScene(page, 1)
       await expect(page.locator('.reader-stage img')).toBeVisible()
-      await expect.poll(() => page.evaluate(() =>
-        JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"test-user"') ?? '{}').path)).toBe(scenePath('s96'))
+      await expect.poll(lastRead).toBe(scenePath('s96'))
+    } else {
+      await expect(page.locator('.loading-reader')).toBeVisible()
+      await expect(page.locator('.reader-stage')).toHaveCount(0)
+      expect(await lastRead()).toBe(scenePath('s95'))
+      expect(await purchases(page)).toBe(1)
     }
     await page.goBack()
+    if (releaseAccount) await releaseAccount()
     await expect(page.getByRole('combobox', { name: 'Scene pages' })).toHaveValue(read ? '1' : '0')
     const target = card(read ? 96 : 95)
     await expect(target).toBeFocused()

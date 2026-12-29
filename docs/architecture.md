@@ -14,8 +14,8 @@ There is no content proxy, local repository, upload or editing endpoint.
 | Search or browse | [gallery](../src/workshop/gallery.ts), [query](../src/workshop/query.ts) | Results contain albums. Apply source and tag identity before ordering. Preserve what the reader is interacting with while other sources arrive. |
 | Edit category filters | [category filters](../src/workshop/categoryFilters.ts), [presets](../src/workshop/presets.ts) | Intersect the selected category, saved filter and current criteria. Reject ambiguous offers and missing dependencies. Recheck the current publisher and stored subscriptions before copying. |
 | Share or follow from a card | [AlbumActions](../src/workshop/AlbumActions.vue), [edition](../src/records/edition.ts), [storage](../src/records/storage.ts) | Use the displayed signed row. Revalidate an edition change only after confirmation and recheck conflicts under the watchlist lock. |
-| Open an album | [albumDetails](../src/workshop/albumDetails.ts), [SceneGrid](../src/workshop/SceneGrid.vue), [SceneBookmarks](../src/workshop/SceneBookmarks.vue) | A repeated title cannot identify an edition. Locate scenes by their published identity. Never request a purchase on navigation. |
-| Read a scene | [session](../src/reader/session.ts), [access](../src/reader/access.ts), [ledger](../src/account/ledger.ts) | Establish account, policy and reader ownership before sending. Keep scene and attachment consent separate. |
+| Open an album | [albumDetails](../src/workshop/albumDetails.ts), [SceneGrid](../src/workshop/SceneGrid.vue), [SceneBookmarks](../src/workshop/SceneBookmarks.vue) | A repeated title cannot identify an edition. Locate scenes by their published identity. Only a fresh explicit ordinary scene selection can authorize an unlock; opening, restoring or traversing an address cannot. |
+| Read a scene | [session](../src/reader/session.ts), [access](../src/reader/access.ts), [ledger](../src/account/ledger.ts) | Establish account, policy and reader ownership before sending. A [one-use memory-only selection](../src/reader/browseIntent.ts) is bound to the successful navigation and verified edition. Keep scene and attachment consent separate. |
 | Resume or return | [navigation](../src/app/navigation.ts), [records](../src/records/storage.ts), [position](../src/reader/position.ts) | Restore the same card and keyboard focus once the directory settles, or as soon as a card originally selected during loading reappears. An explicit gesture cancels restoration. Only a displayed frame advances reading progress. |
 | Review past scenes | [Scene History](../src/records/sceneHistory.ts), [reader](../src/reader/ReaderPage.vue) | Only an opaque selection key goes into browser history. Recheck access for each visit and preserve normal reading progress. An expired selection returns to the list. |
 | Review a purchase | [WalletRow](../src/account/WalletRow.vue), [ledger](../src/account/ledger.ts) | Read markers under the current account lock. Never send a payment, query the server or infer a balance from a marker. |
@@ -66,7 +66,10 @@ contains no identity, queries or paths. If it cannot be saved, new filters
 stay in the current document. An expired scene review still has to pass
 its original review check. New windows and shared links use the public URL.
 No saved location can approve a purchase, reveal a sign-in ID or resume
-automatic playback.
+automatic playback. An explicit selection of a saved scene may unlock that
+exact immutable album/source/scene only after the current signed directory
+admits it. The selection is never serialized in browser history or storage;
+an interrupted, rejected or changed selection requires new user action.
 
 ## Trust and lifetime
 

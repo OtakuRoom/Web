@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { openBrowseRecord } from '../reader/browseIntent'
 import { accountRevision, accountState } from '../account/browser'
 import { historyAlbumKey, parseShare } from '../app/links'
 import { preserveListFocus } from '../app/navigation'
@@ -18,6 +20,7 @@ import { inScope, owner, resumeFor, useRecordView, waiting } from './scope'
 import { favorites, history, historyUnavailable, prepareRemoval, refreshHistory, type LibraryEntry } from './storage'
 import './records.css'
 
+const router = useRouter()
 const { query, needle, scenes, list, expanded, online } = useRecordView()
 const tools = ref<InstanceType<typeof RecordTools>>()
 // A removal also edits the active reader's progress. Wait for startup to
@@ -197,7 +200,7 @@ const notice = computed(() => {
             <span>{{ group.visits.length.toLocaleString(languageTag) }}</span>
           </summary>
           <RouterLink v-for="row in group.visits" :key="row.path" class="list-row" :to="row.path"
-                      :data-place="row.path" dir="auto">{{ row.title || t.scene }}</RouterLink>
+                      :data-place="row.path" dir="auto" @click.capture="openBrowseRecord(router, row.path, $event)">{{ row.title || t.scene }}</RouterLink>
         </details>
       </li>
     </ul>

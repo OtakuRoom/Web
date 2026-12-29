@@ -2,7 +2,7 @@ import { expect, test, type Locator } from '@playwright/test'
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { serveCatalog } from './catalog-fixture'
-import { albumPath, fixtureCid, fixtureModule, purchases, scenePath, sourceName } from './reader-actions'
+import { albumPath, fixtureCid, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath, sourceName } from './reader-actions'
 
 // The query excludes the prologue and the image filter excludes scene 2.
 // Scene 194 therefore ends page two and scene 195 starts page three.
@@ -64,10 +64,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
       await activate(button('图片'))
       await pagination.selectOption('1')
       await expect(page.locator('.scene-grid li').last()).toHaveAttribute('aria-posinset', '194')
-      await activate(card(194).getByRole('link'))
-      await expect(consent).toBeEnabled()
       expect(await purchases(page)).toBe(0)
-      await activate(consent)
+      await activate(card(194).getByRole('link'))
+      await ordinaryScene(page, 0)
       await displayed(194, 1)
 
       await activate(button('更多'))
@@ -88,17 +87,18 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
       await displayed(194, 1)
       await activate(next)
       await expect(page).toHaveURL(path(195))
-      await expect(consent).toBeEnabled()
-      expect(await last()).toBe(path(194))
-      expect(await purchases(page)).toBe(1)
-      await activate(consent)
+      await ordinaryScene(page, 1)
       await displayed(195, 2)
 
-      // An offer for the next scene must not replace the visible reading position.
-      await activate(next)
+      // Cancel a new selection while it is still waiting on the real account
+      // lock. It must not replace the visible position or send a later debit.
+      const release = await holdAccount(page)
+      // The preceding scene used a tap/click. A separate keyboard activation
+      // expresses a new selection rather than a coincident repeat.
+      await next.press('Enter')
       await expect(page).toHaveURL(path(196))
-      await expect(consent).toBeEnabled()
       await activate(button('返回相册'))
+      await release()
       await checkAlbum()
       await expect(card(195)).toBeFocused()
       const top = () => card(195).evaluate(el => el.getBoundingClientRect().top)
