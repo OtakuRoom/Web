@@ -3,9 +3,10 @@ import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { accountRevision, accountState } from '../account/browser'
 import { albumPath, nativeShare } from '../app/links'
-import { browseControlsReady, goBack, previousPath, viewRevision } from '../app/navigation'
-import { canReadScenes, pendingPolicy, previewSourceNames, type PublicScene } from '../app/runtime'
+import { activeTab, browseControlsReady, goBack, previousPath, viewRevision } from '../app/navigation'
+import { canReadScenes, currentPolicy, pendingPolicy, previewSourceNames, type PublicScene } from '../app/runtime'
 import UnavailablePage from '../app/UnavailablePage.vue'
+import { currentPublication, peekVerifiedDirectory } from '../catalog/snapshots'
 import { languageTag, locale, t, useLabels } from '../locales'
 import { labels as readerLabels } from '../reader/labels'
 import ReaderPage from '../reader/ReaderPage.vue'
@@ -25,10 +26,18 @@ import { status } from './labels'
 import { fileSize, publicationDate } from './metadataFormat'
 import SceneGrid from './SceneGrid.vue'
 import { sourceLabels } from './sourceLabels'
-import { albumTagOptions } from './tags'
+import { findSimilarAlbums, stillListed, type SimilarAlbum } from './similarAlbums'
+import { albumTagOptions, tagSearchTargets } from './tags'
 
 const labels = useLabels({
   open: ['打开', '開啟', 'Open', '開く'],
+  similar: ['相似作品', '相似作品', 'Similar albums', '類似のアルバム'],
+  local: ['仅在已验证的目录中匹配标题', '僅在已驗證的目錄中比對標題', 'Titles from the verified gallery', '確認済みの一覧からタイトルを照合します'],
+  limited: ['当前目录不足以完成匹配。', '目前的目錄不足以完成比對。', 'Couldn’t compare titles in the current gallery.', '現在の一覧では照合を完了できません。'],
+  none: ['已加载的相册中没有相似作品。', '已載入的相簿中沒有相似作品。', 'No similar titles in the loaded albums.', '読み込んだアルバムに類似のタイトルはありません。'],
+  byTitle: ['按标题搜索', '依標題搜尋', 'Search by title', 'タイトルで検索'],
+  here: ['当前来源', '目前來源', 'This source', 'このソース'],
+  everywhere: ['全部允许的来源', '全部允許的來源', 'All allowed sources', '許可されたすべてのソース'],
   detail: ['详情', '詳情', 'Detail', '詳細'],
   last: ['最近阅读', '最近閱讀', 'Last read', '前回の閲覧'],
   checking: ['正在核对账户与阅读记录', '正在核對帳號與閱讀記錄', 'Checking your account and reading progress', 'アカウントと読書履歴を確認しています'],
@@ -105,9 +114,66 @@ const target = computed(() => !missing.value && view.value ? view.value.scenes[s
 const native = computed(() => entry.value && !missing.value
   ? nativeShare(entry.value.path + (location.value?.scene ? '&scene=' + location.value.scene : '')) : undefined)
 const sourcePath = computed(() => '/source/view/' + album.value?.sourceName)
-const tags = computed(() => view.value ? Array.from(albumTagOptions([view.value], locale.value)) : [])
-const details = ref(false)
-watch(viewRevision, () => { details.value = false })
+const panel = ref<'detail' | 'similar' | 'scope'>()
+const selectedTag = ref('')
+const origin = ref('album-detail')
+function show(kind: NonNullable<typeof panel.value>, place: string, key = '') {
+  origin.value = place
+  selectedTag.value = key
+  panel.value = kind
+}
+
+const tags = computed(() => {
+  const seed = view.value
+  if (!seed || pendingPolicy.value || !currentPublication(seed.source)) return []
+  const allowed = previewSourceNames()
+  return Array.from(albumTagOptions([seed], locale.value)).flatMap(([key, name]) => {
+    const targets = tagSearchTargets(key, seed.source.sourceName, allowed)
+    return targets.length ? [{ key, name, targets }] : []
+  })
+})
+const choice = computed(() => tags.value.find(tag => tag.key === selectedTag.value))
+const title = computed(() => panel.value === 'similar' ? labels.value.similar :
+  panel.value === 'scope' ? gallery.value.scope : labels.value.detail)
+
+const matches = shallowRef<SimilarAlbum[]>()
+const comparing = ref(false)
+const directory = computed(peekVerifiedDirectory)
+function eligible(item: SimilarAlbum) {
+  const rows = directory.value
+  const seed = view.value
+  if (!seed || !rows || panel.value !== 'similar' || pendingPolicy.value || reading.value) return false
+  const allowed = previewSourceNames()
+  return currentPublication(seed.source) && currentPublication(item.source) &&
+    allowed.includes(seed.source.sourceName) && allowed.includes(item.source.sourceName) && stillListed(item, rows)
+}
+function checkLink(event: Event, item: SimilarAlbum) {
+  if (!matches.value?.includes(item) || !eligible(item)) event.preventDefault()
+}
+
+// Album and Reader share an instance for the same CID. A route or scope
+// change must retire the sheet even when Vue keeps that instance alive.
+watch([view, location, activeTab, viewRevision, accountRevision, pendingPolicy, () => currentPolicy.value],
+  () => { panel.value = undefined }, { flush: 'sync' })
+watch(directory, () => { if (panel.value === 'similar') panel.value = undefined }, { flush: 'sync' })
+watch(panel, async (kind, _, cleanup) => {
+  matches.value = undefined
+  comparing.value = false
+  const rows = directory.value
+  const seed = view.value
+  if (kind !== 'similar' || !seed || !rows) return
+  const task = new AbortController()
+  cleanup(() => task.abort())
+  comparing.value = true
+  try {
+    const result = await findSimilarAlbums(seed, rows, task.signal)
+    if (!task.signal.aborted && rows === directory.value && result?.every(eligible)) matches.value = result
+  } catch {
+    // An interrupted or failed comparison cannot establish an empty result.
+  } finally {
+    if (!task.signal.aborted) comparing.value = false
+  }
+}, { flush: 'sync' })
 const date = computed(() => publicationDate(album.value?.publishedTimestamp))
 const size = computed(() => fileSize(album.value?.sizeBytes))
 const ratingCount = computed(() => {
@@ -119,7 +185,6 @@ const ratingCount = computed(() => {
 // last-read separately after a genuine, visible frame for the current account.
 let recorded: string | undefined
 watch([view, location, pendingPolicy], () => {
-  details.value = false
   if (visits.value || !view.value || !location.value || missing.value || pendingPolicy.value) return
   const item = albumEntry(view.value.album, scene.value, view.value.source.signedPath)
   if (item.path !== recorded) remember(item)
@@ -231,17 +296,21 @@ function backToAlbum() {
                       @invalid="withdraw(view.source.sourceName, $event)" />
         <ShareButton :target="{ kind: 'album', sourceName: album.sourceName, albumCid: album.ipfsHash }" compact />
         <button class="icon-button" type="button" :aria-label="labels.detail" :title="labels.detail"
-                aria-haspopup="dialog" @click="details = true"><Icon name="info" :size="21" /></button>
+                data-place="album-detail" aria-haspopup="dialog" @click="show('detail', 'album-detail')"><Icon name="info" :size="21" /></button>
       </div>
       <div class="album-options">
         <div v-if="tags.length" class="album-tags" data-shelf="album-tags" :aria-label="gallery.tag">
-          <RouterLink v-for="[key, name] in tags.slice(0, 8)" :key="key" :to="{ path: sourcePath, query: { tag: key } }"
-                      :data-place="'tag-' + key" :title="name"><span class="ellipsis">{{ name }}</span></RouterLink>
-          <button v-if="tags.length > 8" class="icon-button" :aria-label="t.more" @click="details = true">
+          <template v-for="{ key, name, targets } in tags.slice(0, 8)" :key="key">
+            <button v-if="targets.length > 1" class="choose" :data-place="'tag-' + key" :title="name" aria-haspopup="dialog"
+                    @click="show('scope', 'tag-' + key, key)"><span class="ellipsis">{{ name }}</span></button>
+            <RouterLink v-else :to="targets[0]" :data-place="'tag-' + key" :title="name"><span class="ellipsis">{{ name }}</span></RouterLink>
+          </template>
+          <button v-if="tags.length > 8" class="icon-button" :aria-label="t.more" data-place="album-more" @click="show('detail', 'album-more')">
             <Icon name="more" :size="20" />
           </button>
         </div>
         <div class="album-links">
+          <button class="similar" data-place="album-similar" aria-haspopup="dialog" @click="show('similar', 'album-similar')">{{ labels.similar }}</button>
           <a v-if="native" class="open-client" :aria-label="status.openApp" :title="status.openApp"
              :href="native" rel="noreferrer noopener" target="_blank">
             <Icon name="external" :size="19" /><span>{{ status.openApp }}</span>
@@ -259,8 +328,32 @@ function backToAlbum() {
       <SceneGrid :key="entry.path + ':' + (location?.scene ?? '')" :view="view" :selected="selected" :last="last" :displayed="displayed" />
     </div>
 
-    <Sheet v-if="details" :title="labels.detail" @close="details = false">
-      <div class="stack album-detail">
+    <Sheet v-if="panel" :title="title" :data-place="origin" @close="panel = undefined">
+      <div v-if="panel === 'similar'" class="stack">
+        <p role="status" class="muted">{{ comparing ? t.loading : !matches ? labels.limited : matches.length ? labels.local : labels.none }}</p>
+        <template v-for="item of matches" :key="item.album.ipfsHash">
+          <RouterLink v-if="eligible(item)" class="list-row result" :to="albumPath(item.album.ipfsHash, item.source.sourceName)"
+                      @click.capture="checkLink($event, item)">
+            <span dir="auto">{{ item.album.name }}</span>
+            <small class="ellipsis muted" dir="auto">
+              {{ item.source.name && item.source.name.length <= 160 ? item.source.name : item.source.sourceName }}
+            </small>
+          </RouterLink>
+        </template>
+        <RouterLink v-if="!comparing && album.name.length <= 160 && album.name.trim()" class="button tonal"
+                    :to="{ path: '/search', query: { q: album.name } }">{{ labels.byTitle }}</RouterLink>
+        <RouterLink v-else-if="!comparing" class="button tonal" to="/search">{{ gallery.search }}</RouterLink>
+      </div>
+      <div v-else-if="panel === 'scope'" class="stack">
+        <template v-if="choice">
+          <h3 dir="auto">{{ choice.name }}</h3>
+          <RouterLink v-for="(to, i) in choice.targets" :key="to.path" class="button tonal" :to="to">
+            {{ i ? labels.everywhere : labels.here }}
+          </RouterLink>
+        </template>
+        <p v-else role="status">{{ status.outside }}</p>
+      </div>
+      <div v-else class="stack album-detail">
         <h3 dir="auto">{{ album.name || album.ipfsHash }}</h3>
         <dl>
           <dt>{{ t.source }}</dt>
@@ -277,9 +370,10 @@ function backToAlbum() {
           <dt>CID</dt><dd translate="no">{{ album.ipfsHash }}</dd>
         </dl>
         <div v-if="tags.length" class="album-tags" :aria-label="gallery.tag">
-          <RouterLink v-for="[key, name] in tags" :key="key" :to="{ path: sourcePath, query: { tag: key } }">
-            <span dir="auto">{{ name }}</span>
-          </RouterLink>
+          <template v-for="{ key, name, targets } in tags" :key="key">
+            <button v-if="targets.length > 1" class="choose" @click="show('scope', origin, key)"><span dir="auto">{{ name }}</span></button>
+            <RouterLink v-else :to="targets[0]"><span dir="auto">{{ name }}</span></RouterLink>
+          </template>
         </div>
       </div>
     </Sheet>
@@ -330,17 +424,18 @@ function backToAlbum() {
 .album-links a { min-width: 44px; min-height: 44px; padding-inline: 4px; justify-content: center }
 .album-links a span { display: none }
 .album-tags { gap: 0 6px }
-.album-tags a { display: inline-flex; min-width: 44px; min-height: 44px; max-width: 100%; align-items: center }
+.similar { min-height: 44px; color: var(--primary); padding-inline: 5px }
+.result { display: grid; min-height: 44px; overflow-wrap: anywhere; text-align: start }
+.album-tags :is(a, .choose) { display: inline-flex; min-width: 44px; min-height: 44px; max-width: 100%; align-items: center }
 .album-tags span {
   min-width: 44px; text-align: center; border-radius: 8px; background: var(--soft);
   color: var(--muted); font-size: 13px; padding: 5px 10px;
 }
-.album-tags a:hover span { background: var(--tonal); color: var(--on-tonal) }
+.album-tags :is(a, .choose):hover span { background: var(--tonal); color: var(--on-tonal) }
 .album-info .album-tags { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding: 0 3px }
-.album-info .album-tags a { flex: none; max-width: 85%; min-width: 0 }
+.album-info .album-tags :is(a, .choose) { flex: none; max-width: 85%; min-width: 0 }
 .album-links { color: var(--muted); font-size: 13px; justify-content: space-between }
 .album-links:only-child { width: 100% }
-.album-links:only-child a span { display: inline }
 .album-detail dl { display: grid; grid-template-columns: minmax(5em, max-content) minmax(0, 1fr); gap: 10px 16px; font-size: 14px }
 .album-detail dt { color: var(--muted) }
 .album-detail a { color: var(--primary) }
@@ -351,6 +446,9 @@ function backToAlbum() {
   display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(170px, (100% - 10px) / 2), 1fr));
 }
 .placeholders i { aspect-ratio: 4/3 }
+@media (min-width: 381px) {
+  .album-links:only-child a span { display: inline }
+}
 @media (max-width: 519px) {
   .album-info .cover { grid-row: auto }
   .album-actions { grid-column: 1 / -1 }

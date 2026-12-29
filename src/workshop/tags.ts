@@ -2,7 +2,7 @@ import type { PublicationSource } from '../catalog/publications'
 import { t, type Locale } from '../locales'
 import { categoryOptions } from './labels'
 import { gallery } from './galleryLabels'
-import { sourceTag, systemTag, type AlbumEntry } from './query'
+import { categories, sourceTag, systemTag, type AlbumEntry } from './query'
 
 const index = { cn: 1, tw: 2, en: 0, ja: 3 }
 
@@ -17,6 +17,30 @@ function systemLabel(id: number) {
   if (id === 1000) return gallery.value.attachment
   if (id === 1001) return gallery.value.video
   return categoryOptions.value.find(option => option.id === id)?.name
+}
+
+const publicTags = new Set([...categories, 200, 201, 1000, 1001].map(systemTag))
+
+// A custom key is opaque after its publisher separator. In particular,
+// colons in the key are part of the signed name.
+export function validTag(key: unknown, source?: string) {
+  if (typeof key !== 'string' || key.length > 512) return false
+  if (key.startsWith('system:')) return publicTags.has(key)
+  if (!key.startsWith('source:')) return false
+  const split = key.indexOf(':', 7)
+  const owner = key.slice(7, split)
+  const tag = key.slice(split + 1)
+  // The source route has already canonicalized the publisher. An unscoped
+  // saved condition must still match a real row through criteriaAvailable.
+  return split > 7 && /^[a-z0-9]{1,256}$/.test(owner) && (!source || owner === source) &&
+    !!tag.trim() && !/\p{Cc}/u.test(tag)
+}
+
+export function tagSearchTargets(key: string, source: string, allowed: readonly string[]) {
+  if (!allowed.includes(source) || !validTag(key, source)) return []
+  const paths = ['/source/view/' + source]
+  if (key.startsWith('system:') && allowed.some(name => name !== source)) paths.push('/search')
+  return paths.map(path => ({ path, query: { tag: key } }))
 }
 
 export function albumTagOptions(entries: readonly AlbumEntry[], language: Locale, distinguish = false) {
