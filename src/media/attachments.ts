@@ -28,6 +28,7 @@ function format(name: string, size: number): Attachment['format'] {
   if (size >= 96 && /\.(?:jpe?g|jfif)$/i.test(name) ||
       size >= 67 && /\.png$/i.test(name) ||
       size >= 28 && /\.(?:gif|webp)$/i.test(name)) return 'image'
+  // The reader renders a whole document at once. Flag oversized text before the group purchase.
   if (size > 0 && size <= 2 * 1024 ** 2) {
     if (/\.txt$/i.test(name)) return 'text/plain'
     if (/\.(?:md|markdown)$/i.test(name)) return 'text/markdown'
@@ -78,6 +79,7 @@ export function attachmentDirectory(encoded: string | undefined, streaming: bool
     if (node.type !== kind.FILE) throw new UnavailableAttachmentError('Invalid attachment directory.')
     const size = Number(node.size?.toString())
     total += size
+    // Bound both the file list and the memory used by a whole gallery. Video scenes read ranges on demand.
     if (!Number.isSafeInteger(total) || size < 0 || files.length >= 128 ||
         (!streaming && total > maxAttachmentBytes)) throw new UnavailableAttachmentError('Attachment files exceed limit.')
     files.push({ path, size, format: format(path.at(-1)!, size) })
