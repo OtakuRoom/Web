@@ -291,3 +291,79 @@ test('an expired review after account invalidation replaces the route without re
   expect(await purchases(page)).toBe(0)
   expect([...outside, ...catalog.outside]).toEqual([])
 })
+
+test('a second Back during the requested native fullscreen exit returns to Scene History', async ({ page }, testInfo) => {
+  const { a, b, consent, outside } = await prepare(page, 390)
+  await page.setViewportSize({ width: 844, height: 390 })
+  const rows = await sceneHistory(page, [
+    { path: a(1), title: '海岸' }, { path: b(3), title: '庭院' },
+  ])
+  const reader = page.locator('.scene-reader')
+  await rows.first().press('Enter')
+  await expect(consent).toBeEnabled()
+  await consent.click()
+  await expect(page.locator('.reader-action img')).toHaveJSProperty('naturalWidth', 864)
+  expect(await purchases(page)).toBe(1)
+  await reader.press('f')
+  await expect(reader).toHaveClass(/\bfull\b/)
+  await expect.poll(() => reader.evaluate(el => document.fullscreenElement === el.closest('.history-reader'))).toBe(true)
+
+  // Delay only the real native exit, leaving the document fullscreen state
+  // untouched until the synthetic user's independent second Back.
+  type ExitGate = { calls: number; release: () => Promise<void>; restore: () => void }
+  type GateWindow = Window & { sceneHistoryExitGate?: ExitGate }
+  await page.evaluate(() => {
+    const original = document.exitFullscreen
+    let unblock!: () => void
+    const waiting = new Promise<void>(resolve => { unblock = resolve })
+    let exiting: Promise<void> | undefined
+    const gate: ExitGate = {
+      calls: 0,
+      release: async () => {
+        unblock()
+        await exiting?.catch(() => {})
+      },
+      restore: () => { document.exitFullscreen = original },
+    }
+    document.exitFullscreen = () => {
+      gate.calls++
+      return exiting ??= waiting.then(() => original.call(document))
+    }
+    ;(window as GateWindow).sceneHistoryExitGate = gate
+  })
+  const marker = () => page.evaluate(() => ({
+    calls: (window as GateWindow).sceneHistoryExitGate!.calls,
+    native: !!document.fullscreenElement,
+    full: !!document.querySelector('.scene-reader.full'),
+    history: location.pathname === '/history',
+    reader: !!document.querySelector('.scene-reader'),
+  }))
+  let requests = 0
+  try {
+    await reader.press('f')
+    await expect(reader).not.toHaveClass(/\bfull\b/)
+    await expect.poll(() => reader.evaluate(el => document.fullscreenElement === el.closest('.history-reader'))).toBe(true)
+    const beforeBack = await marker()
+    await testInfo.attach('native-exit-before-back', { body: JSON.stringify(beforeBack), contentType: 'application/json' })
+    expect(beforeBack).toEqual({ calls: 1, native: true, full: false, history: false, reader: true })
+    await reader.locator('header button').first().press('Enter')
+    const afterBack = await marker()
+    await testInfo.attach('native-exit-after-back', { body: JSON.stringify(afterBack), contentType: 'application/json' })
+  } finally {
+    requests = await page.evaluate(async () => {
+      const gate = (window as GateWindow).sceneHistoryExitGate!
+      try { await gate.release(); return gate.calls } finally {
+        gate.restore()
+        delete (window as GateWindow).sceneHistoryExitGate
+      }
+    })
+  }
+  await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false)
+  await expect(page).toHaveURL('/history')
+  expect(requests).toBe(1)
+  await expect(rows.first()).toBeFocused()
+  await expect(rows).toHaveText(['海岸', '庭院'])
+  expect(await page.evaluate(() => localStorage.getItem('otakuroom-last-read-v1:"test-user"'))).toBeNull()
+  expect(await purchases(page)).toBe(1)
+  expect(outside).toEqual([])
+})

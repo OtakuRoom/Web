@@ -596,9 +596,9 @@ export function trackNavigation(instance: Router) {
   })
 }
 
-let readerBackLayer: (() => boolean) | undefined
+let readerBackLayer: (() => boolean | HTMLElement) | undefined
 
-export function registerReaderBackLayer(close: () => boolean) {
+export function registerReaderBackLayer(close: () => boolean | HTMLElement) {
   readerBackLayer = close
   return () => { if (readerBackLayer === close) readerBackLayer = undefined }
 }
@@ -614,8 +614,11 @@ export function closeNavigationLayer() {
     sheet.dispatchEvent(new Event('cancel', { cancelable: true }))
     return true
   }
-  if (readerBackLayer?.()) return true
-  if (document.fullscreenElement) {
+  const reader = readerBackLayer?.()
+  if (reader === true) return true
+  // The reader's own native exit may still be settling after an explicit
+  // close. Only that exact host stops consuming the next independent Back.
+  if (document.fullscreenElement && document.fullscreenElement !== reader) {
     void document.exitFullscreen().catch(() => {})
     return true
   }
