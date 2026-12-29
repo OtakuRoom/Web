@@ -191,10 +191,11 @@ export function frameInView(frame?: Element): boolean {
   if (!region) return false
   const { left, top, width: across, height: down } = region
   let hits = 0
-  for (const col of [0.25, 0.5, 0.75]) {
+  grid: for (const col of [0.25, 0.5, 0.75]) {
     for (const row of [0.25, 0.5, 0.75]) {
       const target = document.elementFromPoint(left + col * across, top + row * down)
       if (target && frame.contains(target)) hits++
+      if (hits === 2) break grid
     }
   }
   if (hits < 2) return false

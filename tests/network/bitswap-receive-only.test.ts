@@ -176,6 +176,36 @@ it.each(['clear', 'restart'])('requests the same block again immediately after %
   }
 })
 
+it('sends a fresh want immediately after the last reader cancels a pending block', async () => {
+  const client = new NetworkClient()
+  const path = small.cid.toString()
+  const request = {
+    wantlist: {entries: [{cid: small.cid.bytes, wantType: 'WantBlock', cancel: false}]},
+    blocks: [], blockPresences: [],
+  }
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+  try {
+    await client.start()
+    const cancel = new AbortController()
+    const first = client.readFile(path, {maxBytes: 1, signal: cancel.signal})
+    const aborted = expect(first).rejects.toMatchObject({name: 'AbortError'})
+    await flushWants()
+    expect(transport.messages()).toMatchObject([request])
+    cancel.abort()
+    const next = client.readFile(path, {maxBytes: 1})
+    await aborted
+    await flushWants()
+    expect(transport.messages()).toMatchObject([request, request])
+    transport.receive({blocks: [small], wantlist})
+    await expect(next).resolves.toEqual(small.data)
+    await vi.runOnlyPendingTimersAsync()
+    expect(transport.messages()).toMatchObject([request, request])
+  } finally {
+    await client.stop()
+    vi.useRealTimers()
+  }
+})
+
 it('keeps a second reader when the first aborts before the request stream closes', async () => {
   const client = new NetworkClient()
   const path = small.cid.toString()

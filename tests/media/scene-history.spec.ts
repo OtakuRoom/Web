@@ -27,6 +27,11 @@ for (const width of [390, 1440] as const) {
     const runtime = fixtureModule + `
       Object.assign(scenes[0], { kind: 1, actionNum: 0 })
       Object.assign(scenes[1], { kind: 1, actionNum: 2, materialNum: 7, sizeBytes: 2048, attachmentSizeBytes: 3145728 })
+      const read = loadSceneContent
+      loadSceneContent = (...args) => {
+        localStorage.setItem('test-history-content', args[0].identity)
+        return read(...args)
+      }
     `
     await page.route('**/src/app/runtime.ts*', route => route.fulfill({ contentType: 'text/javascript', body: runtime }))
     await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'cn'))
@@ -37,6 +42,8 @@ for (const width of [390, 1440] as const) {
     await expect(page).toHaveURL(scenePath('two'))
     const consent = page.getByTestId('confirm-scene')
     await expect(consent).toBeEnabled()
+    // The public preview can start after consent is enabled. Let it load before measuring the details sheet.
+    await expect(page.locator('.video-access-preview img')).toHaveJSProperty('naturalWidth', 16)
     const requests: string[] = []
     page.on('request', request => requests.push(request.url()))
     const options = page.locator('.reader-options')
@@ -62,6 +69,7 @@ for (const width of [390, 1440] as const) {
     await options.click()
     await expect(sheet).toBeVisible()
     await expect(sheet.locator('summary, dl')).toHaveCount(0)
+    expect(await page.evaluate(() => localStorage.getItem('test-history-content'))).toBeNull()
     expect(await purchases(page)).toBe(0)
   })
 

@@ -38,6 +38,14 @@ type Head = {sequence: bigint; path: string}
 type IpfsPath = {cid: CID; path?: string}
 type FileOptions = {signal?: AbortSignal; offline?: boolean}
 type RangeOptions = FileOptions & {offset: number; length: number}
+type RootProbe = {
+  waiters: number
+  evict: AbortController
+  signal: AbortSignal
+  pending: Promise<unknown>
+}
+const thumbnailRootBudget = 4
+
 // A signed policy refresh can itself invalidate media reads, including the
 // same CID. Only readOperation may attach this private capability.
 const policyRead = Symbol('Operation')
@@ -101,7 +109,7 @@ function browserNode(privateKey: Identity, blockstore: MediaBlockstore, isolated
 export class NetworkClient {
   private readonly options: NetworkOptions
   private readonly blocks = new MediaBlockstore()
-  private readonly probes = new Map<string, Promise<void>>()
+  private readonly probes = new Map<string, RootProbe>()
   private node!: ReturnType<typeof browserNode>
   private fs!: ReturnType<typeof unixfs>
   private names!: ReturnType<typeof ipns>
@@ -373,28 +381,49 @@ export class NetworkClient {
     })
   }
 
-  // Bitswap coalesces wants by CID. An outgoing thumbnail must not cancel a
-  // directory probe still needed by another card or the incoming reader.
+  // Keep room for one wave of artwork so a reader can join a departing
+  // card's lookup. Only live callers can exceed that budget.
+  private trimProbes(limit: number) {
+    for (const [key, probe] of this.probes) {
+      if (this.probes.size <= limit) break
+      if (probe.waiters) continue
+      this.probes.delete(key)
+      probe.evict.abort()
+    }
+  }
+
   private async probeRoot(cid: CID, signal: AbortSignal, thumbnail: boolean) {
     const key = cid.toV1().toString()
     let probe = this.probes.get(key)
+    if (probe?.signal.aborted) {
+      this.probes.delete(key)
+      probe = undefined
+    }
     if (!probe && thumbnail) {
-      const scope = abortScope(8_000, this.lifetime.signal, this.blocks.signal)
-      probe = this.fs.stat(cid, {signal: scope.signal}).then(() => {}).finally(async () => {
-        scope.dispose()
-        // Bitswap drops cancelled wants on the next debounced send.
-        if (scope.signal.aborted) await new Promise(resolve => setTimeout(resolve, 100))
-        if (this.probes.get(key) === probe) this.probes.delete(key)
-      })
-      this.probes.set(key, probe)
+      this.trimProbes(thumbnailRootBudget - 1)
+      signal.throwIfAborted()
+      const evict = new AbortController()
+      const scope = abortScope(8_000, this.lifetime.signal, this.blocks.signal, evict.signal)
+      const entry: RootProbe = {
+        waiters: 0, evict, signal: scope.signal,
+        pending: waitFor(this.fs.stat(cid, {signal: scope.signal}), scope.signal).finally(() => {
+          scope.dispose()
+          if (this.probes.get(key) === entry) this.probes.delete(key)
+        }),
+      }
+      if (!scope.signal.aborted) this.probes.set(key, entry)
+      probe = entry
     }
     if (!probe) return
+    probe.waiters++
     try {
-      await waitFor(probe, signal)
+      await waitFor(probe.pending, signal)
     } catch (error) {
       signal.throwIfAborted()
       // A failed thumbnail lookup cannot decide the result of a directory listing.
       if (thumbnail) throw error
+    } finally {
+      if (--probe.waiters === 0 && this.probes.get(key) === probe) this.trimProbes(thumbnailRootBudget)
     }
   }
 
