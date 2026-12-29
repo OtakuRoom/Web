@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { p2p, user } from '../../src/content/schema/user.static.js'
 import { encode } from '@ipld/dag-cbor'
 import { CID } from 'multiformats/cid'
@@ -119,101 +119,109 @@ it('uses a single verified Operation for all source groups and hides the catalog
   expect(clearMediaCache).toHaveBeenCalledTimes(3)
 })
 
-it.each([true,false])('rechecks source after real account preflight reauthentication reads the next verified Operation (revoked: %s)',async revoked=>{
-  productionEnv()
-  const {NetworkClient:Real}=await vi.importActual<typeof import('../../src/network/client')>('../../src/network/client')
-  const {AccountSession}=await import('../../src/account/session')
-  const {UserAccountClient}=await import('../../src/network/user-account')
-  const paths=await Promise.all(['old','new'].map(async label=>'/ipfs/'+CID.createV1(0x55,await sha256.digest(new TextEncoder().encode(label))).toString()))
-  const old=policy({official:[first]})
-  const next=policy({official:[first],blockedViewAndAdd:revoked?[first]:[]})
-  let index=0, expire=false
-  const network=new Real()
-  // The Helia seam supplies already-validated signed record data; the real
-  // Kubo test separately verifies signatures and rejects replayed old records.
-  Object.assign(network,{start:async()=>{},peerIdentity:async()=> 'synthetic-peer',
-    names:{resolve:async function*(){yield {record:{data:encode({Sequence:BigInt(index+1)})},value:paths[index]}}},
-    readFile:async(path:string)=>path===paths[0]?old:next})
-  const wire:string[]=[]
-  const encodeReply=(response:object)=>user.UserServerResponse.encode(response).finish()
-  Object.assign(network,{openUserChannel:async()=>{
-    await network.readOperation()
-    return {request:async(method:string,_packet:Uint8Array,_signal?:AbortSignal,guard?:()=>void)=>{
-      guard?.()
-      wire.push(method)
-      if(method==='connect')return encodeReply({connectResponse:{clientId:'session-'+index}})
-      if(method==='sign_in')return encodeReply({signInResponse:{userId:'synthetic-user',signInId:'x'.repeat(32),coinInfo:{coin:100}}})
-      if(method==='ping'){
-        if(expire){expire=false;index=1;return encodeReply({errorCode:{code:13000}})}
-        return encodeReply({pingResponse:{}})
-      }
-      if(method==='user_detail')return encodeReply({userDetailResponse:{coinInfo:{coin:100}}})
-      if(method==='buy_scene')return encodeReply({buyResourceResponse:{encryptionKey:'0123456789abcdef',coinInfo:{coin:99},costCoin:1,costVoucher:0}})
-      throw Error('Unexpected RPC')
-    }}
-  }})
-  const account=new UserAccountClient(network)
-  const storage=new Map<string,string>()
-  const state=shallowRef<import('../../src/account/session').AccountState>({status:'idle'})
-  const session=new AccountSession({storage:{getItem:async key=>storage.get(key)??null,setItem:async(key,v)=>{storage.set(key,v)}},
-    exclusive:action=>action(),newInstallationId:()=> 'synthetic-device',adapter:()=>account,onState:value=>{state.value=value}})
-  vi.doMock('../../src/account/browser',()=>({accountState:state,accountRevision:shallowRef(0),accountSession:session,installAccountAdapter:()=>{},observeInvitationRules:()=>{}}))
-  vi.doMock('../../src/network/client',()=>({NetworkClient:function(){return network}}))
-  const access={edition:'album-1',sourceAddress:first,sceneIdentity:'synthetic-scene',sceneIpfsHash:album,sceneEncryptionData:'AQID',sceneKind:0}
-  vi.doMock('../../src/catalog/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access,clearArtwork:vi.fn()})}))
-  const protectedBody=vi.fn()
-  let target = {edition:'album-1',sourceAddress:first,sceneIdentity:access.sceneIdentity,sceneIpfsHash:album,packet:'AQID'}
-  vi.doMock('../../src/media/native-scene',()=>({decodeScenePackets:()=>new Map(),loadNativeScene:async({authorize}:{authorize: (request:import('../../src/account/session').PurchaseRequest)=>Promise<string>})=>{
-    await authorize({kind:'scene',...target})
-    protectedBody()
-    return {layout:'stack',actions:[]}
-  }}))
-  const content=await import('../../src/app/runtime')
-  await content.initializeConfiguredAccount()
-  expect(await content.loadSourceNames(signal(),true)).toEqual([first])
-  expect(state.value).toMatchObject({status:'signed-in',coin:100})
-  expire=true
-  const result=content.loadSceneContent({} as Parameters<typeof content.loadSceneContent>[0],signal())
-  if(revoked){
-    await expect(result).rejects.toThrow('policy refused')
-    expect(wire.filter(x=>x==='buy_scene')).toHaveLength(0)
-    expect(protectedBody).not.toHaveBeenCalled()
-    expect(content.previewSourceNames()).toEqual([])
-    expect(storage.has('otakuroom-pending-purchases-v1')).toBe(false)
-  }else{
-    await expect(result).resolves.toMatchObject({layout:'stack'})
-    expect(wire.filter(x=>x==='buy_scene')).toHaveLength(1)
-    expect(protectedBody).toHaveBeenCalledTimes(1)
-    expect(content.previewSourceNames()).toEqual([first])
+describe('real account preflight fixture', () => {
+  let Real: typeof import('../../src/network/client').NetworkClient
+  beforeEach(async () => {
+    productionEnv()
+    // Prepare the actual network module after each case's module reset.
+    const { NetworkClient } = await vi.importActual<typeof import('../../src/network/client')>('../../src/network/client')
+    Real = NetworkClient
+  })
 
-    // A cached scene may outlive the network connection, never its verified
-    // source, issued grant or exact target. No extra Operation poll or RPC.
-    const calls = vi.spyOn(network, 'readOperation')
-    const view = {} as Parameters<typeof content.loadSceneContent>[0]
-    const reload = () => content.loadSceneContent(view,signal(),'reload')
-    const sent = [...wire]
-    vi.stubGlobal('navigator', {onLine:false})
-    await expect(reload()).resolves.toMatchObject({layout:'stack'})
-    expect(protectedBody).toHaveBeenCalledTimes(2)
-    await expect(content.loadSceneContent(view,signal(),'scene')).rejects.toThrow('connection')
-    const original = target
-    for (const wrong of [{sourceAddress:second},{sceneIdentity:'different'},{sceneIpfsHash:'other'}]) {
-      target = {...original,...wrong}
-      await expect(reload()).rejects.toThrow('policy refused')
+  it.each([true,false])('rechecks source after real account preflight reauthentication reads the next verified Operation (revoked: %s)',async revoked=>{
+    const {AccountSession}=await import('../../src/account/session')
+    const {UserAccountClient}=await import('../../src/network/user-account')
+    const paths=await Promise.all(['old','new'].map(async label=>'/ipfs/'+CID.createV1(0x55,await sha256.digest(new TextEncoder().encode(label))).toString()))
+    const old=policy({official:[first]})
+    const next=policy({official:[first],blockedViewAndAdd:revoked?[first]:[]})
+    let index=0, expire=false
+    const network=new Real()
+    // The Helia seam supplies already-validated signed record data; the real
+    // Kubo test separately verifies signatures and rejects replayed old records.
+    Object.assign(network,{start:async()=>{},peerIdentity:async()=> 'synthetic-peer',
+      names:{resolve:async function*(){yield {record:{data:encode({Sequence:BigInt(index+1)})},value:paths[index]}}},
+      readFile:async(path:string)=>path===paths[0]?old:next})
+    const wire:string[]=[]
+    const encodeReply=(response:object)=>user.UserServerResponse.encode(response).finish()
+    Object.assign(network,{openUserChannel:async()=>{
+      await network.readOperation()
+      return {request:async(method:string,_packet:Uint8Array,_signal?:AbortSignal,guard?:()=>void)=>{
+        guard?.()
+        wire.push(method)
+        if(method==='connect')return encodeReply({connectResponse:{clientId:'session-'+index}})
+        if(method==='sign_in')return encodeReply({signInResponse:{userId:'synthetic-user',signInId:'x'.repeat(32),coinInfo:{coin:100}}})
+        if(method==='ping'){
+          if(expire){expire=false;index=1;return encodeReply({errorCode:{code:13000}})}
+          return encodeReply({pingResponse:{}})
+        }
+        if(method==='user_detail')return encodeReply({userDetailResponse:{coinInfo:{coin:100}}})
+        if(method==='buy_scene')return encodeReply({buyResourceResponse:{encryptionKey:'0123456789abcdef',coinInfo:{coin:99},costCoin:1,costVoucher:0}})
+        throw Error('Unexpected RPC')
+      }}
+    }})
+    const account=new UserAccountClient(network)
+    const storage=new Map<string,string>()
+    const state=shallowRef<import('../../src/account/session').AccountState>({status:'idle'})
+    const session=new AccountSession({storage:{getItem:async key=>storage.get(key)??null,setItem:async(key,v)=>{storage.set(key,v)}},
+      exclusive:action=>action(),newInstallationId:()=> 'synthetic-device',adapter:()=>account,onState:value=>{state.value=value}})
+    vi.doMock('../../src/account/browser',()=>({accountState:state,accountRevision:shallowRef(0),accountSession:session,installAccountAdapter:()=>{},observeInvitationRules:()=>{}}))
+    vi.doMock('../../src/network/client',()=>({NetworkClient:function(){return network}}))
+    const access={edition:'album-1',sourceAddress:first,sceneIdentity:'synthetic-scene',sceneIpfsHash:album,sceneEncryptionData:'AQID',sceneKind:0}
+    vi.doMock('../../src/catalog/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access,clearArtwork:vi.fn()})}))
+    const protectedBody=vi.fn()
+    let target = {edition:'album-1',sourceAddress:first,sceneIdentity:access.sceneIdentity,sceneIpfsHash:album,packet:'AQID'}
+    vi.doMock('../../src/media/native-scene',()=>({decodeScenePackets:()=>new Map(),loadNativeScene:async({authorize}:{authorize: (request:import('../../src/account/session').PurchaseRequest)=>Promise<string>})=>{
+      await authorize({kind:'scene',...target})
+      protectedBody()
+      return {layout:'stack',actions:[]}
+    }}))
+    const content=await import('../../src/app/runtime')
+    await content.initializeConfiguredAccount()
+    expect(await content.loadSourceNames(signal(),true)).toEqual([first])
+    expect(state.value).toMatchObject({status:'signed-in',coin:100})
+    expire=true
+    const result=content.loadSceneContent({} as Parameters<typeof content.loadSceneContent>[0],signal())
+    if(revoked){
+      await expect(result).rejects.toThrow('policy refused')
+      expect(wire.filter(x=>x==='buy_scene')).toHaveLength(0)
+      expect(protectedBody).not.toHaveBeenCalled()
+      expect(content.previewSourceNames()).toEqual([])
+      expect(storage.has('otakuroom-pending-purchases-v1')).toBe(false)
+    }else{
+      await expect(result).resolves.toMatchObject({layout:'stack'})
+      expect(wire.filter(x=>x==='buy_scene')).toHaveLength(1)
+      expect(protectedBody).toHaveBeenCalledTimes(1)
+      expect(content.previewSourceNames()).toEqual([first])
+
+      // A cached scene may outlive the network connection, never its verified
+      // source, issued grant or exact target. No extra Operation poll or RPC.
+      const calls = vi.spyOn(network, 'readOperation')
+      const view = {} as Parameters<typeof content.loadSceneContent>[0]
+      const reload = () => content.loadSceneContent(view,signal(),'reload')
+      const sent = [...wire]
+      vi.stubGlobal('navigator', {onLine:false})
+      await expect(reload()).resolves.toMatchObject({layout:'stack'})
+      expect(protectedBody).toHaveBeenCalledTimes(2)
+      await expect(content.loadSceneContent(view,signal(),'scene')).rejects.toThrow('connection')
+      const original = target
+      for (const wrong of [{sourceAddress:second},{sceneIdentity:'different'},{sceneIpfsHash:'other'}]) {
+        target = {...original,...wrong}
+        await expect(reload()).rejects.toThrow('policy refused')
+      }
+      target = {...original,packet:'BAUG'}
+      await expect(reload()).rejects.toThrow()
+      target = original
+      session.revokeReadingGrants(first)
+      await expect(reload()).rejects.toThrow()
+      expect(calls).not.toHaveBeenCalled()
+      expect(wire).toEqual(sent)
+      vi.stubGlobal('navigator', {onLine:true})
+      await expect(reload()).rejects.toThrow()
+      expect(calls).toHaveBeenCalledTimes(1)
+      expect(wire).toEqual(sent)
     }
-    target = {...original,packet:'BAUG'}
-    await expect(reload()).rejects.toThrow()
-    target = original
-    session.revokeReadingGrants(first)
-    await expect(reload()).rejects.toThrow()
-    expect(calls).not.toHaveBeenCalled()
-    expect(wire).toEqual(sent)
-    vi.stubGlobal('navigator', {onLine:true})
-    await expect(reload()).rejects.toThrow()
-    expect(calls).toHaveBeenCalledTimes(1)
-    expect(wire).toEqual(sent)
-  }
-  expect(wire.filter(x=>x==='sign_in')).toHaveLength(2)
+    expect(wire.filter(x=>x==='sign_in')).toHaveLength(2)
+  })
 })
 
 it('keeps a scene receipt when the network drops before separate attachment consent', async () => {

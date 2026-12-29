@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { returnOrigin, saveView, viewState } from '../app/navigation'
+import { returnOrigin, saveView, viewRevision, viewState } from '../app/navigation'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { albumPath } from '../app/links'
+import { useRouter } from 'vue-router'
+import { albumPath, historyAlbumKey } from '../app/links'
 import { canReadScenes, type AlbumView, type PublicScene } from '../app/runtime'
 import { t, useLabels } from '../locales'
 import Artwork from '../ui/Artwork.vue'
@@ -34,7 +35,19 @@ const tools = ref<HTMLElement>()
 const history = window.history
 const saved = viewState().sceneList
 const previous = saved?.album === path() && saved.route === history.state?.current ? saved : undefined
-const origin = returnOrigin()
+const browser = useRouter().options.history
+const entry = history.state
+const forward = entry?.forward
+// A cold Back has no in-memory tab parent. Retain only the saved card's
+// same-scope presentation hint for this exact publication, not a route to
+// activate or permission to resume reading.
+const coldReader = previous && entry?.viewRevision === viewRevision.value &&
+  entry.current === path() && Number.isSafeInteger(entry.position) && entry.position >= 0 &&
+  browser.location === entry.current && browser.state.current === entry.current &&
+  browser.state.position === entry.position && browser.state.forward === forward &&
+  typeof forward === 'string' && forward.startsWith('/') && !forward.startsWith('//') &&
+  albumLocation(forward)?.reading && historyAlbumKey(forward) === path() ? forward : undefined
+const origin = returnOrigin() ?? coldReader
 const restoring = typeof origin === 'string'
 const fromReader = restoring && albumLocation(origin)?.reading
 const choices = computed(() => {

@@ -2,7 +2,7 @@ import { computed, shallowRef, watch } from 'vue'
 import type { Router } from 'vue-router'
 import { accountRevision } from '../account/browser'
 import { parseShare } from '../app/links'
-import { failedPage } from '../app/navigation'
+import { failedPage, viewRevision } from '../app/navigation'
 import { previewSourceNames, sourceCatalogRevision } from '../app/runtime'
 import { fixedSources } from '../catalog/subscriptions'
 import type { Viewports } from '../reader/position'
@@ -44,7 +44,7 @@ export function openVisit(event: MouseEvent, router: Router, target: string, ent
   // A review must neither overwrite nor evict the normal resume viewport.
   active.value = { key, entries, positions: new Map() }
   const { path, query } = router.resolve(target)
-  void router.push({ path, query, state: { sceneHistory: key } }).catch(() => {
+  void router.push({ path, query, state: { sceneHistory: key, sceneHistoryScope: viewRevision.value, viewRevision: viewRevision.value } }).catch(() => {
     // router.onError handles every rejected push. Its new tab cannot carry
     // an uncommitted review key, so retry this visit from history.
     if (active.value && active.value.key !== key) return

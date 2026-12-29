@@ -1,5 +1,6 @@
 import { nextTick, ref } from 'vue'
 import { isNavigationFailure, NavigationFailureType, type RouteLocationNormalized, type Router } from 'vue-router'
+import { fixedSources } from '../catalog/subscriptions'
 import { historyAlbumKey } from './links'
 import { roots, TabVisits, viewHints, type Destination, type Tab } from './tabs'
 
@@ -37,20 +38,187 @@ function startViewScope(reset = false) {
   return fresh
 }
 
-let pendingTab: { key: number; target: Destination<Place> } | undefined
+interface OwnedEntry {
+  position: number
+  path: string
+  token: number
+  branch: number
+}
+interface TabMove {
+  key: number
+  target: Destination<Place>
+  start?: OwnedEntry
+  revision: string
+}
+interface Projection {
+  key: number
+  start: OwnedEntry
+  path: string
+  revision: string
+  done: Promise<void>
+  finish: () => void
+  timer: ReturnType<typeof setTimeout>
+  resetHints?: ReturnType<typeof viewHints>
+}
+let pendingTab: TabMove | undefined
+let projection: Projection | undefined
 let sequence = 0
+const owned = new Map<number, OwnedEntry>()
+const owner = crypto.getRandomValues(new Uint32Array(2)).join('-')
+let entrySequence = 0
+let branchSequence = 0
+
+function historyPosition() {
+  const value: unknown = history.state?.position
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+function owns(entry: OwnedEntry | undefined) {
+  return !!entry && historyPosition() === entry.position && history.state?.current === entry.path &&
+    history.state?.tabOwner === owner && history.state?.tabEntry === entry.token &&
+    history.state?.tabBranch === entry.branch && router.options.history.location === entry.path
+}
+
+function startOfBranch() {
+  const here = owned.get(position)
+  if (!owns(here)) return
+  let first = here!
+  while (owned.has(first.position - 1)) first = owned.get(first.position - 1)!
+  return first
+}
+
+function stamp(path: string, next: number, push: boolean) {
+  if (historyPosition() !== next || history.state?.current !== path || router.options.history.location !== path) {
+    owned.clear()
+    visits.detachPositions()
+    return
+  }
+  if (push) for (const key of owned.keys()) if (key > next) owned.delete(key)
+  const entry = { position: next, path, token: ++entrySequence, branch: branchSequence }
+  try {
+    history.replaceState({ ...history.state, tabOwner: owner, tabEntry: entry.token, tabBranch: entry.branch }, '')
+    owned.set(next, entry)
+    // The same bounded history budget as logical visits. Outside this
+    // retained range a traversal must be treated as unknown.
+    if (owned.size > 48) owned.delete(Math.min(...owned.keys()))
+  } catch {
+    owned.clear()
+    visits.detachPositions()
+  }
+}
+
+// A record-only projection happens after the guarded destination committed.
+// Only the known start entry may be replaced; intermediate routes never mount.
+function rebuild(start: number) {
+  const chain = visits.project(start)
+  const state = history.state
+  const browser = router.options.history
+  owned.clear()
+  if (!chain.length || chain.at(-1)?.path !== router.currentRoute.value.fullPath || historyPosition() !== start) return false
+  // Discard unrelated fields from the overwritten entry, preserving only
+  // RouterHistory's structural state and the selected visit's whitelisted hints.
+  try {
+    history.replaceState({
+      back: state.back, current: state.current, forward: state.forward,
+      replaced: state.replaced, position: state.position, scroll: null,
+    }, '')
+  } catch { return false }
+  ++branchSequence
+  for (const [index, visit] of chain.entries()) {
+    const entry = { position: start + index, path: visit.path, token: ++entrySequence, branch: branchSequence }
+    const hints = { ...viewHints(visit.hints), viewRevision: viewRevision.value, tabOwner: owner, tabEntry: entry.token, tabBranch: entry.branch }
+    if (index === 0) browser.replace(visit.path, hints)
+    else browser.push(visit.path, hints)
+    if (!owns(entry)) {
+      owned.clear()
+      visits.detachPositions()
+      return false
+    }
+    owned.set(entry.position, entry)
+  }
+  position = start + chain.length - 1
+  return true
+}
+
+function abandonProjection() {
+  owned.clear()
+  visits.detachPositions()
+  const here = historyPosition()
+  if (here !== undefined && router.options.history.location === router.currentRoute.value.fullPath) {
+    position = here
+    stamp(router.currentRoute.value.fullPath, here, false)
+  }
+}
+
+function endProjection(move: Projection) {
+  if (projection?.key !== move.key) return false
+  projection = undefined
+  clearTimeout(move.timer)
+  router.listening = true
+  move.finish()
+  return true
+}
+
+function completeProjection() {
+  const move = projection
+  if (!move || !endProjection(move)) return
+  if (owns(move.start) && move.path === router.currentRoute.value.fullPath) {
+    if (move.revision !== viewRevision.value) {
+      // Invalidation retired the old target chain. The still-verified start
+      // can hold only the current page under the new scope.
+      const current = router.currentRoute.value
+      visits.reanchor(current.fullPath, activeTab.value, move.start.position, move.resetHints ?? {})
+    }
+    if (!rebuild(move.start.position)) abandonProjection()
+  } else {
+    // A traversal or identity change must not overwrite an unverified entry.
+    // Revalidate the address the browser actually reached through Vue Router.
+    abandonProjection()
+    const path = router.options.history.location
+    if (path !== router.currentRoute.value.fullPath) {
+      const { path: routePath, query, hash } = router.resolve(path)
+      void router.replace({ path: routePath, query, hash, force: true, state: viewHints(viewState()) }).catch(() => {})
+    }
+  }
+}
+
+function project(move: TabMove, next: number) {
+  const start = move.start
+  if (!start || move.revision !== viewRevision.value || next < start.position) {
+    // The current entry has no proved contiguous predecessor. Do not cross it.
+    owned.clear()
+    if (!rebuild(next)) abandonProjection()
+    return
+  }
+  if (next === start.position) {
+    if (!rebuild(next)) abandonProjection()
+    return
+  }
+  let finish!: () => void
+  const done = new Promise<void>(resolve => { finish = resolve })
+  const transaction: Projection = {
+    key: move.key, start, path: router.currentRoute.value.fullPath, revision: move.revision, done, finish,
+    timer: setTimeout(() => {
+      if (!endProjection(transaction)) return
+      abandonProjection()
+    }, 2000),
+  }
+  projection = transaction
+  // Vue Router's public history listener can be suspended for exactly this
+  // asynchronous traversal. Resume on the first event or the timeout; unlike
+  // pausing a go() internally, a failed go cannot swallow a later user Back.
+  router.listening = false
+  router.options.history.go(start.position - next)
+}
 let returningFrom: string | undefined
 let lastSwitch: { x: number; y: number; time: number } | undefined
 
 export function previousPath() {
-  if (visits.parent) return visits.parent.path
-  if (visits.current?.parent !== undefined || history.state?.tabMove) return
-  const previous = history.state?.back
-  return typeof previous === 'string' && /^\/(?!\/)/.test(previous) ? previous : undefined
+  return visits.parent?.path
 }
 
 export function returnOrigin(): string | undefined {
-  return returningFrom ?? history.state?.forward ?? undefined
+  return returningFrom ?? owned.get(position + 1)?.path
 }
 
 export function viewState() {
@@ -68,30 +236,51 @@ export function saveView(patch: Record<string, unknown>) {
 function emptyFilters() {
   // Keep the guards on historical and resume links. Dropping them could
   // turn an expired review into a normal progress-writing reader.
-  const { resumePath, sceneHistory } = history.state ?? {}
-  return viewHints({ resumePath, sceneHistory })
+  const { resumePath, sceneHistory, sceneHistoryScope } = history.state ?? {}
+  return viewHints({ resumePath, sceneHistory, sceneHistoryScope })
 }
 
 export function resetVisits(revision = startViewScope(true)) {
   cancelRestore?.()
   visits.clear()
+  ++sequence
+  ++branchSequence
   if (pendingTab) {
     pendingTab = undefined
     openPage(router.currentRoute.value.fullPath, true)
   }
   viewRevision.value = revision
-  saveView(emptyFilters())
+  const cleared = emptyFilters()
+  if (projection) projection.resetHints = cleared
+  saveView(cleared)
+  const current = router.currentRoute.value
+  const at = historyPosition()
+  if (!projection && at !== undefined && router.options.history.location === current.fullPath) {
+    position = at
+    visits.reanchor(current.fullPath, activeTab.value, at, viewState())
+    // Ownership proves the physical chain, not the old account's state.
+    // Keep that proof so the next switch can discard the entire branch.
+    stamp(current.fullPath, at, true)
+  }
 }
 
-function transfer(target: Destination<Place>, replace = false) {
+function transfer(target: Destination<Place>) {
+  if (projection) {
+    const key = ++sequence
+    const revision = viewRevision.value
+    void projection.done.then(() => {
+      if (key === sequence && revision === viewRevision.value) transfer(target)
+    })
+    return
+  }
   const to = target.saved?.path ?? roots[target.tab]
   const { path, query, hash } = router.resolve(to)
-  const move = pendingTab = { key: ++sequence, target }
+  const move = pendingTab = { key: ++sequence, target, start: startOfBranch(), revision: viewRevision.value }
   // Equal URLs can still change the parent of an account page or reset a
   // single-source gallery whose filter lives only on its history entry.
   const force = !!target.saved || (to === roots.workshop && !!viewState().gallery)
   const state = { ...viewHints(target.saved?.hints ?? {}), tabMove: move.key, viewRevision: viewRevision.value }
-  void router.push({ path, query, hash, state, force, replace }).catch(() => {
+  void router.push({ path, query, hash, state, force, replace: !!move.start }).catch(() => {
     // router.onError owns the retry notice for all rejected navigations.
   }).finally(() => {
     if (pendingTab === move) pendingTab = undefined
@@ -294,14 +483,57 @@ export function trackNavigation(instance: Router) {
   window.addEventListener('pageshow', event => {
     if (event.persisted) syncScope()
   })
+  window.addEventListener('popstate', completeProjection)
+  window.addEventListener('pagehide', () => {
+    const move = projection
+    if (move && endProjection(move)) {
+      owned.clear()
+      visits.detachPositions()
+    }
+  })
   observePageLoad()
   history.scrollRestoration = 'manual'
   const traversals = new WeakSet<RouteLocationNormalized>()
+  const departureStarts = new WeakMap<RouteLocationNormalized, OwnedEntry>()
   const routeTaps = new WeakMap<RouteLocationNormalized, TapInput>()
-  router.beforeEach(to => {
-    const pop = position >= 0 && position !== history.state?.position
-    if (pop) traversals.add(to)
-    else if (visits.current) visits.current.hints = viewHints(viewState())
+  router.beforeEach(async (to, from) => {
+    if (projection) await projection.done
+    const next = historyPosition()
+    const pop = position >= 0 && next !== position
+    const mustReturn = requiredBack
+    requiredBack = undefined
+    if (pop) {
+      traversals.add(to)
+      // A shorter new branch can leave stale Forward entries in the browser.
+      // Reject our discarded records once through the router's normal guard.
+      if (next !== undefined && next > position && history.state?.tabOwner === owner &&
+          history.state?.tabBranch !== branchSequence) return false
+      if (next !== undefined && next < position && owns(owned.get(next)) && !owns(mustReturn)) {
+        const sheet = navigationSheet()
+        const target = owned.get(next)
+        const departing = owned.get(position)
+        const adjacent = next === position - 1 && departing?.position === position && departing.path === from.fullPath &&
+          target?.position === next && target.path === to.fullPath
+        const state = router.options.history.state
+        if (sheet?.dataset.backLayer === 'route') {
+          // A split-view replace changes the departing URL, not the parent's
+          // stored forward pointer. The actual owned entries and logical
+          // parent prove this traversal; cancel would launch a second one.
+          const parent = visits.parent
+          if (!adjacent || !target || state.position !== next || state.current !== to.fullPath ||
+              state.tabOwner !== owner || state.tabEntry !== target.token || state.tabBranch !== target.branch ||
+              typeof state.forward !== 'string' || state.forward !== history.state?.forward ||
+              from.name !== 'explore' || typeof from.query.preview !== 'string' ||
+              parent?.tab !== activeTab.value || parent.position !== next || parent.path !== to.fullPath) return false
+        } else if (closeNavigationLayer() &&
+            !(adjacent && history.state?.forward === from.fullPath && state.forward === from.fullPath &&
+              sheet?.dataset.backLayer === 'cancel-and-traverse' && to.path === from.path)) return false
+      }
+    } else {
+      const start = startOfBranch()
+      if (start) departureStarts.set(to, start)
+      if (visits.current) visits.current.hints = viewHints(viewState())
+    }
     if (tapInput?.sameTurn) {
       if (!pop) routeTaps.set(to, tapInput)
       tapInput.sameTurn = false
@@ -309,16 +541,32 @@ export function trackNavigation(instance: Router) {
   })
   router.afterEach((to, from, failure) => {
     const input = routeTaps.get(to)
+    const departure = departureStarts.get(to)
+    departureStarts.delete(to)
     routeTaps.delete(to)
     if (failure) return
     cancelRestore?.()
-    const next = Number(history.state?.position ?? 0)
+    const next = historyPosition() ?? -1
     const pop = traversals.has(to)
-    const move = !pop && pendingTab && history.state?.tabMove === pendingTab.key ? pendingTab.target : undefined
+    let transition = !pop && pendingTab && history.state?.tabMove === pendingTab.key &&
+      pendingTab.revision === viewRevision.value ? pendingTab : undefined
+    const move = transition?.target
     pendingTab = undefined
     const sameView = !move && to.path === from.path && (next === position || to.name === 'explore')
     if (position >= 0 && !sameView) save(from.fullPath)
+    if (pop && !owns(owned.get(next))) {
+      // Reloads or unknown entries have no proved parent chain.
+      owned.clear()
+      visits.clear()
+    }
     const visit = visits.record(to.fullPath, to.name, next, viewState(), pop, move)
+    // Opening a public Workshop link from Settings is also an actual branch
+    // change, even though it did not originate from a bottom Tab control.
+    if (!transition && !pop && from.name && visit.tab !== activeTab.value) {
+      transition = { key: ++sequence, target: { tab: visit.tab }, start: departure, revision: viewRevision.value }
+    }
+    if (transition && next >= 0) project(transition, next)
+    else if (!pop || !owns(owned.get(next))) stamp(to.fullPath, next, !pop && next > position)
     // Browser entries can only be rewritten once revisited. Do not leave
     // retired queries on the newly active entry after rejecting its hints.
     const state = history.state
@@ -327,9 +575,10 @@ export function trackNavigation(instance: Router) {
     activeTab.value = visit.tab
     const previous = visit.place
     returningFrom = move?.saved ? from.fullPath : undefined
-    position = next
-    void nextTick(() => {
-      if (router.currentRoute.value !== to || sameView) return
+    if (!projection && !transition) position = next
+    const scope = viewRevision.value
+    const restoreDestination = () => {
+      if (router.currentRoute.value !== to || visits.current !== visit || viewRevision.value !== scope || sameView) return
       // A lazy route can outlast the initial tap window. Its new actions
       // need the same protection when this click's destination renders.
       if (input && tapInput === input && !pop && !move) input.tap.time = performance.now()
@@ -341,15 +590,89 @@ export function trackNavigation(instance: Router) {
           target?.focus({ preventScroll: true })
         }
       }
-    })
+    }
+    if (projection) void projection.done.then(() => nextTick(restoreDestination))
+    else void nextTick(restoreDestination)
   })
 }
 
-export function goBack(fallback = '/') {
+let readerBackLayer: (() => boolean | HTMLElement) | undefined
+
+export function registerReaderBackLayer(close: () => boolean | HTMLElement) {
+  readerBackLayer = close
+  return () => { if (readerBackLayer === close) readerBackLayer = undefined }
+}
+
+function navigationSheet() {
+  const sheets = document.querySelectorAll<HTMLDialogElement>('dialog[open]')
+  return sheets[sheets.length - 1]
+}
+
+export function closeNavigationLayer() {
+  const sheet = navigationSheet()
+  if (sheet) {
+    sheet.dispatchEvent(new Event('cancel', { cancelable: true }))
+    return true
+  }
+  const reader = readerBackLayer?.()
+  if (reader === true) return true
+  // The reader's own native exit may still be settling after an explicit
+  // close. Only that exact host stops consuming the next independent Back.
+  if (document.fullscreenElement && document.fullscreenElement !== reader) {
+    void document.exitFullscreen().catch(() => {})
+    return true
+  }
+  return false
+}
+
+// An account switch retires browse hints, not a proved physical return
+// from the account pages to the same contextual publication. Revisit the
+// route normally so the new account and current directory must authorize it.
+function contextualAccountBack() {
+  const here = owned.get(position)
+  const prior = owned.get(position - 1)
+  const state = router.options.history.state
+  if (position < 1 || !here || !prior || prior.position !== position - 1 || !owns(here) ||
+      state.position !== position || state.current !== here.path || history.state?.back !== prior.path ||
+      state.back !== prior.path || !prior.path.startsWith('/') || prior.path.startsWith('//')) return false
+  const from = router.currentRoute.value
+  const to = router.resolve(prior.path)
+  if (to.fullPath !== prior.path || from.query.source !== to.query.source) return false
+  if (from.name === 'security' && to.name === 'account') return true
+  const source = from.query.source
+  return from.name === 'account' && to.name === 'scene' && typeof source === 'string' && !!source &&
+    !!historyAlbumKey(prior.path) && (!fixedSources.value || fixedSources.value.includes(source))
+}
+
+let requiredBack: OwnedEntry | undefined
+
+export function goBack(fallback = '/', reason?: 'expired' | 'route-layer') {
+  if (!reason && closeNavigationLayer()) return
   const parent = visits.parent
-  if (parent && (parent.position !== position - 1 || history.state?.back !== parent.path)) {
-    transfer({ tab: parent.tab, saved: parent }, true)
-  } else if (previousPath()) router.back()
+  const adjacent = parent?.position === position - 1 && owns(owned.get(position))
+  const state = history.state
+  const sameReviewScope = state?.sceneHistoryScope === viewRevision.value &&
+    typeof state?.sceneHistory === 'string' && /^\d{1,10}(?:-\d{1,10}){3}$/.test(state.sceneHistory)
+  if (reason === 'expired' && (!sameReviewScope || !adjacent || parent?.path !== fallback)) {
+    // General browse hints can receive a fresh revision on account changes;
+    // a review's original scope must never receive that new eligibility.
+    // A same-scope reload retains only its explicit adjacent list origin.
+    const at = historyPosition()
+    if (sameReviewScope && state.current === router.currentRoute.value.fullPath &&
+        state.back === fallback && router.options.history.state.back === fallback && at !== undefined) {
+      const preceding = owned.get(at - 1)
+      requiredBack = preceding?.path === fallback ? preceding : undefined
+      router.back()
+    } else {
+      const { path, query, hash } = router.resolve(fallback)
+      void router.replace({ path, query, hash, state: { sceneHistory: null, sceneHistoryScope: null, resumePath: null } }).catch(() => {})
+    }
+  } else if (parent && !adjacent) {
+    transfer({ tab: parent.tab, saved: parent })
+  } else if (parent) {
+    if (reason === 'expired') requiredBack = owned.get(position - 1)
+    router.back()
+  } else if (!reason && contextualAccountBack()) router.back()
   else openPage(fallback, true)
 }
 

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { accountRevision, accountState } from '../account/browser'
 import GiftPanel from '../account/GiftPanel.vue'
 import { accountLink } from '../account/links'
 import { albumPath, nativeShare, type PublicShareTarget } from '../app/links'
-import { switchTab } from '../app/navigation'
+import { closeNavigationLayer, registerReaderBackLayer, switchTab, viewRevision } from '../app/navigation'
 import { appearance } from '../app/preferences'
 import { pendingPolicy, sourceCatalogRevision, type AlbumView, type PublicScene } from '../app/runtime'
 import { locale, localeOptions, t } from '../locales'
@@ -31,6 +31,7 @@ import './reader.css'
 const props = defineProps<{ view: AlbumView; scene: PublicScene; visits?: SceneHistory }>()
 const emit = defineEmits<{ back: []; change: [scene: PublicScene]; visit: [index: number]; displayed: [scene: PublicScene] }>()
 const route = useRoute()
+const router = useRouter()
 const root = ref<HTMLElement>()
 const listButton = ref<HTMLButtonElement>()
 const stage = ref<InstanceType<typeof ReaderStage>>()
@@ -285,15 +286,34 @@ function tap() {
   if (hideTools.value) wake()
   else hideTools.value = true
 }
+let nativeExit: { host: HTMLElement; request: Promise<void> } | undefined
+function fullscreenHost() { return root.value?.closest<HTMLElement>('.history-reader') ?? root.value }
+
 async function fullscreen(value: boolean) {
   full.value = value
   focus()
   wake()
   try {
-    const host = root.value?.closest<HTMLElement>('.history-reader') ?? root.value
-    if (value) await host?.requestFullscreen?.({ navigationUI: 'hide' })
-    else if (document.fullscreenElement === host) await document.exitFullscreen()
+    const host = fullscreenHost()
+    if (value) {
+      nativeExit = undefined
+      await host?.requestFullscreen?.({ navigationUI: 'hide' })
+    } else if (host && document.fullscreenElement === host) {
+      const exit = { host, request: document.exitFullscreen() }
+      nativeExit = exit
+      try { await exit.request }
+      finally { if (nativeExit === exit) nativeExit = undefined }
+    }
   } catch { /* Keep the in-page full view where the platform lacks fullscreen. */ }
+}
+
+// This pending exit belongs to the mounted reader in its current visit and scope.
+watch([router.currentRoute, viewRevision, accountRevision, sourceCatalogRevision, pendingPolicy], () => {
+  nativeExit = undefined
+}, { flush: 'sync' })
+
+function back() {
+  if (!closeNavigationLayer()) emit('back')
 }
 
 function keydown(event: KeyboardEvent) {
@@ -301,8 +321,7 @@ function keydown(event: KeyboardEvent) {
       overlay.value || document.querySelector('dialog[open]')) return
   if (event.key === 'Escape') {
     if (run.value) stopSlides()
-    else if (full.value) void fullscreen(false)
-    else emit('back')
+    else back()
     return
   }
   wake()
@@ -386,13 +405,23 @@ watch(content, async (data, previous) => {
   wake()
 })
 const lifetime = new AbortController()
+let releaseBackLayer: (() => void) | undefined
 onMounted(() => {
   const { signal } = lifetime
+  releaseBackLayer = registerReaderBackLayer(() => {
+    if (full.value) {
+      void fullscreen(false)
+      return true
+    }
+    const host = fullscreenHost()
+    return host && nativeExit?.host === host && !pendingPolicy.value ? host : false
+  })
   onReadingPause(pause, signal)
   window.addEventListener('blur', cancelAdvance, { signal })
   window.addEventListener('resize', interruptSlides, { signal })
   document.addEventListener('visibilitychange', () => { hidden.value = document.hidden }, { signal })
   document.addEventListener('fullscreenchange', () => {
+    if (nativeExit && document.fullscreenElement !== nativeExit.host) nativeExit = undefined
     if (!document.fullscreenElement) { full.value = false; hideTools.value = false }
   }, { signal })
   window.addEventListener('online', () => { online.value = true }, { signal })
@@ -401,6 +430,8 @@ onMounted(() => {
   focus()
 })
 onBeforeUnmount(() => {
+  nativeExit = undefined
+  releaseBackLayer?.()
   lifetime.abort()
   pause()
   clearTimeout(toolbarTimer)
@@ -412,7 +443,7 @@ onBeforeUnmount(() => {
            tabindex="-1" @pointerup.capture="revealTools" @touchend.capture.passive="revealTools"
            :aria-label="sceneName" :aria-describedby="recoveryNote ? noteId : undefined" @keydown="keydown" @pointermove="$event.pointerType === 'mouse' && wake()">
     <header class="reader-toolbar" :inert="hideTools">
-      <button class="icon-button" :aria-label="backLabel" :title="backLabel" @click="emit('back')"><Icon name="back" /></button>
+      <button class="icon-button" :aria-label="backLabel" :title="backLabel" @click="back"><Icon name="back" /></button>
       <div class="reader-title">
         <h1 class="ellipsis">{{ sceneName }}</h1>
         <p v-if="visits" class="muted">

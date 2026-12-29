@@ -113,7 +113,7 @@ test('a manifest started before sign-out in another tab cannot choose the publis
   // starts in catalog order, without inheriting the previous login's choice.
   await page.locator('.site-nav a[href="/settings"]').click()
   await expect(page).toHaveURL('/settings')
-  await page.goBack()
+  await open(path)
   await expect(page).toHaveURL(path)
   await check(a)
   expect(await reads()).toEqual({ names: [a, b, a], scenes: 2 })

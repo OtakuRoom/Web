@@ -154,7 +154,7 @@ defineExpose({ apply, confirm, choose, busy })
 </script>
 
 <template>
-  <Sheet v-if="confirmation" :title="labels.update" @close="confirmation = undefined">
+  <Sheet v-if="confirmation" data-back-layer="cancel-and-traverse" :title="labels.update" @close="confirmation = undefined">
     <div class="stack">
       <div v-for="entry in [confirmation.before, confirmation.after]" :key="entry.path" class="edition">
         <strong dir="auto">{{ entry.title }}</strong>

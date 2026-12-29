@@ -71,6 +71,17 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
       await displayed(194, 1)
 
       await activate(button('更多'))
+      await expect(page.getByRole('dialog')).toBeVisible()
+      await page.evaluate(() => history.back())
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await displayed(194, 1)
+      await activate(button('全屏模式'))
+      await expect(page.locator('.scene-reader')).toHaveClass(/\bfull\b/)
+      await page.evaluate(() => history.back())
+      await expect(page.locator('.scene-reader')).not.toHaveClass(/\bfull\b/)
+      await displayed(194, 1)
+
+      await activate(button('更多'))
       await activate(page.getByRole('dialog').getByRole('link', { name: '设置', exact: true }))
       await expect(page).toHaveURL('/settings')
       await activate(workshop)

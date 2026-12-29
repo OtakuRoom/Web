@@ -79,13 +79,34 @@ describe('site navigation', () => {
     }
   })
 
+  it('projects only the selected branch onto the browser positions', () => {
+    const visits = new TabVisits<number>()
+    const home = visits.record('/', 'home', 10, {}, false)
+    const search = visits.record('/search', 'search', 11, { gallery: 'query' }, false)
+    const accountSettings = visits.record('/settings', 'settings', 12, {}, false, visits.target('settings'))
+    visits.record('/account', 'account', 13, {}, false)
+    expect(visits.project(10).map(entry => [entry.path, entry.position])).toEqual([['/settings', 10], ['/account', 11]])
+    expect(home.position).toBeUndefined()
+    expect(search.position).toBeUndefined()
+    visits.record('/search', 'search', 11, search.hints, false, visits.target('workshop'))
+    expect(visits.project(10).map(entry => [entry.path, entry.position, entry.hints.gallery])).toEqual([
+      ['/', 10, undefined], ['/search', 11, 'query'],
+    ])
+    expect(accountSettings.position).toBeUndefined()
+    expect(visits.record('/', 'home', 10, {}, true)).toBe(home)
+    visits.reanchor('/account/security', 'settings', 10, {})
+    expect(visits.target('workshop').saved).toBeUndefined()
+    expect(visits.parent).toBeUndefined()
+  })
+
   it('transfers browsing hints only, excluding playback, account and confirmation state', () => {
     const data = viewHints({
-      records: { query: 'winter' }, resumePath: '/scene', sceneHistory: 'list',
+      records: { query: 'winter' }, resumePath: '/scene', sceneHistory: 'list', sceneHistoryScope: 'scope',
       tabMove: 12, forward: '/private', slideApproval: true, account: 'user', grant: 'no', playing: true,
     })
     expect(JSON.parse(JSON.stringify(data))).toEqual({
-      records: { query: 'winter' }, resumePath: '/scene', sceneHistory: 'list',
+      records: { query: 'winter' }, resumePath: '/scene', sceneHistory: 'list', sceneHistoryScope: 'scope',
     })
+    expect(viewHints({ sceneHistoryScope: 'orphan' }).sceneHistoryScope).toBeUndefined()
   })
 })

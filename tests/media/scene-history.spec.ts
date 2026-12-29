@@ -42,6 +42,9 @@ for (const width of [390, 1440] as const) {
     await consent.click()
     const image = page.locator('.reader-stage img')
     await expect(image).toBeVisible()
+    // The image element can appear before decode/pixel validation admits a
+    // visible frame. Only the real ready reader accepts the boundary turn.
+    await expect(page.locator('.reader-stage .reader-action .spinner')).toHaveCount(0)
     await page.locator('.scene-reader').press('ArrowRight')
     await expect(page).toHaveURL(a(2))
     await expect(consent).toBeEnabled()
@@ -113,6 +116,8 @@ test('clearing history in another tab removes the next visit from the open reade
   await visits.first().click()
   await expect(consent).toBeEnabled()
   await expect(next).toBeEnabled()
+  await page.locator('.reader-options').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
   const tab = await context.newPage()
   const other = await prepareCatalog(tab)
   await tab.goto('/history')
@@ -120,6 +125,8 @@ test('clearing history in another tab removes the next visit from the open reade
   await tab.getByRole('dialog').getByRole('button', { name: '全部清除' }).click()
   await expect(tab.getByText('暂无历史记录')).toBeVisible()
   await page.bringToFront()
+  await expect(page).toHaveURL('/history')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('[data-intent=next-scene]:enabled')).toHaveCount(0)
   expect(await purchases(page)).toBe(0)
   expect([...outside, ...other.outside]).toEqual([])
@@ -258,4 +265,105 @@ test('reviewing the same scene keeps the normal page, zoom and grant on resume',
   await expect(counter).toHaveText('2 / 2')
   await expect(zoom).toHaveText(value)
   expect(await purchases(page)).toBe(1)
+})
+
+test('an expired review after account invalidation replaces the route without reviving the old history scope', async ({ page, context }) => {
+  const { a, b, consent, outside } = await prepare(page, 390)
+  const visits = await sceneHistory(page, [{ path: a(36), title: '第 36 话' }, { path: b(3), title: '等待风来' }])
+  await visits.first().click()
+  await expect(consent).toBeEnabled()
+  const reviewPosition = await page.evaluate(() => history.state.position)
+  await page.locator('.reader-options').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  const other = await context.newPage()
+  const catalog = await prepareCatalog(other)
+  await other.goto('/settings')
+  await expect(other.locator('.account-enter')).toHaveAttribute('title', 'test-user')
+  expect(await other.evaluate(async () => {
+    const { accountSession } = await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+    return accountSession.signIn('z'.repeat(32))
+  })).toBe(true)
+  await page.bringToFront()
+  await expect(page).toHaveURL('/history')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.scene-reader')).toHaveCount(0)
+  expect(await page.evaluate(() => history.state.position)).toBe(reviewPosition)
+  expect(await purchases(page)).toBe(0)
+  expect([...outside, ...catalog.outside]).toEqual([])
+})
+
+test('a second Back during the requested native fullscreen exit returns to Scene History', async ({ page }, testInfo) => {
+  const { a, b, consent, outside } = await prepare(page, 390)
+  await page.setViewportSize({ width: 844, height: 390 })
+  const rows = await sceneHistory(page, [
+    { path: a(1), title: '海岸' }, { path: b(3), title: '庭院' },
+  ])
+  const reader = page.locator('.scene-reader')
+  await rows.first().press('Enter')
+  await expect(consent).toBeEnabled()
+  await consent.click()
+  await expect(page.locator('.reader-action img')).toHaveJSProperty('naturalWidth', 864)
+  expect(await purchases(page)).toBe(1)
+  await reader.press('f')
+  await expect(reader).toHaveClass(/\bfull\b/)
+  await expect.poll(() => reader.evaluate(el => document.fullscreenElement === el.closest('.history-reader'))).toBe(true)
+
+  // Delay only the real native exit, leaving the document fullscreen state
+  // untouched until the synthetic user's independent second Back.
+  type ExitGate = { calls: number; release: () => Promise<void>; restore: () => void }
+  type GateWindow = Window & { sceneHistoryExitGate?: ExitGate }
+  await page.evaluate(() => {
+    const original = document.exitFullscreen
+    let unblock!: () => void
+    const waiting = new Promise<void>(resolve => { unblock = resolve })
+    let exiting: Promise<void> | undefined
+    const gate: ExitGate = {
+      calls: 0,
+      release: async () => {
+        unblock()
+        await exiting?.catch(() => {})
+      },
+      restore: () => { document.exitFullscreen = original },
+    }
+    document.exitFullscreen = () => {
+      gate.calls++
+      return exiting ??= waiting.then(() => original.call(document))
+    }
+    ;(window as GateWindow).sceneHistoryExitGate = gate
+  })
+  const marker = () => page.evaluate(() => ({
+    calls: (window as GateWindow).sceneHistoryExitGate!.calls,
+    native: !!document.fullscreenElement,
+    full: !!document.querySelector('.scene-reader.full'),
+    history: location.pathname === '/history',
+    reader: !!document.querySelector('.scene-reader'),
+  }))
+  let requests = 0
+  try {
+    await reader.press('f')
+    await expect(reader).not.toHaveClass(/\bfull\b/)
+    await expect.poll(() => reader.evaluate(el => document.fullscreenElement === el.closest('.history-reader'))).toBe(true)
+    const beforeBack = await marker()
+    await testInfo.attach('native-exit-before-back', { body: JSON.stringify(beforeBack), contentType: 'application/json' })
+    expect(beforeBack).toEqual({ calls: 1, native: true, full: false, history: false, reader: true })
+    await reader.locator('header button').first().press('Enter')
+    const afterBack = await marker()
+    await testInfo.attach('native-exit-after-back', { body: JSON.stringify(afterBack), contentType: 'application/json' })
+  } finally {
+    requests = await page.evaluate(async () => {
+      const gate = (window as GateWindow).sceneHistoryExitGate!
+      try { await gate.release(); return gate.calls } finally {
+        gate.restore()
+        delete (window as GateWindow).sceneHistoryExitGate
+      }
+    })
+  }
+  await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false)
+  await expect(page).toHaveURL('/history')
+  expect(requests).toBe(1)
+  await expect(rows.first()).toBeFocused()
+  await expect(rows).toHaveText(['海岸', '庭院'])
+  expect(await page.evaluate(() => localStorage.getItem('otakuroom-last-read-v1:"test-user"'))).toBeNull()
+  expect(await purchases(page)).toBe(1)
+  expect(outside).toEqual([])
 })
