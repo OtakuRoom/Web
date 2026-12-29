@@ -78,6 +78,8 @@ function browserNode(privateKey: Identity, blockstore: MediaBlockstore, isolated
   // The light node has no HTTP content broker. All fetched blocks go through
   // Helia's multihash verifier and the same bounded store.
   const base = createHeliaLight({blockstore})
+  // Keep receiving blocks without answering peer queries about the reading cache.
+  const receiveOnly = {serveBlocks: false}
   if (isolated) {
     return withBitswap(withLibp2pLight(base, {
       ...transport,
@@ -87,13 +89,13 @@ function browserNode(privateKey: Identity, blockstore: MediaBlockstore, isolated
         identify: identify(), identifyPush: identifyPush(), ping: ping(),
         dht: kadDHT({clientMode: true, protocol: '/ipfs/lan/kad/1.0.0', peerInfoMapper: passthroughMapper}),
       },
-    }))
+    }), receiveOnly)
   }
   return withBitswap(withLibp2pLight(base, {
     ...defaults, ...transport,
     transports: [webSockets(), webTransport()],
     connectionGater: {denyDialMultiaddr: denyPublicDial},
-  }))
+  }), receiveOnly)
 }
 
 export class NetworkClient {

@@ -1,0 +1,145 @@
+diff --git a/dist/src/bitswap.d.ts b/dist/src/bitswap.d.ts
+index 3b69e526e845860a9fe1dc74e4adc062d313470b..7d0891c34c54a55f1294320dcb1e552c1725cc41 100644
+--- a/dist/src/bitswap.d.ts
++++ b/dist/src/bitswap.d.ts
+@@ -27,7 +27,7 @@ export declare class Bitswap implements BitswapInterface {
+     readonly stats: Stats;
+     network: Network;
+     blockstore: Blockstore;
+-    peerWantLists: PeerWantLists;
++    peerWantLists?: PeerWantLists;
+     wantList: WantList;
+     libp2p: Libp2p;
+     constructor(components: BitswapComponents, init?: BitswapOptions);
+diff --git a/dist/src/bitswap.js b/dist/src/bitswap.js
+index e047f1bd1a8b306e10eae07f601aea05ee95fb14..4deda2927fdce36ff5e3e7c9b267554bd816d902 100644
+--- a/dist/src/bitswap.js
++++ b/dist/src/bitswap.js
+@@ -29,10 +29,12 @@ export class Bitswap {
+         // the network delivers messages
+         this.network = new Network(components, init);
+         // handle which blocks we send to peers
+-        this.peerWantLists = new PeerWantLists({
+-            ...components,
+-            network: this.network
+-        }, init);
++        if (init.serveBlocks !== false) {
++            this.peerWantLists = new PeerWantLists({
++                ...components,
++                network: this.network
++            }, init);
++        }
+         // handle which blocks we ask peers for
+         this.wantList = new WantList({
+             ...components,
+@@ -83,7 +85,7 @@ export class Bitswap {
+      */
+     async notify(cid, options = {}) {
+         await Promise.all([
+-            this.peerWantLists.receivedBlock(cid, options),
++            this.peerWantLists?.receivedBlock(cid, options),
+             this.wantList.receivedBlock(cid, options)
+         ]);
+     }
+@@ -97,7 +99,7 @@ export class Bitswap {
+         }));
+     }
+     getPeerWantlist(peer) {
+-        return this.peerWantLists.wantListForPeer(peer);
++        return this.peerWantLists?.wantListForPeer(peer);
+     }
+     /**
+      * Start the bitswap node
+@@ -111,7 +113,7 @@ export class Bitswap {
+      */
+     async stop() {
+         this.wantList.stop();
+-        this.peerWantLists.stop();
++        this.peerWantLists?.stop();
+         await this.network.stop();
+     }
+ }
+diff --git a/dist/src/index.d.ts b/dist/src/index.d.ts
+index 5c8e5777b079ccf02942d736cee74ec4ed5d6d5f..ec915905fbb42d6ecb0e0b5dc21e50756250461f 100644
+--- a/dist/src/index.d.ts
++++ b/dist/src/index.d.ts
+@@ -68,6 +68,8 @@ export interface BitswapComponents {
+     metrics?: Metrics;
+ }
+ export interface BitswapOptions {
++    /** Whether to respond to peer wants using local blocks. Defaults to true. */
++    serveBlocks?: boolean;
+     /**
+      * This is the maximum number of concurrent inbound bitswap streams that are
+      * allowed
+diff --git a/src/bitswap.ts b/src/bitswap.ts
+index 1c59ca8da18d85254b911b70918472b3ee52758f..4c16bbac4ab31dac1c8181a99568ffab27970540 100644
+--- a/src/bitswap.ts
++++ b/src/bitswap.ts
+@@ -34,7 +34,7 @@ export class Bitswap implements BitswapInterface {
+   public readonly stats: Stats
+   public network: Network
+   public blockstore: Blockstore
+-  public peerWantLists: PeerWantLists
++  public peerWantLists?: PeerWantLists
+   public wantList: WantList
+   public libp2p: Libp2p
+
+@@ -51,10 +51,12 @@ export class Bitswap implements BitswapInterface {
+     this.network = new Network(components, init)
+
+     // handle which blocks we send to peers
+-    this.peerWantLists = new PeerWantLists({
+-      ...components,
+-      network: this.network
+-    }, init)
++    if (init.serveBlocks !== false) {
++      this.peerWantLists = new PeerWantLists({
++        ...components,
++        network: this.network
++      }, init)
++    }
+
+     // handle which blocks we ask peers for
+     this.wantList = new WantList({
+@@ -112,7 +114,7 @@ export class Bitswap implements BitswapInterface {
+    */
+   async notify (cid: CID, options: ProgressOptions<BitswapNotifyProgressEvents> & AbortOptions = {}): Promise<void> {
+     await Promise.all([
+-      this.peerWantLists.receivedBlock(cid, options),
++      this.peerWantLists?.receivedBlock(cid, options),
+       this.wantList.receivedBlock(cid, options)
+     ])
+   }
+@@ -128,7 +130,7 @@ export class Bitswap implements BitswapInterface {
+   }
+
+   getPeerWantlist (peer: PeerId): PeerWantListEntry[] | undefined {
+-    return this.peerWantLists.wantListForPeer(peer)
++    return this.peerWantLists?.wantListForPeer(peer)
+   }
+
+   /**
+@@ -144,7 +146,7 @@ export class Bitswap implements BitswapInterface {
+    */
+   async stop (): Promise<void> {
+     this.wantList.stop()
+-    this.peerWantLists.stop()
++    this.peerWantLists?.stop()
+     await this.network.stop()
+   }
+ }
+diff --git a/src/index.ts b/src/index.ts
+index 815c8fbd37c906859c0de0fce74f25462f187835..68887a800b70a96a6f3cd2bce3eb83a50727d59b 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -89,6 +89,9 @@ export interface BitswapComponents {
+ }
+
+ export interface BitswapOptions {
++  /** Whether to respond to peer wants using local blocks. Defaults to true. */
++  serveBlocks?: boolean
++
+   /**
+    * This is the maximum number of concurrent inbound bitswap streams that are
+    * allowed
