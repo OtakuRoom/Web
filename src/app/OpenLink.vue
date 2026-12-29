@@ -7,6 +7,8 @@ import Sheet from '../ui/Sheet.vue'
 import Icon from '../ui/Icon.vue'
 
 const open = ref(false)
+// Wait for explicit input. Reading the clipboard on open could expose
+// unrelated private text.
 const link = ref('')
 const invalid = ref(false)
 function close() {

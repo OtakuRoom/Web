@@ -119,6 +119,8 @@ export async function prepareVideo(signal: AbortSignal, type?: VideoType): Promi
 }
 
 /**
+ * Playback stays in the authorized tab because an external player cannot
+ * inherit its reading permission.
  * Bind a single opaque URL to a verified file. A seek can overlap the old GET,
  * but browser reopens must not give a failed offset an unlimited retry budget.
  */

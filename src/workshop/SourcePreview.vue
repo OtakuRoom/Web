@@ -12,6 +12,8 @@ import SourceSubscription from './SourceSubscription.vue'
 import SourceFacts from './SourceFacts.vue'
 import { sourceLabels as labels } from './sourceLabels'
 
+// Previewing a recommendation must leave the subscription decision to the reader.
+// Keep descriptions as text so they cannot load external content on preview.
 const props = defineProps<{ source: PublicationSource }>()
 const words = useLabels({ latest: ['新发布', '新發布', 'New releases', '新着'] })
 const albums = shallowRef<PublicAlbum[]>([])

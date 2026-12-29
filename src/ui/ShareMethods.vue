@@ -13,6 +13,8 @@ const labels = useLabels({
 })
 const copy = ref<HTMLButtonElement>()
 const input = ref<HTMLInputElement>()
+// Sharing and clipboard permissions vary independently. Keep manual copy
+// available if the browser denies either request.
 const supported = computed(() => {
   try { return !!navigator.share && (!navigator.canShare || navigator.canShare({ url: props.links.url })) }
   catch { return false }

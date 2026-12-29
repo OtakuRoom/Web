@@ -12,10 +12,13 @@ import { useDirectory } from './directory'
 import { validTag } from './tags'
 import { rankedShelf, categories, emptyAlbumQuery, filterAlbums, filterAlbumsAsync, type AlbumEntry, type AlbumQuery, type Category, type CategoryKey } from './query'
 
+// Page the results to limit how many cards a phone renders at once.
 export const pageSize = 60
 export const shelfKeys = ['relevance', 'watchlist', 'history', 'popular', 'rating', 'published'] as const
 export type Shelf = typeof shelfKeys[number]
 export type GalleryQuery = AlbumQuery & { scope?: 'watchlist' | 'history'; preset?: string; invalidCriteria?: boolean }
+// Even a random pick opens only the album. Discovery cannot authorize
+// spending coins on a scene the reader did not choose.
 export const pathFor = ({ album, source }: AlbumEntry) => albumPath(album.ipfsHash, source.sourceName)
 
 export function activeFilters(query: GalleryQuery, categoryPage = false) {

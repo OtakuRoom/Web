@@ -170,6 +170,8 @@ export class AccountSession {
     }
   }
 
+  // Tabs in one browser profile share this site's saved login. Recheck it
+  // under the lock to avoid restoring the old wallet after an account switch.
   start() {
     return this.change(async () => {
       if (this.state.status === 'sign-in-failed') return

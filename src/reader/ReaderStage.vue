@@ -46,6 +46,8 @@ const rows = computed(() => props.mode === 'single'
   : pages.value.map((item, index) => ({ item, index })))
 const text = computed(() => current.value?.media && visualMedia(current.value.media.type) === 'text')
 const video = computed(() => current.value && videoAction(current.value))
+// A swipe can enter a paid scene. Leave room for scrolling, panning a
+// zoomed image, selecting text and using the video controls.
 const gestureAvailable = computed(() => !text.value && !video.value && props.zoom === 1 &&
   props.content.layout !== 'attachment' && props.mode !== 'cascade' &&
   (props.mode === 'single' || pages.value.length <= 3) && !props.repairing && !props.blocked)

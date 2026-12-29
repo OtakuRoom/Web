@@ -44,6 +44,8 @@ const catalog = computed(() => new Map(props.sources.map(source => [source.sourc
 const missingSources = computed(() => draft.value.sources.filter(name => !catalog.value.has(name)))
 const lockedName = computed(() => categoryOptions.value.find(item =>
   item.id !== null && systemTag(item.id) === props.lockedTag)?.name)
+// Offer tags used by eligible albums. A source can also define labels
+// that would leave readers with no matching works in this catalog.
 const tags = computed(() => {
   const entries = props.entries.filter(({ source, album }) => album.sourceName === source.sourceName &&
     catalog.value.get(source.sourceName)?.signedPath === source.signedPath)

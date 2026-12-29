@@ -26,6 +26,9 @@ interface ViewportVisit {
 type Scope = (path: string) => boolean
 type FavoriteResult = 'saved' | 'unchanged' | 'conflict' | 'storage'
 
+// Tabs in this browser profile share the site's history and watchlist across
+// account switches. Keep progress separate to avoid resuming at another
+// account's last page.
 const watchlist = 'otakuroom-favorites'
 const visits = 'otakuroom-history'
 const prefix = 'otakuroom-last-read-v1:'

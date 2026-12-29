@@ -8,6 +8,8 @@ import { lastReadFor, lastReadForAlbum } from './storage'
 import type { PublicAlbum } from '../catalog/publications'
 
 export const owner = computed(() => accountState.value.status === 'signed-in' ? accountState.value.userId : '')
+// A saved location is no proof of current access. Keep the list unavailable
+// during verification so a failed check never looks like an empty library.
 export const waiting = computed(() => isProductionReading() && !currentPolicy.value && !previewSourceNames().length)
 
 export function inScope(path: string) {
