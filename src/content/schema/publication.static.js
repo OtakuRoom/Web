@@ -4531,6 +4531,8 @@ export const album = $root.album = (() => {
          * @property {album.SceneType.Enum|null} [type] SceneMeta type
          * @property {string|null} [bookmark] SceneMeta bookmark
          * @property {number|null} [actionNum] SceneMeta actionNum
+         * @property {number|null} [materialNum] SceneMeta materialNum
+         * @property {number|null} [size] SceneMeta size
          * @property {common.Size.$Properties|null} [thumbnailSize] SceneMeta thumbnailSize
          * @property {number|Long|null} [attachmentSize] SceneMeta attachmentSize
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
@@ -4613,6 +4615,22 @@ export const album = $root.album = (() => {
         SceneMeta.prototype.actionNum = 0;
 
         /**
+         * SceneMeta materialNum.
+         * @member {number} materialNum
+         * @memberof album.SceneMeta
+         * @instance
+         */
+        SceneMeta.prototype.materialNum = 0;
+
+        /**
+         * SceneMeta size.
+         * @member {number} size
+         * @memberof album.SceneMeta
+         * @instance
+         */
+        SceneMeta.prototype.size = 0;
+
+        /**
          * SceneMeta thumbnailSize.
          * @member {common.Size.$Properties|null|undefined} thumbnailSize
          * @memberof album.SceneMeta
@@ -4670,8 +4688,12 @@ export const album = $root.album = (() => {
                 writer.uint32(/* id 5, wireType 0 =*/40).int32(message.type);
             if (message.actionNum != null && $Object.hasOwnProperty.call(message, "actionNum") && message.actionNum !== 0)
                 writer.uint32(/* id 20, wireType 0 =*/160).int32(message.actionNum);
+            if (message.materialNum != null && $Object.hasOwnProperty.call(message, "materialNum") && message.materialNum !== 0)
+                writer.uint32(/* id 21, wireType 0 =*/168).int32(message.materialNum);
             if (message.attachmentSize != null && $Object.hasOwnProperty.call(message, "attachmentSize") && (typeof message.attachmentSize === "object" ? message.attachmentSize.low || message.attachmentSize.high : message.attachmentSize !== 0))
                 writer.uint32(/* id 23, wireType 0 =*/184).int64(message.attachmentSize);
+            if (message.size != null && $Object.hasOwnProperty.call(message, "size") && message.size !== 0)
+                writer.uint32(/* id 30, wireType 0 =*/240).int32(message.size);
             if (message.thumbnailSize != null && $Object.hasOwnProperty.call(message, "thumbnailSize"))
                 $root.common.Size.encode(message.thumbnailSize, writer.uint32(/* id 31, wireType 2 =*/250).fork(), _depth + 1).ldelim();
             if (message.bookmark != null && $Object.hasOwnProperty.call(message, "bookmark") && message.bookmark !== "")
@@ -4787,6 +4809,24 @@ export const album = $root.album = (() => {
                             delete message.actionNum;
                         continue;
                     }
+                case 21: {
+                        if (wireType !== 0)
+                            break;
+                        if (value = reader.int32())
+                            message.materialNum = value;
+                        else
+                            delete message.materialNum;
+                        continue;
+                    }
+                case 30: {
+                        if (wireType !== 0)
+                            break;
+                        if (value = reader.int32())
+                            message.size = value;
+                        else
+                            delete message.size;
+                        continue;
+                    }
                 case 31: {
                         if (wireType !== 2)
                             break;
@@ -4868,6 +4908,12 @@ export const album = $root.album = (() => {
             if (message.actionNum != null && $Object.hasOwnProperty.call(message, "actionNum"))
                 if (!$util.isInteger(message.actionNum))
                     return "actionNum: integer expected";
+            if (message.materialNum != null && $Object.hasOwnProperty.call(message, "materialNum"))
+                if (!$util.isInteger(message.materialNum))
+                    return "materialNum: integer expected";
+            if (message.size != null && $Object.hasOwnProperty.call(message, "size"))
+                if (!$util.isInteger(message.size))
+                    return "size: integer expected";
             if (message.thumbnailSize != null && $Object.hasOwnProperty.call(message, "thumbnailSize")) {
                 let error = $root.common.Size.verify(message.thumbnailSize, _depth + 1);
                 if (error)
@@ -4934,6 +4980,12 @@ export const album = $root.album = (() => {
             if (object.actionNum != null)
                 if ($Number(object.actionNum) !== 0)
                     message.actionNum = object.actionNum | 0;
+            if (object.materialNum != null)
+                if ($Number(object.materialNum) !== 0)
+                    message.materialNum = object.materialNum | 0;
+            if (object.size != null)
+                if ($Number(object.size) !== 0)
+                    message.size = object.size | 0;
             if (object.thumbnailSize != null) {
                 if (!$util.isObject(object.thumbnailSize))
                     throw $TypeError(".album.SceneMeta.thumbnailSize: object expected");
@@ -4975,11 +5027,13 @@ export const album = $root.album = (() => {
                 object.version = 0;
                 object.type = options.enums === $String ? "NORMAL" : 0;
                 object.actionNum = 0;
+                object.materialNum = 0;
                 if ($util.Long) {
                     let long = new $util.Long(0, 0, false);
                     object.attachmentSize = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
                 } else
                     object.attachmentSize = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+                object.size = 0;
                 object.thumbnailSize = null;
                 object.bookmark = "";
             }
@@ -4993,6 +5047,8 @@ export const album = $root.album = (() => {
                 object.type = options.enums === $String ? $root.album.SceneType.Enum[message.type] === $undefined ? message.type : $root.album.SceneType.Enum[message.type] : message.type;
             if (message.actionNum != null && $Object.hasOwnProperty.call(message, "actionNum"))
                 object.actionNum = message.actionNum;
+            if (message.materialNum != null && $Object.hasOwnProperty.call(message, "materialNum"))
+                object.materialNum = message.materialNum;
             if (message.attachmentSize != null && $Object.hasOwnProperty.call(message, "attachmentSize"))
                 if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
                     object.attachmentSize = typeof message.attachmentSize === "number" ? $BigInt(message.attachmentSize) : $util.Long.fromBits(message.attachmentSize.low >>> 0, message.attachmentSize.high >>> 0, false).toBigInt();
@@ -5000,6 +5056,8 @@ export const album = $root.album = (() => {
                     object.attachmentSize = options.longs === $String ? $String(message.attachmentSize) : message.attachmentSize;
                 else
                     object.attachmentSize = options.longs === $String ? $util.Long.prototype.toString.call(message.attachmentSize) : options.longs === $Number ? new $util.LongBits(message.attachmentSize.low >>> 0, message.attachmentSize.high >>> 0).toNumber() : message.attachmentSize;
+            if (message.size != null && $Object.hasOwnProperty.call(message, "size"))
+                object.size = message.size;
             if (message.thumbnailSize != null && $Object.hasOwnProperty.call(message, "thumbnailSize"))
                 object.thumbnailSize = $root.common.Size.toObject(message.thumbnailSize, options, _depth + 1);
             if (message.bookmark != null && $Object.hasOwnProperty.call(message, "bookmark"))

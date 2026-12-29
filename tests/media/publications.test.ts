@@ -122,6 +122,31 @@ describe('public publication metadata',()=>{
     }
   });
 
+  it('keeps positive scene measurements separate and hides unknown values without relaxing attachment limits',async()=>{
+    const {network,sourceName,manifestCid,sceneCid}=await fixture();
+    const reader=new PublicationReader(network);
+    const [album]=await reader.readAlbums(await reader.readSource(sourceName),manifestCid);
+    const base={ipfsHash:sceneCid,version:1,type:1};
+    network.readFile.mockResolvedValueOnce(proto.lookupType('album.SceneMetaList').encode({scenes:[
+      {...base,identity:'measured',actionNum:2,materialNum:7,size:2048,attachmentSize:2**32},
+      {...base,identity:'absent'},
+      {...base,identity:'zero',actionNum:0,materialNum:0,size:0,attachmentSize:0},
+      {...base,identity:'invalid',actionNum:-1,materialNum:-1,size:-1,attachmentSize:2**53},
+    ]}).finish());
+    const [measured,absent,zero,invalid]=await reader.readScenes(album);
+    expect(measured).toMatchObject({actionNum:2,materialNum:7,sizeBytes:2048,attachmentSizeBytes:2**32});
+    for (const scene of [absent,zero,invalid]) {
+      expect(scene.actionNum).toBe(0);
+      expect(scene.materialNum).toBeUndefined();
+      expect(scene.sizeBytes).toBeUndefined();
+      expect(scene.attachmentSizeBytes).toBeUndefined();
+    }
+    expect(invalid.attachmentTooLarge).toBe(true);
+    expect(network.readFile).toHaveBeenCalledTimes(3);
+    expect(network.listDirectory).not.toHaveBeenCalled();
+    expect(network.readFileRange).not.toHaveBeenCalled();
+  });
+
   it('retains the early limit for bulk attachments while videos can be read in ranges',async()=>{
     const limit=32*1024*1024;
     for (const kind of [1,2]) for (const size of [limit,limit+1,5*1024*1024*1024]) {

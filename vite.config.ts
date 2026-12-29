@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import { assetVersion } from './native-scene-codec/asset-version.mjs'
+import manifest from './package.json' with { type: 'json' }
 
 const productionCodec = process.env.VITE_NATIVE_CODEC_PRODUCTION === 'true'
 const testCodec = process.env.VITE_NATIVE_CODEC_TEST === 'true'
@@ -32,6 +33,8 @@ export default defineConfig(({ command }) => {
   }
   return {
     plugins: [vue()],
+    // Inline the version so opening Settings doesn't fetch a shared chunk with the full package manifest.
+    define: { 'import.meta.env.OTAKU_WEB_VERSION': JSON.stringify(manifest.version) },
     test: { include: ['tests/**/*.test.ts'] },
     // A browser fixture must not reload midway through a simulated purchase.
     ...(process.env.OTAKU_BROWSER_TEST === 'true' ? {server:{hmr:false}} : {}),

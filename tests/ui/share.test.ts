@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { nativeShare, parseSceneHint, parseShare, publicShareUrl, sharedSource, socialShareLinks } from '../../src/app/links'
+import { nativeShare, parseSceneHint, parseShare, parseShareInput, publicShareUrl, sharedSource, socialShareLinks } from '../../src/app/links'
 import { peerIdFromString } from '@libp2p/peer-id'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
@@ -55,7 +55,49 @@ describe('native sharing links', () => {
 
 
 const source = 'k51qzi5uqu5diwt9jtoj58nc0scd99g9jo8qruewwx8xyiybpqmdgv4horfgm6'
-const cid = CID.createV1(0x55, await sha256.digest(new TextEncoder().encode('synthetic album'))).toString()
+const albumDigest = await sha256.digest(new TextEncoder().encode('synthetic album'))
+const cid = CID.createV1(0x55, albumDigest).toString()
+
+describe('explicit share input', () => {
+  const album = 'https://go.otakuroom.net/album/view/' + cid
+  const publisher = 'https://go.otakuroom.net/source/view/' + source
+
+  it('opens only the destination of a single labelled native link and leaves other callers unchanged', () => {
+    const input = '[星 (🌙) \\[1\\] \\\\](' + album + '?scene=part-2&_invitation=ignored&sign_in_id=ignored#ref)'
+    expect(parseShareInput(input)).toBe('/album/view/' + cid + '?scene=part-2')
+    expect(parseShareInput('[源](' + publisher + ')')).toBe('/source/view/' + source)
+    const v0 = CID.createV0(albumDigest).toString()
+    expect(parseShareInput('[Album](https://go.otakuroom.net/album/view/' + v0 + ')')).toBe('/album/view/' + v0)
+    expect(parseShare(input)).toBeNull()
+    expect(nativeShare(input)).toBeUndefined()
+    expect(sharedSource(input)).toBeUndefined()
+    const plain = '/album/view/' + cid + '/scene/part-2?source=' + source
+    expect(parseShareInput(plain)).toBe(plain)
+  })
+
+  it('rejects malformed or ambiguous labels and destinations before route normalization', () => {
+    const valid = '[A](' + album + ')'
+    const atLimit = '[' + 'a'.repeat(4096 - valid.length + 1) + '](' + album + ')'
+    expect(parseShareInput(atLimit)).toBe('/album/view/' + cid)
+    for (const text of [
+      '!' + valid, valid + valid, 'See ' + valid, valid + ' tail', valid + '\n',
+    ]) expect(parseShareInput(text)).toBeNull()
+    for (const label of [
+      '[]', '[　]', '[\u200b]', '[[A]]', '[A\\q]', '[A\\]',
+      '[A\rB]', '[A\tB]', '[A\u0000B]', '[A\u2028B]', '[A\u202eB]',
+    ]) expect(parseShareInput(label + '(' + album + ')')).toBeNull()
+    expect(parseShareInput(atLimit.replace('[', '[x'))).toBeNull()
+    for (const target of [
+      album + ' "title"', ' ' + album, album + '?extra=(foo)', album + '?t=x y', album + '?x=\u007f',
+      album + '/scene/one', album.replace('go.', 'web.'), album.replace('go.', 'user@go.'),
+      album.replace('.net/', '.net.evil.test/'), album.replace('https:', 'http:'), '/album/view/' + cid,
+      album.replace('view/', 'view/../view/'), album.replace('view/', 'view/%61'),
+      album.replace(cid, source), publisher.replace(source, 'invalid'), publisher + '?scene=one',
+      album + '?%73ource=' + source, album + '?scene=one&%73cene=two', album + '?scene=', album + '?scene=a%2Fb',
+    ]) expect(parseShareInput('[A](' + target + ')')).toBeNull()
+    expect(parseShareInput('[A](' + album + '?%73cene=one)')).toBe('/album/view/' + cid + '?scene=one')
+  })
+})
 
 describe('public content routes', () => {
   const router = createRouter({ history: createMemoryHistory(), routes })

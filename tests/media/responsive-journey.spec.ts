@@ -43,7 +43,7 @@ test('gift in short landscape shows publisher, destination and limits before dis
   const dialog = page.getByRole('dialog')
   await expect(dialog.locator('.gift-ad .tag')).toHaveText('Advertisement')
   await expect(dialog.locator('.gift-ad bdi').last()).toHaveText('studio.example.org')
-  await expect(dialog.getByRole('status')).toContainText('Rewards are not available')
+  await expect(dialog.getByRole('status')).toContainText('Viewing it won’t earn you a gift.')
   const cancel = dialog.getByRole('button', { name: 'Cancel' })
   await expect(cancel).toBeFocused()
   for (const item of [dialog.locator('.gift-ad'), dialog.getByRole('status'), cancel]) {

@@ -41,6 +41,9 @@ const keepTab = computed(() => props.phase === 'reload' || props.phase === 'atta
 const balanceHint = useId()
 const previousPurchase = computed(() => props.phase === 'pending' || props.phase === 'interrupted')
 const changed = computed(() => props.notice === 'availabilityChanged')
+const refusal = computed(() => purchase.value &&
+  (props.notice === 'denied' || props.notice === 'insufficient' || props.notice === 'dailyLimit')
+  ? props.notice : undefined)
 const decision = ref(0)
 const showBalance = computed(() => previousPurchase.value ||
   (!!purchase.value && (receipt.value?.coin === undefined || (props.notice && !changed.value))))
@@ -87,25 +90,33 @@ const purchaseHints = computed(() => [
 ].filter(Boolean).join(' '))
 
 const charge = ref<HTMLElement>()
-let reviewRequested = false
+const refusalAlert = ref<HTMLElement>()
+let requested: Purchase | 'retry' | undefined
 function requestAccess(action: Purchase | 'retry') {
-  reviewRequested = action !== 'attachment'
+  requested = action
   if (action === 'retry') emit('retry')
   else emit('confirm', action)
 }
 
 watch(() => props.phase, (phase, _, cleanup) => {
-  // guardIntent must treat a second tap on updated results as a different purchase decision.
-  if (phase === 'attachment' && changed.value) decision.value++
+  // A purchase offered again under the same tap needs fresh consent, even if preflight failed before sending.
+  if (purchase.value) decision.value++
   slow.value = balanceFailed.value = false
   if (phase === 'loading') {
     const timer = setTimeout(() => { slow.value = true }, 5500)
     cleanup(() => clearTimeout(timer))
-  } else if (reviewRequested) {
-    reviewRequested = false
-    // Loading removes the trigger. Restore lost focus to the notice, never the next purchase.
-    if (phase === 'attachment') void nextTick(() => {
-      if (document.activeElement === document.body && document.hasFocus() && !readingPaused()) charge.value?.focus()
+  } else if (requested) {
+    // Loading removes the trigger. Restore lost focus to its result, never the next purchase.
+    const target = requested === phase && refusal.value ? refusalAlert
+      : phase === 'attachment' && requested !== 'attachment' ? charge : undefined
+    requested = undefined
+    if (target) void nextTick(() => {
+      const node = target.value
+      if (props.phase !== phase || !node?.isConnected || node.closest('[inert]') ||
+          document.activeElement !== document.body || !document.hasFocus() || readingPaused()) return
+      if (target === charge) return node.focus()
+      node.focus({ preventScroll: true })
+      if (document.activeElement === node) node.scrollIntoView({ block: 'nearest' })
     })
   }
 }, { immediate: true })
@@ -150,6 +161,7 @@ onBeforeUnmount(() => life.abort())
           <span v-if="keepTab && receipt.lastCost !== undefined" class="muted">{{ labels.cost }} {{ receipt.lastCost }} {{ t.coins }}</span>
         </div>
         <p v-if="changed" role="alert" class="danger">{{ labels.availabilityChanged }}</p>
+        <p v-if="refusal" ref="refusalAlert" tabindex="-1" role="alert" class="danger">{{ labels[refusal] }}</p>
         <template v-if="purchase">
           <p v-if="purchase === 'attachment'" ref="charge" :id="chargeHint" tabindex="-1">
             {{ accessNotice(awaitingDisplay, isClip ? 'videoCharge' : 'fileCharge') }}
@@ -180,13 +192,13 @@ onBeforeUnmount(() => life.abort())
         <p v-else-if="phase === 'pending' && sceneOnly" role="status">{{ labels.attachmentPending }}</p>
         <p v-else-if="phase !== 'ready' && phase !== 'attachment' && phase !== 'scene'" role="status">{{ labels[phase] }}</p>
         <p v-if="displayWarning && !purchase && phase !== 'reload'">{{ displayWarning }}</p>
-        <p v-if="notice && !changed" role="alert" class="danger">{{ labels[notice] }}</p>
+        <p v-if="notice && !changed && !refusal" role="alert" class="danger">{{ labels[notice] }}</p>
         <p v-if="previousPurchase" :id="balanceHint" class="muted">{{ labels.checkLimit }}</p>
         <p v-if="balanceFailed" role="alert" class="danger">{{ labels.checkFailure }}</p>
         <p v-if="!online && (purchase || showBalance || phase === 'retry')" role="status">{{ t.offline }}</p>
         <div class="access-actions">
           <button v-if="purchase" class="button primary" :data-testid="'confirm-' + purchase"
-                  :data-intent="changed ? 'review-attachment-' + decision : 'confirm-' + purchase"
+                  :data-intent="decision > 1 ? 'review-' + purchase + '-' + decision : 'confirm-' + purchase"
                   :aria-describedby="purchaseHints" :disabled="disabled" @click="requestAccess(purchase)">
             <Icon :name="purchase === 'attachment' && isClip ? 'play' : 'lock'" :size="19" />
             {{ purchase === 'scene' ? labels.buyScene : isClip ? labels.buyVideo : labels.buyFile }}

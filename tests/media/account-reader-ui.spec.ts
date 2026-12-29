@@ -1390,6 +1390,43 @@ for (const layout of ['text','attachment']) test(`page keys scroll a long ${layo
   await page.keyboard.press('PageUp')
   await page.keyboard.press('PageUp')
   expect(await stage.evaluate(el=>el.scrollTop)).toBe(0)
+  const reader = page.locator('.scene-reader')
+  const more = page.locator('.reader-options')
+  const atEnd = () => stage.evaluate(el => el.scrollTop > 0 && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1)
+  await page.keyboard.press('End')
+  if (layout === 'text') {
+    expect(await atEnd()).toBe(true)
+    await page.keyboard.press('Home')
+    expect(await stage.evaluate(el => el.scrollTop)).toBe(0)
+    expect(await reader.evaluate(el => {
+      const end = (shiftKey: boolean) => el.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'End', shiftKey, cancelable: true, bubbles: true,
+      }))
+      const modified = end(true)
+      const selection = document.getSelection()!
+      const text = el.querySelector('.reader-text')!.firstChild!
+      selection.setBaseAndExtent(text, 0, text, 4)
+      const selected = end(false)
+      selection.removeAllRanges()
+      return modified && selected
+    })).toBe(true)
+    expect(await stage.evaluate(el => el.scrollTop)).toBe(0)
+    await more.click()
+    await page.getByRole('button', { name: 'End of text' }).click()
+    await expect(reader).toBeFocused()
+    expect(await atEnd()).toBe(true)
+    await more.click()
+    await page.getByRole('button', { name: 'Start of text' }).click()
+    await expect(reader).toBeFocused()
+    expect(await stage.evaluate(el => el.scrollTop)).toBe(0)
+  } else {
+    expect(await stage.evaluate(el => el.scrollTop)).toBe(0)
+    await more.click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'End of text' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await reader.focus()
+  }
   await stage.evaluate(el=>el.scrollTop=el.scrollHeight)
   await page.keyboard.down('PageDown')
   await page.keyboard.down('PageDown')

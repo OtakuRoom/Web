@@ -445,6 +445,25 @@ function pageKey(step: 1 | -1, event?: Event) {
   stage.scrollBy(0, step * stage.clientHeight * .9)
 }
 
+// Keep file navigation for attachments. Home and End scroll within a single long text page.
+function canSeekText() {
+  const stage = el.value
+  const node = frame.value
+  return props.mode === 'single' && props.content.layout === 'text' && pages.value.length === 1 &&
+    !props.repairing && !failure.value && node?.matches('.reader-text') && stage?.isConnected &&
+    stage.contains(node) && stage.clientHeight > 0 && stage.scrollHeight > stage.clientHeight
+}
+
+function seekText(edge: 'Home' | 'End') {
+  const stage = el.value
+  if (!stage || props.blocked || !canSeekText() || document.querySelector('dialog[open], [aria-modal="true"]')) return
+  // A loaded document can start with blank screens. Only the existing
+  // visibility observer can confirm delivery after the reader scrolls.
+  releaseAnchor()
+  stage.scrollTop = edge === 'Home' ? 0 : stage.scrollHeight
+  return true
+}
+
 function pointerDown(event: PointerEvent) {
   gesture = undefined
   const target = event.target as Element
@@ -488,7 +507,7 @@ onBeforeUnmount(() => {
   observer?.disconnect()
   discardScrollSample()
 })
-defineExpose({ pause, visible, failure, zoomTo, pageKey, turn, snapshot, scrollToPage, percent, seekPercent })
+defineExpose({ pause, visible, failure, zoomTo, pageKey, canSeekText, seekText, turn, snapshot, scrollToPage, percent, seekPercent })
 </script>
 
 <template>

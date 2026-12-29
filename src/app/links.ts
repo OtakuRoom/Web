@@ -69,6 +69,27 @@ export function parseShare(input: string): string | null {
   return place ? pathOf(place) : null
 }
 
+export const shareInputLimit = 4096
+
+/** Only the open-link form accepts Markdown. Ignore the label and keep scene hints on the album. */
+export function parseShareInput(input: string): string | null {
+  if (input.length > shareInputLimit) return null
+  if (!input.startsWith('[')) return parseShare(input)
+  if (/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(input)) return null
+  const match = /^\[((?:[^\[\]\\]|\\[\[\]\\])+)\]\(([^\s()]+)\)$/.exec(input)
+  if (!match || !/[^\s\p{Cf}]/u.test(match[1]) || !match[2].startsWith(nativeOrigin + '/')) return null
+  const place = locationOf(match[2])
+  if (!place || place.page) return null
+  try {
+    if (place.section === 'source') canonicalSource(place.id)
+    else contentKey(place.id)
+  } catch {
+    // IPNS and CID decoders throw different errors. No route is safe without a valid identity.
+    return null
+  }
+  return pathOf(place)
+}
+
 export function nativeShare(input: string): string | undefined {
   const place = locationOf(input)
   if (place) return nativeOrigin + pathOf({ ...place, source: undefined, selection: place.page ?? place.selection, page: undefined })

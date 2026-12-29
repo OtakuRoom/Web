@@ -19,6 +19,74 @@ async function prepare(page: Page) {
   return catalog
 }
 
+test('opening a pasted Markdown share requires submit and only locates the selected card', async ({ page }) => {
+  const catalog = await prepareCatalog(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/history')
+  await page.getByRole('button', { name: '御宅室分享链接' }).click()
+  const dialog = page.getByRole('dialog', { name: '御宅室分享链接' })
+  const field = dialog.getByRole('textbox')
+  const subscriptions = () => page.evaluate(() => localStorage.getItem('otakuroom-custom-sources-v1'))
+  const before = await subscriptions()
+  const reads = await page.evaluateHandle(async () => {
+    const { network } = await import('/src/app/connection.ts' as string) as typeof import('../../src/app/connection')
+    const client = await network()
+    const read = client.readFile.bind(client)
+    const paths: string[] = []
+    client.readFile = (path, options) => {
+      paths.push(path)
+      return read(path, options)
+    }
+    return paths
+  })
+
+  // Synthetic events do not edit the field. Emulate the default insertion only when permitted.
+  async function transfer(text: string, kind = 'paste') {
+    const allowed = await field.evaluate((el, { text, kind }) => {
+      const data = new DataTransfer()
+      data.setData('text/plain', text)
+      const event = new Event(kind, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, kind === 'paste' ? 'clipboardData' : 'dataTransfer', { value: data })
+      return el.dispatchEvent(event)
+    }, { text, kind })
+    if (allowed) await page.keyboard.insertText(text)
+  }
+
+  const path = '/album/view/' + catalog.cid + '?scene=edition-0-27'
+  const share = '[画报](https://go.otakuroom.net' + path + '&_invitation=ignore)'
+  const full = share.replace('画报', '画报' + 'x'.repeat(4096 - share.length))
+  for (const [text, kind] of [[share + '\n', 'paste'], [full + '!', 'paste'], [share + '\n', 'drop']]) {
+    await field.fill(catalog.source)
+    await field.selectText()
+    await transfer(text, kind)
+    await expect(field).toHaveValue('')
+    await field.press('Enter')
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    await expect(page).toHaveURL('/history')
+  }
+  await field.fill('[')
+  await transfer(full.slice(1) + '!')
+  await expect(field).toHaveValue('')
+  await transfer(share + share)
+  await field.press('Enter')
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await field.selectText()
+  await transfer(full)
+  await expect(field).toHaveValue(full)
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await expect(page).toHaveURL('/history')
+  expect(await reads.jsonValue()).toEqual([])
+  expect(await purchases(page)).toBe(0)
+  await dialog.getByRole('button', { name: '打开链接' }).click()
+  await expect(page).toHaveURL(path)
+  await expect(page.locator('.scene-grid li').nth(26)).toBeFocused()
+  expect(await reads.jsonValue()).toContain('/ipfs/' + catalog.cid + '/scene_meta_list')
+  expect((await reads.jsonValue()).some(path => path.endsWith('/data_box.hive'))).toBe(false)
+  expect(await subscriptions()).toBe(before)
+  expect(await purchases(page)).toBe(0)
+  expect(catalog.outside).toEqual([])
+})
+
 test('source, album and scene share only the verified location and keep the desktop list in place', async ({ page }) => {
   const catalog = await prepare(page)
   await page.setViewportSize({ width: 1440, height: 900 })

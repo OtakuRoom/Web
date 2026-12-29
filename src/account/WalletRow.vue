@@ -14,6 +14,7 @@ const route = useRoute()
 const rules = shallowRef(false)
 const request = shallowRef<AbortController>()
 const failed = shallowRef<typeof signedIn.value>()
+// Balance changes alone cannot explain why a purchase was refused.
 const issue = computed(() => {
   const account = signedIn.value
   if (!account || request.value) return

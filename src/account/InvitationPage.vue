@@ -14,6 +14,7 @@ const id = useId()
 const info = computed(() => signedIn.value?.invitation)
 const uncertain = computed(() => !!signedIn.value?.invitationUncertain)
 const retryAllowed = computed(() => !!signedIn.value?.invitationRetryAllowed)
+// Missing reward details do not determine whether this account can redeem a code.
 const rules = computed(() => info.value && invitationRules.value && rewardText(invitationRules.value))
 const code = ref('')
 const warning = ref<'privateToken' | 'codeFormat' | 'invalidLink'>()

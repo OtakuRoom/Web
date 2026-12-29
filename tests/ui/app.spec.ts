@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import manifest from '../../package.json' with { type: 'json' }
 
 test('a failed entry script leaves a keyboard reload link on the same deep link', async ({page}) => {
   const deepLink = '/album/view/test/scene/one?source=example'
@@ -113,6 +114,44 @@ test('the four languages select and persist without horizontal scrolling', async
   await page.reload()
   await expect(selector).toHaveValue('tw')
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-Hant')
+})
+
+test('settings help works locally without an account in all four languages', async ({ page, isMobile }) => {
+  await page.goto('/settings')
+  const panel = page.locator('main details')
+  const summary = panel.locator('summary')
+  const language = page.locator('.language select')
+  await expect(summary).toContainText('Web ' + manifest.version)
+  await expect(panel).toHaveJSProperty('open', false)
+  const requests: string[] = []
+  page.on('request', request => requests.push(request.url()))
+  const storage = () => page.evaluate(() => ({ ...localStorage }))
+  for (const width of isMobile ? [320, 390] : [1280]) {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 800 })
+    for (const [locale, title, caution, reload] of [
+      ['cn', '本地数据与阅读恢复', '请勿重复购买', '重新加载内容'],
+      ['tw', '本機資料與閱讀復原', '請勿重複購買', '重新載入內容'],
+      ['en', 'Local data and reading recovery', 'don’t buy again', 'Reload content'],
+      ['ja', 'ローカルデータと閲覧の再開', '再購入しないでください', '内容を再読込'],
+    ]) {
+      await language.selectOption(locale)
+      await expect(summary).toContainText(title)
+      expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      const before = await storage()
+      if (isMobile) await summary.tap()
+      else await summary.press('Enter')
+      await expect(panel.getByText(caution)).toBeVisible()
+      await expect(panel.getByText(reload)).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      if (isMobile) await summary.tap()
+      else await summary.press('Space')
+      await expect(panel).toHaveJSProperty('open', false)
+      if (!isMobile) await expect(summary).toBeFocused()
+      await expect(page).toHaveURL('/settings')
+      expect(await storage()).toEqual(before)
+    }
+  }
+  expect(requests).toEqual([])
 })
 
 const languageCases = [

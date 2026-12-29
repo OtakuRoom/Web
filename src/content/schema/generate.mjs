@@ -32,13 +32,15 @@ const projection = {
   'p2p.Advertisement': ['url', 'weight', 'r18'],
   'p2p.Tag': ['l10nName'],
   'album.Filter': ['name', 'identity', 'code'],
+  // Keep source summaries small on phones. Decoding all rating entries before checking their count
+  // would also increase memory use when loading only a source icon.
   'album.Manifest': ['sourceAddress', 'metaIpfsHash', 'extendIpfsHash', 'albumNum', 'sceneNum', 'size'],
   'album.AlbumMetaList': ['albums'],
   'album.AlbumMeta': ['publicKey', 'identity', 'signature', 'ipfsHash', 'ipfsHashSignature', 'version', 'name', 'sceneNum', 'systemTagIds', 'customTagKeys', 'size', 'baseRating', 'firstPublishedTimestamp', 'publishedTimestamp'],
   'album.AlbumExtendList': ['albums'],
   'album.AlbumExtend': ['identity', 'weight', 'rating', 'ratingNum', 'totalRating', 'sceneRatingNumSum', 'sceneTotalRatingSum'],
   'album.SceneMetaList': ['scenes'],
-  'album.SceneMeta': ['identity', 'ipfsHash', 'version', 'type', 'bookmark', 'actionNum', 'thumbnailSize', 'attachmentSize'],
+  'album.SceneMeta': ['identity', 'ipfsHash', 'version', 'type', 'bookmark', 'actionNum', 'materialNum', 'size', 'thumbnailSize', 'attachmentSize'],
   'album.SceneType': [],
   'common.Size': ['width', 'height'],
 

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CID } from 'multiformats/cid'
 import { base36 } from 'multiformats/bases/base36'
-import { expectAccountWithoutResume, albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, ordinaryScene, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
+import { expectAccountWithoutResume, albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
 
 // The checked-in two-second VP9 clip was generated with ffmpeg and has no audio.
 const sample = "await (await fetch('/tests/media/fixtures/colors-vp9.mp4')).blob()"
@@ -50,6 +50,155 @@ for (const touch of [false,true]) test('a fast reading tap cannot also purchase 
     await expect(page.locator('.reader-video video')).toHaveJSProperty('videoWidth',32)
     expect(await videoLedger(page)).toEqual([1,1,1])
   } finally { await context.close() }
+})
+
+test.describe('purchase feedback on a phone', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test.beforeEach(async ({ page }) => {
+    // Count every request on the synthetic channel, including refusals without a grant.
+    const body = paidVideo.replace("if(localStorage.getItem('test-denied')", `
+      count('attempt-'+method)
+      if (localStorage.getItem('test-denied')==='limit') {
+        localStorage.removeItem('test-denied')
+        return response({buyResourceResponse:{errorDailyLimitReached:true,costCoin:0,costVoucher:0}})
+      }
+      if(localStorage.getItem('test-denied')`)
+    await page.route('**/src/app/runtime.ts*', route => route.fulfill({ contentType: 'text/javascript', body }))
+  })
+
+  const attempts = (page: Page) => page.evaluate(() =>
+    ['attempt-buy_scene', 'attempt-buy_attachment'].map(key => Number(localStorage.getItem(key))))
+
+  async function expectFeedback(alert: Locator) {
+    await expect(alert).toBeInViewport({ ratio: 1 })
+    await expect(alert).toBeFocused()
+    expect(await alert.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    })).toBe(true)
+  }
+
+  test('a repeat tap on a refused video purchase cannot submit a new request', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'cn'))
+    await page.goto(scenePath())
+    expect(await videoLedger(page)).toEqual([0, 0, 0])
+    await page.getByTestId('confirm-scene').press('Enter')
+    const play = page.getByTestId('confirm-attachment')
+    const video = page.locator('.reader-video video')
+    await expect(play).toBeEnabled()
+    expect(await attempts(page)).toEqual([1, 0])
+    expect(await videoLedger(page)).toEqual([1, 0, 0])
+    await page.clock.install()
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)))
+    for (const attempt of [1, 2]) {
+      await page.evaluate(() => localStorage.setItem('test-denied', 'yes'))
+      const box = (await play.boundingBox())!
+      expect(box.height).toBeGreaterThanOrEqual(44)
+      const x = box.x + box.width * attempt / 3, y = box.y + box.height / 2
+      await page.touchscreen.tap(x, y)
+      const alert = page.locator('.access-body').getByRole('alert')
+      await expect(alert).toHaveText('未能购买，请检查账号状态。')
+      await expectFeedback(alert)
+      expect(await attempts(page)).toEqual([1, attempt])
+      expect(await videoLedger(page)).toEqual([1, 0, 0])
+      expect(await play.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [x, y])).toBe(true)
+      await page.clock.fastForward(150)
+      await page.touchscreen.tap(x, y)
+      await page.clock.fastForward(450)
+      await play.or(video).first().waitFor()
+      expect(await attempts(page)).toEqual([1, attempt])
+      expect(await videoLedger(page)).toEqual([1, 0, 0])
+      await expect(alert).toBeVisible()
+    }
+    await page.clock.resume()
+    await play.tap()
+    await expect(video).toHaveJSProperty('videoWidth', 32)
+    expect(await attempts(page)).toEqual([1, 3])
+    expect(await videoLedger(page)).toEqual([1, 1, 1])
+  })
+
+  test('narrow scene and playback refusals are readable before keyboard retry', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 })
+    await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'ja'))
+    await page.goto(scenePath())
+    const panel = page.locator('.reader-access')
+    const notice = /金額は購入時にサーバーが決定します。.*再度料金がかかる場合があります。/
+    for (const kind of ['scene', 'attachment']) {
+      const button = page.getByTestId('confirm-' + kind)
+      await expect(button).toBeEnabled()
+      const scene = kind === 'scene'
+      const hints = scene ? [
+        /残高 9 コイン/,
+        /今回はシーンのみを解放します。添付ファイルや動画は別料金の場合があります。.*再生できない場合があります。/,
+        notice,
+      ] : [
+        /残高 8 コイン/, /前回の購入 1 コイン/,
+        /シーンは解放済みです。動画の再生は別料金です。/,
+        /実際の形式と破損の有無は購入後に確認できます。.*表示できない場合があります。/,
+        notice,
+      ]
+      const label = scene ? 'コインで読む' : 'コインで再生'
+      await expect(button).toHaveText(label)
+      await expect(button).toHaveAccessibleName(label)
+      await expect(button).toHaveAccessibleDescription(new RegExp(hints.map(hint => hint.source).join('.*')))
+
+      // Scroll as a reader would. Locator taps can silently bring a clipped control into view.
+      const area = (await panel.boundingBox())!
+      await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2)
+      for (const item of [...hints.map(hint => panel.getByText(hint)), button]) {
+        const box = (await item.boundingBox())!
+        if (box.y < area.y || box.y + box.height > area.y + area.height) {
+          await page.mouse.wheel(0, box.y - area.y - (area.height - box.height) / 2)
+        }
+        await expect(item).toBeInViewport({ ratio: 1 })
+        expect(await item.evaluate(el => {
+          const rect = el.getBoundingClientRect()
+          return el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight &&
+            el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+        })).toBe(true)
+      }
+      expect(await attempts(page)).toEqual(scene ? [0, 0] : [2, 0])
+      expect(await videoLedger(page)).toEqual(scene ? [0, 0, 0] : [1, 0, 0])
+      await page.evaluate(k => localStorage.setItem('test-denied', k === 'scene' ? 'yes' : 'limit'), kind)
+      // The two deliberate taps must be distinct even when both buttons scroll to the same row.
+      const box = (await button.boundingBox())!
+      expect(box.height).toBeGreaterThanOrEqual(44)
+      const x = box.x + (scene ? 44 : 144), y = box.y + box.height / 2
+      expect(await button.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [x, y])).toBe(true)
+      await page.touchscreen.tap(x, y)
+      const alert = page.locator('.access-body').getByRole('alert')
+      await expect(alert).toHaveText(kind === 'scene' ? '購入できませんでした。アカウントを確認してください。' : '本日の上限に達しました。')
+      await expectFeedback(alert)
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('Tab')
+      await expect(button).toBeFocused()
+      expect(await attempts(page)).toEqual(kind === 'scene' ? [1, 0] : [2, 1])
+      expect(await videoLedger(page)).toEqual(kind === 'scene' ? [0, 0, 0] : [1, 0, 0])
+      await page.keyboard.press('Enter')
+    }
+    await expect(page.locator('.reader-video video')).toHaveJSProperty('videoWidth', 32)
+    expect(await attempts(page)).toEqual([2, 2])
+    expect(await videoLedger(page)).toEqual([1, 1, 1])
+  })
+
+  test('a delayed refusal leaves focus on the reader tools', async ({ page }) => {
+    await page.goto(scenePath())
+    const read = page.getByTestId('confirm-scene')
+    const options = page.locator('.reader-options')
+    await expect(read).toBeEnabled()
+    await page.evaluate(() => localStorage.setItem('test-denied', 'yes'))
+    const release = await holdAccount(page)
+    try {
+      await read.press('Enter')
+      await expect(page.locator('.loading-reader')).toBeVisible()
+      await options.focus()
+    } finally { await release() }
+    await expect(page.locator('.access-body').getByRole('alert')).toBeVisible()
+    await expect(options).toBeFocused()
+    expect(await attempts(page)).toEqual([1, 0])
+    expect(await videoLedger(page)).toEqual([0, 0, 0])
+  })
 })
 
 const keepTab = 'Don’t refresh or close this tab or switch accounts.'
@@ -809,6 +958,46 @@ test('a paused native seek shares one deadline and retries the latest frame in t
   expect(await videoLedger(page)).toEqual([1,1,1])
 })
 
+test.describe('video readiness on a phone', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('a repeat tap after identical video preflight failures cannot purchase the scene', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator.serviceWorker, 'controller', { configurable: true, value: { state: 'redundant' } })
+    })
+    await videoPage(page, streamed)
+    const alert = page.locator('.access-body').getByRole('alert')
+    const read = page.getByTestId('confirm-scene')
+    const play = page.getByTestId('confirm-attachment')
+    await expect(alert).toHaveText('Network read failed.')
+    await expect(read).toBeEnabled()
+    const first = await alert.elementHandle()
+    if (!first) throw Error('Missing first video preflight failure')
+    await page.clock.install()
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)))
+    const box = (await read.boundingBox())!
+    const x = box.x + box.width / 2, y = box.y + box.height / 2
+    await page.touchscreen.tap(x, y)
+    await first.waitForElementState('hidden')
+    await expect(alert).toHaveText('Network read failed.')
+    await expect(read).toBeEnabled()
+    expect(await videoLedger(page)).toEqual([0, 0, 0])
+    expect(await read.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [x, y])).toBe(true)
+
+    await page.evaluate(() => Reflect.deleteProperty(navigator.serviceWorker, 'controller'))
+    await page.clock.fastForward(150)
+    await page.touchscreen.tap(x, y)
+    await page.clock.fastForward(450)
+    await page.clock.resume()
+    await read.or(play).first().waitFor()
+    expect(await videoLedger(page)).toEqual([0, 0, 0])
+    await expect(alert).toBeVisible()
+    await read.tap()
+    await expect(play).toBeEnabled()
+    expect(await videoLedger(page)).toEqual([1, 0, 0])
+  })
+})
+
 test('a missing worker blocks the scene and an unsupported container blocks only the attachment', async ({page}) => {
   await page.addInitScript(()=>Object.defineProperty(navigator,'serviceWorker',{value:undefined}))
   await videoPage(page,streamed)
@@ -835,6 +1024,7 @@ test('insufficient balance for video keeps scene access and gives a separate wal
   const play=page.getByRole('button',{name:'Play using coins'})
   await play.click()
   await expect(page.getByText('Not enough coins.',{exact:true})).toBeVisible()
+  await expect(page.getByText('Not enough coins.',{exact:true})).toBeFocused()
   await expect(page.getByRole('button',{name:'Read using coins'})).toHaveCount(0)
   await expect(play).toBeVisible()
   await page.evaluate(()=>localStorage.setItem('fail-wallet','yes'))
