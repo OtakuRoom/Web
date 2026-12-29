@@ -5,7 +5,7 @@ import { accountRevision, accountState } from '../account/browser'
 import GiftPanel from '../account/GiftPanel.vue'
 import { accountLink } from '../account/links'
 import { albumPath, nativeShare, type PublicShareTarget } from '../app/links'
-import { switchTab } from '../app/navigation'
+import { closeNavigationLayer, registerReaderBackLayer, switchTab } from '../app/navigation'
 import { appearance } from '../app/preferences'
 import { pendingPolicy, sourceCatalogRevision, type AlbumView, type PublicScene } from '../app/runtime'
 import { locale, localeOptions, t } from '../locales'
@@ -296,13 +296,16 @@ async function fullscreen(value: boolean) {
   } catch { /* Keep the in-page full view where the platform lacks fullscreen. */ }
 }
 
+function back() {
+  if (!closeNavigationLayer()) emit('back')
+}
+
 function keydown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.metaKey || event.altKey || event.ctrlKey ||
       overlay.value || document.querySelector('dialog[open]')) return
   if (event.key === 'Escape') {
     if (run.value) stopSlides()
-    else if (full.value) void fullscreen(false)
-    else emit('back')
+    else back()
     return
   }
   wake()
@@ -386,8 +389,14 @@ watch(content, async (data, previous) => {
   wake()
 })
 const lifetime = new AbortController()
+let releaseBackLayer: (() => void) | undefined
 onMounted(() => {
   const { signal } = lifetime
+  releaseBackLayer = registerReaderBackLayer(() => {
+    if (!full.value) return false
+    void fullscreen(false)
+    return true
+  })
   onReadingPause(pause, signal)
   window.addEventListener('blur', cancelAdvance, { signal })
   window.addEventListener('resize', interruptSlides, { signal })
@@ -401,6 +410,7 @@ onMounted(() => {
   focus()
 })
 onBeforeUnmount(() => {
+  releaseBackLayer?.()
   lifetime.abort()
   pause()
   clearTimeout(toolbarTimer)
@@ -412,7 +422,7 @@ onBeforeUnmount(() => {
            tabindex="-1" @pointerup.capture="revealTools" @touchend.capture.passive="revealTools"
            :aria-label="sceneName" :aria-describedby="recoveryNote ? noteId : undefined" @keydown="keydown" @pointermove="$event.pointerType === 'mouse' && wake()">
     <header class="reader-toolbar" :inert="hideTools">
-      <button class="icon-button" :aria-label="backLabel" :title="backLabel" @click="emit('back')"><Icon name="back" /></button>
+      <button class="icon-button" :aria-label="backLabel" :title="backLabel" @click="back"><Icon name="back" /></button>
       <div class="reader-title">
         <h1 class="ellipsis">{{ sceneName }}</h1>
         <p v-if="visits" class="muted">

@@ -42,7 +42,7 @@ function select(name: string) {
   else void router.push({ ...location, state: { fromExplore: true } })
 }
 function close() {
-  if (history.state?.fromExplore && previousPath() === route.path) goBack()
+  if (history.state?.fromExplore && previousPath() === route.path) goBack(route.path, 'route-layer')
   else void router.replace(route.path)
 }
 // A preview restored by browser Back no longer has its original dialog
@@ -99,7 +99,7 @@ watch(loading, active => {
       <SourcePreview v-if="detail" :key="detail.sourceName + detail.signedPath" :source="detail" />
       <div v-else class="empty-state"><Icon name="broadcast" :size="44" />{{ labels.select }}</div>
     </aside>
-    <Sheet v-else-if="detail" :title="labels.details" @close="close">
+    <Sheet v-else-if="detail" data-back-layer="route" :title="labels.details" @close="close">
       <SourcePreview :key="detail.sourceName + detail.signedPath" :source="detail" />
     </Sheet>
   </section>

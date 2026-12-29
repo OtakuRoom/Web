@@ -63,7 +63,7 @@ async function checkScope(page: Page, catalog: Awaited<ReturnType<typeof prepare
 test.describe('single-source phone', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
-  test('reselecting a filtered home resets only Workshop and preserves both same-URL visits', async ({ page }) => {
+  test('reselecting a filtered home resets only Workshop and keeps Settings parked', async ({ page }) => {
     const catalog = await dedicated(page, 'single')
     await page.goto('/')
     const search = page.getByRole('searchbox', { name: '搜索相册' })
@@ -87,13 +87,8 @@ test.describe('single-source phone', () => {
     await expect(search).toHaveValue('')
     await expect(shelf).toBeVisible()
     await expect(page).toHaveURL('/')
-    await page.goBack()
-    await expect(search).toHaveValue('邮局')
-    await expect(card).toHaveAttribute('href', catalog.album)
-    await expect(page).toHaveURL('/')
-    await page.goForward()
-    await expect(search).toHaveValue('')
-    await expect(shelf).toBeVisible()
+    // Reselecting the root does not create a second filtered same-URL Back
+    // entry. The other Tab remains parked instead of being part of this chain.
     expect(await resolutions()).toEqual(before)
     await settings(page).tap()
     await expect(page).toHaveURL('/account')

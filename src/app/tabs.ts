@@ -6,8 +6,9 @@ export const roots: Record<Tab, string> = { workshop: '/', settings: '/settings'
 // Only hints the existing pages validate. In particular, never park forms,
 // permission results, wallet data or live reader components in a tab.
 export function viewHints(state: HistoryState): HistoryState {
-  const { gallery, galleryScope, records, sceneList, fromExplore, sceneHistory, resumePath } = state
-  return { gallery, galleryScope, records, sceneList, fromExplore, sceneHistory, resumePath }
+  const { gallery, galleryScope, records, sceneList, fromExplore, sceneHistory, sceneHistoryScope, resumePath } = state
+  return { gallery, galleryScope, records, sceneList, fromExplore, sceneHistory,
+    sceneHistoryScope: sceneHistory ? sceneHistoryScope : undefined, resumePath }
 }
 
 interface Visit<T> {
@@ -25,8 +26,8 @@ export interface Destination<T> {
   saved?: Visit<T>
 }
 
-// The browser records chronological visits. Each tab also has a logical
-// parent chain, so its Back button never needs to replay intermediate pages.
+// The browser only projects the active branch. Parked visits keep their
+// logical parents and browse hints without mounting another view.
 export class TabVisits<T> {
   private sequence = 0
   private entries = new Map<number, Visit<T>>()
@@ -39,6 +40,36 @@ export class TabVisits<T> {
 
   get parent() {
     return this.entries.get(this.current?.parent ?? -1)
+  }
+
+  get ancestors() {
+    const chain: Visit<T>[] = []
+    let item = this.current
+    while (item && item.tab === this.current?.tab && chain.length < 48) {
+      chain.unshift(item)
+      item = this.entries.get(item.parent ?? -1)
+    }
+    return chain
+  }
+
+  detachPositions() {
+    for (const entry of this.entries.values()) entry.position = undefined
+  }
+
+  project(start: number) {
+    this.detachPositions()
+    const chain = this.ancestors
+    chain.forEach((entry, index) => { entry.position = start + index })
+    return chain
+  }
+
+  reanchor(path: string, tab: Tab, position: number, state: HistoryState) {
+    this.clear()
+    const visit = this.record(path, '', position, state, false, { tab })
+    // The page can remain visible after identity changes without becoming a
+    // parked, pre-change destination when the user switches tabs.
+    this.tips.delete(tab)
+    return visit
   }
 
   clear() {

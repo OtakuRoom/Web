@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { catalogModule, serveCatalog } from './catalog-fixture'
-import { fixtureModule, purchases, scenePath } from './reader-actions'
+import { albumPath, fixtureModule, purchases, scenePath } from './reader-actions'
 
 const workshop = (page: Page) => page.locator('.site-nav').getByRole('link', { name: '创意工坊' })
 const settings = (page: Page) => page.locator('.site-nav').getByRole('link', { name: '设置' })
@@ -17,6 +17,10 @@ async function security(page: Page) {
 
 async function requestSwitch(page: Page) {
   await security(page)
+  await submitSwitch(page)
+}
+
+async function submitSwitch(page: Page) {
   await page.locator('[data-intent=open-switch]').click()
   await login(page).fill('z'.repeat(32))
   await login(page).press('Enter')
@@ -26,6 +30,14 @@ async function switchUser(page: Page) {
   await requestSwitch(page)
   await expect(identity(page)).toHaveText('test-second-user')
   await expect(login(page)).toHaveCount(0)
+}
+
+async function openPublicLink(page: Page, path: string) {
+  await page.getByRole('button', { name: '御宅室分享链接' }).click()
+  const open = page.getByRole('dialog', { name: '御宅室分享链接' })
+  await open.getByRole('textbox').fill(path)
+  await open.getByRole('button', { name: '打开链接' }).click()
+  await expect(page).toHaveURL(path)
 }
 
 async function backTo(page: Page, path: string) {
@@ -90,11 +102,15 @@ for (const mode of ['same document', 'after reload', 'after reload with full ori
     const { query, grid } = await searchInSource(page)
     await settings(page).click()
     await expect(page).toHaveURL('/settings')
-    // Verify that this exact browser entry retained the search before switching.
-    await backTo(page, '/search')
+    // A parked Tab retains the search. Then change identity within Workshop's
+    // own ancestry, so browser Back actually revisits the old search entry.
+    await workshop(page).click()
+    await expect(page).toHaveURL('/search')
     await expect(query).toHaveValue('春日')
     await expect(grid).toHaveText(['春日山林'])
-    await page.goForward()
+    await account(page).click()
+    await page.getByRole('link', { name: '账号与安全' }).click()
+    await expect(identity(page)).toHaveText('test-user')
     if (mode.endsWith('storage')) await page.evaluate(() => {
       const write = Storage.prototype.setItem
       Storage.prototype.setItem = function (key, value) {
@@ -102,20 +118,17 @@ for (const mode of ['same document', 'after reload', 'after reload with full ori
         return write.call(this, key, value)
       }
     })
-    await switchUser(page)
-    await workshop(page).click()
-    await expect(page).toHaveURL('/')
-    await expect(account(page)).toHaveAttribute('title', 'test-second-user')
+    await submitSwitch(page)
+    await expect(identity(page)).toHaveText('test-second-user')
+    await expect(login(page)).toHaveCount(0)
     if (mode !== 'same document') {
       // Keep the current history entry. Firefox's remote reload can insert a second URL.
       await Promise.all([page.waitForEvent('load'), page.evaluate(() => location.reload())])
       await expect(account(page)).toHaveAttribute('title', 'test-second-user')
     }
-    await backTo(page, '/account/security')
     await expect(identity(page)).toHaveText('test-second-user')
     await expect(login(page)).toHaveCount(0)
     await backTo(page, '/account')
-    await backTo(page, '/settings')
     await backTo(page, '/search')
     await expect.soft(query).toHaveValue('')
     await expect.soft(grid).toHaveCount(3)
@@ -231,17 +244,22 @@ test('a switch in another browser tab retires history filters, resume and a prev
   await workshop(page).click()
   await expect(page).toHaveURL('/')
   await expect(resume).toHaveCount(0)
-  await backTo(page, '/settings')
-  await backTo(page, '/history')
+  // Discarded cross-Tab browser records must not be resurrected. Reopen the
+  // same public history through its real navigation entry.
+  await page.getByRole('link', { name: '历史记录' }).click()
+  await expect(page).toHaveURL('/history')
   // Visits are browser-wide. Only the private view and reading state expire.
   await expect.soft(query).toHaveValue('')
   await expect.soft(scenes).toHaveAttribute('aria-pressed', 'false')
   await expect(resume).toHaveCount(0)
-  await backTo(page, '/')
-  await backTo(page, profile)
+  await openPublicLink(page, albumPath)
+  await account(page).click()
+  await expect(page).toHaveURL(profile)
   await expect(page.getByText('尚未登录', { exact: true })).toBeVisible()
   await expect(resume).toHaveCount(0)
-  await backTo(page, scenePath())
+  // An explicit public link to the same scene in the same document still
+  // needs a current account and grant; it cannot restore the old reader.
+  await openPublicLink(page, scenePath())
   await expect(page.getByText('请先登录账号。')).toBeVisible()
   await expect(confirm).toHaveCount(0)
   await expect(frame).toHaveCount(0)
@@ -288,8 +306,7 @@ for (const target of ['source', 'album']) {
     await expect(page).toHaveURL('/settings')
     await workshop(page).click()
     await expect(page).toHaveURL('/')
-    await backTo(page, '/settings')
-    await backTo(page, path)
+    await openPublicLink(page, new URL(path).pathname + new URL(path).search)
     await expect(query).toHaveValue('')
     await expect(cards).toHaveCount(2)
     expect(await purchases(page)).toBe(0)

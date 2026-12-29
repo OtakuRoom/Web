@@ -31,15 +31,34 @@ four languages.
 ## Moving between Workshop and Settings
 
 [TabVisits](../src/app/tabs.ts) records up to 48 visits for the two
-destinations. Each visit has an independent parent and can refer to a
-browser history position. A switch pushes a single entry for the parked
-page, retaining its original parent. Reusing a position after browser Back
-detaches the discarded Forward entry without losing the parked parent.
-[Navigation](../src/app/navigation.ts) changes the selection after Vue
-Router commits. The in-page Back button prefers a directly adjacent
-parent and otherwise restores the logical parent in the current entry.
+destinations. A visit retains its own logical parent and browse hints.
+[Navigation](../src/app/navigation.ts) projects only the active branch
+onto browser history after Vue Router has committed a guarded Tab
+destination. It rewinds only to a proved, contiguous in-document history
+entry, then writes the destination's ancestor records without mounting
+their views. The browser and in-page Back follow the same known parent;
+a discarded Forward entry cannot reactivate a parked branch. At a root,
+normal browser departure is not intercepted. Reloaded or unknown entries
+are validated as new routes, not assumed to own an unseen parent chain.
+A pending projection must match the actual traversal, destination and
+scope: unexpected traversals do not rewrite an unverified entry. An
+account or fixed-source invalidation retires old parked visits and hints.
+A same-document Back closes independent sheets or reader fullscreen first.
+The source preview belongs to its route. Back to its verified active-Tab
+parent closes or changes the preview without another Back, even when it
+was selected in a split view and later became a sheet. Closing a preview
+without its own entry still replaces that route. An edition confirmation is
+cancelled before a verified adjacent gallery traversal continues. An
+account page can return along an already proved physical account-to-reader
+path in the current source context, which rechecks access without reviving
+old views or grants. An expired scene review instead returns to its
+explicit, same-scope adjacent History entry, or replaces the invalid route
+with the safe list; the opaque key never grants access to a normal reading
+session.
 
 Only validated browse hints and scroll or focus locations can be restored.
+After a cold Back, the saved card of the same-scope album may use its
+verified former-reader location for focus only, never for navigation.
 There is one mounted view. Browser tabs share a random reset marker in
 local storage. A page returning from another site can reject filters from
 before an account change even if it missed the notification. The marker

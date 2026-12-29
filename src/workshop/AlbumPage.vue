@@ -48,7 +48,7 @@ function updateScreen() {
   if (!document.fullscreenElement) full.value = false
 }
 const expired = computed(() => visits.value?.index === -1)
-watch(expired, removed => { if (removed) goBack('/history') }, { immediate: true })
+watch(expired, removed => { if (removed) goBack('/history', 'expired') }, { immediate: true })
 const { location, current, score, phase, offline, slow, open, withdraw } = useAlbum(() => expired.value ? '' : route.fullPath)
 const hinted = computed(() => location.value?.scene ? current.value?.index.get(location.value.scene) : undefined)
 const checkingResume = ref(false)
