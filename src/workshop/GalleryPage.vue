@@ -39,7 +39,7 @@ const page = ref<HTMLElement>()
 const albumLayout = useGalleryLayout(page)
 const selected = computed(() => shelfKeys.find(key => key === route.query.section))
 const globalSearch = computed(() => route.name === 'search' && !selected.value)
-const readQuery = () => initialQuery(route.query, category?.id, globalSearch.value, category?.key)
+const readQuery = () => initialQuery(route.query, category?.id, globalSearch.value, category?.key, scoped)
 const {
   query, sources, loading, waiting, failed, slow, offline, partial, shown, verified, refresh, entries, results,
   deferred, accept, interact, canAct, currentPublication, invalidate, applied, shelf, updates, filtering, searchFailed, retrySearch,
@@ -111,8 +111,14 @@ function showActions(item: AlbumEntry, anchor: HTMLButtonElement) {
   actions.value?.open(item, anchor)
 }
 
+function linkedTag() {
+  const tag = route.query.tag
+  if (query.value.invalidCriteria || typeof tag === 'string' && query.value.required.includes(tag)) return tag
+}
 function snapshot() {
-  return { viewRevision: viewRevision.value, galleryScope: galleryScope.value, gallery: JSON.parse(JSON.stringify(query.value)) }
+  const gallery = JSON.parse(JSON.stringify(query.value))
+  gallery.linkedTag = linkedTag()
+  return { viewRevision: viewRevision.value, galleryScope: galleryScope.value, gallery }
 }
 function saveEntry() {
   saveView(snapshot())
@@ -136,9 +142,9 @@ function commit() {
   accept()
   // Only the current browser entry owns the filter draft. Shared source links
   // remain canonical and cannot carry private history or an account identifier.
-  if (emptyRelevance.value || route.query.page || route.query.q || route.query.tag) {
+  if (emptyRelevance.value || route.query.page || route.query.q || route.query.tag !== linkedTag()) {
     const section = emptyRelevance.value ? undefined : selected.value
-    void router.replace({ path: route.path, query: { section }, state: snapshot() })
+    void router.replace({ path: route.path, query: { section, tag: linkedTag() }, state: snapshot() })
   } else saveEntry()
 }
 function reset(scope: 'manual' | 'all') {
@@ -160,7 +166,7 @@ function random() {
 }
 function navigate(section?: Shelf, to?: number) {
   if (section === 'relevance' && !query.value.name.trim()) return
-  const target = { path: route.path, query: { section, page: to && to > 1 ? to : undefined }, state: snapshot() }
+  const target = { path: route.path, query: { section, tag: linkedTag(), page: to && to > 1 ? to : undefined }, state: snapshot() }
   void router.push(target).then(async () => {
     await nextTick()
     gridHead.value?.focus({ preventScroll: true })
@@ -252,7 +258,7 @@ watch(router.currentRoute, (to, from) => {
       <div class="actions" />
       <div class="intro skeleton" />
     </div>
-    <AlbumFilters v-model="query" :sources="sources" :entries="entries" :all-sources="!scoped" :results="results"
+    <AlbumFilters :key="JSON.stringify(route.query.tag)" v-model="query" :sources="sources" :entries="entries" :all-sources="!scoped" :results="results"
                   :category-page="categoryPage" :global-search="globalSearch" :publisher="scoped ? verified[0] : undefined"
                   @interact="interact" @commit="commit" @random="random" @reset="reset('manual')">
       <AlbumLayout v-if="!category" />

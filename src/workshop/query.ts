@@ -32,6 +32,8 @@ export const sourceTag = (source: string, id: string) => 'source:' + source + ':
 
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ')
 
+export { normalize as normalizeTitle, titleMatcher, yieldToInput }
+
 export function titleScore(query: string, title: string) {
   return titleMatcher(normalize(query))(normalize(title))
 }

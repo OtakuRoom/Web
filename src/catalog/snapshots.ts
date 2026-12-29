@@ -1,4 +1,4 @@
-import { ref, shallowReactive } from 'vue'
+import { ref, shallowReactive, shallowRef } from 'vue'
 import { albumPath, historyAlbumKey } from '../app/links'
 import type { SourceView } from '../app/runtime'
 import { waitFor } from '../network/abort-scope'
@@ -64,20 +64,32 @@ export function resetPublications() {
   clearSnapshots()
 }
 
-export function saveDirectory(path: string, views: readonly SourceView[]) {
-  const rows = views.filter(row => currentPublication(row.source))
-  directory = { path, rows: new Map(rows.map(row => [row.source.sourceName, row])) }
+// Offline Back may retain provisional cards. Similar albums can only use
+// complete rows the gallery independently verified on departure.
+const verifiedDirectory = shallowRef<readonly SourceView[]>()
+export function peekVerifiedDirectory() { return verifiedDirectory.value }
+
+export function saveDirectory(path: string, views: readonly SourceView[], verified: readonly SourceView[] = []) {
+  verifiedDirectory.value = undefined
+  const count = views.reduce((total, row) => total + row.albums.length, 0)
+  if (!count || count > 4000) return
+  const rows = new Map(views.filter(row => currentPublication(row.source)).map(row => [row.source.sourceName, row]))
+  directory = { path, rows }
+  const eligible = verified.filter(row => !row.partial && row.albums.length && rows.get(row.source.sourceName) === row)
+  if (eligible.length) verifiedDirectory.value = eligible
 }
 
 export function takeDirectory(path: string) {
   if (directory?.path !== path) return
   const { rows } = directory
   directory = undefined
+  verifiedDirectory.value = undefined
   if (!navigator.onLine) return rows
 }
 
 export function clearSnapshots() {
   directory = undefined
+  verifiedDirectory.value = undefined
   covers.clear()
   sources.clear()
   generation.value++
@@ -114,7 +126,10 @@ export function savedPreview(name: string, path: string) {
 // signed head is seen. Keep unrelated sources and the user's own bookmarks.
 function discard(name: string, matches: (path?: string) => boolean) {
   const row = directory?.rows.get(name)
-  if (row && matches(row.source.signedPath)) directory?.rows.delete(name)
+  if (row && matches(row.source.signedPath)) {
+    directory?.rows.delete(name)
+    if (verifiedDirectory.value?.includes(row)) verifiedDirectory.value = undefined
+  }
   const source = sources.get(name)?.deref()
   let changed = !!source && matches(source.signedPath)
   if (changed) sources.delete(name)
