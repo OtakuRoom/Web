@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
 import { accountRevision, accountState } from '../account/browser'
 import { accountLink } from '../account/links'
 import { loadSiteConfig } from '../catalog/config'
 import { clearMatches, clearSnapshots, resetPublications } from '../catalog/snapshots'
 import { configureSite, fixedSources } from '../catalog/subscriptions'
+import { ChatAction, currentChatCapability, type ChatCapability } from '../chat/entry'
+import type { ChatMessage } from '../chat/history'
 import { locale, localeOptions, t, useLabels } from '../locales'
 import { retryRead } from '../network/read-retry'
 import { restoreLibrary } from '../records/storage'
@@ -17,7 +19,10 @@ import WorkshopTabs from './WorkshopTabs.vue'
 import OpenLink from './OpenLink.vue'
 import RouteNotice from './RouteNotice.vue'
 
+const props = defineProps<{ chat?: ChatCapability }>()
+const ChatDialog = shallowRef<typeof import('../chat/ChatDialog.vue')['default']>()
 const labels = useLabels({
+  assistant: ['布莱克', '布萊克', 'Blake', 'ブレイク'],
   config: ['无法加载站点配置', '無法載入網站設定', 'The site configuration could not be loaded.', 'サイト設定を読み込めませんでした'],
   hint: ['请重试，或联系站点管理员检查 /config.json。', '請重試，或聯絡網站管理員檢查 /config.json。', 'Try again or ask the site owner to check /config.json.', '再試行するか、管理者に /config.json の確認を依頼してください。'],
   accountStatus: ['正在连接', '正在連線', 'Connecting', '接続中'],
@@ -38,6 +43,28 @@ const viewKey = computed(() => {
 })
 const settingsRoot = computed(() => route.name === 'settings')
 const account = computed(() => accountState.value.status === 'signed-in' ? accountState.value : undefined)
+const chat = computed(() => currentChatCapability(props.chat, account.value?.userId, accountRevision.value))
+const chatView = shallowRef<{ visible: boolean; busy: boolean; messages: ChatMessage[] }>({
+  visible: false, busy: false, messages: [],
+})
+let chatAction: ChatAction | undefined
+function refreshChat() {
+  chatView.value = { visible: chatAction?.visible ?? false, busy: chatAction?.busy ?? false, messages: chatAction?.messages ?? [] }
+}
+function openChat() {
+  const capability = chat.value
+  if (!capability) return
+  chatAction ??= new ChatAction(capability, refreshChat)
+  void chatAction.open(async () => {
+    ChatDialog.value ??= (await import('../chat/ChatDialog.vue')).default
+  })
+}
+function sendChat(text: string) { void chatAction?.send(text) }
+watch(chat, () => {
+  chatAction?.close()
+  chatAction = undefined
+  refreshChat()
+}, { flush: 'sync' })
 const balance = computed(() => account.value?.coin === undefined ? '' : String(account.value.coin) + ' ' + t.value.coins)
 const titles = computed<Record<string, string>>(() => ({
   home: t.value.subscribed, explore: t.value.explore, categories: t.value.categories,
@@ -107,6 +134,7 @@ onMounted(() => {
   void start()
 })
 onBeforeUnmount(() => {
+  chatAction?.close()
   clearInterval(timer)
   lifetime.abort()
 })
@@ -137,6 +165,9 @@ onBeforeUnmount(() => {
          @click="switchTab($event, 'settings')">
         <i><Icon name="settings" /></i><span>{{ t.settings }}</span>
       </a>
+      <button v-if="chat" class="chat-nav" type="button" aria-haspopup="dialog" @click="openChat">
+        <i><Icon name="assistant" /></i><span>{{ labels.assistant }}</span>
+      </button>
     </nav>
     <header class="site-header">
       <div class="app-bar">
@@ -170,6 +201,9 @@ onBeforeUnmount(() => {
     <main id="main" tabindex="-1">
       <RouterView :key="viewKey" v-if="!(fixedSources && route.name === 'explore')" />
     </main>
+    <ChatDialog v-if="chatView.visible && ChatDialog" :messages="chatView.messages" :busy="chatView.busy"
+                @send="sendChat" @stop="chatAction?.stop()"
+                @reset="chatAction?.reset()" @close="chatAction?.close()" />
     <RouteNotice v-if="failedPage || pageWait" />
   </div>
 </template>
@@ -205,7 +239,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   background: var(--soft);
 }
-.site-nav a {
+.site-nav :is(a, .chat-nav) {
   min-height: 64px;
   width: 100%;
   display: flex;
@@ -220,10 +254,10 @@ onBeforeUnmount(() => {
   gap: 4px;
 }
 .site-nav i { width: 56px; height: 32px; border-radius: 28px; display: grid; place-items: center }
-.site-nav a:hover i { background: var(--pressed) }
+.site-nav :is(a, .chat-nav):hover i { background: var(--pressed) }
 .site-nav a[aria-current] { color: var(--ink); font-weight: 700 }
 .site-nav [aria-current] i { background: var(--tonal); color: var(--on-tonal) }
-.site-nav a:focus-visible { outline-offset: -3px }
+.site-nav :is(a, .chat-nav):focus-visible { outline-offset: -3px }
 .rail-toggle { display: none }
 .site-header {
   position: sticky;
@@ -250,7 +284,7 @@ html[data-theme=dark] .coin { color: #ffcc6b }
 .gift-enter { color: var(--primary) }
 @media (min-width: 1080px) {
   .rail-toggle { display: inline-flex; margin: 0 0 16px }
-  html[data-rail=expanded] .site-nav a { font-size: 14px; gap: 6px; min-height: 72px }
+  html[data-rail=expanded] .site-nav :is(a, .chat-nav) { font-size: 14px; gap: 6px; min-height: 72px }
 }
 @media (max-width: 1079px) {
   .site-nav span { font-size: 11px; max-width: 68px }
