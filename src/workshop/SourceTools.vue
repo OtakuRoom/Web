@@ -190,10 +190,9 @@ watch([saved, pending], ([names, busy]) => {
   if (!names.length && opened.value === 'manage') {
     // A successful local removal already closed Manage. Its trigger is
     // gone on an external change, even before the user asks to confirm.
-    const notice = failed.value ? result.value : 'changed'
     close()
     clearTimeout(timer)
-    result.value = notice
+    result.value = 'changed'
     timer = setTimeout(() => { if (!opened.value) result.value = undefined }, 3000)
     void nextTick(() => {
       if (document.activeElement === document.body) addButton.value?.focus({ preventScroll: true })

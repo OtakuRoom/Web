@@ -44,10 +44,13 @@ async function prepare(context: BrowserContext, settings: object, featured:strin
     ${signedIn ? "export { initializeConfiguredAccount } from '/fixture-account.js'" : 'export const initializeConfiguredAccount=async()=>{}'}
     export const loadSourceIcon=async source=>window.readIcon?.(source.sourceName)
     export const loadAlbumCover=async()=>undefined,loadSceneThumbnail=loadAlbumCover
-    export const loadSourceSummary=async sourceName=>{
+    export const loadSourceSummary=async(sourceName,signal,previous,admission)=>{
       const calls=window.sourceCalls??={}
       calls[sourceName]=(calls[sourceName]||0)+1
-      if(sourceName===policy.great[1] && calls[sourceName]===1)await new Promise((_,reject)=>window.failRow=()=>reject(Error('Failed')))
+      if(sourceName===policy.great[1]){
+        window.iconAdmissions?.push(admission)
+        if(calls[sourceName]===1)await new Promise((_,reject)=>window.failRow=(error=Error('Failed'))=>reject(error))
+      }
       if(!previewSourceNames().includes(sourceName)) { sessionStorage.setItem('outside','yes');throw Error('Outside site') }
       return {sourceName,name:sourceName==='${own}'?${JSON.stringify(ownTitle)}:'Main library',tags:{},filters:[],tagIds:[],manifests:[],
         signedPath:'/ipfs/${cid}',publisherName:'Publisher',description:'Synthetic library'}
@@ -253,6 +256,27 @@ async function subscriptionIcons(page: Page, context: BrowserContext) {
   await expect.poll(async () => (await calls()).length).toBe(4)
   const release = () => page.evaluate(() => Reflect.get(window, 'releaseIcons')())
   return { icons, calls, release, initial }
+}
+
+for (const opened of [false, true]) {
+  test('a summary retry respects Add ' + (opened ? 'closing' : 'opening') + ' after the first read', async ({ page, context }) => {
+    await prepare(context, {}, [official, own])
+    await page.goto('/')
+    await expect(cards(page)).toHaveCount(1)
+    await page.evaluate(() => Reflect.set(window, 'iconAdmissions', []))
+    const admissions = () => page.evaluate(() => Reflect.get(window, 'iconAdmissions'))
+    if (opened) await addSource(page).click()
+    const other = await context.newPage()
+    await other.goto('/config.json')
+    await other.evaluate(({ key, id }) => localStorage.setItem(key, JSON.stringify([id])), { key: savedKey, id: own })
+    await expect.poll(admissions).toEqual([opened ? 'if-space' : 'lru'])
+    if (opened) await page.keyboard.press('Escape')
+    else await addSource(page).click()
+    await expect(address(page)).toHaveCount(opened ? 0 : 1)
+    await page.evaluate(() => Reflect.get(window, 'failRow')(Object.assign(Error('Interrupted'), { name: 'NetworkError' })))
+    await expect(cards(page)).toHaveCount(2)
+    expect(await admissions()).toEqual(opened ? ['if-space', 'lru'] : ['lru', 'if-space'])
+  })
 }
 
 test('subscription icons queued before Add wait for the dialog to close', async ({ page, context }) => {
@@ -569,7 +593,7 @@ async function openRemoval(page: Page, from: 'manage' | 'source', oversized = fa
   return trigger
 }
 
-for (const stage of ['while selecting', 'before confirmation', 'during the edit lock wait']) {
+for (const stage of ['while selecting', 'before confirmation', 'during the edit lock wait', 'after a failed removal']) {
   test('another tab removes the last subscription ' + stage, async ({ page, context }) => {
     const queued = stage === 'during the edit lock wait'
     if (stage === 'while selecting') {
@@ -581,13 +605,25 @@ for (const stage of ['while selecting', 'before confirmation', 'during the edit 
     } else await openRemoval(page, 'manage')
     const other = await context.newPage()
     await other.goto('/config.json')
-    await page.evaluate(key => {
+    const failed = stage === 'after a failed removal'
+    await page.evaluate(({ key, failOnce }) => {
       const remove = Storage.prototype.removeItem
       Storage.prototype.removeItem = function (name) {
+        if (name === key && failOnce) {
+          failOnce = false
+          throw new DOMException('Storage unavailable', 'SecurityError')
+        }
         if (name === key) sessionStorage.setItem('unexpected-remove', 'yes')
         remove.call(this, name)
       }
-    }, savedKey)
+    }, { key: savedKey, failOnce: failed })
+    if (failed) {
+      await unsubscribe(page).click()
+      const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+      await expect(confirmation.getByRole('alert')).toContainText('Could not save changes')
+      await expect(confirmation.getByRole('button', { name: 'Retry' })).toBeFocused()
+      expect(await page.evaluate(key => localStorage.getItem(key), savedKey)).toBe(JSON.stringify([own]))
+    }
     if (queued) await holdEdits(page)
     try {
       if (queued) {
