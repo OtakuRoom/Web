@@ -27,6 +27,7 @@ const props = defineProps<{
   alt?: string
   fit?: 'contain' | 'cover'
   fill?: boolean
+  demand?: 'visible' | 'paused'
 }>()
 const labels = useLabels({
   missing: ['暂无预览', '暫無預覽', 'No public preview', 'プレビューなし'],
@@ -88,6 +89,7 @@ function stop() {
 function schedule() {
   if (!near || queue.has(read) || current || url.value) return
   state.value = 'queued'
+  if (props.demand === 'paused') return
   queue.add(read)
   pump()
 }
@@ -195,15 +197,22 @@ watch(() => props.scene ?? props.album ?? props.source, () => {
   schedule()
 })
 
+// Reordering subscriptions can bring many icons near the viewport while
+// a dialog covers them. Keep decoded images but postpone new reads.
+if (props.demand) watch(() => props.demand, demand => {
+  if (demand === 'paused') queue.delete(read)
+  else if (state.value === 'queued') schedule()
+}, { flush: 'post' })
+
 onMounted(() => {
   window.addEventListener('offline', offline)
   window.addEventListener('online', reconnect)
   observer = new IntersectionObserver(([entry]) => {
-    near = entry.isIntersecting
+    near = entry.isIntersecting && (!props.demand || entry.intersectionRatio > 0)
     clearTimeout(release)
     if (!near) return retire()
     if (state.value === 'queued') schedule()
-  }, { rootMargin: '140px 0px 290px' })
+  }, props.demand ? { threshold: 0.0001 } : { rootMargin: '140px 0px 290px' })
   observer.observe(el.value!)
 })
 onBeforeUnmount(() => {

@@ -20,8 +20,8 @@ const source = useGiftSource(() => props.source)
 const chosen = source.value
 const lifetime = new AbortController()
 const phase = ref<'sample' | 'loading' | 'ad' | 'noAds' | 'failedAds'>(chosen ? 'loading' : 'sample')
-// Keep samples and ads informational. Viewing one neither authorizes an
-// external visit nor earns a reward.
+// Samples and ads cannot establish participation, eligibility or weekly
+// progress. Viewing one neither authorizes an external visit nor earns a reward.
 const display = shallowRef<{ publisher: string; domain: string }>()
 
 function close() {

@@ -240,6 +240,31 @@ describe('public publication metadata',()=>{
     expect(network.resolveName).not.toHaveBeenCalled();
   });
 
+  it('counts offline copies when priming spare space and refills a skipped icon on demand',async()=>{
+    const {network,sourceName,icon}=await fixture();
+    const reader=new PublicationReader(network);
+    const first=await reader.readSource(sourceName);
+    const large=new Uint8Array(2*1024*1024);
+    large.set(icon);
+    const packet=proto.lookupType('p2p.Source').encode({iconBytes:large}).finish();
+    const summary=async(label:string)=>{
+      const name=(await generateKeyPair('Ed25519')).publicKey.toCID().toString(base36);
+      network.resolveName.mockResolvedValueOnce('/ipfs/'+await cid(label));
+      network.readFile.mockResolvedValueOnce(packet);
+      return reader.readSource(name,undefined,undefined,undefined,'if-space');
+    };
+    const accepted=await summary('fits');
+    const skipped=await summary('over-budget');
+    network.readFile.mockClear();
+    expect((await reader.readSourceIcon(first))?.size).toBe(icon.length);
+    expect(network.readFile).not.toHaveBeenCalled();
+    expect((await reader.readSourceIcon(accepted))?.size).toBe(large.length);
+    expect(network.readFile).not.toHaveBeenCalled();
+    network.readFile.mockResolvedValueOnce(packet);
+    expect((await reader.readSourceIcon(skipped))?.size).toBe(large.length);
+    expect(network.readFile).toHaveBeenCalledExactlyOnceWith(skipped.signedPath,{maxBytes:8*1024*1024,signal:expect.any(AbortSignal)});
+  });
+
   it('never refetches empty or invalid source icons',async()=>{
     const {network,sourceName}=await fixture();
     const reader=new PublicationReader(network);

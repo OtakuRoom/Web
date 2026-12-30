@@ -302,6 +302,7 @@ test.describe('quick taps across routes', () => {
   })
 
   test('rapid taps from search through an album never pay for the scene under a tap', async ({ page }) => {
+    await page.clock.install()
     const catalog = await prepareCatalog(page, { locale: 'en' })
     await page.goto('/search')
     await expect(page.locator('.album-grid a')).toHaveCount(60)
@@ -327,6 +328,9 @@ test.describe('quick taps across routes', () => {
     await page.route(url => url.pathname === '/src/workshop/SceneGrid.vue', async route => {
       // The route shell can render before the verified scene actions arrive.
       await new Promise(resolve => setTimeout(resolve, 600))
+      // Pause before the grid mounts so checking the URL and hit target
+      // cannot consume the one-second protection window on a slow runner.
+      await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)))
       delayed = true
       await route.continue()
     }, { times: 1 })
@@ -338,8 +342,9 @@ test.describe('quick taps across routes', () => {
     expect(scene).toContain('/scene/')
     // Explicitly cross the generic 400ms tap barrier after the slow
     // directory is usable. The first coincident activation is still unsafe.
-    await page.waitForTimeout(450)
+    await page.clock.fastForward(450)
     await tap()
+    await page.clock.resume()
     await page.waitForTimeout(450)
     expect(await purchases(page)).toBe(0)
     await expect(page).toHaveURL(album!)

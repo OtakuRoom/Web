@@ -30,6 +30,21 @@ it.each([[96, 1], [4, 2 * 1024 * 1024]])('evicts least recently used images at %
   expect(load).toHaveBeenCalledTimes(capacity + 2)
 })
 
+it('fills spare slots without displacing earlier artwork until a card requests an image', async () => {
+  const cache = createArtworkCache()
+  const load = vi.fn(async () => new Blob(['refill']))
+  const read = (key: number) => cache.read(String(key), undefined, load)
+  for (let i = 0; i < 128; i++) cache.prime(String(i), new Blob([String(i)]), 'if-space')
+  await read(0)
+  await read(95)
+  expect(load).not.toHaveBeenCalled()
+  await read(96)
+  await read(0)
+  expect(load).toHaveBeenCalledTimes(1)
+  await read(1)
+  expect(load).toHaveBeenCalledTimes(2)
+})
+
 it('shares one read, cancels only the departing subscriber and rejects late writes after clearing', async () => {
   const cache = createArtworkCache()
   let complete!: (value: Blob) => void

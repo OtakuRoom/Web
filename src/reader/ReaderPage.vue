@@ -61,8 +61,9 @@ const online = ref(navigator.onLine)
 const hidden = ref(document.hidden)
 const full = defineModel<boolean>('full', { default: false })
 const hideTools = ref(false)
-// On small screens the directory opens on demand. Keep the toolbar compact
-// and leave the clock to the device to preserve room for reading.
+// On small screens, show the directory on demand and leave the clock to
+// the device. Keep the toolbar compact by offering reading direction where
+// supported without separate settings for page arrows or toolbar gestures.
 const wide = matchMedia('(min-width: 1024px) and (min-height: 540px)')
 const desktop = ref(wide.matches)
 const details = defineModel<boolean>('sidebar', { default: true })
@@ -266,6 +267,7 @@ async function jump(value: number) {
   await nextTick()
   if (stage.value === current && !blocked.value) current.seekPercent(value)
 }
+// Keep native text selection. Read access alone does not authorize a whole-document copy.
 async function jumpText(edge: 'Home' | 'End') {
   const current = stage.value
   overlay.value = undefined
@@ -344,6 +346,8 @@ function back() {
   if (!closeNavigationLayer()) emit('back')
 }
 
+// Keep reader shortcuts fixed so browser and system key combinations
+// with Ctrl, Alt or Meta stay available.
 function keydown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.metaKey || event.altKey || event.ctrlKey ||
       overlay.value || document.querySelector('dialog[open]')) return

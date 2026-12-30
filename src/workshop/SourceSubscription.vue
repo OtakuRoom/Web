@@ -5,6 +5,7 @@ import { canSubscribe, customSources, setSubscription } from '../catalog/subscri
 import { t, useLabels } from '../locales'
 import Icon from '../ui/Icon.vue'
 import Sheet from '../ui/Sheet.vue'
+import { sourceTitle } from './metadataFormat'
 import { sourceLabels } from './sourceLabels'
 
 const props = defineProps<{ name: string; title?: string }>()
@@ -14,6 +15,7 @@ const active = shallowRef<AbortController>()
 const busy = computed(() => !!active.value)
 const failed = ref(false)
 const asking = ref(false)
+const displayTitle = computed(() => sourceTitle(props.title))
 const labels = useLabels({
   failed: ['无法更新订阅，请重试。', '無法更新訂閱，請重試。', 'Could not update subscription. Try again.', '購読を変更できませんでした。再試行してください。'],
 })
@@ -70,7 +72,8 @@ onBeforeUnmount(cancel)
     </button>
     <span v-if="failed && !asking" role="alert" class="danger">{{ labels.failed }}</span>
     <Sheet v-if="asking" :title="sourceLabels.remove" @close="cancel">
-      <p>{{ title || name }}</p>
+      <bdi v-if="displayTitle && displayTitle !== name">{{ displayTitle }}</bdi>
+      <bdi dir="ltr" class="source-id muted">{{ name }}</bdi>
       <p v-if="failed" role="alert" class="danger">{{ labels.failed }}</p>
       <template #actions>
         <button type="button" class="button" autofocus @click="cancel">{{ t.cancel }}</button>
@@ -84,6 +87,7 @@ onBeforeUnmount(cancel)
 </template>
 
 <style scoped>
+.source-id { display: block; font-size: 14px; overflow-wrap: anywhere }
 .action { display: grid }
 .action span { grid-area: 1 / 1 }
 .action span:first-child { visibility: hidden }

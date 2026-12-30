@@ -25,7 +25,6 @@ import { gallery } from './galleryLabels'
 import { status } from './labels'
 import { fileSize, publicationDate } from './metadataFormat'
 import SceneGrid from './SceneGrid.vue'
-import { sourceLabels } from './sourceLabels'
 import { findSimilarAlbums, stillListed, type SimilarAlbum } from './similarAlbums'
 import { albumTagOptions, tagSearchTargets } from './tags'
 
@@ -114,6 +113,17 @@ const target = computed(() => !missing.value && view.value ? view.value.scenes[s
 const native = computed(() => entry.value && !missing.value
   ? nativeShare(entry.value.path + (location.value?.scene ? '&scene=' + location.value.scene : '')) : undefined)
 const sourcePath = computed(() => '/source/view/' + album.value?.sourceName)
+const grid = shallowRef<InstanceType<typeof SceneGrid>>()
+const shareButton = shallowRef<InstanceType<typeof ShareButton>>()
+// Offer only the current filtered page so sharing stays manageable even in long albums.
+const shareRows = computed(() => {
+  const snapshot = view.value
+  const rows = grid.value?.results
+  if (!snapshot || pendingPolicy.value || !currentPublication(snapshot.source) ||
+      !previewSourceNames().includes(snapshot.source.sourceName)) return
+  if (rows?.every(row => snapshot.scenes[row.index] === row.scene)) return rows
+})
+watch(shareRows, () => shareButton.value?.close(), { flush: 'sync' })
 const panel = ref<'detail' | 'similar' | 'scope'>()
 const selectedTag = ref('')
 const origin = ref('album-detail')
@@ -153,8 +163,13 @@ function checkLink(event: Event, item: SimilarAlbum) {
 
 // Album and Reader share an instance for the same CID. A route or scope
 // change must retire the sheet even when Vue keeps that instance alive.
-watch([view, location, activeTab, viewRevision, accountRevision, pendingPolicy, () => currentPolicy.value],
-  () => { panel.value = undefined }, { flush: 'sync' })
+watch([view, router.currentRoute, activeTab, viewRevision, accountRevision, pendingPolicy], () => {
+  panel.value = undefined
+  shareButton.value?.close()
+}, { flush: 'sync' })
+// A background refresh can decode the same policy again. Keep the share
+// selection while shareRows still verifies the exact page and publisher.
+watch(() => currentPolicy.value, () => { panel.value = undefined }, { flush: 'sync' })
 watch(directory, () => { if (panel.value === 'similar') panel.value = undefined }, { flush: 'sync' })
 watch(panel, async (kind, _, cleanup) => {
   matches.value = undefined
@@ -294,7 +309,8 @@ function backToAlbum() {
         </button>
         <FollowButton :entry="entry" :signed-path="view.source.signedPath" compact
                       @invalid="withdraw(view.source.sourceName, $event)" />
-        <ShareButton :target="{ kind: 'album', sourceName: album.sourceName, albumCid: album.ipfsHash }" compact />
+        <ShareButton v-if="shareRows" ref="shareButton" :scenes="shareRows" compact
+                     :target="{ kind: 'album', sourceName: album.sourceName, albumCid: album.ipfsHash }" />
         <button class="icon-button" type="button" :aria-label="labels.detail" :title="labels.detail"
                 data-place="album-detail" aria-haspopup="dialog" @click="show('detail', 'album-detail')"><Icon name="info" :size="21" /></button>
       </div>
@@ -325,7 +341,7 @@ function backToAlbum() {
       <p v-if="offline" class="notice" role="status">{{ status.offline }}</p>
       <p v-if="resumeFallback === route.fullPath" class="notice" role="status">{{ labels.choose }}</p>
       <p v-if="missing" class="notice danger" role="alert">{{ labels.missing }}</p>
-      <SceneGrid :key="entry.path + ':' + (location?.scene ?? '')" :view="view" :selected="selected" :last="last" :displayed="displayed" />
+      <SceneGrid ref="grid" :key="entry.path + ':' + (location?.scene ?? '')" :view="view" :selected="selected" :last="last" :displayed="displayed" />
     </div>
 
     <Sheet v-if="panel" :title="title" :data-place="origin" @close="panel = undefined">
@@ -358,8 +374,8 @@ function backToAlbum() {
         <dl>
           <dt>{{ t.source }}</dt>
           <dd><RouterLink :to="sourcePath" dir="auto">{{ view.source.name || view.source.sourceName }}</RouterLink></dd>
-          <template v-if="view.source.publisherName">
-            <dt>{{ sourceLabels.publisher }}</dt><dd dir="auto">{{ view.source.publisherName }}</dd>
+          <template v-if="view.source.publisherName?.trim()">
+            <dt>{{ gallery.sourcePublisher }}</dt><dd dir="auto">{{ view.source.publisherName }}</dd>
           </template>
           <dt>{{ t.scene }}</dt><dd>{{ view.scenes.length }}</dd>
           <template v-if="last !== undefined"><dt>{{ labels.last }}</dt><dd>{{ last + 1 }} / {{ view.scenes.length }}</dd></template>

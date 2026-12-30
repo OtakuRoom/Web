@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { goBack, previousPath } from '../app/navigation'
 import { customSources } from '../catalog/subscriptions'
-import { loadSourceSummary, previewSourceNames, type PublicationSource } from '../app/runtime'
+import { loadSourceSummary, pendingPolicy, previewSourceNames, type PublicationSource } from '../app/runtime'
 import { retryRead } from '../network/read-retry'
 import { t } from '../locales'
 import Artwork from '../ui/Artwork.vue'
@@ -13,6 +13,7 @@ import SourcePreview from './SourcePreview.vue'
 import { useDirectory } from './directory'
 import { status } from './labels'
 import { sourceLabels as labels } from './sourceLabels'
+import { useSourceRetry } from './sourceRetry'
 
 const media = matchMedia('(min-width: 960px)')
 const split = ref(media.matches)
@@ -22,11 +23,15 @@ onBeforeUnmount(() => media.removeEventListener('change', adjust))
 
 const { list, loading, waiting, failed, slow, offline, refresh } = useDirectory<PublicationSource>({
   select: all => {
+    // Keep discovery in the permitted catalog so browsing never forwards a query to a search engine.
     const featured = previewSourceNames('great')
     return featured.filter(name => all.includes(name))
   },
   load: (name, signal, prior) => retryRead(() => loadSourceSummary(name, signal, prior), signal),
 })
+// A recommendation can identify an address without confirming its details.
+// Keep that address available for a targeted retry.
+const { retry, retrying } = useSourceRetry(list, refresh)
 
 const subscribed = computed(() => new Set([...previewSourceNames('official'), ...customSources.value]))
 const route = useRoute()
@@ -60,6 +65,7 @@ watch(loading, active => {
 <template>
   <section class="explore page" :data-loading="loading" :class="{ split }">
     <div class="directory">
+      <span class="sr-only" role="status">{{ retrying ? labels.loading : '' }}</span>
       <div class="spread">
         <p v-if="offline" role="status">{{ t.offline }}</p>
         <p v-else-if="failed && list.length" role="alert">{{ labels.failure }}</p>
@@ -73,10 +79,13 @@ watch(loading, active => {
         {{ labels.failure }}
         <button class="button tonal" :disabled="offline" @click="refresh()">{{ t.retry }}</button>
       </div>
-      <div v-else-if="!list.length && !loading" class="empty-state"><Icon name="broadcast" :size="36" />{{ labels.nothing }}</div>
+      <div v-else-if="!list.length && !loading" class="empty-state">
+        <Icon name="broadcast" :size="36" />{{ labels.nothing }}
+        <RouterLink v-if="!offline && !pendingPolicy" to="/" class="button tonal">{{ labels.subscriptions }}</RouterLink>
+      </div>
       <ul v-else class="source-list" :aria-busy="loading">
         <template v-if="!list.length"><li v-for="i in 5" :key="i" class="skeleton" /></template>
-        <li v-for="row in list" :key="row.name" :class="{ selected: selected === row.name, skeleton: !row.data && row.loading }">
+        <li v-for="row in list" :key="row.name" tabindex="-1" :class="{ selected: selected === row.name, skeleton: !row.data && row.loading }">
           <template v-if="row.data">
             <div class="icon"><Artwork :source="row.data" /></div>
             <button class="details" :data-place="row.name" :aria-pressed="selected === row.name"
@@ -90,7 +99,7 @@ watch(loading, active => {
           </template>
           <template v-if="row.failed">
             <span v-if="!row.data" class="ellipsis" role="alert" :title="row.name">{{ labels.failure }} · {{ row.name }}</span>
-            <button class="button" :disabled="offline" @click="refresh('retry', row.name)">{{ t.retry }}</button>
+            <button class="button" :disabled="offline" @click="retry($event, row.name)">{{ t.retry }}</button>
           </template>
         </li>
       </ul>

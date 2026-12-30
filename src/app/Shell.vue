@@ -14,6 +14,7 @@ import { restoreLibrary } from '../records/storage'
 import Icon from '../ui/Icon.vue'
 import { currentPolicy, initializeConfiguredAccount, isProductionReading, loadSourceNames, sourceCatalogRevision } from './runtime'
 import { activeTab, failedPage, guardIntent, goBack, openPage, pageWait, resetVisits, switchTab, viewRevision } from './navigation'
+import { retainedSubscriptions } from './connection'
 import { appearance, rail } from './preferences'
 import WorkshopTabs from './WorkshopTabs.vue'
 import OpenLink from './OpenLink.vue'
@@ -116,7 +117,7 @@ async function start() {
 }
 
 // Publication evidence spans routes, including links that bypass the gallery.
-watch(sourceCatalogRevision, resetPublications, { flush: 'sync' })
+watch(sourceCatalogRevision, revision => resetPublications(retainedSubscriptions(revision)), { flush: 'sync' })
 watch([accountRevision, fixedSources], () => {
   clearMatches()
   clearSnapshots()
@@ -228,6 +229,7 @@ onBeforeUnmount(() => {
 }
 #main:focus { outline: none }
 .skip { position: fixed; inset: 4px auto auto 4px; z-index: 100; padding: 12px; border-radius: 8px; background: var(--surface) }
+/* Keep the keyboard shortcut reachable without using screen space until focused. */
 .skip:not(:focus) { transform: translateY(-160%) }
 .site-nav {
   position: fixed;

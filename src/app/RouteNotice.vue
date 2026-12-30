@@ -5,6 +5,8 @@ import { t, useLabels } from '../locales'
 import Icon from '../ui/Icon.vue'
 import { failedPage, openPage, pageWait } from './navigation'
 
+// Local loading messages are independent of any announcement or community feed.
+// Opening this route cannot determine its audience or mark a notice as read.
 const labels = useLabels({
   newTab: ['在新标签页重试', '在新分頁重試', 'Retry in a new tab', '新しいタブで再試行'],
   slow: ['加载时间较长', '載入時間較長', 'This is taking longer than usual.', '読み込みに時間がかかっています'],

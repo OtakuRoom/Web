@@ -15,7 +15,8 @@ import { sourceLabels as labels } from './sourceLabels'
 // Previewing a recommendation must leave the subscription decision to the reader.
 // Keep descriptions as text so they cannot load external content on preview.
 const props = defineProps<{ source: PublicationSource }>()
-const words = useLabels({ latest: ['新发布', '新發布', 'New releases', '新着'] })
+// The first eight entries follow the published directory order, which can differ from release order.
+const words = useLabels({ preview: ['相册预览', '相簿預覽', 'Album preview', 'アルバムのプレビュー'] })
 const albums = shallowRef<PublicAlbum[]>([])
 const state = ref<'loading' | 'done' | 'failed'>('loading')
 const lifetime = new AbortController()
@@ -40,7 +41,7 @@ onBeforeUnmount(() => lifetime.abort())
       <div class="icon"><Artwork :source="source" /></div>
       <h2>{{ source.name }}</h2>
       <p v-if="source.publisherName" class="muted">{{ labels.publisher }} · {{ source.publisherName }}</p>
-      <SourceFacts :source="source" />
+      <SourceFacts :source="source" show-tags />
     </div>
     <div class="row actions">
       <SourceSubscription :name="source.sourceName" :title="source.name" />
@@ -49,7 +50,7 @@ onBeforeUnmount(() => lifetime.abort())
     </div>
     <p v-if="source.description" class="description">{{ source.description }}</p>
     <section v-if="albums.length || state !== 'done'">
-      <h3>{{ words.latest }}</h3>
+      <h3>{{ words.preview }}</h3>
       <div v-if="state === 'failed'" class="row">
         <span role="alert">{{ t.failed }}</span>
         <button class="button" type="button" @click="preview">{{ t.retry }}</button>

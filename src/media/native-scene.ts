@@ -226,6 +226,8 @@ export async function loadNativeScene(options: LoadOptions): Promise<NativeReade
     if (!video) throw new UnsupportedMediaError('Video playback unavailable.')
     await video.prepare()
   }
+  // Protected reads must wait for the scene grant. A visible cover cannot
+  // guarantee that the body will load or display after a charge.
   const key = await requestKey(options, 'scene', access.sceneEncryptionData)
   const root = '/ipfs/' + access.sceneIpfsHash
   const lifetime = signal ?? new AbortController().signal

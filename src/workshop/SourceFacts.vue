@@ -3,12 +3,15 @@ import { computed } from 'vue'
 import type { PublicationSource } from '../catalog/publications'
 import { languageTag, t } from '../locales'
 import Icon from '../ui/Icon.vue'
+import { gallery } from './galleryLabels'
 import { fileSize, publicationDate } from './metadataFormat'
+import { systemLabel } from './tags'
 
-const props = defineProps<{ source: PublicationSource }>()
+const props = defineProps<{ source: PublicationSource; showTags?: boolean }>()
 const format = computed(() => new Intl.NumberFormat(languageTag.value, { notation: 'compact', maximumFractionDigits: 1 }))
 const date = computed(() => publicationDate(props.source.publishedTimestamp))
 const size = computed(() => fileSize(props.source.sizeBytes))
+const tags = computed(() => props.source.tagIds.map(systemLabel).filter(Boolean).join(' · '))
 </script>
 
 <template>
@@ -21,10 +24,12 @@ const size = computed(() => fileSize(props.source.sizeBytes))
       <Icon name="image" :size="15" /><span class="sr-only">{{ t.scene }}</span>{{ format.format(source.sceneCount) }}
     </span>
   </span>
+  <small v-if="showTags && tags" class="source-tags muted">{{ gallery.sourceTags }} · {{ tags }}</small>
 </template>
 
 <style scoped>
 .source-date { font-size: 12px; text-align: center }
+.source-tags { flex-basis: 100%; font-size: 12px }
 .source-facts, .source-facts > span { display: inline-flex; align-items: center; gap: 8px }
 .source-facts { flex-wrap: wrap; justify-content: space-between; font-size: 12px; color: var(--muted) }
 .source-facts > span { padding: 2px 6px; background-color: var(--soft); border-radius: 7px; gap: 4px }

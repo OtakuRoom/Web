@@ -177,6 +177,9 @@ export function useAlbum(path: () => string) {
     return snapshot
   })
 
+  // Neither the album score nor a publishing default represents readers'
+  // ratings of an individual scene.
+  // Reading does not authorize submitting a rating.
   // Ratings belong to the album header. Keep the issued directory intact so
   // a late response cannot restart reading or move the current selection.
   const score = shallowRef<AlbumRating>()

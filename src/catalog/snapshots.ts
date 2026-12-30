@@ -59,8 +59,11 @@ export function currentPublication(source: PublicationSource) {
   return currentPath(source.sourceName, source.signedPath)
 }
 
-export function resetPublications() {
-  heads.clear()
+export function resetPublications(retained?: ReadonlyMap<string, string>) {
+  if (!retained?.size) heads.clear()
+  else for (const [name, head] of heads) {
+    if (!head?.verified || head.path !== retained.get(name)) heads.delete(name)
+  }
   clearSnapshots()
 }
 

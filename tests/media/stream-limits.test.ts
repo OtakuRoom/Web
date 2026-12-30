@@ -2,7 +2,17 @@ import { readFile } from 'node:fs/promises'
 import { expect, it, vi } from 'vitest'
 import { imageBlob } from '../../src/media/images'
 import { CorruptMediaError, UnsupportedMediaError } from '../../src/media/native-assets'
+import { textBlob } from '../../src/media/reader'
 import { parseVideoRange, rangeBytes, videoFile } from '../../src/media/video-range'
+
+it('preserves an original U+FFFD but rejects truncated UTF-8 in reading text', async () => {
+  const original = '原文\uFFFD'
+  const bytes = new TextEncoder().encode(original)
+  for (const mime of ['text/plain', 'text/markdown', 'text/html']) {
+    expect(await textBlob(bytes, mime).text()).toBe(original)
+    expect(() => textBlob(bytes.subarray(0, -1), mime)).toThrow(CorruptMediaError)
+  }
+})
 
 it('rejects invalid geometry before a gallery image can allocate a bitmap', async () => {
   const original = await readFile(new URL('./fixtures/red.png', import.meta.url))

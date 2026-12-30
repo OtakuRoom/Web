@@ -37,6 +37,7 @@ const labels = useLabels({
   failed: ['无法添加来源', '無法新增來源', 'Could not add source', 'ソースを追加できませんでした'],
 })
 
+// A shared address can suggest a source, but only an explicit choice may add it to this browser.
 async function add() {
   if (!canAdd.value || pending.value || !source.value) return
   const name = source.value

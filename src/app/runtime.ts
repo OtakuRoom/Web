@@ -1,3 +1,4 @@
+import type { ArtworkAdmission } from '../catalog/artwork'
 import type { PublicationSource, PublicAlbum, PublicScene } from '../catalog/publications'
 import { canonicalSource, contentKey } from '../catalog/identity'
 import { beginPublisherMatch, currentPublication, forgetPublication, matchedPublisher, readPublication } from '../catalog/snapshots'
@@ -30,7 +31,8 @@ export interface AlbumView {
   loadRating?(signal: AbortSignal): Promise<AlbumRating | undefined>
 }
 
-export async function loadSourceSummary(input: string, signal: AbortSignal, previous?: PublicationSource) {
+export async function loadSourceSummary(input: string, signal: AbortSignal, previous?: PublicationSource,
+    iconAdmission?: ArtworkAdmission) {
   signal.throwIfAborted()
   const name = canonicalSource(input)
   await loadSourceNames(signal)
@@ -39,7 +41,7 @@ export async function loadSourceSummary(input: string, signal: AbortSignal, prev
   signal.throwIfAborted()
   requireSource(name)
   const cached = previous && currentPublication(previous) ? previous : undefined
-  return readPublication(name, report => client.readSource(name, signal, cached, report), signal)
+  return readPublication(name, report => client.readSource(name, signal, cached, report, iconAdmission), signal)
 }
 
 export async function loadSourceIcon(source: PublicationSource, signal: AbortSignal) {

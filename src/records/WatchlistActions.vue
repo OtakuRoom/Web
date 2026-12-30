@@ -133,6 +133,8 @@ async function apply(edit: Change, button?: HTMLButtonElement) {
     if (result === 'storage') notice.value = { message: 'saveFailed', retry: edit }
     else if (result === 'conflict') notice.value = { message: 'conflict' }
     else {
+      // Undo can restore a removed link. Reversing a confirmed replacement
+      // would switch editions without a fresh check.
       if (result === 'saved' && before && !after) {
         notice.value = { message: 'removedFavorite', undo: { after: before, index } }
       } else if (updating) notice.value = { message: 'saved' }

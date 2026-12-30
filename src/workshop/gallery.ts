@@ -107,6 +107,7 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
     category?: CategoryKey) {
   const query = ref(initial)
   const directory = useDirectory<SourceView>({
+    // Include permitted recommendations in global search and categories so readers can discover albums before subscribing.
     select: names => scoped === undefined ? names : names.includes(scoped) ? [scoped] : [],
     load: loadSource,
     partial: view => view.partial,
@@ -143,6 +144,7 @@ export function useGallery(path: string, scoped: string | undefined, initial: Ga
   const entries = computed(() => {
     const result: AlbumEntry[] = []
     for (const { source, albums } of shown.value) {
+      // Keep distinct source links so readers can check where a matching album came from.
       const seen = new Set<string>()
       for (const album of albums) {
         if (seen.has(album.ipfsHash) || source.sourceName !== album.sourceName) continue

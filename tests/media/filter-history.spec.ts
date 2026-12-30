@@ -62,6 +62,22 @@ test('Back keeps the 129th exclusion of an applied source filter', async ({ page
   await page.goBack()
   await expect(page).toHaveURL(sourcePath)
   await expect(albums(page)).toHaveText(['山间清晨'])
+  await button(page, '进阶搜索').click()
+  const panel = page.getByRole('dialog')
+  const removals = panel.getByRole('button', { name: /^移除 / })
+  await expect(removals).toHaveCount(24)
+  await expect(panel.getByText('已选 · 130')).toBeVisible()
+  const next = button(page, '已选标签 · 下一页')
+  for (let i = 0; i < 5; i++) await next.click()
+  await expect(removals).toHaveCount(10)
+  await expect(removals.last()).toContainText('Night')
+  // One final removal on this page should return to the preceding slice.
+  for (let i = 0; i < 10; i++) await removals.first().click()
+  await expect(removals).toHaveCount(24)
+  await expect(next).toBeDisabled()
+  await expect(panel.getByRole('combobox', { name: '标签', exact: true })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(albums(page)).toHaveText(['山间清晨'])
 })
 
 test('Back to an untouched category restores its initial query before a later search', async ({ page }) => {

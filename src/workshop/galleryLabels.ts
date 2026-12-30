@@ -9,6 +9,8 @@ export const gallery = useLabels({
   clear: ['清除筛选', '清除篩選', 'Clear filters', '条件をクリア'],
   scope: ['搜索范围', '搜尋範圍', 'Search within', '検索範囲'],
   source: ['来源', '來源', 'Sources', 'ソース'],
+  sourcePublisher: ['来源发布者', '來源發布者', 'Source publisher', 'ソースの公開者'],
+  sourceTags: ['来源标签', '來源標籤', 'Source tags', 'ソースのタグ'],
   rating: ['高评分', '高評分', 'High Rating', '高評価'],
   popular: ['热门', '熱門', 'Popular', '人気'],
   relevance: ['搜索相关性', '搜尋相關性', 'Search Relevance', '検索関連性'],

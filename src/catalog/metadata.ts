@@ -12,6 +12,7 @@ export interface LocalizedSourceTag { l10nName: Readonly<Record<string, string>>
 export interface GiftAdvertisement { domain: string; weight: number }
 interface Manifest { metaIpfsHash: string; extendIpfsHash?: string }
 
+// The albums in a preview cannot establish a rating for the whole source.
 export interface PublicationSource {
   sourceName: string
   signedPath: string
@@ -38,6 +39,8 @@ interface Statistics {
   sceneTotalRatingSum?: number
 }
 
+// Avoid an extra download for each album synopsis. The source description
+// covers the whole catalog and cannot stand in for one work's introduction.
 export interface PublicAlbum extends Statistics {
   sourceName: string
   name: string
@@ -152,6 +155,8 @@ export function sourceMetadata(sourceName: string, signedPath: string, data: p2p
     manifests: Object.freeze(manifests), albumCount: counts(accepted, 'albumNum'), sceneCount: counts(accepted, 'sceneNum'),
     publishedTimestamp: measure(data, 'publishedTimestamp', 8_640_000_000_000, true),
     sizeBytes: counts(accepted, 'size'),
+    // Only show gift information. Loading ads on entry or between scenes
+    // would add traffic and could contact third parties during browsing.
     giftAdvertisements: giftList(data.giftAdvertisement),
   })
 }

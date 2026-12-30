@@ -21,6 +21,27 @@ afterEach(() => {
   vi.resetModules()
 })
 
+it.each([
+  ['at the limit', ' Studio  A '.padEnd(160), 'Studio A'],
+  ['over the limit', 'Studio A'.padEnd(161), 'fixture'],
+  ['blank', '   ', 'fixture'],
+])('keeps custom tag identities when the raw source name is %s', async (_, name, display) => {
+  const { albumTagOptions } = await import('../../src/workshop/tags')
+  const customTagKeys = ['/g/first:name', '/g/second  name', '/g/Third']
+  const tags = {
+    '/g/first:name': { l10nName: { 0: ' Night   sky ' } },
+    '/g/second  name': { l10nName: { 0: 'Night sky' } },
+    '/g/Third': { l10nName: { 0: '  ' } },
+  }
+  const album = { ...entry.album, systemTagIds: [], customTagKeys }
+  const options = albumTagOptions([{ source: { ...source, name, tags }, album }], 'en', true)
+  expect([...options]).toEqual([
+    ['source:fixture:/g/first:name', 'Night sky · ' + display],
+    ['source:fixture:/g/second  name', 'Night sky · ' + display],
+    ['source:fixture:/g/Third', 'Third · ' + display],
+  ])
+})
+
 it('keeps system language tag identities while translating labels in all four locales', async () => {
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
   vi.stubGlobal('navigator', { languages: ['en'], language: 'en' })

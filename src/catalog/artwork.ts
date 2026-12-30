@@ -33,6 +33,7 @@ export function discardArtwork(image: Blob) {
   discard.get(image)?.()
 }
 
+export type ArtworkAdmission = 'lru' | 'if-space'
 type Load = (signal: AbortSignal) => Promise<Blob | undefined>
 interface Request {
   controller: AbortController
@@ -54,10 +55,12 @@ export function createArtworkCache() {
     discard.delete(value)
   }
 
-  function remember(key: string, image: Blob) {
-    if (weight(image) > byteLimit) return
+  function remember(key: string, image: Blob, admission: ArtworkAdmission = 'lru') {
+    const cost = weight(image)
+    if (cost > byteLimit) return
+    if (admission === 'if-space' && (images.size >= countLimit || size + cost > byteLimit)) return
     images.set(key, image)
-    size += weight(image)
+    size += cost
     discard.set(image, () => { if (images.get(key) === image) evict(key) })
     for (const oldest of images.keys()) {
       if (size <= byteLimit && images.size <= countLimit) break
@@ -65,8 +68,8 @@ export function createArtworkCache() {
     }
   }
 
-  function prime(key: string, image: Blob) {
-    if (!images.has(key) && !requests.has(key)) remember(key, image)
+  function prime(key: string, image: Blob, admission?: ArtworkAdmission) {
+    if (!images.has(key) && !requests.has(key)) remember(key, image, admission)
   }
 
   function settle(key: string, request: Request, image?: Blob, failure?: unknown) {

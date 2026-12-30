@@ -82,11 +82,14 @@ function decodeBytes(encoded: string): Uint8Array<ArrayBuffer> {
   return data
 }
 
+// Bound each document before decoding. The text and the browser's rendered
+// copy can occupy memory together on a phone.
 export function textBlob(bytes: Uint8Array, mime: string) {
   if (!['text/plain', 'text/markdown', 'text/html'].includes(mime)) throw new UnsupportedMediaError('Unsupported text format.')
   if (bytes.byteLength > 2 * 1024 ** 2) throw new CorruptMediaError('Text exceeds limit.')
+  // Reject malformed UTF-8 so the decoder cannot insert replacement characters into the text.
   try { new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
-  catch { throw new CorruptMediaError('Invalid native text encoding.') } // Reject malformed UTF-8 before rendering.
+  catch { throw new CorruptMediaError('Invalid native text encoding.') }
   return new Blob([new Uint8Array(bytes)], { type: mime })
 }
 

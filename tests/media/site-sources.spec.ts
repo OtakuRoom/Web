@@ -20,7 +20,7 @@ const editionOf = (name: string) => ({ signer: CID.parse(name, base36).toString(
 
 // Use synthetic policy, directory and account responses with real site settings,
 // saved preferences, grouping, links and browser tabs.
-async function prepare(context: BrowserContext, settings: object, featured:string[] = [], signedIn=false, lang='en') {
+async function prepare(context: BrowserContext, settings: object, featured:string[] = [], signedIn=false, lang='en', ownTitle='Our library') {
   const signers = Object.fromEntries([official,own,...featured].map(name=>[name,CID.parse(name,base36).toString()]))
   const fixture = `
     import {shallowRef,watch} from '/node_modules/.vite/deps/vue.js'
@@ -42,13 +42,17 @@ async function prepare(context: BrowserContext, settings: object, featured:strin
       return previewSourceNames()
     }
     ${signedIn ? "export { initializeConfiguredAccount } from '/fixture-account.js'" : 'export const initializeConfiguredAccount=async()=>{}'}
-    export const loadSourceIcon=async()=>undefined,loadAlbumCover=loadSourceIcon,loadSceneThumbnail=loadSourceIcon
-    export const loadSourceSummary=async sourceName=>{
+    export const loadSourceIcon=async source=>window.readIcon?.(source.sourceName)
+    export const loadAlbumCover=async()=>undefined,loadSceneThumbnail=loadAlbumCover
+    export const loadSourceSummary=async(sourceName,signal,previous,admission)=>{
       const calls=window.sourceCalls??={}
       calls[sourceName]=(calls[sourceName]||0)+1
-      if(sourceName===policy.great[1] && calls[sourceName]===1)await new Promise((_,reject)=>window.failRow=()=>reject(Error('Failed')))
+      if(sourceName===policy.great[1]){
+        window.iconAdmissions?.push(admission)
+        if(calls[sourceName]===1)await new Promise((_,reject)=>window.failRow=(error=Error('Failed'))=>reject(error))
+      }
       if(!previewSourceNames().includes(sourceName)) { sessionStorage.setItem('outside','yes');throw Error('Outside site') }
-      return {sourceName,name:sourceName==='${own}'?'Our library':'Main library',tags:{},filters:[],tagIds:[],manifests:[],
+      return {sourceName,name:sourceName==='${own}'?${JSON.stringify(ownTitle)}:'Main library',tags:{},filters:[],tagIds:[],manifests:[],
         signedPath:'/ipfs/${cid}',publisherName:'Publisher',description:'Synthetic library'}
     }
     export async function loadSourcePreview(source,limit){
@@ -96,7 +100,7 @@ test('default site permits explicit add and removal without letting a link subsc
   const trigger=addSource(page), button=submit(page), input=address(page)
   await trigger.click()
   await expect(input).toBeFocused()
-  for (const [value,message] of [['https://unrelated.invalid','valid source'],[blocked,'not currently allowed'],[official,'already subscribe to this source']]) {
+  for (const [value,message] of [['https://unrelated.invalid','valid source'],[blocked,'not currently allowed'],[official,'Already listed']]) {
     await input.fill(value)
     await button.click()
     await expect(page.getByRole('alert')).toContainText(message)
@@ -113,13 +117,16 @@ test('default site permits explicit add and removal without letting a link subsc
   const remove=page.getByRole('button',{name:'Unsubscribe · Our library'})
   await remove.click()
   const cancel=page.getByRole('dialog',{name:'Unsubscribe?'}).getByRole('button',{name:'Cancel'})
+  await expect(page.getByRole('dialog',{name:'Unsubscribe?'}).getByText(own,{exact:true})).toBeVisible()
   await expect(cancel).toBeFocused()
   await cancel.press('Enter')
   await expect(remove).toBeFocused()
   await expect(cards(second)).toHaveCount(2)
   await remove.click()
   await unsubscribe(page).click()
+  await expect(page.getByText('Subscription removed.',{exact:true})).toBeVisible()
   await expect(cards(second)).toHaveCount(1)
+  await expect(trigger).toBeFocused()
   await page.goto('/source/view/'+own)
   await expect(page.getByRole('button',{name:'Add source and open'})).toBeVisible()
   await page.getByRole('main').getByRole('link',{name:'Workshop'}).click()
@@ -133,6 +140,427 @@ test('default site permits explicit add and removal without letting a link subsc
   await expect(cards(second)).toHaveCount(2)
 })
 
+test('adds multiple source links in order and retains only invalid or blocked input', async ({ page, context }) => {
+  await prepare(context, {})
+  await page.setViewportSize({ width: 390, height: 844 })
+  const extra = await sourceName()
+  const invalid = 'https://unrelated.invalid/'
+  await page.goto('/')
+  await expect(cards(page)).toHaveCount(1)
+  await addSource(page).click()
+  const input = address(page)
+  await input.fill([own, '', '/ipns/' + own, invalid, blocked, 'https://go.otakuroom.net/source/view/' + extra, official].join('\n'))
+  await submit(page).click()
+  await expect(page.getByRole('alert')).toContainText('Added: 2')
+  await expect(page.getByRole('alert')).toContainText('Already listed or repeated: 2')
+  await expect(page.getByRole('alert')).toContainText('Invalid: 1')
+  await expect(page.getByRole('alert')).toContainText('Not allowed: 1')
+  await expect(input).toHaveValue([invalid, blocked].join('\n'))
+  await expect(cards(page)).toHaveCount(3)
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)).toEqual([own, extra])
+  expect(await page.evaluate(() => [sessionStorage.getItem('outside'), localStorage.getItem('test-purchases')])).toEqual([null, null])
+})
+
+
+test('a quota failure keeps only unresolved source inputs for an explicit retry', async ({ page, context }) => {
+  await prepare(context, {})
+  const [listed, extra] = await Promise.all([sourceName(), sourceName()])
+  await page.addInitScript(({ key, listed }) => {
+    localStorage.setItem(key, JSON.stringify([listed]))
+    const write = Storage.prototype.setItem
+    Storage.prototype.setItem = function (name, value) {
+      if (name !== key) return write.call(this, name, value)
+      Storage.prototype.setItem = write
+      throw new DOMException('Full', 'QuotaExceededError')
+    }
+  }, { key: savedKey, listed })
+  await page.goto('/')
+  await expect(cards(page)).toHaveCount(2)
+  await addSource(page).click()
+  const input = address(page)
+  const eligible = [own, '/ipns/' + own, 'https://go.otakuroom.net/source/view/' + extra]
+  const unresolved = [blocked, 'not a source', ...eligible]
+  await input.fill([listed, ...unresolved, official].join('\n'))
+  await submit(page).click()
+  await expect(page.getByRole('alert')).toHaveText('Already listed or repeated: 2 · Invalid: 1 · Not allowed: 1 · Not saved: 3')
+  await expect(input).toHaveValue(unresolved.join('\n'))
+  const saved = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)
+  expect(await saved()).toEqual([listed])
+  await expect(cards(page)).toHaveCount(2)
+  await input.fill(eligible.join('\n'))
+  await submit(page).click()
+  await expect(page.getByText('Added: 2 · Already listed or repeated: 1')).toBeVisible()
+  expect(await saved()).toEqual([listed, own, extra])
+  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+})
+
+test('reopening Add starts with an empty form and no prior batch summary', async ({ page, context }) => {
+  await prepare(context, {})
+  await page.goto('/')
+  await addSource(page).click()
+  await address(page).fill([own, official].join('\n'))
+  await submit(page).click()
+  await expect(page.getByText('Added: 1 · Already listed or repeated: 1')).toBeVisible()
+  await addSource(page).click()
+  await expect(address(page)).toBeFocused()
+  await expect(address(page)).toHaveValue('')
+  // Polling would let the previous success timer hide a stale message.
+  expect(await page.getByRole('dialog').getByRole('status').count()).toBe(0)
+})
+
+test('rejects an oversized batch without saving its valid prefix or discarding input', async ({ page, context }) => {
+  const initial = await sourceName()
+  const extra = await sourceName()
+  await prepare(context, {}, [initial])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(({ key, name }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify([name]))
+  }, { key: savedKey, name: initial })
+  await page.goto('/')
+  await expect(cards(page)).toHaveCount(2)
+  await addSource(page).click()
+  const input = address(page)
+  const text = (own + '\n').padEnd(65536, ' ') + '\n' + extra
+  await input.focus()
+  await page.keyboard.insertText(text)
+  test.info().annotations.push({ type: 'input length', description: String((await input.inputValue()).length) })
+  await submit(page).click()
+  await expect(page.getByRole('alert')).toContainText('Enter no more than 65,536 characters at once.')
+  await expect(input).toHaveValue(text)
+  await expect(cards(page)).toHaveCount(2)
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)).toEqual([initial])
+  expect(await page.evaluate(() => [sessionStorage.getItem('outside'), localStorage.getItem('test-purchases')])).toEqual([null, null])
+})
+
+async function subscriptionIcons(page: Page, context: BrowserContext) {
+  const initial = await Promise.all(Array.from({ length: 12 }, sourceName))
+  // Removing these recommendations shifts existing cards without changing the allowed catalog.
+  await prepare(context, {}, [initial[0], blocked, initial[1]])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(({ key, initial }) => {
+    localStorage.setItem(key, JSON.stringify(initial))
+    const ready = new Promise<void>(resolve => Reflect.set(window, 'releaseIcons', resolve))
+    const calls: string[] = []
+    Reflect.set(window, 'iconCalls', calls)
+    Reflect.set(window, 'readIcon', async (name: string) => {
+      calls.push(name)
+      await ready
+      return new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>'],
+        { type: 'image/svg+xml' })
+    })
+  }, { key: savedKey, initial })
+  await page.goto('/')
+  const calls = () => page.evaluate(() => Reflect.get(window, 'iconCalls') as string[])
+  const icons = page.locator('.source-icon')
+  await expect(icons).toHaveCount(initial.length + 1)
+  await expect.poll(async () => (await calls()).length).toBe(4)
+  const release = () => page.evaluate(() => Reflect.get(window, 'releaseIcons')())
+  return { icons, calls, release, initial }
+}
+
+for (const opened of [false, true]) {
+  test('a summary retry respects Add ' + (opened ? 'closing' : 'opening') + ' after the first read', async ({ page, context }) => {
+    await prepare(context, {}, [official, own])
+    await page.goto('/')
+    await expect(cards(page)).toHaveCount(1)
+    await page.evaluate(() => Reflect.set(window, 'iconAdmissions', []))
+    const admissions = () => page.evaluate(() => Reflect.get(window, 'iconAdmissions'))
+    if (opened) await addSource(page).click()
+    const other = await context.newPage()
+    await other.goto('/config.json')
+    await other.evaluate(({ key, id }) => localStorage.setItem(key, JSON.stringify([id])), { key: savedKey, id: own })
+    await expect.poll(admissions).toEqual([opened ? 'if-space' : 'lru'])
+    if (opened) await page.keyboard.press('Escape')
+    else await addSource(page).click()
+    await expect(address(page)).toHaveCount(opened ? 0 : 1)
+    await page.evaluate(() => Reflect.get(window, 'failRow')(Object.assign(Error('Interrupted'), { name: 'NetworkError' })))
+    await expect(cards(page)).toHaveCount(2)
+    expect(await admissions()).toEqual(opened ? ['if-space', 'lru'] : ['lru', 'if-space'])
+  })
+}
+
+test('subscription icons queued before Add wait for the dialog to close', async ({ page, context }) => {
+  const { icons, calls, release } = await subscriptionIcons(page, context)
+  await expect(icons.nth(5)).toBeInViewport()
+  await addSource(page).click()
+  await expect(address(page)).toBeFocused()
+  await release()
+  await expect(icons.locator('img').nth(3)).toBeVisible()
+  expect(await calls()).toHaveLength(4)
+  await page.keyboard.press('Escape')
+  await expect(icons.nth(5).locator('img')).toBeVisible()
+  expect(await calls()).toHaveLength(6)
+})
+
+test('subscription icons shifted by removal wait for Done and viewport entry', async ({ page, context }) => {
+  const { icons, calls, release, initial } = await subscriptionIcons(page, context)
+  await release()
+  await expect(icons.nth(5).locator('img')).toBeVisible()
+  const original = await icons.first().locator('img').getAttribute('src')
+  await manage(page).click()
+  const list = page.getByRole('dialog', { name: 'Manage subscriptions' })
+  for (const i of [0, 1]) await list.getByRole('checkbox').nth(i).check()
+  await list.getByRole('button', { name: 'Unsubscribe (2)' }).click()
+  await unsubscribe(page).click()
+  const done = list.getByRole('button', { name: 'Done' })
+  await expect(done).toBeFocused()
+  await expect(icons).toHaveCount(initial.length - 1)
+  await expect(icons.nth(5)).toBeInViewport()
+  expect(await calls()).toHaveLength(6)
+  await done.click()
+  await expect(icons.nth(5).locator('img')).toBeVisible()
+  await expect(icons.first().locator('img')).toHaveAttribute('src', original!)
+  const shifted = icons.nth(8)
+  await expect(shifted).not.toBeInViewport()
+  expect(await calls()).toHaveLength(8)
+  expect(await calls()).not.toContain(initial[9])
+  await shifted.scrollIntoViewIfNeeded()
+  await expect(shifted).toBeInViewport()
+  await expect(shifted.locator('img')).toBeVisible()
+  expect((await calls()).filter(name => name === initial[9])).toHaveLength(1)
+  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+})
+
+test.describe('same-name subscriptions', () => {
+  test.use({ hasTouch: true })
+  for (const width of [320, 390]) test('selects and confirms the intended address at ' + width, async ({ page, context }) => {
+    await prepare(context, {})
+    const [first, second] = await Promise.all([sourceName(), sourceName()])
+    const initial = [first, own, second]
+    const saved = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 })
+    await page.addInitScript(({ key, initial }) => localStorage.setItem(key, JSON.stringify(initial)), { key: savedKey, initial })
+    await page.goto('/')
+    await expect(cards(page)).toHaveCount(4)
+    await manage(page).tap()
+    const list = page.getByRole('dialog', { name: 'Manage subscriptions' })
+    const checkbox = (id: string) => page.getByRole('checkbox', { name: 'Select · Main library · ' + id, exact: true })
+    for (const id of [first, second]) {
+      await expect(checkbox(id)).toBeVisible()
+      for (const action of ['Move up', 'Move down', 'Unsubscribe']) {
+        await expect(list.getByRole('button', { name: action + ' · Main library · ' + id, exact: true })).toBeVisible()
+      }
+      const label = list.locator('label').filter({ has: checkbox(id) })
+      const address = label.getByText(id, { exact: true })
+      await expect(address).toBeVisible()
+      expect(await address.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
+      const box = (await label.boundingBox())!
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+    }
+    expect(await list.locator('.sheet-content').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await list.getByText(second, { exact: true }).tap()
+    await expect(checkbox(second)).toBeChecked()
+    await expect(checkbox(first)).not.toBeChecked()
+    await checkbox(first).press('Space')
+    const batch = list.getByRole('button', { name: 'Unsubscribe (2)' })
+    await batch.press('Enter')
+    const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+    for (const id of [first, second]) await expect(confirmation.getByText(id, { exact: true })).toBeVisible()
+    await expect(confirmation).not.toContainText(own)
+    expect(await confirmation.locator('.sheet-content').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await confirmation.getByRole('button', { name: 'Cancel' }).press('Enter')
+    await expect(batch).toBeFocused()
+    expect(await saved()).toEqual(initial)
+    await checkbox(first).press('Space')
+    await list.getByRole('button', { name: 'Unsubscribe (1)' }).tap()
+    await expect(confirmation.getByText(second, { exact: true })).toBeVisible()
+    await expect(confirmation).not.toContainText(first)
+    await unsubscribe(page).tap()
+    await expect(confirmation).toHaveCount(0)
+    const done = list.getByRole('button', { name: 'Done' })
+    await expect(done).toBeFocused()
+    await expect(done).toBeInViewport()
+    expect(await saved()).toEqual([first, own])
+    // The remaining custom source still shares its title with the official source.
+    await expect(checkbox(first)).toBeVisible()
+    expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+  })
+})
+
+test('Select all snapshots custom subscriptions including restricted addresses and ignores later arrivals', async ({ page, context }) => {
+  await prepare(context, {})
+  await page.setViewportSize({ width: 390, height: 844 })
+  const initial = [official, own, blocked]
+  await page.addInitScript(({ key, initial }) => localStorage.setItem(key, JSON.stringify(initial)), { key: savedKey, initial })
+  await page.goto('/')
+  await expect(cards(page)).toHaveCount(2)
+  await manage(page).click()
+  const all = page.getByRole('button', { name: 'Select all' })
+  const clear = page.getByRole('button', { name: 'Clear selection', includeHidden: true })
+  const boxes = page.getByRole('checkbox')
+  const checked = page.getByRole('checkbox', { checked: true })
+  const reads = () => page.evaluate(() => Reflect.get(window, 'sourceCalls'))
+  const before = await reads()
+  await expect(boxes).toHaveCount(2)
+  await expect(all).toBeEnabled()
+  await expect(clear).toBeDisabled()
+  await boxes.first().press('Space')
+  await expect(all).toBeEnabled()
+  await expect(clear).toBeEnabled()
+  await all.press('Enter')
+  await expect(all).toBeFocused()
+  await expect(all).toBeDisabled()
+  await expect(checked).toHaveCount(2)
+  await boxes.last().press('Space')
+  await expect(checked).toHaveCount(1)
+  await clear.press('Space')
+  await expect(clear).toBeFocused()
+  await expect(clear).toBeDisabled()
+  await expect(checked).toHaveCount(0)
+  await all.press('Enter')
+  const batch = page.getByRole('button', { name: 'Unsubscribe (2)' })
+  await expect(batch).toBeEnabled()
+  expect(await reads()).toEqual(before)
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)).toEqual(initial)
+
+  const other = await context.newPage()
+  await other.goto('/config.json')
+  const save = (names: string[]) => other.evaluate(({ key, names }) => localStorage.setItem(key, JSON.stringify(names)), { key: savedKey, names })
+  const [first, second] = await Promise.all([sourceName(), sourceName()])
+  await save([...initial, first])
+  await expect(boxes).toHaveCount(3)
+  await expect(boxes.last()).not.toBeChecked()
+  await expect(all).toBeEnabled()
+  await batch.press('Enter')
+  const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+  await expect(clear).toBeDisabled()
+  await clear.dispatchEvent('click')
+  await save([...initial, first, second])
+  await expect(cards(page)).toHaveCount(4)
+  await expect(confirmation).toContainText('Unsubscribe from 2 sources?')
+  for (const id of [own, blocked]) await expect(confirmation.getByText(id, { exact: true })).toBeVisible()
+  for (const id of [official, first, second]) await expect(confirmation).not.toContainText(id)
+  await page.keyboard.press('Escape')
+  await expect(batch).toBeFocused()
+  await expect(checked).toHaveCount(2)
+  await batch.press('Enter')
+  await unsubscribe(page).click()
+  await expect(boxes).toHaveCount(2)
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)).toEqual([official, first, second])
+  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+})
+
+test('Select all waits for a verified list and for an outstanding edit', async ({ page, context }) => {
+  await prepare(context, {})
+  const first = await sourceName()
+  await page.addInitScript(({ key, initial }) => localStorage.setItem(key, JSON.stringify(initial)), { key: savedKey, initial: [first, own] })
+  await page.goto('/')
+  await manage(page).click()
+  const all = page.getByRole('button', { name: 'Select all' })
+  const guarded = async () => {
+    await expect(all).toBeDisabled()
+    await all.dispatchEvent('click')
+    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(0)
+  }
+  await page.evaluate(() => dispatchEvent(new Event('checking-sources')))
+  await guarded()
+  await page.evaluate(() => dispatchEvent(new Event('checked-sources')))
+  await expect(all).toBeEnabled()
+  await holdEdits(page)
+  try {
+    await page.getByRole('button', { name: 'Move up · Our library' }).press('Enter')
+    await expect.poll(() => page.evaluate(async key =>
+      (await navigator.locks.query()).pending?.filter(lock => lock.name === key).length, savedKey)).toBe(1)
+    await guarded()
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
+  }
+  await expect(all).toBeEnabled()
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)).toEqual([own, first])
+})
+
+test.describe('subscription selection on touch screens', () => {
+  test.use({ hasTouch: true })
+  for (const [lang, manageTitle, selectTitle, clearTitle] of [
+    ['cn', '管理订阅', '全选', '清空选择'],
+    ['tw', '管理訂閱', '全選', '清除選取'],
+    ['en', 'Manage subscriptions', 'Select all', 'Clear selection'],
+    ['ja', '購読の管理', 'すべて選択', '選択を解除'],
+  ]) for (const width of [320, 390]) test(lang + ' keeps focus after a list shrinks at ' + width, async ({ page, context }) => {
+    await prepare(context, {}, [], false, lang)
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 })
+    await page.addInitScript(({ key, initial }) => localStorage.setItem(key, JSON.stringify(initial)), { key: savedKey, initial: [own, blocked] })
+    await page.goto('/')
+    await page.getByRole('button', { name: manageTitle }).tap()
+    const all = page.getByRole('button', { name: selectTitle, exact: true })
+    const clear = page.getByRole('button', { name: clearTitle, exact: true })
+    for (const button of [all, clear]) {
+      await expect(button).toBeInViewport()
+      const box = (await button.boundingBox())!
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+    }
+    const content = page.getByRole('dialog').locator('.sheet-content')
+    expect(await content.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await all.tap()
+    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(2)
+    if (width === 390) await clear.tap()
+    await expect(width === 320 ? all : clear).toBeFocused()
+    const other = await context.newPage()
+    await other.goto('/config.json')
+    await other.evaluate(({ key, id }) => localStorage.setItem(key, JSON.stringify([id])), { key: savedKey, id: own })
+    await expect(all).toHaveCount(0)
+    await expect(clear).toHaveCount(0)
+    const remaining = page.getByRole('checkbox')
+    await expect(remaining).toBeFocused()
+    await expect(remaining).toBeChecked({ checked: width === 320 })
+    expect(await content.evaluate(el => el.scrollTop)).toBe(0)
+  })
+})
+
+test('batch removal confirms the selected count and never applies an outdated selection', async ({ page, context }) => {
+  await prepare(context, {})
+  const extra = await sourceName()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(({ key, initial }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(initial))
+  }, { key: savedKey, initial: [own, blocked, extra] })
+  await page.goto('/')
+  await expect(cards(page)).toHaveCount(3)
+  await manage(page).click()
+  const visible = page.getByRole('checkbox', { name: 'Select · Our library' })
+  const hidden = page.getByRole('checkbox', { name: 'Select · ' + blocked })
+  await expect(page.getByRole('dialog').getByText(blocked, { exact: true })).toBeVisible()
+  await expect(page.getByRole('dialog').getByText(own, { exact: true })).toHaveCount(0)
+  await visible.check()
+  await hidden.check()
+  await expect(page.getByRole('button', { name: /Move (up|down) ·/ }).first()).toBeDisabled()
+  const batch = page.getByRole('button', { name: 'Unsubscribe (2)', exact: true })
+  await batch.press('Enter')
+  const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+  await expect(confirmation).toContainText('Unsubscribe from 2 sources?')
+  for (const id of [own, blocked]) await expect(confirmation.getByText(id, { exact: true })).toBeVisible()
+  await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await confirmation.getByRole('button', { name: 'Cancel' }).press('Enter')
+  await expect(batch).toBeFocused()
+  await expect(visible).toBeChecked()
+  await expect(hidden).toBeChecked()
+
+  await batch.click()
+  await holdEdits(page)
+  try {
+    await unsubscribe(page).click()
+    await expect.poll(() => page.evaluate(async key =>
+      (await navigator.locks.query()).pending?.filter(lock => lock.name === key).length, savedKey)).toBe(1)
+    const second = await context.newPage()
+    await second.goto('/config.json')
+    await second.evaluate(({ key, latest }) => localStorage.setItem(key, JSON.stringify(latest)), { key: savedKey, latest: [own, extra] })
+    await second.close()
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
+  }
+  await expect(confirmation).toHaveCount(0)
+  await expect(page.getByRole('alert')).toContainText('The list changed.')
+  expect(await page.evaluate(key => navigator.locks.request(key, () => JSON.parse(localStorage.getItem(key)!)), savedKey)).toEqual([own, extra])
+  await expect(visible).not.toBeChecked()
+  await visible.check()
+  await page.getByRole('checkbox', { name: 'Select · Main library' }).check()
+  await batch.click()
+  await unsubscribe(page).click()
+  await expect(cards(page)).toHaveCount(1)
+  expect(await page.evaluate(key => localStorage.getItem(key), savedKey)).toBeNull()
+  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+})
+
 async function holdEdits(page: Page) {
   await page.evaluate(key=>new Promise<void>(ready=>{
     void navigator.locks.request(key,()=>new Promise<void>(release=>{
@@ -142,21 +570,125 @@ async function holdEdits(page: Page) {
   }),savedKey)
 }
 
-async function openRemoval(page: Page, from: 'manage' | 'source') {
-  await prepare(page.context(), {}, [own])
+async function openSubscriptions(page: Page, from: 'manage' | 'source', oversized = false) {
+  const title = oversized ? 'Our library'.padEnd(161) : 'Our library'
+  await prepare(page.context(), {}, [own], false, 'en', title)
   await page.setViewportSize(from === 'manage' ? { width: 390, height: 844 } : { width: 1440, height: 900 })
   await page.addInitScript(({ key, name }) => localStorage.setItem(key, JSON.stringify([name])), { key: savedKey, name: own })
   await page.goto(from === 'manage' ? '/' : '/source/view/' + own)
   if (from === 'manage') await manage(page).click()
-  const trigger = page.getByRole('button', { name: from === 'manage' ? 'Unsubscribe · Our library' : 'Unsubscribe', exact: true })
+}
+
+async function openRemoval(page: Page, from: 'manage' | 'source', oversized = false) {
+  await openSubscriptions(page, from, oversized)
+  const target = oversized ? own : 'Our library'
+  if (from === 'manage' && oversized) await expect(page.getByRole('dialog').getByText(own, { exact: true })).toBeVisible()
+  const trigger = page.getByRole('button', { name: from === 'manage' ? 'Unsubscribe · ' + target : 'Unsubscribe', exact: true })
   await trigger.press('Enter')
   await expect(unsubscribe(page)).toBeEnabled()
+  const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+  await expect(confirmation.getByText(own, { exact: true })).toBeVisible()
+  if (oversized) await expect(confirmation).not.toContainText('Our library')
+  else await expect(confirmation).toContainText('Our library')
   return trigger
+}
+
+test('a policy refresh during the removal lock wait preserves selection until explicit retry', async ({ page }) => {
+  await openSubscriptions(page, 'manage')
+  const box = page.getByRole('checkbox', { includeHidden: true })
+  await box.press('Space')
+  await page.getByRole('button', { name: 'Unsubscribe (1)' }).press('Enter')
+  const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+  const retry = confirmation.getByRole('button', { name: 'Retry' })
+  await holdEdits(page)
+  try {
+    await unsubscribe(page).press('Enter')
+    await expect.poll(() => page.evaluate(async key =>
+      (await navigator.locks.query()).pending?.filter(lock => lock.name === key).length, savedKey)).toBe(1)
+    await page.evaluate(() => dispatchEvent(new Event('checking-sources')))
+  } finally {
+    await page.evaluate(() => dispatchEvent(new Event('release-edits')))
+  }
+  await expect(confirmation.getByRole('alert')).toContainText('Could not load source')
+  await expect(confirmation.getByText(own, { exact: true })).toBeVisible()
+  await expect(retry).toBeFocused()
+  await expect(box).toBeChecked()
+  await page.evaluate(() => dispatchEvent(new Event('checked-sources')))
+  await expect(cards(page)).toHaveCount(2)
+  await expect(retry).toBeFocused()
+  expect(await page.evaluate(key => navigator.locks.request(key, () => localStorage.getItem(key)), savedKey))
+    .toBe(JSON.stringify([own]))
+  await retry.press('Enter')
+  await expect(confirmation).toHaveCount(0)
+  await expect(page.getByText('Subscription removed.')).toBeVisible()
+  await expect(addSource(page)).toBeFocused()
+  expect(await page.evaluate(key => [localStorage.getItem(key), localStorage.getItem('test-purchases')], savedKey))
+    .toEqual([null, null])
+})
+
+for (const stage of ['while selecting', 'before confirmation', 'during the edit lock wait', 'after a failed removal']) {
+  test('another tab removes the last subscription ' + stage, async ({ page, context }) => {
+    const queued = stage === 'during the edit lock wait'
+    if (stage === 'while selecting') {
+      await openSubscriptions(page, 'manage')
+      const box = page.getByRole('checkbox', { name: 'Select · Our library' })
+      await box.press('Space')
+      await expect(box).toBeChecked()
+      await expect(box).toBeFocused()
+    } else await openRemoval(page, 'manage')
+    const other = await context.newPage()
+    await other.goto('/config.json')
+    const failed = stage === 'after a failed removal'
+    await page.evaluate(({ key, failOnce }) => {
+      const remove = Storage.prototype.removeItem
+      Storage.prototype.removeItem = function (name) {
+        if (name === key && failOnce) {
+          failOnce = false
+          throw new DOMException('Storage unavailable', 'SecurityError')
+        }
+        if (name === key) sessionStorage.setItem('unexpected-remove', 'yes')
+        remove.call(this, name)
+      }
+    }, { key: savedKey, failOnce: failed })
+    if (failed) {
+      await unsubscribe(page).click()
+      const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+      await expect(confirmation.getByRole('alert')).toContainText('Could not save changes')
+      await expect(confirmation.getByRole('button', { name: 'Retry' })).toBeFocused()
+      expect(await page.evaluate(key => localStorage.getItem(key), savedKey)).toBe(JSON.stringify([own]))
+    }
+    if (queued) await holdEdits(page)
+    try {
+      if (queued) {
+        await unsubscribe(page).click()
+        await expect.poll(() => page.evaluate(async key =>
+          (await navigator.locks.query()).pending?.filter(lock => lock.name === key).length, savedKey)).toBe(1)
+      }
+      await other.evaluate(key => localStorage.removeItem(key), savedKey)
+      await expect(cards(page)).toHaveCount(1)
+    } finally {
+      if (queued) await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
+    }
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    const notice = page.getByRole('status').filter({ hasText: 'The list changed.' })
+    await expect(notice).toHaveText('The list changed.')
+    await expect(notice).toBeVisible()
+    await expect(addSource(page)).toBeFocused()
+    expect(await page.evaluate(key => navigator.locks.request(key, () =>
+      [localStorage.getItem(key), sessionStorage.getItem('unexpected-remove'), localStorage.getItem('test-purchases')]), savedKey))
+      .toEqual([null, null, null])
+    if (queued) await expect(notice).toHaveCount(0)
+    else {
+      await addSource(page).press('Enter')
+      await expect(address(page)).toBeFocused()
+      await expect(page.getByRole('dialog').getByRole('alert')).toHaveCount(0)
+    }
+  })
 }
 
 for (const from of ['manage', 'source'] as const) {
   test(from + ' lets Escape cancel a queued unsubscribe before the lock becomes available', async ({ page }) => {
-    const trigger = await openRemoval(page, from)
+    const trigger = await openRemoval(page, from, true)
     await holdEdits(page)
     try {
       await unsubscribe(page).click()
@@ -357,6 +889,12 @@ test('exploration keeps the selected preview through late failures, subscription
   await expect(cards(home)).toHaveText(['Main library','Our library'])
   await details.click()
   await expect(sheet.locator('.subscription')).toHaveAttribute('aria-pressed','true')
+  await subscribe.press('Enter')
+  const confirmation=page.getByRole('dialog',{name:'Unsubscribe?'})
+  await expect(confirmation.getByText(own,{exact:true})).toBeVisible()
+  expect(await confirmation.locator('.sheet-content').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+  await confirmation.getByRole('button',{name:'Cancel'}).press('Enter')
+  await expect(subscribe).toBeFocused()
   await preview.last().scrollIntoViewIfNeeded()
   const browse=sheet.getByRole('link',{name:'Browse albums'})
   await browse.click()
@@ -368,7 +906,7 @@ test('exploration keeps the selected preview through late failures, subscription
   await expect(preview).toHaveCount(8)
   await browse.click()
   await subscribed.click()
-  const confirmation=page.getByRole('dialog',{name:'Unsubscribe?'})
+  await expect(confirmation.getByText(own,{exact:true})).toBeVisible()
   await expect(confirmation.getByRole('button',{name:'Cancel'})).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(subscribed).toBeFocused()

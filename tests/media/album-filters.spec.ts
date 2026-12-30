@@ -312,6 +312,52 @@ test('hover and keyboard focus reveal the whole album name without moving the ca
 
 test.describe('phone filters', () => {
   test.use({ hasTouch: true })
+  test('localized lookups stay reachable and retire a superseded large search', async ({ page }) => {
+    const customTagKeys = Array.from({ length: 20000 }, (_, i) => '/g/Note' + i)
+    const sources = Array.from({ length: 25 }, (_, i) => ({
+      name: 'Studio ' + i, albums: [{ name: 'Print ' + i, customTagKeys: i ? [] : customTagKeys }],
+    }))
+    await serveCatalog(page, await catalogModule(sources))
+    await page.goto('/search')
+    await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
+    const panel = page.getByRole('dialog')
+    for (const [code, source, tag] of [
+      ['en', 'Find a source', 'Find a tag'], ['cn', '查找来源', '查找标签'],
+      ['tw', '尋找來源', '尋找標籤'], ['ja', 'ソースを探す', 'タグを探す'],
+    ]) {
+      await page.locator('.language select').selectOption(code)
+      await page.locator('.filter-trigger').tap()
+      const input = panel.getByRole('searchbox', { name: tag })
+      await expect(panel.getByRole('searchbox', { name: source })).toBeVisible()
+      await expect(input).toBeVisible()
+      for (const width of [320, 390, 1440]) {
+        await page.setViewportSize({ width, height: 844 })
+        expect(await panel.evaluate(el => el.querySelector('.sheet-content')!.scrollWidth <= el.clientWidth &&
+          [...el.querySelectorAll('.criteria :is(input[type=search], label, button, select)')].every(control => {
+            const box = control.getBoundingClientRect()
+            return box.height >= 44 && box.width >= 44
+          }))).toBe(true)
+      }
+      const options = panel.locator('option[value^="source:"]')
+      await expect(options).toHaveCount(24)
+      const before = await panel.evaluate(el => ({ nodes: el.querySelectorAll('*').length, time: performance.now() }))
+      await input.evaluate(async (el: HTMLInputElement) => {
+        for (const term of ['missing', 'note19999']) {
+          el.value = term
+          el.dispatchEvent(new InputEvent('input', { bubbles: true }))
+          await Promise.resolve()
+        }
+      })
+      await expect(options).toHaveText(['Note19999 · Studio 0'])
+      const elapsed = await page.evaluate(start => performance.now() - start, before.time)
+      console.log('20k tag lookup', code, { nodes: before.nodes, observedMs: elapsed })
+      await input.press('Escape')
+      await expect(options).toHaveCount(24)
+      await input.press('Escape')
+      await expect(panel).toHaveCount(0)
+    }
+  })
+
   test('four locales keep a single toolbar row, a reachable footer and a stationary page on cancellation', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 568 })
     const { trigger, titles } = await catalog(page)
@@ -356,4 +402,118 @@ test.describe('phone filters', () => {
       await expect(titles).toHaveCount(3)
     }
   })
+})
+
+test('local lookup pages sources and tags without changing the draft until explicit selection', async ({ page }) => {
+  const keys = Array.from({ length: 129 }, (_, i) => '/g/Dock:' + (i + 1))
+  const names = ['Twin', 'Twin', 'Studio A', ' Studio  A ']
+  const tags = {
+    '/g/Dock:1': { l10nName: { 0: 'Night sky' } },
+    '/g/Dock:2': { l10nName: { 0: ' Night   sky ' } },
+  }
+  const sources = Array.from({ length: 25 }, (_, i) => ({
+    name: names[i] ?? 'Harbor ' + (i + 1), tags: i === 24 ? tags : undefined,
+    albums: [{ name: 'Work ' + (i + 1), customTagKeys: i === 24 ? keys : [] }],
+  }))
+  await serveCatalog(page, await catalogModule(sources))
+  await page.setViewportSize({ width: 320, height: 700 })
+  await page.goto('/search')
+  await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
+  const panel = page.getByRole('dialog')
+  await page.locator('.filter-trigger').click()
+  const source = panel.getByRole('searchbox', { name: 'Find a source' })
+  const tag = panel.getByRole('searchbox', { name: 'Find a tag' })
+  const field = panel.getByRole('combobox', { name: 'Tag', exact: true })
+  const add = panel.getByRole('button', { name: 'Add tag' })
+  await expect(source).toBeVisible()
+  await expect(panel.getByRole('checkbox')).toHaveCount(24)
+  await expect(panel.getByRole('checkbox', { name: /Twin · k/ })).toHaveCount(2)
+  await expect(panel.getByRole('checkbox', { name: /Studio A · k/ })).toHaveCount(2)
+  const matches = field.getByRole('option', { name: /Night sky · Harbor 25 · source:k/ })
+  await expect(matches).toHaveCount(2)
+  await field.selectOption({ label: await matches.last().innerText() })
+  await expect(field).toHaveValue(/:\/g\/Dock:2$/)
+  await expect(panel.locator('p').filter({ hasText: /Night sky · Harbor 25 · source:k.*Dock:2$/ })).toBeVisible()
+  await field.selectOption('')
+  await panel.getByRole('button', { name: 'Sources · Next page' }).press('Enter')
+  const last = panel.getByRole('checkbox', { name: 'Harbor 25' })
+  await expect(last).not.toBeChecked()
+  await last.check()
+  await source.fill('twin')
+  await expect(panel.getByRole('checkbox')).toHaveCount(2)
+  await expect(panel.getByRole('button', { name: /Remove.*Harbor 25/ })).toBeVisible()
+  await source.press('Enter')
+  await expect(panel).toBeVisible()
+  await expect(field.locator('option')).toHaveCount(25)
+  for (let i = 0; i < 5; i++) await panel.getByRole('button', { name: 'Tag · Next page' }).click()
+  await expect(field.locator('option')).toHaveCount(10)
+  await tag.fill('ｄＯＣＫ:１２９')
+  await expect(field.locator('option')).toHaveCount(2)
+  await tag.press('Enter')
+  await expect(add).toBeDisabled()
+  await field.selectOption({ label: 'Dock:129 · Harbor 25' })
+  await tag.fill('no matches')
+  await expect(panel.getByText('No matches')).toBeVisible()
+  await expect(field.locator('option')).toHaveCount(2)
+  await expect(field).toHaveValue(/:\/g\/Dock:129$/)
+  await tag.press('Escape')
+  await expect(tag).toHaveValue('')
+  await expect(tag).toBeFocused()
+  await expect(field.locator('option')).toHaveCount(26)
+  await tag.fill('Dock:129')
+  await expect(field.locator('option')).toHaveCount(2)
+  await add.press('Enter')
+  await expect(field).toBeFocused()
+  await expect(panel.getByRole('button', { name: /Must include · Dock:129/ })).toBeVisible()
+  await panel.getByRole('button', { name: 'Apply' }).click()
+  await expect(page.locator('.album-grid .card-meta strong')).toHaveText(['Work 25'])
+  await page.locator('.album-grid a').click()
+  await expect(page.locator('.album-info h2')).toHaveText('Work 25')
+  await page.goBack()
+  await expect(page.locator('.album-grid .card-meta strong')).toHaveText(['Work 25'])
+  await page.locator('.filter-trigger').click()
+  await expect(source).toHaveValue('')
+  await expect(tag).toHaveValue('')
+  await expect(panel.getByRole('button', { name: /Must include · Dock:129/ })).toBeVisible()
+})
+
+test('a withdrawn publisher retires pending choices and both lookups at twelve, preserving removals', async ({ page }) => {
+  const sources = Array.from({ length: 13 }, (_, i) => ({
+    name: 'Gallery ' + i, albums: [{ name: 'View ' + i, customTagKeys: ['/g/Key:' + i] }],
+  }))
+  await serveCatalog(page, await catalogModule(sources, `
+    if (label !== 'Gallery 12') return view
+    progress({ ...view, partial: true })
+    await new Promise(resolve => addEventListener('retire', resolve, { once: true }))
+    throw Error('Withdrawn')
+  `))
+  await page.goto('/search')
+  await expect(page.locator('.album-grid a')).toHaveCount(13)
+  await page.locator('.filter-trigger').click()
+  const panel = page.getByRole('dialog')
+  await panel.getByRole('searchbox', { name: 'Find a source' }).fill('Gallery 12')
+  await panel.getByRole('checkbox').check()
+  const lookup = panel.getByRole('searchbox', { name: 'Find a tag' })
+  const field = panel.getByRole('combobox', { name: 'Tag', exact: true })
+  const add = panel.getByRole('button', { name: 'Add tag' })
+  await lookup.fill('Key:12')
+  await field.selectOption({ label: 'Key:12 · Gallery 12' })
+  await add.click()
+  await field.selectOption({ label: 'Key:12 · Gallery 12' })
+  await lookup.focus()
+  await page.evaluate(() => dispatchEvent(new Event('retire')))
+  await expect(panel.getByRole('searchbox')).toHaveCount(0)
+  await expect(panel.getByRole('checkbox')).toHaveCount(12)
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue('')
+  await expect(add).toBeDisabled()
+  await expect(panel).not.toContainText(/Gallery 12|Key:12/)
+  const missing = panel.getByRole('button', { name: /Unavailable/ })
+  await expect(missing).toHaveCount(2)
+  await missing.first().click()
+  await expect(panel.getByRole('checkbox').first()).toBeFocused()
+  await missing.click()
+  await expect(field).toBeFocused()
+  await panel.getByRole('button', { name: 'Apply' }).click()
+  await expect(page.locator('.album-grid a')).toHaveCount(12)
 })

@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { accountRevision } from '../account/browser'
+import { bindSubscriptionGrid, retainedSubscriptions } from '../app/connection'
 import { currentPolicy, loadSourceNames, pendingPolicy, sourceCatalogRevision } from '../app/runtime'
 import type { PublicationSource } from '../catalog/publications'
 import { currentPublication, readPublication } from '../catalog/snapshots'
@@ -16,6 +17,7 @@ interface Row<T> {
 interface Options<T> {
   select(names: readonly string[]): readonly string[]
   load(name: string, signal: AbortSignal, previous: T | undefined, progress: (value: T) => void): Promise<T>
+  activeSubscriptions?(): boolean
   partial?(value: T): boolean
   offlineRows?: ReadonlyMap<string, T>
 }
@@ -39,6 +41,7 @@ export function useDirectory<T extends PublicationSource | { source: Publication
   const list = computed(() => names.value.map(name => retained(name) ?? { name, loading: true } as Row<T>))
   const partial = computed(() => list.value.some(row => row.failed || row.data && options.partial?.(row.data)))
   const lifetime = new AbortController()
+  const subscriptionReads = new Map<Row<T>, AbortController>()
   let attempt: AbortController | undefined
   let retryInAttempt: ((name: string) => Promise<void>) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -112,8 +115,17 @@ export function useDirectory<T extends PublicationSource | { source: Publication
       let cursor = 0
       async function worker() {
         while (!signal.aborted && cursor < pending.length) {
-          const { name, data } = pending[cursor++]
-          const read = abortScope(90_000, signal)
+          const row = pending[cursor++]
+          const { name, data } = row
+          let detached: AbortController | undefined
+          if (options.activeSubscriptions) {
+            // A recommendation can leave the grid while queued. Even a
+            // re-add must start a new lookup, never the old row's request.
+            if (rows.value.get(name) !== row) continue
+            detached = new AbortController()
+            subscriptionReads.set(row, detached)
+          }
+          const read = abortScope(90_000, signal, detached?.signal)
           let latest = data
           try {
             const result = await readPublication(name, report => options.load(name, read.signal, data, value => {
@@ -130,7 +142,10 @@ export function useDirectory<T extends PublicationSource | { source: Publication
             if (!signal.aborted && rows.value.get(name)?.loading) {
               set({ name, data: isTransientRead(error) ? latest : undefined, failed: true })
             }
-          } finally { read.dispose() }
+          } finally {
+            read.dispose()
+            if (detached) subscriptionReads.delete(row)
+          }
         }
       }
       const workers = new Set<Promise<void>>()
@@ -167,6 +182,8 @@ export function useDirectory<T extends PublicationSource | { source: Publication
     }
   }
 
+  // Keep the offline notice visible so a partial list cannot pass for a
+  // complete or empty one. Reconnecting alone cannot confirm availability.
   function disconnect() {
     offline.value = true
     attempt?.abort()
@@ -178,16 +195,41 @@ export function useDirectory<T extends PublicationSource | { source: Publication
     if (failed.value || partial.value) void refresh()
   }
 
-  function invalidate() {
+  function subscriptionPaths(eligible: readonly string[], revised: boolean) {
+    if (!options.activeSubscriptions?.()) return
+    const selected = new Set(options.select(eligible))
+    if (!revised) {
+      // An unsubscribed recommendation remains permitted. Drop its row so
+      // subscribing again requires a fresh lookup without revoking access.
+      const kept = new Map([...rows.value].filter(([name]) => selected.has(name)))
+      if (kept.size !== rows.value.size) rows.value = kept
+      for (const [row, read] of subscriptionReads) if (!selected.has(row.name)) read.abort()
+      return
+    }
+    if (offline.value || !navigator.onLine || loading.value || failed.value || attempt?.signal.aborted) return
+    const paths = new Map<string, string>()
+    for (const [name, row] of rows.value) {
+      const source = row.data
+      if (row.loading || row.failed || !source || 'source' in source ||
+          source.sourceName !== name || !source.signedPath || !currentPublication(source)) return
+      if (selected.has(name)) paths.set(name, source.signedPath)
+    }
+    return paths
+  }
+
+  function invalidate(paths?: ReadonlyMap<string, string>) {
     attempt?.abort()
-    rows.value = new Map()
-    available.value = []
+    rows.value = paths ? new Map([...rows.value].filter(([name]) => paths.has(name))) : new Map()
+    if (!paths) available.value = []
     if (pendingPolicy.value) {
       loading.value = true
       failed.value = false
     } else void refresh('membership')
   }
-  watch([sourceCatalogRevision, accountRevision], invalidate, { flush: 'sync' })
+  watch(sourceCatalogRevision, revision => {
+    invalidate(options.activeSubscriptions && retainedSubscriptions(revision))
+  }, { flush: 'sync' })
+  watch(accountRevision, () => invalidate(), { flush: 'sync' })
   watch(currentPolicy, (next, previous) => {
     if (previous && !next) invalidate()
   }, { flush: 'sync' })
@@ -207,6 +249,7 @@ export function useDirectory<T extends PublicationSource | { source: Publication
   })
 
   onMounted(() => {
+    if (options.activeSubscriptions) bindSubscriptionGrid(subscriptionPaths, lifetime.signal)
     window.addEventListener('offline', disconnect, { signal: lifetime.signal })
     window.addEventListener('online', reconnect, { signal: lifetime.signal })
     if (offline.value && options.offlineRows?.size) {
