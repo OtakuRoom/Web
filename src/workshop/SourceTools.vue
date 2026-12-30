@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
 import { sharedSource, parseShare } from '../app/links'
 import { currentPolicy, loadSourceNames, type PublicationSource } from '../app/runtime'
 import {
@@ -21,7 +21,12 @@ const active = shallowRef<AbortController>()
 const pending = computed(() => !!active.value)
 type EditResult = SourceAddition['outcome'] | 'failure' | 'removed' | 'changed' | 'saved' | 'tooLong'
 const result = ref<EditResult>()
-const additions = ref<readonly SourceAddition[]>([])
+type Batch = {
+  counts: Record<SourceAddition['outcome'], number>
+  lines: Record<'invalid' | 'blocked' | 'storage', number[]>
+}
+const batch = shallowRef<Batch>()
+const hintId = useId()
 const selected = ref<string[]>([])
 const remove = ref<readonly string[]>()
 const sourceOrder = ref<HTMLElement>()
@@ -52,30 +57,41 @@ const subscriptions = computed(() => {
 })
 const failed = computed(() => result.value && !['added', 'removed', 'saved'].includes(result.value))
 const batchSummary = computed(() => {
-  const counts = { added: 0, duplicate: 0, invalid: 0, blocked: 0, storage: 0 }
-  for (const row of additions.value) counts[row.outcome]++
+  if (!batch.value) return ''
+  const { counts } = batch.value
   return [
     [counts.added, labels.value.batchAdded], [counts.duplicate, labels.value.batchDuplicate],
     [counts.invalid, labels.value.batchInvalid], [counts.blocked, labels.value.batchBlocked],
     [counts.storage, labels.value.batchStorage],
   ].filter(([count]) => count).map(([count, text]) => String(text).replace('{count}', String(count))).join(' · ')
 })
-const batchFailed = computed(() => !additions.value.some(row => row.outcome === 'added') ||
-  additions.value.some(row => row.outcome !== 'added' && row.outcome !== 'duplicate'))
+const batchHint = computed(() => {
+  if (!batch.value) return ''
+  const { counts, lines } = batch.value
+  const groups = [
+    ['invalid', labels.value.batchInvalid], ['blocked', labels.value.batchBlocked], ['storage', labels.value.batchStorage],
+  ] as const
+  const hints = groups.filter(([kind]) => counts[kind]).map(([kind, label]) => {
+    const numbers = lines[kind].join(labels.value.lineSeparator)
+    const more = counts[kind] > lines[kind].length
+    return label.replace('{count}', more ? labels.value.moreLines.replace('{lines}', numbers) : numbers)
+  })
+  return hints.length > 1 ? [labels.value.remainingLines, ...hints].join(' · ') : ''
+})
 let timer: ReturnType<typeof setTimeout> | undefined
 
 function cancelEdit() {
   active.value?.abort()
   active.value = undefined
   result.value = undefined
-  additions.value = []
+  batch.value = undefined
   remove.value = undefined
 }
 
 function open(panel: 'add' | 'manage') {
   clearTimeout(timer)
   result.value = undefined
-  additions.value = []
+  batch.value = undefined
   opened.value = panel
 }
 
@@ -86,28 +102,39 @@ function close() {
   selected.value = []
 }
 
-async function edit(write: (signal: AbortSignal) => Promise<EditResult | readonly SourceAddition[]>) {
+async function edit(write: (signal: AbortSignal) => Promise<EditResult | { rows: SourceAddition[]; lines: string[] }>) {
   if (pending.value || fixedSources.value) return
   clearTimeout(timer)
   const run = new AbortController()
   active.value = run
   result.value = undefined
-  additions.value = []
+  batch.value = undefined
   try {
     await loadSourceNames(run.signal, true)
     run.signal.throwIfAborted()
     let outcome = await write(run.signal)
     run.signal.throwIfAborted()
     if (typeof outcome !== 'string') {
-      if (outcome.length === 1) outcome = outcome[0].outcome
+      const { rows, lines } = outcome
+      if (rows.length === 1) outcome = rows[0].outcome
       else {
-        const rows = outcome
-        const unresolved = rows.filter(row => row.outcome !== 'added' && row.outcome !== 'duplicate')
-        if (!unresolved.length && rows.some(row => row.outcome === 'added')) {
+        const counts = { added: 0, duplicate: 0, invalid: 0, blocked: 0, storage: 0 }
+        const remaining: Batch['lines'] = { invalid: [], blocked: [], storage: [] }
+        const retry: string[] = []
+        // Number the lines left in the field, keeping unsaved aliases there without repeating addresses in the hint.
+        for (const [index, row] of rows.entries()) {
+          const kind = row.outcome
+          counts[kind]++
+          if (kind === 'added' || kind === 'duplicate') continue
+          retry.push(lines[index])
+          if (remaining[kind].length < 3) remaining[kind].push(retry.length)
+        }
+        if (retry.length) address.value = retry.join('\n')
+        else if (counts.added) {
           close()
-          timer = setTimeout(() => { additions.value = [] }, 3000)
-        } else if (unresolved.length) address.value = unresolved.map(row => row.input).join('\n')
-        additions.value = rows
+          timer = setTimeout(() => { batch.value = undefined }, 3000)
+        }
+        batch.value = { counts, lines: remaining }
         return
       }
     }
@@ -136,9 +163,10 @@ async function edit(write: (signal: AbortSignal) => Promise<EditResult | readonl
   }
 }
 function submit() {
+  if (pending.value || fixedSources.value) return
   if (address.value.length > 65536) {
     result.value = 'tooLong'
-    additions.value = []
+    batch.value = undefined
     return
   }
   const lines = address.value.split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean)
@@ -146,18 +174,53 @@ function submit() {
   // Check pasted addresses locally so typing cannot trigger a preview request.
   // Keep titled shares in Open Link so readers can check the destination before subscribing.
   const names = lines.map(line => line.length <= 4096 ? sharedSource(parseShare(line)) ?? line : line)
-  void edit(async signal => (await addSources(names, currentPolicy, 'Unknown', signal))
-    .map((row, index) => ({ ...row, input: lines[index] })))
+  void edit(async signal => ({ rows: await addSources(names, currentPolicy, 'Unknown', signal), lines }))
 }
+function fullyVisible(control: HTMLElement, panel: HTMLElement) {
+  const bounds = panel.getBoundingClientRect()
+  const { top, bottom } = control.getBoundingClientRect()
+  return top >= bounds.top && bottom <= bounds.bottom
+}
+
 async function reorder(name: string, delta: number, button: HTMLButtonElement) {
   if (pending.value || selected.value.length) return
   const index = visible.value.indexOf(name)
   const other = visible.value[index + delta]
-  if (!other || index < 0) return
+  const list = sourceOrder.value
+  const panel = list?.parentElement
+  if (!other || index < 0 || !list || !panel) return
+  // Save one adjacent move at a time so a stale list cannot overwrite another tab's edits.
   const pair = delta > 0 ? [name, other] : [other, name]
-  await edit(signal => moveSource(pair[0], pair[1], currentPolicy, signal))
-  await nextTick()
-  if (button.isConnected && document.activeElement === document.body) button.focus({ preventScroll: true })
+  let chosen: HTMLElement = button
+  let scrollTop: number | undefined = panel.scrollTop
+  const choose = ({ target }: FocusEvent) => {
+    // Restoring focus to the same keyed control must not erase a user's scroll.
+    if (!(target instanceof HTMLElement) || target === chosen) return
+    chosen = target
+    scrollTop = fullyVisible(chosen, panel) ? panel.scrollTop : undefined
+  }
+  const followTab = () => {
+    // Some browsers scroll a newly focused control into view after focusin.
+    if (scrollTop === undefined && document.activeElement === chosen && fullyVisible(chosen, panel)) {
+      scrollTop = panel.scrollTop
+    }
+  }
+  const move = edit(signal => moveSource(pair[0], pair[1], currentPolicy, signal))
+  const signal = active.value?.signal
+  if (!signal) return move
+  list.addEventListener('focusin', choose, { signal })
+  panel.addEventListener('scroll', followTab, { signal })
+  try {
+    await move
+    await nextTick()
+    if (!signal.aborted && sourceOrder.value === list && chosen.isConnected && list.contains(chosen) &&
+        document.activeElement === chosen && panel.scrollTop === scrollTop && !fullyVisible(chosen, panel)) {
+      chosen.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  } finally {
+    list.removeEventListener('focusin', choose)
+    panel.removeEventListener('scroll', followTab)
+  }
 }
 function askToRemove(names: readonly string[]) {
   if (pending.value || !names.length) return
@@ -184,9 +247,22 @@ function forget() {
     return removeSources(names, currentPolicy, signal)
   })
 }
-watch([saved, pending], ([names, busy]) => {
+watch([saved, pending], ([names, busy], [previous]) => {
   // The lock publishes our own edit before its promise settles.
-  if (busy) return
+  if (busy) {
+    if (names === previous || opened.value !== 'manage' || remove.value) return
+    // Moving a keyed row can blur the control chosen while waiting for the lock.
+    const focused = document.activeElement
+    const run = active.value
+    const list = sourceOrder.value
+    if (!(focused instanceof HTMLElement) || !list?.contains(focused)) return
+    void nextTick(() => {
+      if (active.value !== run || opened.value !== 'manage' || remove.value || sourceOrder.value !== list ||
+          !focused.isConnected || !list.contains(focused)) return
+      if (document.activeElement === document.body) focused.focus({ preventScroll: true })
+    })
+    return
+  }
   if (!names.length && opened.value === 'manage') {
     // A successful local removal already closed Manage. Its trigger is
     // gone on an external change, even before the user asks to confirm.
@@ -222,11 +298,13 @@ onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
     <form class="stack" @submit.prevent="submit">
       <label>{{ labels.address }}
         <textarea v-model="address" class="field source-input" rows="5" autofocus autocapitalize="off" autocomplete="off"
-                  :readonly="pending" spellcheck="false" placeholder="/ipns/…" @input="result = undefined; additions = []"/>
+                  :readonly="pending" :aria-describedby="batchHint ? hintId : undefined"
+                  spellcheck="false" placeholder="/ipns/…" @input="cancelEdit"/>
         <span class="muted">{{ labels.onePerLine }}</span>
       </label>
       <p v-if="result && failed" class="danger" role="alert">{{ labels[result] }}</p>
-      <p v-if="batchSummary" :class="{ danger: batchFailed }" :role="batchFailed ? 'alert' : 'status'">{{ batchSummary }}</p>
+      <p v-if="batchSummary" class="danger" role="alert">{{ batchSummary }}</p>
+      <p v-if="batchHint" :id="hintId">{{ batchHint }}</p>
       <p class="muted">{{ labels.local }}</p>
       <button type="submit" class="button primary" data-intent="commit-add-source" :disabled="!address.trim()" :aria-disabled="pending">
         <span v-if="pending" class="spinner" />{{ t.add }}
@@ -258,10 +336,12 @@ onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
                 :disabled="selected.length > 0" :aria-disabled="pending" class="icon-button danger" @click="askToRemove([id])"><Icon name="trash" :size="20" /></button>
       </div>
     </div>
-    <p v-if="result && !remove" :role="failed ? 'alert' : 'status'" :class="{ danger: failed }">{{ labels[result] }}</p>
     <template #actions>
+      <p v-if="pending && !remove" class="row manage-feedback" role="status"><span class="spinner" />{{ t.loading }}</p>
+      <p v-else-if="result && !remove" class="manage-feedback" :role="failed ? 'alert' : 'status'"
+         :class="{ danger: failed }">{{ labels[result] }}</p>
       <button v-if="selected.length" class="button danger" :aria-disabled="pending" @click="askToRemove(selected)">{{ t.unsubscribe }} ({{ selected.length }})</button>
-      <button ref="doneButton" class="button primary" @click="close">{{ labels.done }}</button>
+      <button ref="doneButton" class="button primary" :disabled="pending" @click="!pending && close()">{{ labels.done }}</button>
     </template>
   </Sheet>
   <Sheet v-if="remove" :title="labels.remove" @close="cancelEdit">
@@ -287,6 +367,8 @@ onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
 .field { margin-top: 8px }
 .source-input { width: 100%; resize: vertical }
 .selection { flex-wrap: wrap }
+.manage-feedback { flex: 1 1 11rem; min-width: 0 }
+.source-order { overflow-anchor: none }
 .ordered { min-height: 56px; gap: 0 }
 .ordered label { flex: 1; min-height: 44px; padding-block: 6px }
 .ordered input { flex: none }

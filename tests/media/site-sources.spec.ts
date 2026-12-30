@@ -156,6 +156,15 @@ test('adds multiple source links in order and retains only invalid or blocked in
   await expect(page.getByRole('alert')).toContainText('Invalid: 1')
   await expect(page.getByRole('alert')).toContainText('Not allowed: 1')
   await expect(input).toHaveValue([invalid, blocked].join('\n'))
+  const hint = 'Remaining line numbers · Invalid: 1 · Not allowed: 2'
+  await expect(page.getByText(hint, { exact: true })).toBeVisible()
+  await expect(input).toHaveAccessibleDescription(hint)
+  await input.focus()
+  await input.dispatchEvent('compositionstart')
+  await input.dispatchEvent('input', { isComposing: true, data: '字' })
+  await expect(input).not.toHaveAttribute('aria-describedby')
+  await expect(page.getByText(hint)).toHaveCount(0)
+  await input.dispatchEvent('compositionend')
   await expect(cards(page)).toHaveCount(3)
   expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)).toEqual([own, extra])
   expect(await page.evaluate(() => [sessionStorage.getItem('outside'), localStorage.getItem('test-purchases')])).toEqual([null, null])
@@ -184,14 +193,39 @@ test('a quota failure keeps only unresolved source inputs for an explicit retry'
   await submit(page).click()
   await expect(page.getByRole('alert')).toHaveText('Already listed or repeated: 2 · Invalid: 1 · Not allowed: 1 · Not saved: 3')
   await expect(input).toHaveValue(unresolved.join('\n'))
+  await expect(input).toHaveAccessibleDescription('Remaining line numbers · Invalid: 2 · Not allowed: 1 · Not saved: 3, 4, 5')
   const saved = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)
   expect(await saved()).toEqual([listed])
   await expect(cards(page)).toHaveCount(2)
   await input.fill(eligible.join('\n'))
+  await expect(input).not.toHaveAttribute('aria-describedby')
   await submit(page).click()
   await expect(page.getByText('Added: 2 · Already listed or repeated: 1')).toBeVisible()
   expect(await saved()).toEqual([listed, own, extra])
   expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+})
+
+test('mixed errors show at most three line numbers per reason and keep every line for editing', async ({ page, context }) => {
+  await prepare(context, {})
+  await page.goto('/')
+  await addSource(page).click()
+  const input = address(page)
+  const invalid = ['one', 'two', 'three', 'four']
+  const remaining = [invalid[0], blocked, ...invalid.slice(1)].join('\n')
+  await input.fill(['', official, '  ' + remaining + '  '].join('\n'))
+  await submit(page).click()
+  await expect(input).toHaveValue(remaining)
+  await expect(input).toHaveAccessibleDescription('Remaining line numbers · Invalid: 1, 3, 4 and more · Not allowed: 2')
+  await input.fill(invalid.join('\n'))
+  await submit(page).click()
+  await expect(page.getByRole('alert')).toHaveText('Invalid: 4')
+  await expect(input).not.toHaveAttribute('aria-describedby')
+  const duplicates = [official, '', ' /ipns/' + official].join('\n')
+  await input.fill(duplicates)
+  await submit(page).click()
+  await expect(page.getByRole('alert')).toHaveText('Already listed or repeated: 2')
+  await expect(input).toHaveValue(duplicates)
+  await expect(input).not.toHaveAttribute('aria-describedby')
 })
 
 test('reopening Add starts with an empty form and no prior batch summary', async ({ page, context }) => {
@@ -200,12 +234,14 @@ test('reopening Add starts with an empty form and no prior batch summary', async
   await addSource(page).click()
   await address(page).fill([own, official].join('\n'))
   await submit(page).click()
-  await expect(page.getByText('Added: 1 · Already listed or repeated: 1')).toBeVisible()
+  const summary = 'Added: 1 · Already listed or repeated: 1'
+  await expect(page.getByText(summary, { exact: true })).toBeVisible()
   await addSource(page).click()
   await expect(address(page)).toBeFocused()
   await expect(address(page)).toHaveValue('')
   // Polling would let the previous success timer hide a stale message.
   expect(await page.getByRole('dialog').getByRole('status').count()).toBe(0)
+  expect(await page.getByRole('dialog').getByText(summary, { exact: true }).count()).toBe(0)
 })
 
 test('rejects an oversized batch without saving its valid prefix or discarding input', async ({ page, context }) => {
@@ -1277,6 +1313,147 @@ test('Back in history reveals the selected visit even when it moved within a lon
   await expect(link).toBeInViewport()
   expect(await attempted()).toEqual([1,null])
 })
+
+test('Done cannot discard a queued move but the close button can cancel it', async ({ page, context }) => {
+  await prepare(context, {})
+  await page.setViewportSize({ width: 320, height: 375 })
+  const initial = [own, await sourceName()]
+  await page.addInitScript(({ key, initial }) => localStorage.setItem(key, JSON.stringify(initial)), { key: savedKey, initial })
+  await page.goto('/')
+  await manage(page).click()
+  const dialog = page.getByRole('dialog')
+  const done = dialog.getByRole('button', { name: 'Done' })
+  await holdEdits(page)
+  try {
+    await dialog.getByRole('button', { name: 'Move down · Our library' }).press('Enter')
+    await expect.poll(() => page.evaluate(async key =>
+      (await navigator.locks.query()).pending?.filter(lock => lock.name === key).length, savedKey)).toBe(1)
+    await expect(done).toHaveJSProperty('disabled', true)
+    await done.dispatchEvent('click')
+    await expect(dialog.getByRole('status')).toHaveText('Loading')
+    await expect(dialog.getByRole('status')).toBeInViewport({ ratio: 1 })
+    await dialog.getByRole('button', { name: 'Close' }).click()
+    await expect(dialog).toHaveCount(0)
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
+  }
+  expect(await page.evaluate(key => navigator.locks.request(key, () => localStorage.getItem(key)), savedKey))
+    .toBe(JSON.stringify(initial))
+  await expect(manage(page)).toBeFocused()
+})
+
+test('a long list keeps the save error and the result of retrying a move in view', async ({ page, context }) => {
+  await prepare(context, {})
+  await page.setViewportSize({ width: 320, height: 375 })
+  const [first, ...rest] = await Promise.all(Array.from({ length: 17 }, sourceName))
+  const initial = [first, own, ...rest]
+  await page.addInitScript(({ key, initial }) => {
+    localStorage.setItem(key, JSON.stringify(initial))
+    const write = Storage.prototype.setItem
+    Storage.prototype.setItem = function (name, value) {
+      if (name !== key) return write.call(this, name, value)
+      Storage.prototype.setItem = write
+      throw new DOMException('Full', 'QuotaExceededError')
+    }
+  }, { key: savedKey, initial })
+  await page.goto('/')
+  await expect(cards(page)).toHaveCount(initial.length + 1)
+  await manage(page).click()
+  const dialog = page.getByRole('dialog')
+  const up = dialog.getByRole('button', { name: 'Move up · Our library' })
+  const done = dialog.getByRole('button', { name: 'Done' })
+  const saved = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)
+  await up.evaluate(el => el.scrollIntoView({ block: 'start' }))
+  await up.press('Enter')
+  await expect(dialog.getByRole('alert')).toContainText('Could not save changes')
+  await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 })
+  await expect(done).toBeInViewport({ ratio: 1 })
+  await expect(up).toBeFocused()
+  expect(await saved()).toEqual(initial)
+  await up.press('Enter')
+  await expect(dialog.getByRole('status')).toHaveText('Order saved.')
+  await expect(dialog.getByRole('status')).toBeInViewport({ ratio: 1 })
+  await expect(up).toBeFocused()
+  await expect(up).toBeDisabled()
+  await expect(up).toBeInViewport({ ratio: 1 })
+  expect(await saved()).toEqual([own, first, ...rest])
+
+  // A later scroll takes precedence over following the moving row.
+  const last = dialog.getByRole('checkbox').last()
+  await holdEdits(page)
+  try {
+    await dialog.getByRole('button', { name: 'Move down · Our library' }).press('Enter')
+    await expect(dialog.getByRole('status')).toHaveText('Loading')
+    await last.scrollIntoViewIfNeeded()
+    await expect(last).toBeInViewport()
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
+  }
+  await expect(dialog.getByRole('status')).toHaveText('Order saved.')
+  await expect(last).toBeInViewport()
+  await done.click()
+  await expect(dialog).toHaveCount(0)
+  expect(await saved()).toEqual(initial)
+  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+})
+
+for (const [mode, suffix] of [
+  ['initial', ''], ['wheel', ' and subsequent scrolling'], ['edge', ' at the top edge'], ['small', ' after a small wheel scroll'],
+]) {
+  test('a queued move respects Tab focus' + suffix, async ({ page, context }) => {
+    await prepare(context, {})
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const [first, ...rest] = await Promise.all(Array.from({ length: 17 }, sourceName))
+    const initial = [first, own, ...rest]
+    await page.addInitScript(({ key, initial }) => {
+      localStorage.setItem(key, JSON.stringify(initial))
+      const write = Storage.prototype.setItem
+      Storage.prototype.setItem = function (name, value) {
+        if (name === key) Reflect.set(window, 'orderWrites', (Reflect.get(window, 'orderWrites') ?? 0) + 1)
+        return write.call(this, name, value)
+      }
+    }, { key: savedKey, initial })
+    await page.goto('/')
+    await expect(cards(page)).toHaveCount(initial.length + 1)
+    await manage(page).click()
+    const dialog = page.getByRole('dialog')
+    const down = dialog.getByRole('button', { name: 'Move down · Our library' })
+    const chosen = await down.evaluateHandle(el => el)
+    const panel = dialog.locator('.sheet-content')
+    const top = () => panel.evaluate(el => el.scrollTop)
+    if (mode === 'edge' || mode === 'small') await down.evaluate(el => el.parentElement!.scrollIntoView({ block: 'start' }))
+    let position = await top()
+    await holdEdits(page)
+    try {
+      await dialog.getByRole('button', { name: 'Move up · Our library' }).press('Enter')
+      await expect(dialog.getByRole('status')).toHaveText('Loading')
+      await page.keyboard.press('Tab')
+      await expect(down).toBeFocused()
+      if (mode === 'edge') await expect(down).toBeInViewport({ ratio: 1 })
+      if (mode === 'wheel') {
+        await panel.hover()
+        await page.mouse.wheel(0, 360)
+        await expect.poll(top).toBeGreaterThan(position)
+        position = await top()
+      }
+      if (mode === 'small') {
+        await panel.hover()
+        await page.mouse.wheel(0, -24)
+        await expect.poll(top).toBeLessThan(position)
+        position = await top()
+        await expect(down).toBeInViewport({ ratio: 1 })
+      }
+    } finally {
+      await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
+    }
+    await expect(dialog.getByRole('status')).toHaveText('Order saved.')
+    expect(await chosen.evaluate(el => el === document.activeElement)).toBe(true)
+    if (mode === 'edge') await expect(down).toBeInViewport({ ratio: 1 })
+    else expect(Math.abs(await top() - position)).toBeLessThanOrEqual(1)
+    expect(await page.evaluate(key => [Reflect.get(window, 'orderWrites'), JSON.parse(localStorage.getItem(key)!)], savedKey))
+      .toEqual([1, [own, first, ...rest]])
+  })
+}
 
 test('ordering subscriptions keeps the official shelf, hidden entries and current catalog',async({page,context})=>{
   await prepare(context,{},[own],false,'cn')

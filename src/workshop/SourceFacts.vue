@@ -11,6 +11,7 @@ const props = defineProps<{ source: PublicationSource; showTags?: boolean }>()
 const format = computed(() => new Intl.NumberFormat(languageTag.value, { notation: 'compact', maximumFractionDigits: 1 }))
 const date = computed(() => publicationDate(props.source.publishedTimestamp))
 const size = computed(() => fileSize(props.source.sizeBytes))
+// Source tags describe the collection. Each album has its own classifications.
 const tags = computed(() => props.source.tagIds.map(systemLabel).filter(Boolean).join(' · '))
 </script>
 
