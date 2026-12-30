@@ -181,10 +181,14 @@ async function reorder(name: string, delta: number, button: HTMLButtonElement) {
   const index = visible.value.indexOf(name)
   const other = visible.value[index + delta]
   if (!other || index < 0) return
+  // Save one adjacent move at a time so a stale list cannot overwrite another tab's edits.
   const pair = delta > 0 ? [name, other] : [other, name]
+  const panel = sourceOrder.value?.parentElement
+  const scrollTop = panel?.scrollTop
   await edit(signal => moveSource(pair[0], pair[1], currentPolicy, signal))
   await nextTick()
-  if (button.isConnected && document.activeElement === document.body) button.focus({ preventScroll: true })
+  if (!button.isConnected || panel?.scrollTop !== scrollTop) return
+  if (document.activeElement === button) button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 function askToRemove(names: readonly string[]) {
   if (pending.value || !names.length) return
@@ -211,9 +215,20 @@ function forget() {
     return removeSources(names, currentPolicy, signal)
   })
 }
-watch([saved, pending], ([names, busy]) => {
+watch([saved, pending], ([names, busy], [previous]) => {
   // The lock publishes our own edit before its promise settles.
-  if (busy) return
+  if (busy) {
+    if (names === previous || opened.value !== 'manage' || remove.value) return
+    // Moving a keyed row can blur the control chosen while waiting for the lock.
+    const focused = document.activeElement
+    const run = active.value
+    if (!(focused instanceof HTMLElement) || !sourceOrder.value?.contains(focused)) return
+    void nextTick(() => {
+      if (active.value === run && opened.value === 'manage' && !remove.value && document.activeElement === document.body &&
+          focused.isConnected && sourceOrder.value?.contains(focused)) focused.focus({ preventScroll: true })
+    })
+    return
+  }
   if (!names.length && opened.value === 'manage') {
     // A successful local removal already closed Manage. Its trigger is
     // gone on an external change, even before the user asks to confirm.
@@ -287,10 +302,12 @@ onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
                 :disabled="selected.length > 0" :aria-disabled="pending" class="icon-button danger" @click="askToRemove([id])"><Icon name="trash" :size="20" /></button>
       </div>
     </div>
-    <p v-if="result && !remove" :role="failed ? 'alert' : 'status'" :class="{ danger: failed }">{{ labels[result] }}</p>
     <template #actions>
+      <p v-if="pending && !remove" class="row manage-feedback" role="status"><span class="spinner" />{{ t.loading }}</p>
+      <p v-else-if="result && !remove" class="manage-feedback" :role="failed ? 'alert' : 'status'"
+         :class="{ danger: failed }">{{ labels[result] }}</p>
       <button v-if="selected.length" class="button danger" :aria-disabled="pending" @click="askToRemove(selected)">{{ t.unsubscribe }} ({{ selected.length }})</button>
-      <button ref="doneButton" class="button primary" @click="close">{{ labels.done }}</button>
+      <button ref="doneButton" class="button primary" :disabled="pending" @click="!pending && close()">{{ labels.done }}</button>
     </template>
   </Sheet>
   <Sheet v-if="remove" :title="labels.remove" @close="cancelEdit">
@@ -316,6 +333,8 @@ onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
 .field { margin-top: 8px }
 .source-input { width: 100%; resize: vertical }
 .selection { flex-wrap: wrap }
+.manage-feedback { flex: 1 1 11rem; min-width: 0 }
+.source-order { overflow-anchor: none }
 .ordered { min-height: 56px; gap: 0 }
 .ordered label { flex: 1; min-height: 44px; padding-block: 6px }
 .ordered input { flex: none }

@@ -1312,6 +1312,135 @@ test('Back in history reveals the selected visit even when it moved within a lon
   expect(await attempted()).toEqual([1,null])
 })
 
+test('Done cannot discard a queued move but the close button can cancel it', async ({ page, context }) => {
+  await prepare(context, {})
+  await page.setViewportSize({ width: 320, height: 375 })
+  const initial = [own, await sourceName()]
+  await page.addInitScript(({ key, initial }) => localStorage.setItem(key, JSON.stringify(initial)), { key: savedKey, initial })
+  await page.goto('/')
+  await manage(page).click()
+  const dialog = page.getByRole('dialog')
+  const done = dialog.getByRole('button', { name: 'Done' })
+  await holdEdits(page)
+  try {
+    await dialog.getByRole('button', { name: 'Move down · Our library' }).press('Enter')
+    await expect.poll(() => page.evaluate(async key =>
+      (await navigator.locks.query()).pending?.filter(lock => lock.name === key).length, savedKey)).toBe(1)
+    await expect(done).toHaveJSProperty('disabled', true)
+    await done.dispatchEvent('click')
+    await expect(dialog.getByRole('status')).toHaveText('Loading')
+    await expect(dialog.getByRole('status')).toBeInViewport({ ratio: 1 })
+    await dialog.getByRole('button', { name: 'Close' }).click()
+    await expect(dialog).toHaveCount(0)
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
+  }
+  expect(await page.evaluate(key => navigator.locks.request(key, () => localStorage.getItem(key)), savedKey))
+    .toBe(JSON.stringify(initial))
+  await expect(manage(page)).toBeFocused()
+})
+
+test('a long list keeps the save error and the result of retrying a move in view', async ({ page, context }) => {
+  await prepare(context, {})
+  await page.setViewportSize({ width: 320, height: 375 })
+  const [first, ...rest] = await Promise.all(Array.from({ length: 17 }, sourceName))
+  const initial = [first, own, ...rest]
+  await page.addInitScript(({ key, initial }) => {
+    localStorage.setItem(key, JSON.stringify(initial))
+    const write = Storage.prototype.setItem
+    Storage.prototype.setItem = function (name, value) {
+      if (name !== key) return write.call(this, name, value)
+      Storage.prototype.setItem = write
+      throw new DOMException('Full', 'QuotaExceededError')
+    }
+  }, { key: savedKey, initial })
+  await page.goto('/')
+  await expect(cards(page)).toHaveCount(initial.length + 1)
+  await manage(page).click()
+  const dialog = page.getByRole('dialog')
+  const up = dialog.getByRole('button', { name: 'Move up · Our library' })
+  const done = dialog.getByRole('button', { name: 'Done' })
+  const saved = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)
+  await up.evaluate(el => el.scrollIntoView({ block: 'start' }))
+  await up.press('Enter')
+  await expect(dialog.getByRole('alert')).toContainText('Could not save changes')
+  await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 })
+  await expect(done).toBeInViewport({ ratio: 1 })
+  await expect(up).toBeFocused()
+  expect(await saved()).toEqual(initial)
+  await up.press('Enter')
+  await expect(dialog.getByRole('status')).toHaveText('Order saved.')
+  await expect(dialog.getByRole('status')).toBeInViewport({ ratio: 1 })
+  await expect(up).toBeFocused()
+  await expect(up).toBeDisabled()
+  await expect(up).toBeInViewport({ ratio: 1 })
+  expect(await saved()).toEqual([own, first, ...rest])
+
+  // A later scroll takes precedence over following the moving row.
+  const last = dialog.getByRole('checkbox').last()
+  await holdEdits(page)
+  try {
+    await dialog.getByRole('button', { name: 'Move down · Our library' }).press('Enter')
+    await expect(dialog.getByRole('status')).toHaveText('Loading')
+    await last.scrollIntoViewIfNeeded()
+    await expect(last).toBeInViewport()
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
+  }
+  await expect(dialog.getByRole('status')).toHaveText('Order saved.')
+  await expect(last).toBeInViewport()
+  await done.click()
+  await expect(dialog).toHaveCount(0)
+  expect(await saved()).toEqual(initial)
+  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+})
+
+for (const wheel of [false, true]) {
+  test('a queued move respects Tab focus' + (wheel ? ' and subsequent scrolling' : ''), async ({ page, context }) => {
+    await prepare(context, {})
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const [first, ...rest] = await Promise.all(Array.from({ length: 17 }, sourceName))
+    const initial = [first, own, ...rest]
+    await page.addInitScript(({ key, initial }) => {
+      localStorage.setItem(key, JSON.stringify(initial))
+      const write = Storage.prototype.setItem
+      Storage.prototype.setItem = function (name, value) {
+        if (name === key) Reflect.set(window, 'orderWrites', (Reflect.get(window, 'orderWrites') ?? 0) + 1)
+        return write.call(this, name, value)
+      }
+    }, { key: savedKey, initial })
+    await page.goto('/')
+    await expect(cards(page)).toHaveCount(initial.length + 1)
+    await manage(page).click()
+    const dialog = page.getByRole('dialog')
+    const down = dialog.getByRole('button', { name: 'Move down · Our library' })
+    const chosen = await down.evaluateHandle(el => el)
+    const panel = dialog.locator('.sheet-content')
+    const top = () => panel.evaluate(el => el.scrollTop)
+    let position = await top()
+    await holdEdits(page)
+    try {
+      await dialog.getByRole('button', { name: 'Move up · Our library' }).press('Enter')
+      await expect(dialog.getByRole('status')).toHaveText('Loading')
+      await page.keyboard.press('Tab')
+      await expect(down).toBeFocused()
+      if (wheel) {
+        await panel.hover()
+        await page.mouse.wheel(0, 360)
+        await expect.poll(top).toBeGreaterThan(position)
+        position = await top()
+      }
+    } finally {
+      await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
+    }
+    await expect(dialog.getByRole('status')).toHaveText('Order saved.')
+    expect(await chosen.evaluate(el => el === document.activeElement)).toBe(true)
+    expect(Math.abs(await top() - position)).toBeLessThanOrEqual(1)
+    expect(await page.evaluate(key => [Reflect.get(window, 'orderWrites'), JSON.parse(localStorage.getItem(key)!)], savedKey))
+      .toEqual([1, [own, first, ...rest]])
+  })
+}
+
 test('ordering subscriptions keeps the official shelf, hidden entries and current catalog',async({page,context})=>{
   await prepare(context,{},[own],false,'cn')
   const other = await sourceName()
