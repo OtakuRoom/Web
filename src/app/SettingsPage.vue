@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { t, locale, localeOptions, useLabels } from '../locales'
+import { t, locale, localeOptions, languageUnsaved, useLabels } from '../locales'
 import Icon from '../ui/Icon.vue'
 import CoverControls from './CoverControls.vue'
 import { appearance, theme, themes } from './preferences'
@@ -51,6 +51,7 @@ const help = useLabels({
           <option v-for="(name, key) in localeOptions" :key="key" :value="key">{{ name }}</option>
         </select>
       </label>
+      <p v-if="languageUnsaved" class="danger" role="status">{{ t.languageUnsaved }}</p>
       <label class="list-row">
         <Icon :name="theme === 'dark' ? 'moon' : 'sun'" /><span>{{ appearance.theme }}</span>
         <select v-model="theme" :aria-label="appearance.theme">
