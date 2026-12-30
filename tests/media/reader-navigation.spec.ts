@@ -236,7 +236,7 @@ test.describe('long reader navigation', () => {
   test('keeps keyboard focus usable when the reader directory disappears', async ({ page }) => {
     await open(page, [240, 240, 240])
     const sidebar = page.locator('.reader-aside')
-    const listButton = page.locator('.reader-adjust button').first()
+    const listButton = page.locator('.reader-counter')
     const reader = page.locator('.scene-reader')
     const item = sidebar.getByRole('button', { name: '第 2 页', exact: true })
 
@@ -245,6 +245,7 @@ test.describe('long reader navigation', () => {
     await page.setViewportSize({ width: 390, height: 844 })
     await expect(sidebar).toHaveCount(0)
     await expect(listButton).toBeVisible()
+    await expect(listButton).toHaveAttribute('aria-haspopup', 'dialog')
     await expect(listButton).toBeFocused()
     await displayed(page, 1)
 
