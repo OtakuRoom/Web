@@ -63,7 +63,7 @@ test('a delayed first directory cannot block the fifth, and recovery only reads 
   expect(await purchases(page)).toBe(0)
 })
 
-test('retrying one source does not restart another in-flight source', async ({ page }) => {
+async function delayedSources(page: Page) {
   const module = await catalogModule(['failed', 'waiting', 'ready'].map(name => ({ name, albums: [name] })))
   const body = module.replace('loadSourceSummary=async address=>directory(address).source', `loadSourceSummary=async (address,signal)=>{
     const {source}=directory(address), label=source.name
@@ -72,6 +72,7 @@ test('retrying one source does not restart another in-flight source', async ({ p
     log.peak=Math.max(++log.running,log.peak)
     try {
       if (label==='failed' && log.calls[label]===1) throw Error('Synthetic unavailable source')
+      if (label==='failed') await new Promise(resolve=>window.releaseRetry=resolve)
       if (label==='waiting') await new Promise((resolve,reject)=>{
         const abort=()=>{log.aborted++;reject(signal.reason)}
         window.releaseWaitingSource=()=>{signal.removeEventListener('abort',abort);resolve()}
@@ -82,6 +83,10 @@ test('retrying one source does not restart another in-flight source', async ({ p
     } finally { --log.running }
   }`)
   await serveCatalog(page, body)
+}
+
+test('retrying one source does not restart another in-flight source', async ({ page }) => {
+  await delayedSources(page)
   await page.setViewportSize(phone)
   await page.goto('/')
   const grid = page.locator('.source-grid')
@@ -91,6 +96,7 @@ test('retrying one source does not restart another in-flight source', async ({ p
   await page.waitForFunction(() => typeof Reflect.get(window, 'releaseWaitingSource') === 'function')
   const ready = await grid.getByRole('link', { name: 'ready' }).elementHandle()
   await retry.click()
+  await release(page, 'releaseRetry')
   await expect(grid.locator('a')).toHaveText(['failed', 'ready'])
   const during = await page.evaluate(() => Reflect.get(window, 'sourceRetryLog'))
   expect(during.calls).toEqual({ failed: 2, waiting: 1, ready: 1 })
@@ -99,6 +105,134 @@ test('retrying one source does not restart another in-flight source', async ({ p
   expect(await ready?.evaluate(node => node.isConnected)).toBe(true)
   await release(page, 'releaseWaitingSource')
   await expect(grid.locator('a')).toHaveText(['failed', 'waiting', 'ready'])
+  expect(await purchases(page)).toBe(0)
+})
+
+for (const [path, move] of [['/', false], ['/', true], ['/explore', true]] as const) {
+  test('keyboard retry preserves focus on ' + path + (move ? ' after switching rows' : ' until Tab'), async ({ page }) => {
+    await delayedSources(page)
+    await page.setViewportSize({ width: 390, height: 510 })
+    await page.goto(path)
+    const rows = page.locator('.source-grid > li, .source-list > li')
+    const row = rows.first()
+    const retry = row.getByRole('button', { name: 'Retry', exact: true })
+    const target = path === '/' ? 'a' : '.details'
+    const ready = rows.last().locator(target)
+    await expect(ready).toContainText('ready')
+    await retry.focus()
+    if (path === '/') await page.evaluate(() => scrollTo(0, 20))
+    const before = await page.evaluate(() => scrollY)
+    await page.keyboard.press('Enter')
+    await expect(row).toBeFocused()
+    expect(await page.evaluate(() => scrollY)).toBe(before)
+    await expect(page.getByRole('status').filter({ hasText: 'Loading sources' })).toBeAttached()
+    expect(await row.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none')).toBe(true)
+    if (move) {
+      await page.keyboard.press('Tab')
+      await expect(ready).toBeFocused()
+    }
+    const top = await page.evaluate(() => scrollY)
+    if (move && path === '/') expect(top).toBeGreaterThan(before)
+    await release(page, 'releaseRetry')
+    await expect(row.locator(target)).toContainText('failed')
+    await expect(page.getByRole('status').filter({ hasText: 'Loading sources' })).toHaveCount(0)
+    await expect(move ? ready : row).toBeFocused()
+    expect(await page.evaluate(() => scrollY)).toBe(top)
+    if (!move) await page.keyboard.press('Tab')
+    await release(page, 'releaseWaitingSource')
+    await expect(rows.nth(1).locator(target)).toContainText('waiting')
+    await expect(move ? ready : row.locator(target)).toBeFocused()
+    if (move) expect(await page.evaluate(() => scrollY)).toBe(top)
+    expect(await page.evaluate(() => Reflect.get(window, 'sourceRetryLog').calls)).toEqual({ failed: 2, waiting: 1, ready: 1 })
+    await expect(page).toHaveURL(path)
+    expect(await purchases(page)).toBe(0)
+  })
+}
+
+test('a saved subscription survives a cold failure without restoring old source details', async ({ page, context }) => {
+  const body = fixtureModule
+    .replace('isProductionReading=()=>false', 'isProductionReading=()=>true')
+    .replace('currentPolicy={__v_isRef:true,value:undefined}', `currentPolicy={__v_isRef:true,value:{
+      official:[], great:[], blockedViewAndAdd:sessionStorage.blocked?[name]:[], blockedAdd:[], regionAccessPolicies:[]
+    }}`)
+    .replace('previewSourceNames=()=>[name],loadSourceNames=async()=>[name]', `previewSourceNames=group=>buildCatalog(currentPolicy.value,'Unknown')[group ?? 'all'],
+      loadSourceNames=async()=>previewSourceNames()`)
+    .replace('loadSourceSummary=async()=>source', `loadSourceSummary=async()=>{
+      if (sessionStorage.failed) {
+        delete sessionStorage.failed
+        throw Error('Source unavailable')
+      }
+      if (window.delayRefresh) await new Promise(resolve=>window.finishRefresh=resolve)
+      return window.recovered ? {...source,name:'New title',signedPath:'/ipfs/${fixtureCid('updated source')}'} : source
+    }`) + `
+      import {buildCatalog} from '/src/catalog/subscriptions.ts'
+    `
+  await serveCatalog(page, body)
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto('/')
+  await page.evaluate(id => localStorage.setItem('otakuroom-custom-sources-v1', JSON.stringify([id])), sourceName)
+  await page.reload()
+  const row = page.locator('.source-grid li')
+  await expect(row.getByRole('link')).toHaveText('Test source')
+  await page.evaluate(() => { sessionStorage.failed = 'yes' })
+  await page.reload()
+  await expect(row).toContainText('Your subscription is still saved.')
+  await expect(row).not.toContainText('Test source')
+  await expect(row.getByRole('link')).toHaveCount(0)
+  const id = row.locator('code')
+  await expect(id).toHaveText(sourceName)
+  expect(await id.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  const retry = row.getByRole('button', { name: 'Retry', exact: true })
+  await page.evaluate(() => { sessionStorage.failed = 'yes' })
+  await retry.press('Enter')
+  await expect(row).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(retry).toBeFocused()
+  await page.evaluate(() => Reflect.set(window, 'recovered', true))
+  await retry.click()
+  await expect(row.getByRole('link')).toHaveText('New title')
+  await page.evaluate(() => Reflect.set(window, 'delayRefresh', true))
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await page.waitForFunction(() => Reflect.has(window, 'finishRefresh'))
+  await context.setOffline(true)
+  await expect(row.getByRole('button', { name: 'Retry · New title' })).toBeDisabled()
+  await expect(row.getByRole('link')).toHaveText('New title')
+  await release(page, 'finishRefresh')
+  await page.evaluate(() => { sessionStorage.blocked = 'yes' })
+  await context.setOffline(false)
+  await page.reload()
+  await expect(page.getByText('No subscriptions yet')).toBeVisible()
+  await expect(row).toHaveCount(0)
+  await expect(page.locator('main')).not.toContainText(sourceName)
+  expect(await page.evaluate(() => localStorage.getItem('otakuroom-custom-sources-v1'))).toBe(JSON.stringify([sourceName]))
+  expect(await purchases(page)).toBe(0)
+})
+
+test('only empty recommendations and unfiltered categories offer a way to subscriptions', async ({ page, context }) => {
+  const module = await catalogModule([{ name: 'Empty source', albums: [] }])
+  await serveCatalog(page, module.replace('previewSourceNames=()=>addresses', "previewSourceNames=group=>group==='great'?[]:addresses"))
+  await page.setViewportSize(phone)
+  const subscriptions = page.locator('.empty-state').getByRole('link', { name: 'View subscriptions' })
+  for (const path of ['/explore', '/categories']) {
+    await page.goto(path)
+    await expect(page.getByText(path === '/explore' ? 'No sources available' : 'No albums yet')).toBeVisible()
+    await expect(subscriptions).toHaveAttribute('href', '/')
+    await context.setOffline(true)
+    await expect(subscriptions).toHaveCount(0)
+    await context.setOffline(false)
+    await subscriptions.click()
+    await expect(page).toHaveURL('/')
+    await expect(page.locator('.source-grid a')).toHaveText('Empty source')
+  }
+  for (const path of ['/categories?q=absent', '/categories?section=popular', '/search', sourcePath]) {
+    await page.goto(path)
+    await expect(page.locator('.search-view .empty-state')).toBeVisible()
+    await expect(subscriptions).toHaveCount(0)
+  }
+  await page.route('**/config.json', route => route.fulfill({ json: { sources: [sourceName] } }))
+  await page.goto('/categories')
+  await expect(page.getByText('No albums yet')).toBeVisible()
+  await expect(subscriptions).toHaveCount(0)
   expect(await purchases(page)).toBe(0)
 })
 

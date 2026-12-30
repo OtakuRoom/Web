@@ -3,7 +3,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { sourceHintOf } from '../app/links'
 import { goBack, openPage, preserveListFocus, saveView, viewRevision } from '../app/navigation'
+import { pendingPolicy } from '../app/runtime'
 import UnavailablePage from '../app/UnavailablePage.vue'
+import { fixedSources } from '../catalog/subscriptions'
 import { t, useLabels } from '../locales'
 import { sourceEntry } from '../records/edition'
 import FollowButton from '../records/FollowButton.vue'
@@ -58,6 +60,8 @@ watch(filtering, (pending, _, cleanup) => {
 })
 watch([visits, favorites, albumLayout], preserveListFocus)
 const source = computed(() => scoped ? sources.value[0] : undefined)
+// The source identifies what to follow or share, but does not establish
+// who may receive a reader's report about it.
 const entry = computed(() => source.value && sourceEntry(source.value))
 const expanded = ref(false)
 const intro = ref<HTMLParagraphElement>()
@@ -102,6 +106,8 @@ const shelfUpdates = computed(() => {
   const row = overview.value && shelves.value.find(entry => entry.key === 'watchlist')
   return new Set(row ? row.albums.slice(0, 12).map(pathFor) : [])
 })
+// Offer a next step in place of a tour only for a genuinely empty category.
+// A filter, a pending read or a failure can still hide valid results.
 const filtered = computed(() => !!active.value || !!query.value.name.trim() || activeFilters(query.value, categoryPage) > 0)
 const partialAlbums = computed(() => shown.value.some(item => item.partial))
 const gridHead = ref<HTMLElement>()
@@ -242,7 +248,7 @@ watch(router.currentRoute, (to, from) => {
       <div class="source-info">
         <h2>{{ entry.title }}</h2>
         <p v-if="source.publisherName" class="muted ellipsis" :title="source.publisherName">{{ sourceLabels.publisher }} · {{ source.publisherName }}</p>
-        <div class="row facts"><SourceFacts :source="source" /></div>
+        <div class="row facts"><SourceFacts :source="source" show-tags /></div>
       </div>
       <div class="row actions">
         <SourceSubscription :name="source.sourceName" :title="source.name" />
@@ -314,6 +320,8 @@ watch(router.currentRoute, (to, from) => {
       <Icon :name="offline || partial || failed ? 'alert' : 'book'" :size="36" />
       <p v-if="!offline && !partial && !failed" role="status">{{ filtered ? gallery.nothing : gallery.empty }}</p>
       <button v-if="filtered" type="button" class="button tonal" @click="reset('all')">{{ gallery.clear }}</button>
+      <RouterLink v-else-if="categoryPage && !selected && !scoped && !fixedSources && !pendingPolicy && !deferred && !offline && !partial && !failed"
+                  to="/" class="button tonal">{{ sourceLabels.subscriptions }}</RouterLink>
     </div>
     <template v-else>
       <ul class="album-grid">

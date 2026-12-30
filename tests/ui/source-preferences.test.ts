@@ -8,8 +8,8 @@ import { create } from 'multiformats/hashes/digest'
 import { p2p } from '../../src/content/schema/user.static.js'
 import { catalogAllowsStoredPath, decodeSourcePolicy } from '../../src/catalog/policy'
 import {
-  addSource, buildCatalog, canSubscribe, configureSite, customSources, fixedSources, moveSource, orderableSources,
-  removeSource, setSubscription,
+  addSource, addSources, buildCatalog, canSubscribe, configureSite, customSources, fixedSources, moveSource, orderableSources,
+  removeSources, setSubscription,
 } from '../../src/catalog/subscriptions'
 
 const key = 'otakuroom-custom-sources-v1'
@@ -61,13 +61,115 @@ describe('source preferences and signed catalog', () => {
     expect(values.get(key)).toBe(JSON.stringify([b, c]))
     expect(customSources.value).toEqual([b, c])
     expect(buildCatalog(signed, 'Unknown')).toEqual({ all: [a, b, c], official: [a], great: [b] })
-    expect(await removeSource(a)).toBe(false)
-    expect(await removeSource(b)).toBe(true)
+    expect(await removeSources([a], signed)).toBe('changed')
+    expect(await removeSources([b], signed)).toBe('removed')
     expect(buildCatalog(signed, 'Unknown').great).toEqual([b])
-    expect(await removeSource(alias(c))).toBe(true)
+    expect(await removeSources([alias(c)], signed)).toBe('removed')
     expect(values.has(key)).toBe(false)
     expect(customSources.value).toEqual([])
     expect(JSON.stringify(signed)).toBe(original)
+  })
+
+  it('adds a mixed batch once in first canonical order and reports every input', async () => {
+    const { values, storage, request } = browser()
+    values.set(key, JSON.stringify([c]))
+    configureSite({})
+    const signed = policy({ official: [a], blockedAdd: [d] })
+    const inputs = [alias(b), b, a, 'not a source', d, alias(c)]
+    const result = await addSources(inputs, signed, 'Unknown')
+    expect(result).toEqual([
+      { input: inputs[0], outcome: 'added' },
+      { input: inputs[1], outcome: 'duplicate' },
+      { input: inputs[2], outcome: 'duplicate' },
+      { input: inputs[3], outcome: 'invalid' },
+      { input: inputs[4], outcome: 'blocked' },
+      { input: inputs[5], outcome: 'duplicate' },
+    ])
+    expect(values.get(key)).toBe(JSON.stringify([c, b]))
+    expect(customSources.value).toEqual([c, b])
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(storage.setItem).toHaveBeenCalledTimes(1)
+  })
+
+  it('removes only the confirmed custom sources in one transaction, including a hidden source', async () => {
+    const { values, storage, request } = browser()
+    values.set(key, JSON.stringify([b, a, d, c]))
+    configureSite({})
+    const signed = policy({ official: [a], blockedAdd: [d] })
+    expect(await removeSources([alias(d), b], signed)).toBe('removed')
+    expect(values.get(key)).toBe(JSON.stringify([a, c]))
+    expect(customSources.value).toEqual([a, c])
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(storage.setItem).toHaveBeenCalledTimes(1)
+  })
+
+  it('rechecks a queued batch against the latest policy, storage and deployment mode', async () => {
+    const { values, storage } = browser()
+    values.set(key, JSON.stringify([c]))
+    configureSite({})
+    const current = shallowRef(policy())
+    const pending = addSources([a, b], current, 'Unknown')
+    values.set(key, JSON.stringify([c, d]))
+    current.value = policy({ blockedAdd: [a] })
+    expect(await pending).toEqual([{ input: a, outcome: 'blocked' }, { input: b, outcome: 'added' }])
+    expect(customSources.value).toEqual([c, d, b])
+
+    const route = new AbortController()
+    const cancelled = addSources([id(5)], current, 'Unknown', route.signal)
+    route.abort()
+    expect(await cancelled).toEqual([{ input: id(5), outcome: 'blocked' }])
+    const queued = addSources([id(6)], current, 'Unknown')
+    configureSite({ sources: [a] })
+    storage.getItem.mockClear()
+    expect(await queued).toEqual([{ input: id(6), outcome: 'blocked' }])
+    expect(await addSources([id(7)], current, 'Unknown')).toEqual([{ input: id(7), outcome: 'blocked' }])
+    expect(storage.getItem).not.toHaveBeenCalled()
+    expect(storage.setItem).toHaveBeenCalledTimes(1)
+    expect(values.get(key)).toBe(JSON.stringify([c, d, b]))
+  })
+
+  it('does not truncate an over-cap batch or claim additions after a failed write', async () => {
+    const { values, storage } = browser()
+    const existing = Array.from({ length: 127 }, (_, i) => id(i))
+    const raw = JSON.stringify(existing)
+    values.set(key, raw)
+    configureSite({})
+    const inputs = [id(128), id(129)]
+    expect(await addSources(inputs, policy(), 'Unknown')).toEqual(inputs.map(input => ({ input, outcome: 'storage' })))
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(values.get(key)).toBe(raw)
+    storage.setItem.mockImplementationOnce(() => { throw Error('quota') })
+    expect(await addSources([id(128), alias(id(128))], policy(), 'Unknown')).toEqual([
+      { input: id(128), outcome: 'storage' }, { input: alias(id(128)), outcome: 'storage' },
+    ])
+    expect(values.get(key)).toBe(raw)
+    expect(customSources.value).toEqual(existing)
+  })
+
+  it('requires fresh confirmation when selected membership or official status changes before removal', async () => {
+    const { values, storage } = browser()
+    const current = shallowRef(policy())
+    values.set(key, JSON.stringify([a, b, c]))
+    configureSite({})
+    const removedElsewhere = removeSources([a, b], current)
+    values.set(key, JSON.stringify([a, c]))
+    expect(await removedElsewhere).toBe('changed')
+    expect(customSources.value).toEqual([a, c])
+
+    const newlyOfficial = removeSources([a, c], current)
+    current.value = policy({ official: [a] })
+    expect(await newlyOfficial).toBe('changed')
+    expect(await removeSources([a, c], current)).toBe('changed')
+    expect(values.get(key)).toBe(JSON.stringify([a, c]))
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(storage.removeItem).not.toHaveBeenCalled()
+
+    current.value = policy()
+    const accepted = removeSources([a, c], current)
+    values.set(key, JSON.stringify([a, d, c]))
+    expect(await accepted).toBe('removed')
+    expect(customSources.value).toEqual([d])
+    expect(storage.setItem).toHaveBeenCalledTimes(1)
   })
 
   it('subscribes once, tracks other tabs and keeps the signed recommendation after removal', async () => {
@@ -222,7 +324,7 @@ describe('source preferences and signed catalog', () => {
     configureSite({ sources: [c, alias(b), a, b] })
     expect(fixedSources.value).toEqual([c, b, a])
     expect(await addSource(d, signed, 'Unknown')).toBe('blocked')
-    expect(await removeSource(c)).toBe(false)
+    expect(await removeSources([c], signed)).toBe('changed')
     notify()
     notify(null)
     expect(storage.getItem).not.toHaveBeenCalled()
@@ -295,10 +397,10 @@ describe('source preferences and signed catalog', () => {
     expect(await addition).toBe('added')
     expect(customSources.value).toEqual([c, b])
     storage.getItem.mockClear()
-    const removal = removeSource(c)
+    const removal = removeSources([c], current)
     const pending = addSource(d, current, 'Unknown')
     configureSite({ sources: [a] })
-    expect(await removal).toBe(false)
+    expect(await removal).toBe('changed')
     expect(await pending).toBe('blocked')
     expect(storage.getItem).not.toHaveBeenCalled()
     expect(values.get(key)).toBe(JSON.stringify([c, b]))
@@ -316,9 +418,9 @@ describe('source preferences and signed catalog', () => {
     expect(customSources.value).toEqual([])
     expect(await addSource(a, policy(), 'Unknown')).toBe('added')
     const dialog = new AbortController()
-    const removal = removeSource(a, dialog.signal)
+    const removal = removeSources([a], policy(), dialog.signal)
     dialog.abort()
-    expect(await removal).toBe(false)
+    expect(await removal).toBe('changed')
     expect(storage.removeItem).not.toHaveBeenCalled()
     expect(customSources.value).toEqual([a])
   })
@@ -331,7 +433,7 @@ describe('source preferences and signed catalog', () => {
     expect(await addSource(b, policy(), 'Unknown')).toBe('storage')
     expect(request).toHaveBeenCalledWith(key, { signal: expect.any(AbortSignal) }, expect.any(Function))
     vi.stubGlobal('navigator', {})
-    expect(await removeSource(a)).toBe(false)
+    expect(await removeSources([a], policy())).toBe('storage')
     expect(await addSource(b, policy(), 'Unknown')).toBe('storage')
     expect(storage.setItem).not.toHaveBeenCalled()
     expect(storage.removeItem).not.toHaveBeenCalled()
@@ -346,14 +448,17 @@ describe('source preferences and signed catalog', () => {
       values.set(key, payload)
       notify()
       expect(customSources.value).toEqual([])
+      expect(await addSource(c, policy(), 'Unknown')).toBe('storage')
+      expect(values.get(key)).toBe(payload)
     }
+    expect(storage.setItem).not.toHaveBeenCalled()
     const full = Array.from({ length: 128 }, (_, i) => id(i))
     values.set(key, JSON.stringify(full))
     notify()
     expect(await addSource(id(128), policy(), 'Unknown')).toBe('storage')
     expect(customSources.value).toEqual(full)
     storage.setItem.mockImplementation(() => { throw Error('quota') })
-    expect(await removeSource(b)).toBe(false)
+    expect(await removeSources([b], policy())).toBe('storage')
     expect(customSources.value).toEqual(full)
     storage.getItem.mockImplementation(() => { throw Error('disabled') })
     configureSite({})

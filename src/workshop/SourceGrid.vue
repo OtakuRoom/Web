@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { type PublicationSource, currentPolicy, isProductionReading, loadSourceSummary, previewSourceNames } from '../app/runtime'
-import { customSources, fixedSources } from '../catalog/subscriptions'
+import { customSources, fixedSources, orderableSources } from '../catalog/subscriptions'
 import { t } from '../locales'
 import { retryRead } from '../network/read-retry'
 import Artwork from '../ui/Artwork.vue'
@@ -12,10 +12,14 @@ import PublicationLink from './PublicationLink.vue'
 import SourceFacts from './SourceFacts.vue'
 import SourceTools from './SourceTools.vue'
 import { sourceLabels as labels } from './sourceLabels'
+import { useSourceRetry } from './sourceRetry'
 
 // Custom subscriptions belong to this site and browser profile so tabs can
 // share a list without syncing it to a reader's account.
 const editable = computed(() => isProductionReading() && !fixedSources.value)
+// A saved address can identify a subscription after reload. A previous
+// title could misidentify the source until its current details are verified.
+const saved = computed(() => new Set(editable.value ? orderableSources(customSources.value, currentPolicy.value) : []))
 const { list, loading, waiting, failed, slow, offline, refresh } = useDirectory<PublicationSource>({
   select(all) {
     if (!editable.value || !currentPolicy.value) return all
@@ -24,11 +28,13 @@ const { list, loading, waiting, failed, slow, offline, refresh } = useDirectory<
   },
   load: (name, signal, previous) => retryRead(() => loadSourceSummary(name, signal, previous), signal),
 })
+const { retry, retrying } = useSourceRetry(list, refresh)
 const sources = computed(() => list.value.flatMap(row => row.data ? [row.data] : []))
 </script>
 
 <template>
   <section class="page subscriptions" :data-loading="loading">
+    <span class="sr-only" role="status">{{ retrying ? labels.loading : '' }}</span>
     <div v-if="offline || slow || failed && list.length" class="network-status row card" role="status">
       <span>{{ offline ? sources.length ? status.offline : t.offline : slow ? status.slow : labels.failure }}</span>
       <button v-if="failed && !offline && !loading" class="button" @click="refresh('all')">{{ t.retry }}</button>
@@ -41,7 +47,7 @@ const sources = computed(() => list.value.flatMap(row => row.data ? [row.data] :
       <template v-if="!list.length">
         <li v-for="n in 4" :key="n" class="skeleton" />
       </template>
-      <li v-for="row in list" :key="row.name" :class="{ skeleton: row.loading && !row.data }">
+      <li v-for="row in list" :key="row.name" tabindex="-1" :class="{ skeleton: row.loading && !row.data }">
         <template v-if="row.data">
           <div class="source-icon"><Artwork :source="row.data" /></div>
           <PublicationLink :to="'/source/view/' + row.name" :source="row.data" :data-place="row.name" class="source-name">
@@ -52,15 +58,20 @@ const sources = computed(() => list.value.flatMap(row => row.data ? [row.data] :
           </span>
           <SourceFacts :source="row.data" />
           <span v-if="row.failed" class="stale muted">{{ labels.stale }}</span>
-          <button v-if="row.failed" class="icon-button retry" :aria-label="t.retry + ' · ' + row.data.name" @click="refresh('retry', row.name)">
+          <button v-if="row.failed" class="icon-button retry" :disabled="offline"
+                  :aria-label="t.retry + ' · ' + row.data.name" @click="retry($event, row.name)">
             <Icon name="retry" />
           </button>
         </template>
         <template v-else-if="row.failed">
-          <Icon name="alert" class="muted" :size="32" />
+          <Icon v-if="!saved.has(row.name)" name="alert" class="muted" :size="32" />
           <span>{{ labels.failure }}</span>
-          <code class="ellipsis" :title="row.name">{{ row.name }}</code>
-          <button class="button" :disabled="offline" @click="refresh('retry', row.name)">{{ t.retry }}</button>
+          <template v-if="saved.has(row.name)">
+            <small class="muted">{{ labels.retained }}</small>
+            <code class="saved-address">{{ row.name }}</code>
+          </template>
+          <code v-else class="ellipsis" :title="row.name">{{ row.name }}</code>
+          <button class="button" :disabled="offline" @click="retry($event, row.name)">{{ t.retry }}</button>
         </template>
       </li>
     </ul>
@@ -115,6 +126,7 @@ const sources = computed(() => list.value.flatMap(row => row.data ? [row.data] :
   padding: 10px 14px; z-index: 5; box-shadow: var(--shadow); font-size: 14px;
 }
 .stale { font-size: 12px; color: var(--danger) }
+.saved-address { overflow-wrap: anywhere; font-size: 13px }
 .source-grid li:has(a:hover) { border-color: var(--primary); box-shadow: 0 2px 8px #2415300c }
 .source-grid li > * { max-width: 100% }
 .source-icon:has(.thumbnail-retry) { position: relative; z-index: 2; pointer-events: none }

@@ -266,6 +266,7 @@ async function jump(value: number) {
   await nextTick()
   if (stage.value === current && !blocked.value) current.seekPercent(value)
 }
+// Keep native text selection. Read access alone does not authorize a whole-document copy.
 async function jumpText(edge: 'Home' | 'End') {
   const current = stage.value
   overlay.value = undefined

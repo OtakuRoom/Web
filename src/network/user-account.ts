@@ -95,6 +95,7 @@ function balance(body: user.UserDetailResponse.$Properties) {
   return coin
 }
 
+// Spending also changes the balance, so it cannot tell us this week's sign-in rewards.
 function wallet(body: user.UserDetailResponse.$Properties): Wallet {
   const coin = balance(body)
   const rewards = body.rewardInfo
@@ -250,6 +251,8 @@ export class UserAccountClient implements AccountAdapter {
     }
   }
 
+  // Only an explicit invitation redemption authorizes a reward request.
+  // Sharing, other activities, balance checks and gift views imply no such consent.
   async exchangeInvitation(code: string, signal?: AbortSignal, beforeSend?: Guard): Promise<InvitationReceipt> {
     const channel = this.channel()
     if (!validInvitationCode(code)) throw new UserServiceError(15000)

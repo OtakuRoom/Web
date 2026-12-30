@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 import type { PublicAlbum, PublicationSource } from '../catalog/publications'
 import { locale, t } from '../locales'
+import { gallery } from './galleryLabels'
 import { fileSize, publicationDate } from './metadataFormat'
 import { sourceLabels } from './sourceLabels'
 import { albumTagOptions } from './tags'
@@ -14,9 +15,11 @@ const id = useId()
 const metadata = computed(() => {
   const { source, album } = props
   const item = album ?? source
+  const publisher = album ? source.publisherName?.trim() : source.publisherName
   const tags = album ? [...albumTagOptions([{ source, album }], locale.value).values()].slice(0, 5) : []
   return [
-    album && source.name, source.publisherName && sourceLabels.value.publisher + ' · ' + source.publisherName,
+    album && source.name,
+    publisher && (album ? gallery.value.sourcePublisher : sourceLabels.value.publisher) + ' · ' + publisher,
     tags.join(' · '),
     [publicationDate(item.publishedTimestamp), fileSize(item.sizeBytes),
       !album && source.albumCount !== undefined && t.value.album + ' ' + source.albumCount,

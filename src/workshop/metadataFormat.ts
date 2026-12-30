@@ -4,6 +4,14 @@ import { languageTag } from '../locales'
 const date = computed(() => new Intl.DateTimeFormat(languageTag.value, { dateStyle: 'medium' }))
 const number = computed(() => new Intl.NumberFormat(languageTag.value, { maximumFractionDigits: 1 }))
 
+export function displayLabel(text?: string) {
+  return text?.trim().replace(/\s+/g, ' ') ?? ''
+}
+
+export function sourceTitle(name?: string) {
+  return name && name.length <= 160 ? displayLabel(name) : ''
+}
+
 export function publicationDate(stamp?: number) {
   if (stamp !== undefined) return date.value.format(stamp * 1000)
 }

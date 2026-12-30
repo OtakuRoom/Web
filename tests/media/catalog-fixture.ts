@@ -20,19 +20,19 @@ export async function serveCatalog(page: Page, body: string, language = 'en') {
 }
 
 type Entry = Pick<PublicAlbum, 'name'> & Partial<Omit<PublicAlbum, 'sourceName' | 'ipfsHash'>>
-interface Directory extends Pick<PublicationSource, 'name'>, Partial<Pick<PublicationSource, 'tags' | 'filters'>> {
+interface Directory extends Pick<PublicationSource, 'name'>, Partial<Pick<PublicationSource, 'publisherName' | 'tagIds' | 'tags' | 'filters'>> {
   albums: (string | Entry)[]
 }
 
 // Intercept only the runtime boundary. A returned edition must belong to the requested
 // source and CID so a wrong route cannot accidentally pass by opening the first album.
 export async function catalogModule(directories: Directory[], read = 'return view') {
-  const rows = await Promise.all(directories.map(async ({ name, albums, tags = {}, filters = [] }, i) => {
+  const rows = await Promise.all(directories.map(async ({ name, albums, publisherName = 'Test publisher', tagIds = [], tags = {}, filters = [] }, i) => {
     const address = i === 0 ? sourceName :
       (await generateKeyPairFromSeed('Ed25519', new Uint8Array(32).fill(i + 10))).publicKey.toCID().toString(base36)
     const source: PublicationSource = {
-      sourceName: address, signedPath: '/ipfs/' + fixtureCid(address), name, publisherName: 'Test publisher',
-      description: '', tagIds: [], tags, filters, manifests: [{ metaIpfsHash: fixtureCid(address + '/manifest') }],
+      sourceName: address, signedPath: '/ipfs/' + fixtureCid(address), name, publisherName,
+      description: '', tagIds, tags, filters, manifests: [{ metaIpfsHash: fixtureCid(address + '/manifest') }],
     }
     const entries = albums.map((item, n): PublicAlbum => {
       const value = typeof item === 'string' ? { name: item } : item

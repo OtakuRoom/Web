@@ -228,6 +228,7 @@ onBeforeUnmount(() => {
 }
 #main:focus { outline: none }
 .skip { position: fixed; inset: 4px auto auto 4px; z-index: 100; padding: 12px; border-radius: 8px; background: var(--surface) }
+/* Keep the keyboard shortcut reachable without using screen space until focused. */
 .skip:not(:focus) { transform: translateY(-160%) }
 .site-nav {
   position: fixed;

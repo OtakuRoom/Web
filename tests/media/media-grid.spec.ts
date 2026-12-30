@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
-import { catalogModule, serveCatalog } from './catalog-fixture'
+import { catalogModule, serveCatalog, sourcePath } from './catalog-fixture'
 import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath } from './reader-actions'
 
 const dimensions = [[90, 120], [140, 90], [120, 120], [90, 130], [120, 90], [105, 130], [192, 72], [90, 115]]
@@ -473,6 +473,75 @@ test('611 scenes stay reachable in batches of 96 without overlap or scroll drift
   expect(errors).toEqual([])
 })
 
+for (const [language, width, preview, publisher, tags] of [
+  ['cn', 390, '相册预览', '来源发布者', '来源标签 · 相册 · 视频'],
+  ['tw', 1024, '相簿預覽', '來源發布者', '來源標籤 · 相簿 · 影片'],
+  ['en', 320, 'Album preview', 'Source publisher', 'Source tags · Album · Video'],
+  ['ja', 320, 'アルバムのプレビュー', 'ソースの公開者', 'ソースのタグ · アルバム · 動画'],
+] as const) test(`source details distinguish preview order, declared tags and publisher in ${language}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 })
+  const albums = Array.from({ length: 9 }, (_, i) => ({
+    name: 'Issue ' + i, publishedTimestamp: 1700000000 + i, systemTagIds: [2], customTagKeys: ['c/Travel'],
+  }))
+  const body = await catalogModule([{
+    name: 'Harbor', tagIds: [0, 1001], tags: { 'c/Travel': { l10nName: { 0: 'Travel' } } }, albums,
+  }], 'window.reads = (window.reads ?? 0) + 1; return view')
+  await serveCatalog(page, body, language)
+  await page.goto('/explore')
+  await page.locator('.source-list .details').press('Enter')
+  const panel = page.locator('.source-preview')
+  await expect(panel.locator('h3')).toHaveText(preview)
+  await expect(panel.locator('.album-tile a')).toHaveText(albums.slice(0, 8).map(album => album.name))
+  await expect(panel.locator('.source-tags')).toHaveText(tags)
+  expect(await page.evaluate(() => Reflect.get(window, 'reads'))).toBe(1)
+  await panel.locator('[data-place="open-preview"]').click()
+  await expect(page).toHaveURL(sourcePath)
+  await expect(page.locator('.source-info .source-tags')).toHaveText(tags)
+  const link = page.locator('.album-tile a').first()
+  await link.hover()
+  await expect(page.getByRole('tooltip')).toContainText(publisher + ' · Test publisher')
+  expect(await page.evaluate(() => Reflect.get(window, 'reads'))).toBe(2)
+  await page.keyboard.press('Escape')
+  await link.click()
+  await page.locator('[data-place="album-detail"]').click()
+  const detail = page.locator('.album-detail')
+  await expect(detail.getByText(publisher, { exact: true })).toBeVisible()
+  await expect(detail.locator('dd').filter({ hasText: 'Test publisher' })).toBeVisible()
+  await expect(detail.getByRole('link', { name: 'Harbor' })).toHaveAttribute('href', sourcePath)
+  expect(await purchases(page)).toBe(0)
+})
+
+test('source details wrap all declared tags and omit absent tags and blank album attribution', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await serveCatalog(page, await catalogModule([
+    { name: 'Harbor', tagIds: [0, 1, 2, 3, 4, 5, 6, 200, 201, 1000, 1001], albums: ['Field notes'] },
+    { name: 'Forest', publisherName: '  ', albums: [{ name: 'Trail', systemTagIds: [2] }] },
+  ]))
+  await page.goto('/')
+  const sources = page.locator('.source-grid a')
+  await expect(sources).toHaveCount(2)
+  await expect(page.locator('.source-grid .source-tags')).toHaveCount(0)
+  await sources.first().click()
+  const tags = page.locator('.source-info .source-tags')
+  await expect(tags).toHaveText('Source tags · Album · Galgame · Manga · Webtoon · Game · Anime · Movie · English · Chinese · Attachment · Video')
+  expect(await tags.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+  await page.goBack()
+  await sources.last().click()
+  await expect(page.locator('.source-info h2')).toHaveText('Forest')
+  await expect(tags).toHaveCount(0)
+  const link = page.locator('.album-tile a').first()
+  await link.hover()
+  const tip = page.getByRole('tooltip')
+  await expect(tip).toContainText('Manga')
+  await expect(tip).not.toContainText(/publisher/i)
+  await page.keyboard.press('Escape')
+  await link.click()
+  await page.locator('[data-place="album-detail"]').click()
+  await expect(page.locator('.album-detail dl')).toBeVisible()
+  await expect(page.locator('.album-detail dt').filter({ hasText: /publisher/i })).toHaveCount(0)
+  expect(await purchases(page)).toBe(0)
+})
+
 test('hover and keyboard preview signed metadata without changing navigation or charging', async ({ page }) => {
   const catalog = await prepareCatalog(page)
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -489,6 +558,7 @@ test('hover and keyboard preview signed metadata without changing navigation or 
   expect(await tip.count()).toBe(0)
   await expect(tip).toContainText(catalog.sourceTitle)
   await expect(tip).toContainText('南风出版部')
+  await expect(tip.locator('p').first()).toHaveText('发布者 · 南风出版部')
   await expect(tip).toContainText('沿着海岸慢慢走')
   await expect(source).toHaveAttribute('aria-describedby', (await tip.getAttribute('id'))!)
   await tip.hover()
@@ -517,6 +587,7 @@ test('hover and keyboard preview signed metadata without changing navigation or 
   const second = links.nth(1)
   await expect(second).toBeFocused()
   await expect(tip).toContainText('穿过风之谷地的列车')
+  await expect(tip).toContainText('来源发布者 · 南风出版部')
   await expect(second).toHaveAttribute('aria-describedby', (await tip.getAttribute('id'))!)
   await page.keyboard.press('Escape')
   await expect(tip).toHaveCount(0)
@@ -575,6 +646,7 @@ test('touch and hold previews an album and releasing the finger does not open it
   else await first.dispatchEvent('pointerdown', pointer)
   const tip = page.getByRole('tooltip')
   await expect(tip).toContainText(catalog.albumTitle)
+  await expect(tip).toContainText('来源发布者 · 南风出版部')
   await expect(tip).toBeInViewport({ ratio: 1 })
   if (cdp) {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })

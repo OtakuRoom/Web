@@ -16,8 +16,9 @@ type Edit = (names: readonly string[]) => readonly string[] | 'duplicate' | 'blo
 
 function snapshot(): readonly string[] {
   const raw = localStorage.getItem(storageKey)
-  if (!raw || raw.length > 65_536) return []
-  try { return parseSourceList(JSON.parse(raw)) } catch { return [] }
+  if (raw === null) return []
+  if (raw.length > 65_536) throw Error('Stored source preferences are too large.')
+  return parseSourceList(JSON.parse(raw))
 }
 
 function show(names: readonly string[]) {
@@ -103,22 +104,56 @@ function change(input: string, enabled: boolean, check: (name: string) => 'block
   }, signal)
 }
 
-export async function addSource(input: string, current: Policy, country: string, signal?: AbortSignal) {
-  const result = await change(input, true, name => {
+export type SourceAddition = { input: string; outcome: Exclude<Outcome, 'saved'> | 'added' }
+
+export async function addSources(inputs: readonly string[], current: Policy, country: string, signal?: AbortSignal): Promise<SourceAddition[]> {
+  if (site.value) return inputs.map(input => ({ input, outcome: 'blocked' }))
+  const entries = inputs.map(input => {
+    try { return { input, name: parseSourceList([input])[0] } }
+    catch { return { input, name: undefined } }
+  })
+  if (!entries.some(entry => entry.name)) return entries.map(({ input }) => ({ input, outcome: 'invalid' }))
+
+  let results: SourceAddition[] = []
+  const outcome = await update(names => {
     const policy = unref(current)
-    if (!policy || !canListSource(policy, name, country)) return 'blocked'
-    if (policy.official.includes(name)) return 'duplicate'
+    const next = [...names]
+    results = entries.map(({ input, name }): SourceAddition => {
+      if (!name) return { input, outcome: 'invalid' }
+      if (!policy || !canListSource(policy, name, country)) return { input, outcome: 'blocked' }
+      if (policy.official.includes(name) || next.includes(name)) return { input, outcome: 'duplicate' }
+      next.push(name)
+      return { input, outcome: 'added' }
+    })
+    return next.length === names.length ? 'duplicate' : next
   }, signal)
-  return result === 'saved' ? 'added' as const : result
+  // A failed transaction cannot promise that any of its additions were saved.
+  if (outcome !== 'saved' && outcome !== 'duplicate') return entries.map(({ input, name }) => ({
+    input, outcome: !name ? 'invalid' : outcome === 'storage' ? 'storage' : 'blocked',
+  }))
+  return results
+}
+
+export async function addSource(input: string, current: Policy, country: string, signal?: AbortSignal) {
+  const [result] = await addSources([input], current, country, signal)
+  return result.outcome
 }
 
 export function setSubscription(input: string, subscribe: boolean, current: Policy, country = 'Unknown', signal?: AbortSignal) {
   return change(input, subscribe, name => canSubscribe(name, unref(current), country) ? undefined : 'blocked', signal)
 }
 
-export async function removeSource(input: string, signal?: AbortSignal) {
-  // Removal remains available to forget entries that no longer pass the policy.
-  return await change(input, false, () => undefined, signal) === 'saved'
+export async function removeSources(inputs: readonly string[], current: Policy, signal?: AbortSignal) {
+  let selected: readonly string[]
+  try { selected = parseSourceList(inputs) } catch { return 'changed' as const }
+  if (!selected.length) return 'changed' as const
+  const outcome = await update(names => {
+    const policy = unref(current)
+    if (!policy || selected.some(name => policy.official.includes(name) || !names.includes(name))) return 'blocked'
+    // Restricted custom sources may be forgotten, but cannot become newly authorized by this edit.
+    return names.filter(name => !selected.includes(name))
+  }, signal)
+  return outcome === 'saved' ? 'removed' as const : outcome === 'storage' ? outcome : 'changed' as const
 }
 
 export async function moveSource(before: string, after: string, current: Policy, signal?: AbortSignal) {

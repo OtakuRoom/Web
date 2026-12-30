@@ -20,7 +20,7 @@ const editionOf = (name: string) => ({ signer: CID.parse(name, base36).toString(
 
 // Use synthetic policy, directory and account responses with real site settings,
 // saved preferences, grouping, links and browser tabs.
-async function prepare(context: BrowserContext, settings: object, featured:string[] = [], signedIn=false, lang='en') {
+async function prepare(context: BrowserContext, settings: object, featured:string[] = [], signedIn=false, lang='en', ownTitle='Our library') {
   const signers = Object.fromEntries([official,own,...featured].map(name=>[name,CID.parse(name,base36).toString()]))
   const fixture = `
     import {shallowRef,watch} from '/node_modules/.vite/deps/vue.js'
@@ -48,7 +48,7 @@ async function prepare(context: BrowserContext, settings: object, featured:strin
       calls[sourceName]=(calls[sourceName]||0)+1
       if(sourceName===policy.great[1] && calls[sourceName]===1)await new Promise((_,reject)=>window.failRow=()=>reject(Error('Failed')))
       if(!previewSourceNames().includes(sourceName)) { sessionStorage.setItem('outside','yes');throw Error('Outside site') }
-      return {sourceName,name:sourceName==='${own}'?'Our library':'Main library',tags:{},filters:[],tagIds:[],manifests:[],
+      return {sourceName,name:sourceName==='${own}'?${JSON.stringify(ownTitle)}:'Main library',tags:{},filters:[],tagIds:[],manifests:[],
         signedPath:'/ipfs/${cid}',publisherName:'Publisher',description:'Synthetic library'}
     }
     export async function loadSourcePreview(source,limit){
@@ -96,7 +96,7 @@ test('default site permits explicit add and removal without letting a link subsc
   const trigger=addSource(page), button=submit(page), input=address(page)
   await trigger.click()
   await expect(input).toBeFocused()
-  for (const [value,message] of [['https://unrelated.invalid','valid source'],[blocked,'not currently allowed'],[official,'already subscribe to this source']]) {
+  for (const [value,message] of [['https://unrelated.invalid','valid source'],[blocked,'not currently allowed'],[official,'Already listed']]) {
     await input.fill(value)
     await button.click()
     await expect(page.getByRole('alert')).toContainText(message)
@@ -113,6 +113,7 @@ test('default site permits explicit add and removal without letting a link subsc
   const remove=page.getByRole('button',{name:'Unsubscribe · Our library'})
   await remove.click()
   const cancel=page.getByRole('dialog',{name:'Unsubscribe?'}).getByRole('button',{name:'Cancel'})
+  await expect(page.getByRole('dialog',{name:'Unsubscribe?'}).getByText(own,{exact:true})).toBeVisible()
   await expect(cancel).toBeFocused()
   await cancel.press('Enter')
   await expect(remove).toBeFocused()
@@ -133,6 +134,159 @@ test('default site permits explicit add and removal without letting a link subsc
   await expect(cards(second)).toHaveCount(2)
 })
 
+test('adds multiple source links in order and retains only invalid or blocked input', async ({ page, context }) => {
+  await prepare(context, {})
+  await page.setViewportSize({ width: 390, height: 844 })
+  const extra = await sourceName()
+  const invalid = 'https://unrelated.invalid/'
+  await page.goto('/')
+  await expect(cards(page)).toHaveCount(1)
+  await addSource(page).click()
+  const input = address(page)
+  await input.fill([own, '', '/ipns/' + own, invalid, blocked, 'https://go.otakuroom.net/source/view/' + extra, official].join('\n'))
+  await submit(page).click()
+  await expect(page.getByRole('alert')).toContainText('Added: 2')
+  await expect(page.getByRole('alert')).toContainText('Already listed or repeated: 2')
+  await expect(page.getByRole('alert')).toContainText('Invalid: 1')
+  await expect(page.getByRole('alert')).toContainText('Not allowed: 1')
+  await expect(input).toHaveValue([invalid, blocked].join('\n'))
+  await expect(cards(page)).toHaveCount(3)
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)).toEqual([own, extra])
+  expect(await page.evaluate(() => [sessionStorage.getItem('outside'), localStorage.getItem('test-purchases')])).toEqual([null, null])
+})
+
+
+test('rejects an oversized batch without saving its valid prefix or discarding input', async ({ page, context }) => {
+  const initial = await sourceName()
+  const extra = await sourceName()
+  await prepare(context, {}, [initial])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(({ key, name }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify([name]))
+  }, { key: savedKey, name: initial })
+  await page.goto('/')
+  await expect(cards(page)).toHaveCount(2)
+  await addSource(page).click()
+  const input = address(page)
+  const text = (own + '\n').padEnd(65536, ' ') + '\n' + extra
+  await input.focus()
+  await page.keyboard.insertText(text)
+  test.info().annotations.push({ type: 'input length', description: String((await input.inputValue()).length) })
+  await submit(page).click()
+  await expect(page.getByRole('alert')).toContainText('Enter no more than 65,536 characters at once.')
+  await expect(input).toHaveValue(text)
+  await expect(cards(page)).toHaveCount(2)
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)).toEqual([initial])
+  expect(await page.evaluate(() => [sessionStorage.getItem('outside'), localStorage.getItem('test-purchases')])).toEqual([null, null])
+})
+
+test.describe('same-name subscriptions', () => {
+  test.use({ hasTouch: true })
+  for (const width of [320, 390]) test('selects and confirms the intended address at ' + width, async ({ page, context }) => {
+    await prepare(context, {})
+    const [first, second] = await Promise.all([sourceName(), sourceName()])
+    const initial = [first, own, second]
+    const saved = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 })
+    await page.addInitScript(({ key, initial }) => localStorage.setItem(key, JSON.stringify(initial)), { key: savedKey, initial })
+    await page.goto('/')
+    await expect(cards(page)).toHaveCount(4)
+    await manage(page).tap()
+    const list = page.getByRole('dialog', { name: 'Manage subscriptions' })
+    const checkbox = (id: string) => page.getByRole('checkbox', { name: 'Select · Main library · ' + id, exact: true })
+    for (const id of [first, second]) {
+      await expect(checkbox(id)).toBeVisible()
+      for (const action of ['Move up', 'Move down', 'Unsubscribe']) {
+        await expect(list.getByRole('button', { name: action + ' · Main library · ' + id, exact: true })).toBeVisible()
+      }
+      const label = list.locator('label').filter({ has: checkbox(id) })
+      const address = label.getByText(id, { exact: true })
+      await expect(address).toBeVisible()
+      expect(await address.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
+      const box = (await label.boundingBox())!
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+    }
+    expect(await list.locator('.sheet-content').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await list.getByText(second, { exact: true }).tap()
+    await expect(checkbox(second)).toBeChecked()
+    await expect(checkbox(first)).not.toBeChecked()
+    await checkbox(first).press('Space')
+    const batch = list.getByRole('button', { name: 'Unsubscribe (2)' })
+    await batch.press('Enter')
+    const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+    for (const id of [first, second]) await expect(confirmation.getByText(id, { exact: true })).toBeVisible()
+    await expect(confirmation).not.toContainText(own)
+    expect(await confirmation.locator('.sheet-content').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await confirmation.getByRole('button', { name: 'Cancel' }).press('Enter')
+    await expect(batch).toBeFocused()
+    expect(await saved()).toEqual(initial)
+    await checkbox(first).press('Space')
+    await list.getByRole('button', { name: 'Unsubscribe (1)' }).tap()
+    await expect(confirmation.getByText(second, { exact: true })).toBeVisible()
+    await expect(confirmation).not.toContainText(first)
+    await unsubscribe(page).tap()
+    await expect(confirmation).toHaveCount(0)
+    expect(await saved()).toEqual([first, own])
+    // The remaining custom source still shares its title with the official source.
+    await expect(checkbox(first)).toBeVisible()
+    expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+  })
+})
+
+test('batch removal confirms the selected count and never applies an outdated selection', async ({ page, context }) => {
+  await prepare(context, {})
+  const extra = await sourceName()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(({ key, initial }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(initial))
+  }, { key: savedKey, initial: [own, blocked, extra] })
+  await page.goto('/')
+  await expect(cards(page)).toHaveCount(3)
+  await manage(page).click()
+  const visible = page.getByRole('checkbox', { name: 'Select · Our library' })
+  const hidden = page.getByRole('checkbox', { name: 'Select · ' + blocked })
+  await expect(page.getByRole('dialog').getByText(blocked, { exact: true })).toBeVisible()
+  await expect(page.getByRole('dialog').getByText(own, { exact: true })).toHaveCount(0)
+  await visible.check()
+  await hidden.check()
+  await expect(page.getByRole('button', { name: /Move (up|down) ·/ }).first()).toBeDisabled()
+  const batch = page.getByRole('button', { name: 'Unsubscribe (2)', exact: true })
+  await batch.press('Enter')
+  const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+  await expect(confirmation).toContainText('Unsubscribe from 2 sources?')
+  for (const id of [own, blocked]) await expect(confirmation.getByText(id, { exact: true })).toBeVisible()
+  await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await confirmation.getByRole('button', { name: 'Cancel' }).press('Enter')
+  await expect(batch).toBeFocused()
+  await expect(visible).toBeChecked()
+  await expect(hidden).toBeChecked()
+
+  await batch.click()
+  await holdEdits(page)
+  try {
+    await unsubscribe(page).click()
+    await expect.poll(() => page.evaluate(async key =>
+      (await navigator.locks.query()).pending?.filter(lock => lock.name === key).length, savedKey)).toBe(1)
+    const second = await context.newPage()
+    await second.goto('/config.json')
+    await second.evaluate(({ key, latest }) => localStorage.setItem(key, JSON.stringify(latest)), { key: savedKey, latest: [own, extra] })
+    await second.close()
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
+  }
+  await expect(confirmation).toHaveCount(0)
+  await expect(page.getByRole('alert')).toContainText('The list changed.')
+  expect(await page.evaluate(key => navigator.locks.request(key, () => JSON.parse(localStorage.getItem(key)!)), savedKey)).toEqual([own, extra])
+  await expect(visible).not.toBeChecked()
+  await visible.check()
+  await page.getByRole('checkbox', { name: 'Select · Main library' }).check()
+  await batch.click()
+  await unsubscribe(page).click()
+  await expect(cards(page)).toHaveCount(1)
+  expect(await page.evaluate(key => localStorage.getItem(key), savedKey)).toBeNull()
+  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+})
+
 async function holdEdits(page: Page) {
   await page.evaluate(key=>new Promise<void>(ready=>{
     void navigator.locks.request(key,()=>new Promise<void>(release=>{
@@ -142,21 +296,28 @@ async function holdEdits(page: Page) {
   }),savedKey)
 }
 
-async function openRemoval(page: Page, from: 'manage' | 'source') {
-  await prepare(page.context(), {}, [own])
+async function openRemoval(page: Page, from: 'manage' | 'source', oversized = false) {
+  const title = oversized ? 'Our library'.padEnd(161) : 'Our library'
+  await prepare(page.context(), {}, [own], false, 'en', title)
   await page.setViewportSize(from === 'manage' ? { width: 390, height: 844 } : { width: 1440, height: 900 })
   await page.addInitScript(({ key, name }) => localStorage.setItem(key, JSON.stringify([name])), { key: savedKey, name: own })
   await page.goto(from === 'manage' ? '/' : '/source/view/' + own)
   if (from === 'manage') await manage(page).click()
-  const trigger = page.getByRole('button', { name: from === 'manage' ? 'Unsubscribe · Our library' : 'Unsubscribe', exact: true })
+  const target = oversized ? own : 'Our library'
+  if (from === 'manage' && oversized) await expect(page.getByRole('dialog').getByText(own, { exact: true })).toBeVisible()
+  const trigger = page.getByRole('button', { name: from === 'manage' ? 'Unsubscribe · ' + target : 'Unsubscribe', exact: true })
   await trigger.press('Enter')
   await expect(unsubscribe(page)).toBeEnabled()
+  const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+  await expect(confirmation.getByText(own, { exact: true })).toBeVisible()
+  if (oversized) await expect(confirmation).not.toContainText('Our library')
+  else await expect(confirmation).toContainText('Our library')
   return trigger
 }
 
 for (const from of ['manage', 'source'] as const) {
   test(from + ' lets Escape cancel a queued unsubscribe before the lock becomes available', async ({ page }) => {
-    const trigger = await openRemoval(page, from)
+    const trigger = await openRemoval(page, from, true)
     await holdEdits(page)
     try {
       await unsubscribe(page).click()
@@ -357,6 +518,12 @@ test('exploration keeps the selected preview through late failures, subscription
   await expect(cards(home)).toHaveText(['Main library','Our library'])
   await details.click()
   await expect(sheet.locator('.subscription')).toHaveAttribute('aria-pressed','true')
+  await subscribe.press('Enter')
+  const confirmation=page.getByRole('dialog',{name:'Unsubscribe?'})
+  await expect(confirmation.getByText(own,{exact:true})).toBeVisible()
+  expect(await confirmation.locator('.sheet-content').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+  await confirmation.getByRole('button',{name:'Cancel'}).press('Enter')
+  await expect(subscribe).toBeFocused()
   await preview.last().scrollIntoViewIfNeeded()
   const browse=sheet.getByRole('link',{name:'Browse albums'})
   await browse.click()
@@ -368,7 +535,7 @@ test('exploration keeps the selected preview through late failures, subscription
   await expect(preview).toHaveCount(8)
   await browse.click()
   await subscribed.click()
-  const confirmation=page.getByRole('dialog',{name:'Unsubscribe?'})
+  await expect(confirmation.getByText(own,{exact:true})).toBeVisible()
   await expect(confirmation.getByRole('button',{name:'Cancel'})).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(subscribed).toBeFocused()

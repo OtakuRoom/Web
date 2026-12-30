@@ -3,6 +3,7 @@ import { returnOrigin, saveView, browseControlsReady, viewRevision, viewState } 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { beginBrowse, isOrdinaryScene } from '../reader/browseIntent'
+import { sceneGridDensity } from '../app/preferences'
 import { albumPath, historyAlbumKey } from '../app/links'
 import { canReadScenes, type AlbumView, type PublicScene } from '../app/runtime'
 import { t, useLabels } from '../locales'
@@ -22,6 +23,10 @@ const labels = useLabels({
   other: ['其他', '其他', 'Other', 'その他'],
   type: ['场景类型', '場景類型', 'Scene type', 'シーンの種類'],
   page: ['场景分页', '場景分頁', 'Scene pages', 'シーンのページ'],
+  density: ['场景布局', '場景佈局', 'Scene layout', 'シーン表示'],
+  compact: ['紧凑布局', '緊湊佈局', 'Compact grid', 'コンパクト'],
+  standard: ['默认布局', '預設佈局', 'Default grid', '標準'],
+  spacious: ['宽松布局', '寬鬆佈局', 'Spacious grid', 'ゆったり'],
   recent: ['最近阅读', '最近閱讀', 'Last read', '前回の閲覧'],
   noMatch: ['没有匹配的场景', '沒有符合的場景', 'No matching scenes', '該当するシーンはありません'],
   empty: ['空相册', '空相簿', 'Empty album', '空のアルバム'],
@@ -73,6 +78,7 @@ const page = ref<number>(advanced >= 0 ? Math.floor(advanced / pageSize)
 const start = computed(() => Math.min(page.value, Math.max(0, pages.value - 1)) * pageSize)
 const results = computed(() => matches.value.slice(start.value, start.value + pageSize)
   .map(({ scene, index }) => ({ scene, index, title: sceneTitle(scene, index) })))
+defineExpose({ results })
 const several = computed(() => choices.value.length > 1)
 const life = new AbortController()
 let interacted = false
@@ -186,6 +192,14 @@ onBeforeUnmount(() => life.abort())
                :aria-label="labels.search" :placeholder="labels.search" data-place="scene-search">
       </label>
       <SceneBookmarks :scenes="view.scenes" :matches="matches" :last="last" @jump="jump" />
+      <label class="scene-density" :title="labels.density">
+        <Icon name="grid" :size="21" />
+        <select v-model="sceneGridDensity" :aria-label="labels.density">
+          <option value="compact">{{ labels.compact }}</option>
+          <option value="default">{{ labels.standard }}</option>
+          <option value="spacious">{{ labels.spacious }}</option>
+        </select>
+      </label>
       <div v-if="several" class="scene-types" role="group" :aria-label="labels.type">
         <button class="chip" type="button" :aria-pressed="kind === null" @click="kind = null">{{ types.all }}</button>
         <button v-for="id of choices" :key="id" type="button" class="chip" :aria-pressed="kind === id"
@@ -217,7 +231,7 @@ onBeforeUnmount(() => life.abort())
           <Icon name="right" />
         </button>
       </nav>
-      <ul ref="grid" class="scene-grid gallery-grid">
+      <ul ref="grid" class="scene-grid gallery-grid" :data-density="sceneGridDensity">
         <li v-for="{ scene, index, title } of results" :key="scene.identity" class="gallery-card"
             tabindex="-1" :data-return-focus="scene === destination || undefined" :data-place="'scene-' + scene.identity" :aria-posinset="index + 1"
             :aria-setsize="view.scenes.length" :style="{ aspectRatio: aspect(scene) }">
@@ -260,6 +274,11 @@ onBeforeUnmount(() => life.abort())
 }
 .find:focus-within { outline: 2px solid var(--primary) }
 .find input { height: 44px; flex: 1; padding: 0; color: var(--ink); outline: none }
+.scene-density svg { display: none }
+.scene-density select {
+  min-width: 44px; min-height: 44px; max-width: 100%;
+  padding-inline: 10px; border-radius: 22px; color: var(--ink); background: var(--soft);
+}
 .scene-types { display: flex; gap: 2px; flex-wrap: wrap }
 .chip {
   padding: 6px 12px; min-width: 44px; min-height: 44px; border-radius: 22px;
@@ -281,6 +300,12 @@ onBeforeUnmount(() => life.abort())
   grid-template-columns: repeat(auto-fill, minmax(min(170px, (100% - 10px) / 2), 1fr));
   /* Recalculate the tallest card on resize. WebKit can retain an auto row's previous height. */
   grid-auto-rows: max-content;
+}
+.scene-grid[data-density=spacious] {
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+}
+@container (width < 138px) {
+  .scene-grid { grid-template-columns: 1fr }
 }
 .gallery-card {
   width: 100%; min-height: 64px; min-width: 0; border-radius: 8px; position: relative;
@@ -310,6 +335,13 @@ onBeforeUnmount(() => life.abort())
   -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; line-height: 1.35;
   background: #151022c9; font-weight: 550;
 }
+/* Keep the default geometry until three 112px cards and two gaps fit. */
+@container (min-width: 356px) {
+  .scene-grid[data-density=compact] { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)) }
+  .scene-grid[data-density=compact] .gallery-card { min-height: 112px }
+}
+.scene-grid[data-density=compact] .artwork-badge { flex-wrap: wrap; gap: 2px }
+.scene-grid[data-density=compact] .gallery-link strong { -webkit-line-clamp: 1 }
 .gallery-card:has(.thumbnail-retry) .card-artwork { pointer-events: none; z-index: 1 }
 .gallery-card:has(.thumbnail-retry) .gallery-link strong { -webkit-line-clamp: 1 }
 @container (height < 146px) {
@@ -318,20 +350,33 @@ onBeforeUnmount(() => life.abort())
 }
 .gallery-card :deep(.thumbnail-retry) { pointer-events: auto }
 .gallery-card:has(.thumbnail-retry) .gallery-link strong { position: relative; z-index: 2; pointer-events: none }
+@container (width < 356px) {
+  /* A 64px card leaves 18px below the retry button. */
+  .scene-grid[data-density=compact] .gallery-card:has(.thumbnail-retry) .gallery-link strong {
+    padding-block: 0; line-height: 18px;
+  }
+}
 @container (max-width: 730px) {
   .chip { padding-inline: 7px }
   .chip span { display: none }
 }
 @container (max-width: 430px) {
-  .find { flex-basis: 120px }
+  /* Keep the cost notice and first card in view without adding a toolbar row. */
+  .find { flex-basis: 78px; padding-inline: 6px 4px; gap: 4px }
+  .find input { text-overflow: ellipsis }
+  .scene-density {
+    position: relative; display: grid; place-items: center; flex: none;
+    width: 44px; height: 44px; border-radius: 50%; background: var(--soft);
+  }
+  .scene-density svg { display: block }
+  .scene-density select { position: absolute; inset: 0; width: 44px; opacity: 0 }
+  .scene-density:focus-within { outline: 3px solid var(--primary) }
   .scene-types { width: 100%; justify-content: space-between; gap: 0 }
   .chip { flex: 1; padding-inline: 3px }
 }
-@container (max-width: 280px) {
-  .find { flex-basis: 78px; padding-inline: 6px 4px; gap: 4px }
-  .find input { text-overflow: ellipsis }
-}
 @container (width < 220px) {
+  .find { flex-basis: 64px }
+  .find svg { display: none }
   .scene-types:has(:nth-child(5)) .chip { flex-basis: 30% }
 }
 </style>

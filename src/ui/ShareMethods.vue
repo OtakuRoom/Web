@@ -4,7 +4,10 @@ import type { socialShareLinks } from '../app/links'
 import { useLabels } from '../locales'
 import Icon from './Icon.vue'
 
-const props = defineProps<{ links: NonNullable<ReturnType<typeof socialShareLinks>> }>()
+const props = withDefaults(defineProps<{
+  links: NonNullable<ReturnType<typeof socialShareLinks>>
+  focusCopy?: boolean
+}>(), { focusCopy: true })
 const labels = useLabels({
   app: ['分享至其他应用', '分享到其他應用程式', 'Share with another app', '他のアプリで共有'],
   copy: ['复制链接', '複製連結', 'Copy link', 'リンクをコピー'],
@@ -23,7 +26,7 @@ const status = ref<'pending' | 'manual' | 'copied'>()
 let generation = 0
 
 // A card menu can change to this view inside an already open dialog.
-onMounted(() => copy.value?.focus({ preventScroll: true }))
+onMounted(() => { if (props.focusCopy) copy.value?.focus({ preventScroll: true }) })
 onBeforeUnmount(() => { generation++ })
 
 async function send(method: 'app' | 'copy') {
@@ -53,7 +56,7 @@ async function send(method: 'app' | 'copy') {
 
 <template>
   <div class="share-methods">
-    <button ref="copy" type="button" class="button tonal" autofocus :aria-disabled="status === 'pending'" @click="send('copy')">
+    <button ref="copy" type="button" class="button tonal" :autofocus="focusCopy" :aria-disabled="status === 'pending'" @click="send('copy')">
       <Icon name="copy" :size="20" />{{ labels.copy }}
     </button>
     <button v-if="supported" type="button" class="button" :aria-disabled="status === 'pending'" @click="send('app')">

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
-import { purchases } from './reader-actions'
+import { serveCatalog } from './catalog-fixture'
+import { albumPath, fixtureCid, fixtureModule, purchases, scenePath } from './reader-actions'
 
 async function prepare(page: Page) {
   const catalog = await prepareCatalog(page, { locale: 'en' })
@@ -138,6 +139,126 @@ test('source, album and scene share only the verified location and keep the desk
   expect(catalog.outside).toEqual([])
 })
 
+test('album sharing needs an explicit scene choice and retires old clipboard and publisher state', async ({ page }) => {
+  const catalog = await prepare(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const path = catalog.album + '&scene=edition-0-2&_invitation=private'
+  await page.goto(path)
+  const trigger = page.locator('.album-info .publication-share')
+  const dialog = page.locator('.share-dialog')
+  const target = dialog.getByRole('combobox', { name: 'Share album or scene on this page' })
+  const copy = dialog.getByRole('button', { name: 'Copy link' })
+  const album = 'https://web.otakuroom.net' + catalog.album
+  const scene = 'https://web.otakuroom.net' + catalog.scene
+  await trigger.click()
+  await expect(copy).toBeFocused()
+  await expect(target).toHaveValue('')
+  await copy.click()
+  expect(await page.evaluate(() => sessionStorage.getItem('copied'))).toBe(album)
+  await target.focus()
+  await target.selectOption({ label: 'Scene 1 · ' + catalog.sceneTitle })
+  await expect(target).toBeFocused()
+  await expect(dialog.getByRole('status')).toHaveCount(0)
+  await copy.click()
+  expect(await page.evaluate(() => sessionStorage.getItem('copied'))).toBe(scene)
+  await dialog.getByRole('button', { name: 'Share with another app' }).click()
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('shared')!))).toEqual({ url: scene })
+  for (const [name, key] of [['X', 'url'], ['Telegram', 'url'], ['Facebook', 'u']]) {
+    const href = await dialog.getByRole('link', { name, exact: true }).getAttribute('href')
+    expect(new URL(href!).searchParams.get(key)).toBe(scene)
+  }
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => new Promise<void>((_, reject) => {
+      window.addEventListener('reject-copy', () => reject(new Error('Permission denied')), { once: true })
+    })
+  })
+  await copy.click()
+  await expect(copy).toHaveAttribute('aria-disabled', 'true')
+  await target.focus()
+  await target.selectOption({ label: 'Album' })
+  await page.evaluate(() => window.dispatchEvent(new Event('reject-copy')))
+  await expect(target).toBeFocused()
+  await expect(copy).toBeEnabled()
+  await expect(dialog.getByRole('textbox')).toHaveCount(0)
+  await target.selectOption({ index: 1 })
+  await page.keyboard.press('Escape')
+  await trigger.click()
+  await expect(target).toHaveValue('')
+  await expect(copy).toBeFocused()
+  await target.selectOption({ index: 1 })
+  await page.evaluate(async () => {
+    const { accountRevision } = await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+    accountRevision.value++
+  })
+  await expect(dialog).toHaveCount(0)
+  await trigger.click()
+  await expect(target).toHaveValue('')
+  await target.selectOption({ index: 1 })
+  await page.evaluate(async () => {
+    const { pendingPolicy } = await import('/src/app/runtime.ts' as string) as typeof import('../../src/app/runtime')
+    pendingPolicy.value = true
+    pendingPolicy.value = false
+  })
+  await expect(dialog).toHaveCount(0)
+  await trigger.click()
+  await expect(target).toHaveValue('')
+  await target.selectOption({ index: 1 })
+  await page.evaluate(async name => {
+    const { forgetPublication } = await import('/src/catalog/snapshots.ts' as string) as typeof import('../../src/catalog/snapshots')
+    sessionStorage.removeItem('copied')
+    navigator.clipboard.writeText = async url => sessionStorage.setItem('copied', url)
+    window.addEventListener('click', () => forgetPublication(name), { capture: true, once: true })
+  }, catalog.sourceName)
+  await copy.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toHaveCount(0)
+  expect(await page.evaluate(() => sessionStorage.getItem('copied'))).toBeNull()
+  await expect(page).toHaveURL(path)
+  expect(await purchases(page)).toBe(0)
+  expect(catalog.outside).toEqual([])
+})
+
+test('sharing distinguishes equal bookmarks by original scene number within the visible page and filter', async ({ page }) => {
+  const scenes = Array.from({ length: 97 }, (_, i) => ({
+    identity: 'frame-' + (i + 1), ipfsHash: fixtureCid('frame-' + (i + 1)), version: 1, kind: 0, actionNum: 1,
+    bookmark: i >= 95 ? 'Return' : 'Day ' + (i + 1),
+  }))
+  await serveCatalog(page, fixtureModule + `
+    album.sceneNum = 97
+    scenes.splice(0, scenes.length, ...${JSON.stringify(scenes)})
+    loadSceneContent = () => { window.readAttempt = true; throw Error('Unexpected read') }
+  `)
+  await page.goto(albumPath)
+  const location = () => page.evaluate(() => [history.length, localStorage.getItem('otakuroom-history')])
+  const trigger = page.locator('.album-info .publication-share')
+  const dialog = page.locator('.share-dialog')
+  const target = dialog.getByRole('combobox')
+  const options = target.locator('option')
+  await trigger.click()
+  await expect(options).toHaveCount(97)
+  await expect(options.last()).toHaveText('Scene 96 · Return')
+  await page.keyboard.press('Escape')
+  await page.getByRole('combobox', { name: 'Scene pages' }).selectOption('1')
+  await trigger.click()
+  await expect(options).toHaveText(['Album', 'Scene 97 · Return'])
+  await page.keyboard.press('Escape')
+  const search = page.getByRole('searchbox', { name: 'Bookmark or scene number' })
+  await search.fill('Return')
+  await trigger.click()
+  await expect(options).toHaveText(['Album', 'Scene 96 · Return', 'Scene 97 · Return'])
+  const before = await location()
+  await target.selectOption({ label: 'Scene 97 · Return' })
+  const url = 'https://web.otakuroom.net' + scenePath('frame-97')
+  await expect(dialog.getByRole('link', { name: 'X', exact: true }))
+    .toHaveAttribute('href', 'https://twitter.com/intent/tweet?url=' + encodeURIComponent(url))
+  await page.keyboard.press('Escape')
+  await expect(search).toHaveValue('Return')
+  await expect(page).toHaveURL(albumPath)
+  expect(await location()).toEqual(before)
+  expect(await page.evaluate(() => Reflect.has(window, 'readAttempt'))).toBe(false)
+  expect(await purchases(page)).toBe(0)
+})
+
 test('wide desktop sharing leaves every scene card and the scroll offset unchanged', async ({ page }) => {
   const catalog = await prepare(page)
   // Choose a signed directory long enough to scroll even on an ultrawide monitor.
@@ -245,6 +366,18 @@ test.describe('touch sharing', () => {
         await trigger.tap()
         const copy = dialog.locator('.share-methods button').first()
         await expect(copy).toBeVisible()
+        if (width === 320) {
+          const target = dialog.getByRole('combobox')
+          await expect(target).toHaveValue('')
+          await expect(target).toHaveAccessibleName({
+            cn: '分享相册或本页场景', tw: '分享相簿或本頁場景', en: 'Share album or scene on this page', ja: 'アルバムまたはこのページのシーンを共有',
+          }[lang]!)
+          await target.selectOption({ index: 1 })
+          expect(await target.evaluate(el => el.getBoundingClientRect().height >= 44 &&
+            el.closest('.sheet-content')!.scrollWidth <= el.closest('.sheet-content')!.clientWidth)).toBe(true)
+          await copy.tap()
+          expect(await page.evaluate(() => sessionStorage.getItem('copied'))).toBe('https://web.otakuroom.net' + catalog.scene)
+        }
         expect(await copy.evaluate(el => {
           const style = getComputedStyle(el), box = el.getBoundingClientRect()
           return box.width >= 124 && box.height >= 44 && box.height <= 72 && el.scrollWidth <= el.clientWidth &&

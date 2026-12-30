@@ -19,6 +19,7 @@ const props = defineProps<{
   visits?: readonly LibraryEntry[]
 }>()
 const router = useRouter()
+// A saved title and preview can outlive the edition. Offer album actions on verified catalog cards and details.
 const path = computed(() => parseShare(props.entry.path)!)
 const preview = computed(() => recordPreview(path.value))
 const kind = computed(() => path.value.startsWith('/source/') ? 'source' : path.value.includes('/scene/') ? 'scene' : 'album')

@@ -11,8 +11,10 @@ import { computed, nextTick, ref, useId, watch } from 'vue'
 import type { PublicationSource } from '../catalog/publications'
 import { locale, t, useLabels } from '../locales'
 import Icon from '../ui/Icon.vue'
+import CriteriaPage from './CriteriaPage.vue'
 import { gallery } from './galleryLabels'
 import { categoryOptions } from './labels'
+import { sourceTitle } from './metadataFormat'
 import { systemTag, type AlbumEntry, type TagMode } from './query'
 import { albumTagOptions } from './tags'
 
@@ -25,23 +27,49 @@ const props = defineProps<{
 const draft = defineModel<AlbumQuery>({ required: true })
 const emit = defineEmits<{ apply: [] }>()
 const labels = useLabels({
+  findSource: ['查找来源', '尋找來源', 'Find a source', 'ソースを探す'],
+  findTag: ['查找标签', '尋找標籤', 'Find a tag', 'タグを探す'],
+  selected: ['已选', '已選', 'Selected', '選択済み'],
+  selectedSources: ['已选来源', '已選來源', 'Selected sources', '選択したソース'],
+  selectedTags: ['已选标签', '已選標籤', 'Selected tags', '選択したタグ'],
   unavailable: ['暂不可用', '暫時無法使用', 'Unavailable', '現在利用できません'],
   fixed: ['固定分类', '固定分類', 'Fixed category', '固定カテゴリ'],
 })
+const lookupLimit = 12
 const rangeId = useId()
 const valid = computed(() => validRange(draft.value))
 const bounds = ['minScenes', 'maxScenes'] as const
 const modes = ['required', 'any', 'excluded'] as const
 const mode = ref<TagMode>('required')
 const selectedTag = ref('')
+const sourceFields = ref<HTMLFieldSetElement>()
+const tagFields = ref<HTMLFieldSetElement>()
 const tagField = ref<HTMLSelectElement>()
 const ratingField = ref<HTMLSelectElement>()
 const selectedSources = computed({
   get: () => draft.value.sources,
   set: sources => { draft.value = { ...draft.value, sources } },
 })
+// Only disambiguate collisions, using identities from the current directory.
+function distinguish(names: Map<string, string>) {
+  const first = new Map<string, string>()
+  let number = 0
+  for (const [id, label] of names) {
+    const other = first.get(label)
+    if (!other) first.set(label, id)
+    else {
+      // A native picker can clip the end of a long name on a phone.
+      if (names.get(other) === label) names.set(other, ++number + ' · ' + label + ' · ' + other)
+      names.set(id, ++number + ' · ' + label + ' · ' + id)
+    }
+  }
+  return names
+}
 const catalog = computed(() => new Map(props.sources.map(source => [source.sourceName, source])))
-const missingSources = computed(() => draft.value.sources.filter(name => !catalog.value.has(name)))
+const sourceNames = computed(() => distinguish(new Map(props.sources.map(source =>
+  [source.sourceName, sourceTitle(source.name) || source.sourceName]))))
+const sourceChips = computed(() => sourceNames.value.size > lookupLimit ? draft.value.sources :
+  draft.value.sources.filter(name => !sourceNames.value.has(name)))
 const lockedName = computed(() => categoryOptions.value.find(item =>
   item.id !== null && systemTag(item.id) === props.lockedTag)?.name)
 // Offer tags used by eligible albums. A source can also define labels
@@ -51,9 +79,24 @@ const tags = computed(() => {
     catalog.value.get(source.sourceName)?.signedPath === source.signedPath)
   const options = albumTagOptions(entries, locale.value, props.allSources)
   if (props.lockedTag) options.delete(props.lockedTag)
-  return options
+  return distinguish(options)
 })
-watch(tags, options => { if (!options.has(selectedTag.value)) selectedTag.value = '' })
+function focusField(source: boolean) {
+  const input = source ? sourceFields.value?.querySelector('input') : undefined
+  const field = input ?? tagField.value ?? ratingField.value
+  field?.focus()
+}
+watch([tags, catalog], ([options]) => {
+  if (!options.has(selectedTag.value)) selectedTag.value = ''
+  // A shrinking catalog can remove a focused lookup or page button.
+  const active = document.activeElement
+  const source = !!sourceFields.value?.contains(active)
+  if (active && (source || tagFields.value?.contains(active))) {
+    void nextTick(() => {
+      if (!active.isConnected && document.activeElement === document.body) focusField(source)
+    })
+  }
+})
 
 // A saved condition can outlive the subscription. Keep it until explicitly
 // removed, without displaying its original source or custom tag name.
@@ -66,7 +109,7 @@ const chips = computed(() => modes.flatMap(group => draft.value[group]
 
 function remove(group: TagMode | 'sources', id: string) {
   draft.value = { ...draft.value, [group]: draft.value[group].filter(value => value !== id) }
-  void nextTick(() => (tagField.value ?? ratingField.value)?.focus({ preventScroll: true }))
+  void nextTick(() => focusField(group === 'sources'))
 }
 function assign() {
   const tag = selectedTag.value
@@ -87,36 +130,59 @@ function updateBound(key: typeof bounds[number], event: Event) {
 
 <template>
   <div class="stack criteria">
-    <fieldset v-if="allSources && (sources.length > 1 || draft.sources.length)">
+    <fieldset ref="sourceFields" v-if="allSources && (sources.length > 1 || draft.sources.length)">
       <legend>{{ gallery.source }}</legend>
-      <div class="source-options">
-        <label v-for="source of sources" :key="source.sourceName" class="row">
-          <input v-model="selectedSources" type="checkbox" :value="source.sourceName">
-          <span>{{ source.name || source.sourceName }}</span>
-        </label>
-        <button v-for="(name, index) in missingSources" :key="name" type="button" class="tagged"
-                @click="remove('sources', name)">
-          <span class="sr-only">{{ t.remove }}</span>{{ t.source }} · {{ labels.unavailable }} {{ index + 1 }}
-          <Icon name="close" :size="15" />
-        </button>
-      </div>
+      <CriteriaPage v-if="sourceChips.length" v-slot="{ start, end }" :count="sourceChips.length"
+                    :label="labels.selectedSources">
+        <div class="chips">
+          <span>{{ labels.selected }} · {{ draft.sources.length }}</span>
+          <button v-for="(name, index) in sourceChips.slice(start, end)" :key="name" type="button" class="tagged"
+                  @click="remove('sources', name)">
+            <span class="sr-only">{{ t.remove }}</span>
+            {{ sourceNames.get(name) ?? t.source + ' · ' + labels.unavailable + ' ' + (start + index + 1) }}
+            <Icon name="close" :size="15" />
+          </button>
+        </div>
+      </CriteriaPage>
+      <CriteriaPage v-if="sourceNames.size" v-slot="{ ids, start }" :options="sourceNames"
+                    :label="gallery.source" :lookup="sourceNames.size > lookupLimit ? labels.findSource : undefined">
+        <div :key="start" class="source-options">
+          <label v-for="id of ids" :key="id" class="row">
+            <input v-model="selectedSources" type="checkbox" :value="id">
+            <span>{{ sourceNames.get(id) }}</span>
+          </label>
+        </div>
+      </CriteriaPage>
     </fieldset>
-    <fieldset v-if="lockedTag || chips.length || tags.size">
+    <fieldset ref="tagFields" v-if="lockedTag || chips.length || tags.size">
       <legend>{{ gallery.tag }}</legend>
-      <div v-if="lockedTag || chips.length" class="chips">
-        <span v-if="lockedTag" class="tagged row">
-          <Icon name="lock" :size="15" />{{ labels.fixed }} · {{ lockedName }}
-        </span>
-        <button v-for="chip in chips" :key="chip.group + ':' + chip.id" type="button" class="tagged"
-                :aria-label="t.remove + ' ' + chip.text" @click="remove(chip.group, chip.id)">
-          <span>{{ chip.text }}</span><Icon name="close" :size="15" />
-        </button>
-      </div>
+      <CriteriaPage v-if="lockedTag || chips.length" v-slot="{ start, end }" :count="chips.length"
+                    :label="labels.selectedTags">
+        <div class="chips">
+          <span v-if="lockedTag" class="tagged row">
+            <Icon name="lock" :size="15" />{{ labels.fixed }} · {{ lockedName }}
+          </span>
+          <span v-if="chips.length && (chips.length > lookupLimit || tags.size > lookupLimit)">
+            {{ labels.selected }} · {{ chips.length }}
+          </span>
+          <button v-for="chip in chips.slice(start, end)" :key="chip.group + ':' + chip.id" type="button" class="tagged"
+                  :aria-label="t.remove + ' ' + chip.text" @click="remove(chip.group, chip.id)">
+            <span>{{ chip.text }}</span><Icon name="close" :size="15" />
+          </button>
+        </div>
+      </CriteriaPage>
       <template v-if="tags.size">
-        <select ref="tagField" v-model="selectedTag" class="field" :aria-label="gallery.tag">
-          <option value="">{{ t.select }}</option>
-          <option v-for="[id, name] of tags" :key="id" :value="id">{{ name }}</option>
-        </select>
+        <CriteriaPage v-slot="{ ids }" :options="tags" :label="gallery.tag"
+                      :lookup="tags.size > lookupLimit ? labels.findTag : undefined">
+          <select ref="tagField" v-model="selectedTag" class="field" :aria-label="gallery.tag">
+            <option value="">{{ t.select }}</option>
+            <option v-if="selectedTag && !ids.includes(selectedTag)" :value="selectedTag">{{ tags.get(selectedTag) }}</option>
+            <option v-for="id of ids" :key="id" :value="id">{{ tags.get(id) }}</option>
+          </select>
+          <p v-if="selectedTag && tags.get(selectedTag)?.endsWith(' · ' + selectedTag)" class="muted">
+            {{ tags.get(selectedTag) }}
+          </p>
+        </CriteriaPage>
         <div class="row assign">
           <select v-model="mode" class="field" :aria-label="gallery.addTag">
             <option v-for="key in modes" :key="key" :value="key">{{ gallery[key] }}</option>

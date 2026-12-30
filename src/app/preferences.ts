@@ -33,6 +33,9 @@ function preference<T extends string>(key: string, allowed: readonly T[], initia
   return choice
 }
 
+// Three committed presets, rather than the App's continuous slider, keep responsive column changes distinct without repeated layout work during a drag.
+export const sceneGridDensity = preference('otakuroom-scene-grid-density', ['compact', 'default', 'spacious'] as const, 'default')
+
 const gridKey = 'otakuroom-album-grid-ratio'
 export const albumGridRatio = ref(.4)
 export const gridUnsaved = ref(false)
