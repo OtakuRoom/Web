@@ -234,12 +234,14 @@ test('reopening Add starts with an empty form and no prior batch summary', async
   await addSource(page).click()
   await address(page).fill([own, official].join('\n'))
   await submit(page).click()
-  await expect(page.getByText('Added: 1 · Already listed or repeated: 1')).toBeVisible()
+  const summary = 'Added: 1 · Already listed or repeated: 1'
+  await expect(page.getByText(summary, { exact: true })).toBeVisible()
   await addSource(page).click()
   await expect(address(page)).toBeFocused()
   await expect(address(page)).toHaveValue('')
   // Polling would let the previous success timer hide a stale message.
   expect(await page.getByRole('dialog').getByRole('status').count()).toBe(0)
+  expect(await page.getByRole('dialog').getByText(summary, { exact: true }).count()).toBe(0)
 })
 
 test('rejects an oversized batch without saving its valid prefix or discarding input', async ({ page, context }) => {
