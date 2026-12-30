@@ -9,6 +9,7 @@ export function displayLabel(text?: string) {
 }
 
 export function sourceTitle(name?: string) {
+  // Let subscription controls show the address instead of a potentially ambiguous title fragment.
   return name && name.length <= 160 ? displayLabel(name) : ''
 }
 

@@ -165,8 +165,9 @@ function interruptSlides() {
   if (run.value) cancelAdvance()
 }
 function pause() {
-  // A settings sheet may cover an offer before the reader decides. Keep
-  // it visible on return. Opening a sheet still cancels any pending debit.
+  // Opening the account or balance link also ends consent for this slideshow.
+  // Keep an undecided attachment offer visible on return from settings.
+  // Revoking consent blocks unsent purchases but cannot undo a request already sent.
   if (phase.value === 'attachment' && allowed.value && !document.hidden) stopSlides()
   else cancelAdvance()
   stage.value?.pause()

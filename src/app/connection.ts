@@ -124,6 +124,7 @@ function operation(body: Uint8Array | 'pending' | undefined) {
 
 // Use the browser's secure connections. Leave proxy and traffic settings to
 // the system so the page never needs proxy credentials or a listening port.
+// Views retry failed reads locally because resetting this client would affect other requests in the tab.
 export function network() {
   if (!build.account && !build.metadata) throw Error('Network is not configured.')
   transport ??= import('../network/client').then(({ NetworkClient }) => {

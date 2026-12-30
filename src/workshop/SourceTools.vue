@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
 import { sharedSource, parseShare } from '../app/links'
 import { currentPolicy, loadSourceNames, type PublicationSource } from '../app/runtime'
 import {
@@ -21,7 +21,12 @@ const active = shallowRef<AbortController>()
 const pending = computed(() => !!active.value)
 type EditResult = SourceAddition['outcome'] | 'failure' | 'removed' | 'changed' | 'saved' | 'tooLong'
 const result = ref<EditResult>()
-const additions = ref<readonly SourceAddition[]>([])
+type Batch = {
+  counts: Record<SourceAddition['outcome'], number>
+  lines: Record<'invalid' | 'blocked' | 'storage', number[]>
+}
+const batch = shallowRef<Batch>()
+const hintId = useId()
 const selected = ref<string[]>([])
 const remove = ref<readonly string[]>()
 const sourceOrder = ref<HTMLElement>()
@@ -52,30 +57,41 @@ const subscriptions = computed(() => {
 })
 const failed = computed(() => result.value && !['added', 'removed', 'saved'].includes(result.value))
 const batchSummary = computed(() => {
-  const counts = { added: 0, duplicate: 0, invalid: 0, blocked: 0, storage: 0 }
-  for (const row of additions.value) counts[row.outcome]++
+  if (!batch.value) return ''
+  const { counts } = batch.value
   return [
     [counts.added, labels.value.batchAdded], [counts.duplicate, labels.value.batchDuplicate],
     [counts.invalid, labels.value.batchInvalid], [counts.blocked, labels.value.batchBlocked],
     [counts.storage, labels.value.batchStorage],
   ].filter(([count]) => count).map(([count, text]) => String(text).replace('{count}', String(count))).join(' · ')
 })
-const batchFailed = computed(() => !additions.value.some(row => row.outcome === 'added') ||
-  additions.value.some(row => row.outcome !== 'added' && row.outcome !== 'duplicate'))
+const batchHint = computed(() => {
+  if (!batch.value) return ''
+  const { counts, lines } = batch.value
+  const groups = [
+    ['invalid', labels.value.batchInvalid], ['blocked', labels.value.batchBlocked], ['storage', labels.value.batchStorage],
+  ] as const
+  const hints = groups.filter(([kind]) => counts[kind]).map(([kind, label]) => {
+    const numbers = lines[kind].join(labels.value.lineSeparator)
+    const more = counts[kind] > lines[kind].length
+    return label.replace('{count}', more ? labels.value.moreLines.replace('{lines}', numbers) : numbers)
+  })
+  return hints.length > 1 ? [labels.value.remainingLines, ...hints].join(' · ') : ''
+})
 let timer: ReturnType<typeof setTimeout> | undefined
 
 function cancelEdit() {
   active.value?.abort()
   active.value = undefined
   result.value = undefined
-  additions.value = []
+  batch.value = undefined
   remove.value = undefined
 }
 
 function open(panel: 'add' | 'manage') {
   clearTimeout(timer)
   result.value = undefined
-  additions.value = []
+  batch.value = undefined
   opened.value = panel
 }
 
@@ -86,28 +102,39 @@ function close() {
   selected.value = []
 }
 
-async function edit(write: (signal: AbortSignal) => Promise<EditResult | readonly SourceAddition[]>) {
+async function edit(write: (signal: AbortSignal) => Promise<EditResult | { rows: SourceAddition[]; lines: string[] }>) {
   if (pending.value || fixedSources.value) return
   clearTimeout(timer)
   const run = new AbortController()
   active.value = run
   result.value = undefined
-  additions.value = []
+  batch.value = undefined
   try {
     await loadSourceNames(run.signal, true)
     run.signal.throwIfAborted()
     let outcome = await write(run.signal)
     run.signal.throwIfAborted()
     if (typeof outcome !== 'string') {
-      if (outcome.length === 1) outcome = outcome[0].outcome
+      const { rows, lines } = outcome
+      if (rows.length === 1) outcome = rows[0].outcome
       else {
-        const rows = outcome
-        const unresolved = rows.filter(row => row.outcome !== 'added' && row.outcome !== 'duplicate')
-        if (!unresolved.length && rows.some(row => row.outcome === 'added')) {
+        const counts = { added: 0, duplicate: 0, invalid: 0, blocked: 0, storage: 0 }
+        const remaining: Batch['lines'] = { invalid: [], blocked: [], storage: [] }
+        const retry: string[] = []
+        // Number the lines left in the field, keeping unsaved aliases there without repeating addresses in the hint.
+        for (const [index, row] of rows.entries()) {
+          const kind = row.outcome
+          counts[kind]++
+          if (kind === 'added' || kind === 'duplicate') continue
+          retry.push(lines[index])
+          if (remaining[kind].length < 3) remaining[kind].push(retry.length)
+        }
+        if (retry.length) address.value = retry.join('\n')
+        else if (counts.added) {
           close()
-          timer = setTimeout(() => { additions.value = [] }, 3000)
-        } else if (unresolved.length) address.value = unresolved.map(row => row.input).join('\n')
-        additions.value = rows
+          timer = setTimeout(() => { batch.value = undefined }, 3000)
+        }
+        batch.value = { counts, lines: remaining }
         return
       }
     }
@@ -136,9 +163,10 @@ async function edit(write: (signal: AbortSignal) => Promise<EditResult | readonl
   }
 }
 function submit() {
+  if (pending.value || fixedSources.value) return
   if (address.value.length > 65536) {
     result.value = 'tooLong'
-    additions.value = []
+    batch.value = undefined
     return
   }
   const lines = address.value.split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean)
@@ -146,8 +174,7 @@ function submit() {
   // Check pasted addresses locally so typing cannot trigger a preview request.
   // Keep titled shares in Open Link so readers can check the destination before subscribing.
   const names = lines.map(line => line.length <= 4096 ? sharedSource(parseShare(line)) ?? line : line)
-  void edit(async signal => (await addSources(names, currentPolicy, 'Unknown', signal))
-    .map((row, index) => ({ ...row, input: lines[index] })))
+  void edit(async signal => ({ rows: await addSources(names, currentPolicy, 'Unknown', signal), lines }))
 }
 async function reorder(name: string, delta: number, button: HTMLButtonElement) {
   if (pending.value || selected.value.length) return
@@ -222,11 +249,13 @@ onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
     <form class="stack" @submit.prevent="submit">
       <label>{{ labels.address }}
         <textarea v-model="address" class="field source-input" rows="5" autofocus autocapitalize="off" autocomplete="off"
-                  :readonly="pending" spellcheck="false" placeholder="/ipns/…" @input="result = undefined; additions = []"/>
+                  :readonly="pending" :aria-describedby="batchHint ? hintId : undefined"
+                  spellcheck="false" placeholder="/ipns/…" @input="cancelEdit"/>
         <span class="muted">{{ labels.onePerLine }}</span>
       </label>
       <p v-if="result && failed" class="danger" role="alert">{{ labels[result] }}</p>
-      <p v-if="batchSummary" :class="{ danger: batchFailed }" :role="batchFailed ? 'alert' : 'status'">{{ batchSummary }}</p>
+      <p v-if="batchSummary" class="danger" role="alert">{{ batchSummary }}</p>
+      <p v-if="batchHint" :id="hintId">{{ batchHint }}</p>
       <p class="muted">{{ labels.local }}</p>
       <button type="submit" class="button primary" data-intent="commit-add-source" :disabled="!address.trim()" :aria-disabled="pending">
         <span v-if="pending" class="spinner" />{{ t.add }}
