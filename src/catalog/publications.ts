@@ -1,5 +1,5 @@
 import { album, p2p } from '../content/schema/publication.static.js'
-import { createArtworkCache, previewImage } from './artwork'
+import { type ArtworkAdmission, createArtworkCache, previewImage } from './artwork'
 import { imageLimit, readThumbnailFrame } from './thumbnail'
 import { canonicalSource, readingEdition } from './identity'
 import {
@@ -79,7 +79,7 @@ export class PublicationReader {
   }
 
   async readSource(input: string, signal?: AbortSignal, previous?: PublicationSource,
-      resolved?: (signedPath: string) => void): Promise<PublicationSource> {
+      resolved?: (signedPath: string) => void, iconAdmission?: ArtworkAdmission): Promise<PublicationSource> {
     const revision = this.artworkRevision
     const name = canonicalSource(input)
     this.check(name, signal)
@@ -91,7 +91,7 @@ export class PublicationReader {
     const source = sourceMetadata(name, path, data)
     const icon = previewImage(data.iconBytes)
     this.sources.set(source, !!icon)
-    if (icon && revision === this.artworkRevision) this.artwork.prime(iconKey(source), icon)
+    if (icon && revision === this.artworkRevision) this.artwork.prime(iconKey(source), icon, iconAdmission)
     return source
   }
 

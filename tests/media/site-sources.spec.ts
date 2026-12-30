@@ -159,6 +159,52 @@ test('adds multiple source links in order and retains only invalid or blocked in
 })
 
 
+test('a quota failure keeps only unresolved source inputs for an explicit retry', async ({ page, context }) => {
+  await prepare(context, {})
+  const [listed, extra] = await Promise.all([sourceName(), sourceName()])
+  await page.addInitScript(({ key, listed }) => {
+    localStorage.setItem(key, JSON.stringify([listed]))
+    const write = Storage.prototype.setItem
+    Storage.prototype.setItem = function (name, value) {
+      if (name !== key) return write.call(this, name, value)
+      Storage.prototype.setItem = write
+      throw new DOMException('Full', 'QuotaExceededError')
+    }
+  }, { key: savedKey, listed })
+  await page.goto('/')
+  await expect(cards(page)).toHaveCount(2)
+  await addSource(page).click()
+  const input = address(page)
+  const eligible = [own, '/ipns/' + own, 'https://go.otakuroom.net/source/view/' + extra]
+  const unresolved = [blocked, 'not a source', ...eligible]
+  await input.fill([listed, ...unresolved, official].join('\n'))
+  await submit(page).click()
+  await expect(page.getByRole('alert')).toHaveText('Already listed or repeated: 2 · Invalid: 1 · Not allowed: 1 · Not saved: 3')
+  await expect(input).toHaveValue(unresolved.join('\n'))
+  const saved = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)
+  expect(await saved()).toEqual([listed])
+  await expect(cards(page)).toHaveCount(2)
+  await input.fill(eligible.join('\n'))
+  await submit(page).click()
+  await expect(page.getByText('Added: 2 · Already listed or repeated: 1')).toBeVisible()
+  expect(await saved()).toEqual([listed, own, extra])
+  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+})
+
+test('reopening Add starts with an empty form and no prior batch summary', async ({ page, context }) => {
+  await prepare(context, {})
+  await page.goto('/')
+  await addSource(page).click()
+  await address(page).fill([own, official].join('\n'))
+  await submit(page).click()
+  await expect(page.getByText('Added: 1 · Already listed or repeated: 1')).toBeVisible()
+  await addSource(page).click()
+  await expect(address(page)).toBeFocused()
+  await expect(address(page)).toHaveValue('')
+  // Polling would let the previous success timer hide a stale message.
+  expect(await page.getByRole('dialog').getByRole('status').count()).toBe(0)
+})
+
 test('rejects an oversized batch without saving its valid prefix or discarding input', async ({ page, context }) => {
   const initial = await sourceName()
   const extra = await sourceName()

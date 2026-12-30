@@ -72,6 +72,13 @@ function cancelEdit() {
   remove.value = undefined
 }
 
+function open(panel: 'add' | 'manage') {
+  clearTimeout(timer)
+  result.value = undefined
+  additions.value = []
+  opened.value = panel
+}
+
 function close() {
   cancelEdit()
   opened.value = undefined
@@ -207,8 +214,8 @@ onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
 
 <template>
   <button v-if="saved.length" type="button" class="icon-button" :title="labels.manage" :aria-label="labels.manage"
-          aria-haspopup="dialog" @click="result = undefined; opened = 'manage'"><Icon name="sort" :size="21" /></button>
-  <button ref="addButton" type="button" class="button tonal" aria-haspopup="dialog" @click="result = undefined; opened = 'add'">
+          aria-haspopup="dialog" @click="open('manage')"><Icon name="sort" :size="21" /></button>
+  <button ref="addButton" type="button" class="button tonal" aria-haspopup="dialog" @click="open('add')">
     <Icon name="add" :size="20" />{{ labels.add }}
   </button>
   <span v-if="!opened && (result || batchSummary)" role="status" class="saved-notice">{{ result ? labels[result] : batchSummary }}</span>

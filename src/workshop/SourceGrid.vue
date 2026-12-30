@@ -32,7 +32,11 @@ const { list, loading, waiting, failed, slow, offline, refresh } = useDirectory<
     const included = new Set([...previewSourceNames('official'), ...customSources.value])
     return [...included].filter(name => all.includes(name))
   },
-  load: (name, signal, previous) => retryRead(() => loadSourceSummary(name, signal, previous), signal),
+  load(name, signal, previous) {
+    // While cards are paused, a batch can evict its first icons before they are shown.
+    const admission = tools.value?.opened ? 'if-space' : 'lru'
+    return retryRead(() => loadSourceSummary(name, signal, previous, admission), signal)
+  },
 })
 const { retry, retrying } = useSourceRetry(list, refresh)
 const sources = computed(() => list.value.flatMap(row => row.data ? [row.data] : []))

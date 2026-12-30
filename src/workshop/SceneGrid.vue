@@ -365,7 +365,7 @@ onBeforeUnmount(() => life.abort())
   .find { flex-basis: 78px; padding-inline: 6px 4px; gap: 4px }
   .find input { text-overflow: ellipsis }
   .scene-density {
-    position: relative; display: grid; place-items: center; flex: none;
+    position: relative; display: grid; place-items: center; flex: none; overflow: hidden;
     width: 44px; height: 44px; border-radius: 50%; background: var(--soft);
   }
   .scene-density svg { display: block }

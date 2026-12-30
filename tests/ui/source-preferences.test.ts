@@ -146,6 +146,25 @@ describe('source preferences and signed catalog', () => {
     expect(customSources.value).toEqual(existing)
   })
 
+  it.each(['capacity', 'quota'])('keeps independent batch outcomes when %s prevents every addition', async failure => {
+    const { values, storage, request } = browser()
+    const existing = Array.from({ length: failure === 'capacity' ? 127 : 1 }, (_, i) => id(i + 4))
+    const raw = JSON.stringify(existing)
+    values.set(key, raw)
+    configureSite({})
+    if (failure === 'quota') storage.setItem.mockImplementationOnce(() => { throw new DOMException('Full', 'QuotaExceededError') })
+    const inputs = [alias(existing[0]), b, 'not a source', c, a, alias(b), id(200), alias(id(200))]
+    const result = await addSources(inputs, policy({ official: [a], blockedAdd: [c] }), 'Unknown')
+    expect(result.map(row => row.input)).toEqual(inputs)
+    expect(result.map(row => row.outcome)).toEqual([
+      'duplicate', 'storage', 'invalid', 'blocked', 'duplicate', 'storage', 'storage', 'storage',
+    ])
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(storage.setItem).toHaveBeenCalledTimes(failure === 'capacity' ? 0 : 1)
+    expect(values.get(key)).toBe(raw)
+    expect(customSources.value).toEqual(existing)
+  })
+
   it('requires fresh confirmation when selected membership or official status changes before removal', async () => {
     const { values, storage } = browser()
     const current = shallowRef(policy())
@@ -433,6 +452,8 @@ describe('source preferences and signed catalog', () => {
     expect(await addSource(b, policy(), 'Unknown')).toBe('storage')
     expect(request).toHaveBeenCalledWith(key, { signal: expect.any(AbortSignal) }, expect.any(Function))
     vi.stubGlobal('navigator', {})
+    const unknown = await addSources([a, b, 'invalid'], policy({ blockedAdd: [b] }), 'Unknown')
+    expect(unknown.map(row => row.outcome)).toEqual(['storage', 'storage', 'invalid'])
     expect(await removeSources([a], policy())).toBe('storage')
     expect(await addSource(b, policy(), 'Unknown')).toBe('storage')
     expect(storage.setItem).not.toHaveBeenCalled()

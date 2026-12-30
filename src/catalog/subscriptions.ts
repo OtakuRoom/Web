@@ -114,24 +114,27 @@ export async function addSources(inputs: readonly string[], current: Policy, cou
   })
   if (!entries.some(entry => entry.name)) return entries.map(({ input }) => ({ input, outcome: 'invalid' }))
 
+  const proposed = new Set<string>()
   let results: SourceAddition[] = []
   const outcome = await update(names => {
     const policy = unref(current)
-    const next = [...names]
     results = entries.map(({ input, name }): SourceAddition => {
       if (!name) return { input, outcome: 'invalid' }
       if (!policy || !canListSource(policy, name, country)) return { input, outcome: 'blocked' }
-      if (policy.official.includes(name) || next.includes(name)) return { input, outcome: 'duplicate' }
-      next.push(name)
+      if (policy.official.includes(name) || names.includes(name) || proposed.has(name)) return { input, outcome: 'duplicate' }
+      proposed.add(name)
       return { input, outcome: 'added' }
     })
-    return next.length === names.length ? 'duplicate' : next
+    return proposed.size ? [...names, ...proposed] : 'duplicate'
   }, signal)
-  // A failed transaction cannot promise that any of its additions were saved.
-  if (outcome !== 'saved' && outcome !== 'duplicate') return entries.map(({ input, name }) => ({
-    input, outcome: !name ? 'invalid' : outcome === 'storage' ? 'storage' : 'blocked',
-  }))
-  return results
+  if (outcome === 'saved' || outcome === 'duplicate') return results
+  // An alias of an unsaved addition also needs retry. Keep independent
+  // decisions only when the lock supplied a readable snapshot.
+  return entries.map(({ input, name }, index) => {
+    if (!name) return { input, outcome: 'invalid' }
+    if (results[index] && !proposed.has(name)) return results[index]
+    return { input, outcome: outcome === 'storage' ? 'storage' : 'blocked' }
+  })
 }
 
 export async function addSource(input: string, current: Policy, country: string, signal?: AbortSignal) {
