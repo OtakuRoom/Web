@@ -163,10 +163,13 @@ function checkLink(event: Event, item: SimilarAlbum) {
 
 // Album and Reader share an instance for the same CID. A route or scope
 // change must retire the sheet even when Vue keeps that instance alive.
-watch([view, router.currentRoute, activeTab, viewRevision, accountRevision, pendingPolicy, () => currentPolicy.value], () => {
+watch([view, router.currentRoute, activeTab, viewRevision, accountRevision, pendingPolicy], () => {
   panel.value = undefined
   shareButton.value?.close()
 }, { flush: 'sync' })
+// A background refresh can decode the same policy again. Keep the share
+// selection while shareRows still verifies the exact page and publisher.
+watch(() => currentPolicy.value, () => { panel.value = undefined }, { flush: 'sync' })
 watch(directory, () => { if (panel.value === 'similar') panel.value = undefined }, { flush: 'sync' })
 watch(panel, async (kind, _, cleanup) => {
   matches.value = undefined

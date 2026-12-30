@@ -159,6 +159,13 @@ test('album sharing needs an explicit scene choice and retires old clipboard and
   await target.selectOption({ label: 'Scene 1 · ' + catalog.sceneTitle })
   await expect(target).toBeFocused()
   await expect(dialog.getByRole('status')).toHaveCount(0)
+  // The visibility and interval checks fetch the same synthetic policy again.
+  await page.evaluate(async () => {
+    const { loadSourceNames } = await import('/src/app/runtime.ts' as string) as typeof import('../../src/app/runtime')
+    await loadSourceNames(new AbortController().signal, true)
+  })
+  await expect(target).toHaveValue(catalog.sceneId)
+  await expect(target).toBeFocused()
   await copy.click()
   expect(await page.evaluate(() => sessionStorage.getItem('copied'))).toBe(scene)
   await dialog.getByRole('button', { name: 'Share with another app' }).click()
