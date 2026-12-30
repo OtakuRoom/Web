@@ -8,7 +8,8 @@ const version = import.meta.env.OTAKU_WEB_VERSION
 
 // Sites can have different terms and support contacts. Local help cannot establish
 // which policy or external destination applies here.
-// Keep recovery guidance available even when account services or browser storage are unavailable.
+// Keep this help available even without account services or storage. A site
+// quota cannot predict device space, so give recovery advice at the failed save.
 const help = useLabels({
   title: ['本地数据与阅读恢复', '本機資料與閱讀復原', 'Local data and reading recovery', 'ローカルデータと閲覧の再開'],
   privacy: [

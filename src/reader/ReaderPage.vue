@@ -61,8 +61,9 @@ const online = ref(navigator.onLine)
 const hidden = ref(document.hidden)
 const full = defineModel<boolean>('full', { default: false })
 const hideTools = ref(false)
-// On small screens the directory opens on demand. Keep the toolbar compact
-// and leave the clock to the device to preserve room for reading.
+// On small screens, show the directory on demand and leave the clock to
+// the device. Keep the toolbar compact by offering reading direction where
+// supported without separate settings for page arrows or toolbar gestures.
 const wide = matchMedia('(min-width: 1024px) and (min-height: 540px)')
 const desktop = ref(wide.matches)
 const details = defineModel<boolean>('sidebar', { default: true })

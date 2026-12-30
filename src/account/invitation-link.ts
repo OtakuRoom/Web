@@ -11,8 +11,11 @@ export function invitationLink(code: string) {
   return homepage + '/?invitation=' + code
 }
 
-/** Read the App's exact public link shapes locally. Neither the source nor
- * download choice is permission to open, download or subscribe to anything. */
+/**
+ * Parse public invitation links locally. Binding is permanent, so even on
+ * first sign-in the reader must confirm redemption for the current account.
+ * Source and download options never authorize a visit, download or subscription.
+ */
 export function invitationFromLink(value: string) {
   if (value.length > 512 || !value.startsWith(homepage)) return
   const [address, query, extra] = value.split('?')

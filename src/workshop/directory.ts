@@ -182,6 +182,8 @@ export function useDirectory<T extends PublicationSource | { source: Publication
     }
   }
 
+  // Keep the offline notice visible so a partial list cannot pass for a
+  // complete or empty one. Reconnecting alone cannot confirm availability.
   function disconnect() {
     offline.value = true
     attempt?.abort()

@@ -43,6 +43,7 @@ export function tagSearchTargets(key: string, source: string, allowed: readonly 
   const paths = ['/source/view/' + source]
   // Custom labels can mean different things in different sources, even when the names match.
   if (key.startsWith('system:') && allowed.some(name => name !== source)) paths.push('/search')
+  // Start a fresh search so hidden filters from the previous category cannot suppress matches.
   return paths.map(path => ({ path, query: { tag: key } }))
 }
 

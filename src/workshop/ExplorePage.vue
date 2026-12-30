@@ -29,6 +29,8 @@ const { list, loading, waiting, failed, slow, offline, refresh } = useDirectory<
   },
   load: (name, signal, prior) => retryRead(() => loadSourceSummary(name, signal, prior), signal),
 })
+// A recommendation can identify an address without confirming its details.
+// Keep that address available for a targeted retry.
 const { retry, retrying } = useSourceRetry(list, refresh)
 
 const subscribed = computed(() => new Set([...previewSourceNames('official'), ...customSources.value]))

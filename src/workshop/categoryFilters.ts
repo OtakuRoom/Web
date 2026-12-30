@@ -60,6 +60,8 @@ export function sourceFilters(view: SourceView, views: SourceView[] = [view]) {
   })
 }
 
+// Discovering a recommendation does not subscribe the reader. Only defaults
+// and subscriptions can supply category filters on a general site.
 export function subscribedPublishers(latest = false) {
   if (fixedSources.value) return new Set(fixedSources.value)
   if (!isProductionReading()) return new Set(previewSourceNames())

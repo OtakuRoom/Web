@@ -4,6 +4,8 @@ export const sourceLabels = useLabels({
   publisher: ['发布者', '發布者', 'Publisher', '投稿者'],
   add: ['添加来源', '新增來源', 'Add source', 'ソースを追加'],
   manage: ['管理订阅', '管理訂閱', 'Manage subscriptions', '購読の管理'],
+  selectAll: ['全选', '全選', 'Select all', 'すべて選択'],
+  clearSelection: ['清空选择', '清除選取', 'Clear selection', '選択を解除'],
   order: ['排序', '排序', 'Sort', '並べ替え'],
   done: ['完成', '完成', 'Done', '完了'],
   up: ['上移', '上移', 'Move up', '上に移動'],

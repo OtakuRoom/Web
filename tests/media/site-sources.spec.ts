@@ -121,6 +121,7 @@ test('default site permits explicit add and removal without letting a link subsc
   await expect(cards(second)).toHaveCount(2)
   await remove.click()
   await unsubscribe(page).click()
+  await expect(page.getByText('Subscription removed.',{exact:true})).toBeVisible()
   await expect(cards(second)).toHaveCount(1)
   await expect(trigger).toBeFocused()
   await page.goto('/source/view/'+own)
@@ -306,6 +307,136 @@ test.describe('same-name subscriptions', () => {
   })
 })
 
+test('Select all snapshots custom subscriptions including restricted addresses and ignores later arrivals', async ({ page, context }) => {
+  await prepare(context, {})
+  await page.setViewportSize({ width: 390, height: 844 })
+  const initial = [official, own, blocked]
+  await page.addInitScript(({ key, initial }) => localStorage.setItem(key, JSON.stringify(initial)), { key: savedKey, initial })
+  await page.goto('/')
+  await expect(cards(page)).toHaveCount(2)
+  await manage(page).click()
+  const all = page.getByRole('button', { name: 'Select all' })
+  const clear = page.getByRole('button', { name: 'Clear selection', includeHidden: true })
+  const boxes = page.getByRole('checkbox')
+  const checked = page.getByRole('checkbox', { checked: true })
+  const reads = () => page.evaluate(() => Reflect.get(window, 'sourceCalls'))
+  const before = await reads()
+  await expect(boxes).toHaveCount(2)
+  await expect(all).toBeEnabled()
+  await expect(clear).toBeDisabled()
+  await boxes.first().press('Space')
+  await expect(all).toBeEnabled()
+  await expect(clear).toBeEnabled()
+  await all.press('Enter')
+  await expect(all).toBeFocused()
+  await expect(all).toBeDisabled()
+  await expect(checked).toHaveCount(2)
+  await boxes.last().press('Space')
+  await expect(checked).toHaveCount(1)
+  await clear.press('Space')
+  await expect(clear).toBeFocused()
+  await expect(clear).toBeDisabled()
+  await expect(checked).toHaveCount(0)
+  await all.press('Enter')
+  const batch = page.getByRole('button', { name: 'Unsubscribe (2)' })
+  await expect(batch).toBeEnabled()
+  expect(await reads()).toEqual(before)
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)).toEqual(initial)
+
+  const other = await context.newPage()
+  await other.goto('/config.json')
+  const save = (names: string[]) => other.evaluate(({ key, names }) => localStorage.setItem(key, JSON.stringify(names)), { key: savedKey, names })
+  const [first, second] = await Promise.all([sourceName(), sourceName()])
+  await save([...initial, first])
+  await expect(boxes).toHaveCount(3)
+  await expect(boxes.last()).not.toBeChecked()
+  await expect(all).toBeEnabled()
+  await batch.press('Enter')
+  const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+  await expect(clear).toBeDisabled()
+  await clear.dispatchEvent('click')
+  await save([...initial, first, second])
+  await expect(cards(page)).toHaveCount(4)
+  await expect(confirmation).toContainText('Unsubscribe from 2 sources?')
+  for (const id of [own, blocked]) await expect(confirmation.getByText(id, { exact: true })).toBeVisible()
+  for (const id of [official, first, second]) await expect(confirmation).not.toContainText(id)
+  await page.keyboard.press('Escape')
+  await expect(batch).toBeFocused()
+  await expect(checked).toHaveCount(2)
+  await batch.press('Enter')
+  await unsubscribe(page).click()
+  await expect(boxes).toHaveCount(2)
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)).toEqual([official, first, second])
+  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+})
+
+test('Select all waits for a verified list and for an outstanding edit', async ({ page, context }) => {
+  await prepare(context, {})
+  const first = await sourceName()
+  await page.addInitScript(({ key, initial }) => localStorage.setItem(key, JSON.stringify(initial)), { key: savedKey, initial: [first, own] })
+  await page.goto('/')
+  await manage(page).click()
+  const all = page.getByRole('button', { name: 'Select all' })
+  const guarded = async () => {
+    await expect(all).toBeDisabled()
+    await all.dispatchEvent('click')
+    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(0)
+  }
+  await page.evaluate(() => dispatchEvent(new Event('checking-sources')))
+  await guarded()
+  await page.evaluate(() => dispatchEvent(new Event('checked-sources')))
+  await expect(all).toBeEnabled()
+  await holdEdits(page)
+  try {
+    await page.getByRole('button', { name: 'Move up · Our library' }).press('Enter')
+    await expect.poll(() => page.evaluate(async key =>
+      (await navigator.locks.query()).pending?.filter(lock => lock.name === key).length, savedKey)).toBe(1)
+    await guarded()
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
+  }
+  await expect(all).toBeEnabled()
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), savedKey)).toEqual([own, first])
+})
+
+test.describe('subscription selection on touch screens', () => {
+  test.use({ hasTouch: true })
+  for (const [lang, manageTitle, selectTitle, clearTitle] of [
+    ['cn', '管理订阅', '全选', '清空选择'],
+    ['tw', '管理訂閱', '全選', '清除選取'],
+    ['en', 'Manage subscriptions', 'Select all', 'Clear selection'],
+    ['ja', '購読の管理', 'すべて選択', '選択を解除'],
+  ]) for (const width of [320, 390]) test(lang + ' keeps focus after a list shrinks at ' + width, async ({ page, context }) => {
+    await prepare(context, {}, [], false, lang)
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 })
+    await page.addInitScript(({ key, initial }) => localStorage.setItem(key, JSON.stringify(initial)), { key: savedKey, initial: [own, blocked] })
+    await page.goto('/')
+    await page.getByRole('button', { name: manageTitle }).tap()
+    const all = page.getByRole('button', { name: selectTitle, exact: true })
+    const clear = page.getByRole('button', { name: clearTitle, exact: true })
+    for (const button of [all, clear]) {
+      await expect(button).toBeInViewport()
+      const box = (await button.boundingBox())!
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+    }
+    const content = page.getByRole('dialog').locator('.sheet-content')
+    expect(await content.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await all.tap()
+    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(2)
+    if (width === 390) await clear.tap()
+    await expect(width === 320 ? all : clear).toBeFocused()
+    const other = await context.newPage()
+    await other.goto('/config.json')
+    await other.evaluate(({ key, id }) => localStorage.setItem(key, JSON.stringify([id])), { key: savedKey, id: own })
+    await expect(all).toHaveCount(0)
+    await expect(clear).toHaveCount(0)
+    const remaining = page.getByRole('checkbox')
+    await expect(remaining).toBeFocused()
+    await expect(remaining).toBeChecked({ checked: width === 320 })
+    expect(await content.evaluate(el => el.scrollTop)).toBe(0)
+  })
+})
+
 test('batch removal confirms the selected count and never applies an outdated selection', async ({ page, context }) => {
   await prepare(context, {})
   const extra = await sourceName()
@@ -369,13 +500,17 @@ async function holdEdits(page: Page) {
   }),savedKey)
 }
 
-async function openRemoval(page: Page, from: 'manage' | 'source', oversized = false) {
+async function openSubscriptions(page: Page, from: 'manage' | 'source', oversized = false) {
   const title = oversized ? 'Our library'.padEnd(161) : 'Our library'
   await prepare(page.context(), {}, [own], false, 'en', title)
   await page.setViewportSize(from === 'manage' ? { width: 390, height: 844 } : { width: 1440, height: 900 })
   await page.addInitScript(({ key, name }) => localStorage.setItem(key, JSON.stringify([name])), { key: savedKey, name: own })
   await page.goto(from === 'manage' ? '/' : '/source/view/' + own)
   if (from === 'manage') await manage(page).click()
+}
+
+async function openRemoval(page: Page, from: 'manage' | 'source', oversized = false) {
+  await openSubscriptions(page, from, oversized)
   const target = oversized ? own : 'Our library'
   if (from === 'manage' && oversized) await expect(page.getByRole('dialog').getByText(own, { exact: true })).toBeVisible()
   const trigger = page.getByRole('button', { name: from === 'manage' ? 'Unsubscribe · ' + target : 'Unsubscribe', exact: true })
@@ -388,9 +523,16 @@ async function openRemoval(page: Page, from: 'manage' | 'source', oversized = fa
   return trigger
 }
 
-for (const queued of [false, true]) {
-  test('another tab removes the last subscription ' + (queued ? 'during the edit lock wait' : 'before confirmation'), async ({ page, context }) => {
-    await openRemoval(page, 'manage')
+for (const stage of ['while selecting', 'before confirmation', 'during the edit lock wait']) {
+  test('another tab removes the last subscription ' + stage, async ({ page, context }) => {
+    const queued = stage === 'during the edit lock wait'
+    if (stage === 'while selecting') {
+      await openSubscriptions(page, 'manage')
+      const box = page.getByRole('checkbox', { name: 'Select · Our library' })
+      await box.press('Space')
+      await expect(box).toBeChecked()
+      await expect(box).toBeFocused()
+    } else await openRemoval(page, 'manage')
     const other = await context.newPage()
     await other.goto('/config.json')
     await page.evaluate(key => {

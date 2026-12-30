@@ -4,6 +4,8 @@ import { t } from '../locales'
 import Icon from '../ui/Icon.vue'
 import { labels } from './labels'
 
+// Filter saved titles in place. Let each layout adapt to the screen so
+// readers can switch views without adjusting the spacing themselves.
 const query = defineModel<string>('query', { required: true })
 const list = defineModel<boolean>('list', { required: true })
 const input = ref<HTMLInputElement>()

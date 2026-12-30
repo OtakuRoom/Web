@@ -100,6 +100,8 @@ function searchKey(event: KeyboardEvent) {
     if (next instanceof HTMLElement) next.focus()
   }
 }
+// A source preset replaces the draft so readers can review it before Apply.
+// A category filter stays separate to let manual criteria narrow its results.
 function edit(query: GalleryQuery) {
   draft.value = {
     ...query, sources: [...query.sources], required: [...query.required], any: [...query.any], excluded: [...query.excluded],

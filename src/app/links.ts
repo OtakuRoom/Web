@@ -135,6 +135,8 @@ export function publicShareUrl(target: PublicShareTarget, names: readonly string
   } catch { return }
 }
 
+// Opening a share site sends it the URL before the reader decides whether
+// to post. Only include the public target, never the current browser address.
 export function socialShareLinks(target: PublicShareTarget, names: readonly string[]) {
   const url = publicShareUrl(target, names)
   if (!url) return

@@ -27,6 +27,8 @@ const remove = ref<readonly string[]>()
 const sourceOrder = ref<HTMLElement>()
 const saved = computed(() => customSources.value.filter(name => !currentPolicy.value?.official.includes(name)))
 const visible = computed(() => orderableSources(saved.value, currentPolicy.value))
+const canSelectAll = computed(() => !!currentPolicy.value && !pending.value && !remove.value && selected.value.length < saved.value.length)
+const canClear = computed(() => !pending.value && !remove.value && selected.value.length > 0)
 const titles = computed(() => {
   const names = new Map(saved.value.map(id => [id, '']))
   for (const { sourceName, name } of props.sources) {
@@ -159,6 +161,10 @@ function askToRemove(names: readonly string[]) {
 function resetSelection() {
   remove.value = undefined
   selected.value = []
+  focusFirstSource()
+}
+
+function focusFirstSource() {
   void nextTick(() => {
     if (document.activeElement === document.body) sourceOrder.value?.querySelector<HTMLInputElement>('input[type=checkbox]')?.focus({ preventScroll: true })
   })
@@ -175,25 +181,26 @@ watch([saved, pending], ([names, busy]) => {
   // The lock publishes our own edit before its promise settles.
   if (busy) return
   if (!names.length && opened.value === 'manage') {
-    // The confirmation may still be open or the lock may already have
-    // rejected the selection. Closing clears both the selection and result.
-    const stale = !!remove.value || result.value === 'changed'
-    const notice = result.value === 'storage' ? 'storage' : 'changed'
+    // A successful local removal already closed Manage. Its trigger is
+    // gone on an external change, even before the user asks to confirm.
+    const notice = failed.value ? result.value : 'changed'
     close()
-    if (stale) {
-      clearTimeout(timer)
-      result.value = notice
-      timer = setTimeout(() => { if (!opened.value) result.value = undefined }, 3000)
-      void nextTick(() => {
-        if (document.activeElement === document.body) addButton.value?.focus({ preventScroll: true })
-      })
-    }
+    clearTimeout(timer)
+    result.value = notice
+    timer = setTimeout(() => { if (!opened.value) result.value = undefined }, 3000)
+    void nextTick(() => {
+      if (document.activeElement === document.body) addButton.value?.focus({ preventScroll: true })
+    })
     return
   }
   if (remove.value?.some(name => !names.includes(name))) {
     resetSelection()
     result.value = 'changed'
-  } else selected.value = selected.value.filter(name => names.includes(name))
+  } else {
+    selected.value = selected.value.filter(name => names.includes(name))
+    // Both selection buttons disappear when only one subscription remains.
+    if (names.length === 1 && opened.value === 'manage') focusFirstSource()
+  }
 })
 onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
 </script>
@@ -221,6 +228,10 @@ onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
     </form>
   </Sheet>
   <Sheet v-if="opened === 'manage'" :title="labels.manage" wide @close="close">
+    <div v-if="saved.length > 1" class="row selection">
+      <button type="button" class="button" :aria-disabled="!canSelectAll" @click="canSelectAll && (selected = [...saved])">{{ labels.selectAll }}</button>
+      <button type="button" class="button" :aria-disabled="!canClear" @click="canClear && (selected = [])">{{ labels.clearSelection }}</button>
+    </div>
     <div ref="sourceOrder" class="source-order">
       <div v-for="{ id, title, showId, label } in subscriptions" :key="id" class="row ordered">
         <label class="row" :title="id">
@@ -269,6 +280,7 @@ onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
 <style scoped>
 .field { margin-top: 8px }
 .source-input { width: 100%; resize: vertical }
+.selection { flex-wrap: wrap }
 .ordered { min-height: 56px; gap: 0 }
 .ordered label { flex: 1; min-height: 44px; padding-block: 6px }
 .ordered input { flex: none }
