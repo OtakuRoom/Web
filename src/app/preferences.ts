@@ -1,4 +1,4 @@
-import { computed, ref, shallowRef, watchEffect, watchSyncEffect } from 'vue'
+import { computed, ref, shallowRef, watchEffect, watchSyncEffect, type Ref } from 'vue'
 import { useLabels } from '../locales'
 
 export const appearance = useLabels({
@@ -20,21 +20,30 @@ export const appearance = useLabels({
   skip: ['跳到正文', '跳至內容', 'Skip to content', 'コンテンツへ移動'],
 })
 
-function preference<T extends string>(key: string, allowed: readonly T[], initial: T) {
+function preference<T extends string>(key: string, allowed: readonly T[], initial: T, unsaved?: Ref<boolean>) {
   let saved = initial
   try {
     const stored = localStorage.getItem(key)
     saved = allowed.find(item => item === stored) ?? initial
   } catch { /* Continue with defaults for this tab. */ }
   const choice = ref<T>(saved)
+  let initialWrite = true
   watchEffect(() => {
-    try { localStorage.setItem(key, choice.value) } catch { /* Persistence is optional. */ }
+    const value = choice.value
+    try {
+      localStorage.setItem(key, value)
+      if (!initialWrite && unsaved) unsaved.value = false
+    } catch {
+      if (!initialWrite && unsaved) unsaved.value = true
+    }
+    initialWrite = false
   })
   return choice
 }
 
 // Three committed presets, rather than the App's continuous slider, keep responsive column changes distinct without repeated layout work during a drag.
-export const sceneGridDensity = preference('otakuroom-scene-grid-density', ['compact', 'default', 'spacious'] as const, 'default')
+export const sceneGridUnsaved = ref(false)
+export const sceneGridDensity = preference('otakuroom-scene-grid-density', ['compact', 'default', 'spacious'] as const, 'default', sceneGridUnsaved)
 
 const gridKey = 'otakuroom-album-grid-ratio'
 export const albumGridRatio = ref(.4)
