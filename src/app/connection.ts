@@ -61,7 +61,20 @@ export function requireSource(name: string) {
   if (!previewSourceNames().includes(name)) throw Error('Source is outside the current signed catalog.')
 }
 
-function publish(policy?: SourcePolicy) {
+type SubscriptionGrid = (eligible: readonly string[], revised: boolean) => ReadonlyMap<string, string> | undefined
+let grid: SubscriptionGrid | undefined
+let membership: { revision: number; paths: ReadonlyMap<string, string> } | undefined
+
+export function bindSubscriptionGrid(select: SubscriptionGrid, signal: AbortSignal) {
+  grid = select
+  signal.addEventListener('abort', () => { if (grid === select) grid = undefined }, { once: true })
+}
+
+export function retainedSubscriptions(revision: number) {
+  return membership?.revision === revision ? membership.paths : undefined
+}
+
+function publish(policy?: SourcePolicy, previousCustom?: readonly string[]) {
   // The App uses Unknown without a trusted location. Browser locale is not a country.
   const next = policy && buildCatalog(policy, 'Unknown')
   const previous = catalog.value
@@ -69,16 +82,25 @@ function publish(policy?: SourcePolicy) {
   currentPolicy.value = policy
   const changed = previous && (!next || next.all.length !== previous.all.length ||
     previous.all.some((key, i) => key !== next.all[i]))
+  // Decide once before either synchronous observer invalidates its evidence.
+  // Only the custom-list watcher can republish the same verified policy.
+  let paths: ReadonlyMap<string, string> | undefined
+  if (previousCustom && grid && next && build.production && !pendingPolicy.value) {
+    const subscribed = new Set([...next.official, ...previousCustom])
+    paths = grid(next.all.filter(name => subscribed.has(name)), !!changed)
+  }
   if (changed) {
     if (!next) accountSession.revokeReadingGrants?.()
     else for (const key of previous.all) if (!next.all.includes(key)) accountSession.revokeReadingGrants?.(key)
-    sourceCatalogRevision.value++
+    if (paths) membership = { revision: sourceCatalogRevision.value + 1, paths }
+    try { sourceCatalogRevision.value++ }
+    finally { membership = undefined }
   }
   pendingPolicy.value = false
 }
 
-watch([customSources, fixedSources], () => {
-  if (currentPolicy.value) publish(currentPolicy.value)
+watch([customSources, fixedSources], ([, fixed], [previous, oldFixed]) => {
+  if (currentPolicy.value) publish(currentPolicy.value, !fixed && !oldFixed ? previous : undefined)
 }, { flush: 'sync' })
 
 function operation(body: Uint8Array | 'pending' | undefined) {

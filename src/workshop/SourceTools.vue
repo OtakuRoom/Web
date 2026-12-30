@@ -15,6 +15,7 @@ const props = defineProps<{ sources: readonly PublicationSource[] }>()
 const opened = ref<'add' | 'manage'>()
 const address = ref('')
 const addButton = ref<HTMLButtonElement>()
+const doneButton = ref<HTMLButtonElement>()
 const active = shallowRef<AbortController>()
 const pending = computed(() => !!active.value)
 type EditResult = SourceAddition['outcome'] | 'failure' | 'removed' | 'changed' | 'saved' | 'tooLong'
@@ -108,6 +109,11 @@ async function edit(write: (signal: AbortSignal) => Promise<EditResult | readonl
       if (!saved.value.length) {
         close()
         void nextTick(() => addButton.value?.focus({ preventScroll: true }))
+      } else {
+        // The confirmation's trigger disappears with the removed row or selection.
+        void nextTick(() => {
+          if (document.activeElement === document.body) doneButton.value?.focus({ preventScroll: true })
+        })
       }
     }
     result.value = outcome
@@ -222,7 +228,7 @@ onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
     <p v-if="result && !remove" :role="failed ? 'alert' : 'status'" :class="{ danger: failed }">{{ labels[result] }}</p>
     <template #actions>
       <button v-if="selected.length" class="button danger" :aria-disabled="pending" @click="askToRemove(selected)">{{ t.unsubscribe }} ({{ selected.length }})</button>
-      <button class="button primary" @click="close">{{ labels.done }}</button>
+      <button ref="doneButton" class="button primary" @click="close">{{ labels.done }}</button>
     </template>
   </Sheet>
   <Sheet v-if="remove" :title="labels.remove" @close="cancelEdit">

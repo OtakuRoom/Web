@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+import { viewRevision } from '../app/navigation'
 import { type PublicationSource, currentPolicy, isProductionReading, loadSourceSummary, previewSourceNames } from '../app/runtime'
 import { customSources, fixedSources, orderableSources } from '../catalog/subscriptions'
 import { t } from '../locales'
@@ -20,7 +22,10 @@ const editable = computed(() => isProductionReading() && !fixedSources.value)
 // A saved address can identify a subscription after reload. A previous
 // title could misidentify the source until its current details are verified.
 const saved = computed(() => new Set(editable.value ? orderableSources(customSources.value, currentPolicy.value) : []))
+const route = useRoute()
+const visit = viewRevision.value
 const { list, loading, waiting, failed, slow, offline, refresh } = useDirectory<PublicationSource>({
+  activeSubscriptions: () => editable.value && route.name === 'home' && visit === viewRevision.value,
   select(all) {
     if (!editable.value || !currentPolicy.value) return all
     const included = new Set([...previewSourceNames('official'), ...customSources.value])

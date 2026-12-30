@@ -121,6 +121,7 @@ test('default site permits explicit add and removal without letting a link subsc
   await remove.click()
   await unsubscribe(page).click()
   await expect(cards(second)).toHaveCount(1)
+  await expect(trigger).toBeFocused()
   await page.goto('/source/view/'+own)
   await expect(page.getByRole('button',{name:'Add source and open'})).toBeVisible()
   await page.getByRole('main').getByRole('link',{name:'Workshop'}).click()
@@ -226,6 +227,9 @@ test.describe('same-name subscriptions', () => {
     await expect(confirmation).not.toContainText(first)
     await unsubscribe(page).tap()
     await expect(confirmation).toHaveCount(0)
+    const done = list.getByRole('button', { name: 'Done' })
+    await expect(done).toBeFocused()
+    await expect(done).toBeInViewport()
     expect(await saved()).toEqual([first, own])
     // The remaining custom source still shares its title with the official source.
     await expect(checkbox(first)).toBeVisible()
