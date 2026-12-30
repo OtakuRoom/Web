@@ -345,6 +345,8 @@ function back() {
   if (!closeNavigationLayer()) emit('back')
 }
 
+// Keep reader shortcuts fixed so browser and system key combinations
+// with Ctrl, Alt or Meta stay available.
 function keydown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.metaKey || event.altKey || event.ctrlKey ||
       overlay.value || document.querySelector('dialog[open]')) return

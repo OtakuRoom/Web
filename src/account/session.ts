@@ -13,6 +13,8 @@ export { accountStorageKey, validSignInId, type AccountStorage }
 export { MissingAuthorization, PurchaseBlockedBeforeSend }
 export type { InvitationResult, PurchaseReceipt, PurchaseRequest, ReadAccess, ReadIntent, ReadingTarget }
 
+// Neither a coin balance nor a reading receipt establishes voucher counts,
+// membership status or orders. A missing voucher count does not mean zero.
 export type Wallet = { coin: number; invitation?: InvitationInfo }
 export type AccountReceipt = Wallet & SavedAccount
 export type InvitationReceipt = Wallet & { invitation: InvitationInfo }
@@ -20,6 +22,9 @@ type WirePurchase = Pick<PurchaseRequest, 'kind' | 'sourceAddress' | 'packet'>
 type Guard = () => void
 type PolicyCheck = (request: PurchaseRequest) => void
 
+// Use the sign-in token to resume the same wallet. A public ID only identifies
+// the account. This client cannot link or unlink third-party accounts, edit
+// profiles or manage sessions on other devices.
 export interface AccountAdapter {
   peerIdentity(): Promise<string>
   createTemporary(installationId: string): Promise<AccountReceipt>
@@ -144,6 +149,8 @@ export class AccountSession {
       await adapter?.disconnect()
     } catch {
       // Local revocation is final even when the remote session cannot be closed.
+      // Signing out here cannot confirm token revocation or the state of
+      // sessions on other devices.
     }
   }
 
