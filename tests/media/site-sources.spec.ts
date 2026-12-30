@@ -42,7 +42,8 @@ async function prepare(context: BrowserContext, settings: object, featured:strin
       return previewSourceNames()
     }
     ${signedIn ? "export { initializeConfiguredAccount } from '/fixture-account.js'" : 'export const initializeConfiguredAccount=async()=>{}'}
-    export const loadSourceIcon=async()=>undefined,loadAlbumCover=loadSourceIcon,loadSceneThumbnail=loadSourceIcon
+    export const loadSourceIcon=async source=>window.readIcon?.(source.sourceName)
+    export const loadAlbumCover=async()=>undefined,loadSceneThumbnail=loadAlbumCover
     export const loadSourceSummary=async sourceName=>{
       const calls=window.sourceCalls??={}
       calls[sourceName]=(calls[sourceName]||0)+1
@@ -181,6 +182,74 @@ test('rejects an oversized batch without saving its valid prefix or discarding i
   expect(await page.evaluate(() => [sessionStorage.getItem('outside'), localStorage.getItem('test-purchases')])).toEqual([null, null])
 })
 
+async function subscriptionIcons(page: Page, context: BrowserContext) {
+  const initial = await Promise.all(Array.from({ length: 12 }, sourceName))
+  // Removing these recommendations shifts existing cards without changing the allowed catalog.
+  await prepare(context, {}, [initial[0], blocked, initial[1]])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(({ key, initial }) => {
+    localStorage.setItem(key, JSON.stringify(initial))
+    const ready = new Promise<void>(resolve => Reflect.set(window, 'releaseIcons', resolve))
+    const calls: string[] = []
+    Reflect.set(window, 'iconCalls', calls)
+    Reflect.set(window, 'readIcon', async (name: string) => {
+      calls.push(name)
+      await ready
+      return new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>'],
+        { type: 'image/svg+xml' })
+    })
+  }, { key: savedKey, initial })
+  await page.goto('/')
+  const calls = () => page.evaluate(() => Reflect.get(window, 'iconCalls') as string[])
+  const icons = page.locator('.source-icon')
+  await expect(icons).toHaveCount(initial.length + 1)
+  await expect.poll(async () => (await calls()).length).toBe(4)
+  const release = () => page.evaluate(() => Reflect.get(window, 'releaseIcons')())
+  return { icons, calls, release, initial }
+}
+
+test('subscription icons queued before Add wait for the dialog to close', async ({ page, context }) => {
+  const { icons, calls, release } = await subscriptionIcons(page, context)
+  await expect(icons.nth(5)).toBeInViewport()
+  await addSource(page).click()
+  await expect(address(page)).toBeFocused()
+  await release()
+  await expect(icons.locator('img').nth(3)).toBeVisible()
+  expect(await calls()).toHaveLength(4)
+  await page.keyboard.press('Escape')
+  await expect(icons.nth(5).locator('img')).toBeVisible()
+  expect(await calls()).toHaveLength(6)
+})
+
+test('subscription icons shifted by removal wait for Done and viewport entry', async ({ page, context }) => {
+  const { icons, calls, release, initial } = await subscriptionIcons(page, context)
+  await release()
+  await expect(icons.nth(5).locator('img')).toBeVisible()
+  const original = await icons.first().locator('img').getAttribute('src')
+  await manage(page).click()
+  const list = page.getByRole('dialog', { name: 'Manage subscriptions' })
+  for (const i of [0, 1]) await list.getByRole('checkbox').nth(i).check()
+  await list.getByRole('button', { name: 'Unsubscribe (2)' }).click()
+  await unsubscribe(page).click()
+  const done = list.getByRole('button', { name: 'Done' })
+  await expect(done).toBeFocused()
+  await expect(icons).toHaveCount(initial.length - 1)
+  await expect(icons.nth(5)).toBeInViewport()
+  expect(await calls()).toHaveLength(6)
+  await done.click()
+  await expect(icons.nth(5).locator('img')).toBeVisible()
+  await expect(icons.first().locator('img')).toHaveAttribute('src', original!)
+  const shifted = icons.nth(8)
+  await expect(shifted).not.toBeInViewport()
+  expect(await calls()).toHaveLength(8)
+  expect(await calls()).not.toContain(initial[9])
+  await shifted.scrollIntoViewIfNeeded()
+  await expect(shifted).toBeInViewport()
+  await expect(shifted.locator('img')).toBeVisible()
+  expect((await calls()).filter(name => name === initial[9])).toHaveLength(1)
+  expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
+})
+
 test.describe('same-name subscriptions', () => {
   test.use({ hasTouch: true })
   for (const width of [320, 390]) test('selects and confirms the intended address at ' + width, async ({ page, context }) => {
@@ -317,6 +386,47 @@ async function openRemoval(page: Page, from: 'manage' | 'source', oversized = fa
   if (oversized) await expect(confirmation).not.toContainText('Our library')
   else await expect(confirmation).toContainText('Our library')
   return trigger
+}
+
+for (const queued of [false, true]) {
+  test('another tab removes the last subscription ' + (queued ? 'during the edit lock wait' : 'before confirmation'), async ({ page, context }) => {
+    await openRemoval(page, 'manage')
+    const other = await context.newPage()
+    await other.goto('/config.json')
+    await page.evaluate(key => {
+      const remove = Storage.prototype.removeItem
+      Storage.prototype.removeItem = function (name) {
+        if (name === key) sessionStorage.setItem('unexpected-remove', 'yes')
+        remove.call(this, name)
+      }
+    }, savedKey)
+    if (queued) await holdEdits(page)
+    try {
+      if (queued) {
+        await unsubscribe(page).click()
+        await expect.poll(() => page.evaluate(async key =>
+          (await navigator.locks.query()).pending?.filter(lock => lock.name === key).length, savedKey)).toBe(1)
+      }
+      await other.evaluate(key => localStorage.removeItem(key), savedKey)
+      await expect(cards(page)).toHaveCount(1)
+    } finally {
+      if (queued) await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
+    }
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    const notice = page.getByRole('status').filter({ hasText: 'The list changed.' })
+    await expect(notice).toHaveText('The list changed.')
+    await expect(notice).toBeVisible()
+    await expect(addSource(page)).toBeFocused()
+    expect(await page.evaluate(key => navigator.locks.request(key, () =>
+      [localStorage.getItem(key), sessionStorage.getItem('unexpected-remove'), localStorage.getItem('test-purchases')]), savedKey))
+      .toEqual([null, null, null])
+    if (queued) await expect(notice).toHaveCount(0)
+    else {
+      await addSource(page).press('Enter')
+      await expect(address(page)).toBeFocused()
+      await expect(page.getByRole('dialog').getByRole('alert')).toHaveCount(0)
+    }
+  })
 }
 
 for (const from of ['manage', 'source'] as const) {

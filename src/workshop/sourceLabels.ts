@@ -24,7 +24,7 @@ export const sourceLabels = useLabels({
   added: ['已添加来源', '已新增來源', 'Source added.', 'ソースを追加しました'],
   removed: ['已取消订阅', '已取消訂閱', 'Subscription removed.', '購読を解除しました'],
   saved: ['已保存排序', '已儲存排序', 'Order saved.', '順番を保存しました'],
-  changed: ['列表已更新，请重试。', '清單已更新，請重試。', 'The list changed. Try again.', '一覧が変更されました。再試行してください。'],
+  changed: ['订阅列表已更新。', '訂閱清單已更新。', 'The list changed.', '購読一覧が変更されました。'],
   local: ['订阅保存在此浏览器中。', '訂閱儲存在此瀏覽器中。', 'Subscriptions are saved in this browser.', '購読はこのブラウザーに保存されます。'],
   empty: ['暂无订阅', '暫無訂閱', 'No subscriptions yet', 'まだ購読していません'],
   nothing: ['暂无可用来源', '暫無可用來源', 'No sources available', '利用できるソースがありません'],

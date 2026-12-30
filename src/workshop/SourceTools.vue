@@ -13,6 +13,7 @@ import { sourceLabels as labels } from './sourceLabels'
 
 const props = defineProps<{ sources: readonly PublicationSource[] }>()
 const opened = ref<'add' | 'manage'>()
+defineExpose({ opened })
 const address = ref('')
 const addButton = ref<HTMLButtonElement>()
 const doneButton = ref<HTMLButtonElement>()
@@ -173,19 +174,34 @@ function forget() {
 watch([saved, pending], ([names, busy]) => {
   // The lock publishes our own edit before its promise settles.
   if (busy) return
+  if (!names.length && opened.value === 'manage') {
+    // The confirmation may still be open or the lock may already have
+    // rejected the selection. Closing clears both the selection and result.
+    const stale = !!remove.value || result.value === 'changed'
+    const notice = result.value === 'storage' ? 'storage' : 'changed'
+    close()
+    if (stale) {
+      clearTimeout(timer)
+      result.value = notice
+      timer = setTimeout(() => { if (!opened.value) result.value = undefined }, 3000)
+      void nextTick(() => {
+        if (document.activeElement === document.body) addButton.value?.focus({ preventScroll: true })
+      })
+    }
+    return
+  }
   if (remove.value?.some(name => !names.includes(name))) {
     resetSelection()
     result.value = 'changed'
   } else selected.value = selected.value.filter(name => names.includes(name))
-  if (!names.length && opened.value === 'manage') close()
 })
 onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
 </script>
 
 <template>
   <button v-if="saved.length" type="button" class="icon-button" :title="labels.manage" :aria-label="labels.manage"
-          aria-haspopup="dialog" @click="opened = 'manage'"><Icon name="sort" :size="21" /></button>
-  <button ref="addButton" type="button" class="button tonal" aria-haspopup="dialog" @click="opened = 'add'">
+          aria-haspopup="dialog" @click="result = undefined; opened = 'manage'"><Icon name="sort" :size="21" /></button>
+  <button ref="addButton" type="button" class="button tonal" aria-haspopup="dialog" @click="result = undefined; opened = 'add'">
     <Icon name="add" :size="20" />{{ labels.add }}
   </button>
   <span v-if="!opened && (result || batchSummary)" role="status" class="saved-notice">{{ result ? labels[result] : batchSummary }}</span>

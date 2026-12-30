@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { viewRevision } from '../app/navigation'
 import { type PublicationSource, currentPolicy, isProductionReading, loadSourceSummary, previewSourceNames } from '../app/runtime'
@@ -22,6 +22,7 @@ const editable = computed(() => isProductionReading() && !fixedSources.value)
 // A saved address can identify a subscription after reload. A previous
 // title could misidentify the source until its current details are verified.
 const saved = computed(() => new Set(editable.value ? orderableSources(customSources.value, currentPolicy.value) : []))
+const tools = ref<InstanceType<typeof SourceTools>>()
 const route = useRoute()
 const visit = viewRevision.value
 const { list, loading, waiting, failed, slow, offline, refresh } = useDirectory<PublicationSource>({
@@ -54,7 +55,9 @@ const sources = computed(() => list.value.flatMap(row => row.data ? [row.data] :
       </template>
       <li v-for="row in list" :key="row.name" tabindex="-1" :class="{ skeleton: row.loading && !row.data }">
         <template v-if="row.data">
-          <div class="source-icon"><Artwork :source="row.data" /></div>
+          <div class="source-icon">
+            <Artwork :source="row.data" :demand="tools?.opened ? 'paused' : 'visible'" />
+          </div>
           <PublicationLink :to="'/source/view/' + row.name" :source="row.data" :data-place="row.name" class="source-name">
             <strong>{{ row.data.name || row.name }}</strong>
           </PublicationLink>
@@ -89,7 +92,7 @@ const sources = computed(() => list.value.flatMap(row => row.data ? [row.data] :
       <button class="button" :disabled="offline || loading" @click="refresh('all')">
         <span v-if="waiting" class="spinner" /><Icon v-else name="refresh" :size="20" />{{ t.refresh }}
       </button>
-      <SourceTools v-if="editable" :sources="sources" />
+      <SourceTools v-if="editable" ref="tools" :sources="sources" />
     </div>
   </section>
 </template>
