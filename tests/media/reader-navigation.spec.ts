@@ -233,6 +233,31 @@ async function startPaidSlidesAtEnd(page: Page) {
 test.describe('long reader navigation', () => {
   test.use({ viewport: { width: 1440, height: 900 } })
 
+  test('keeps keyboard focus usable when the reader directory disappears', async ({ page }) => {
+    await open(page, [240, 240, 240])
+    const sidebar = page.locator('.reader-aside')
+    const listButton = page.locator('.reader-adjust button').first()
+    const reader = page.locator('.scene-reader')
+    const item = sidebar.getByRole('button', { name: '第 2 页', exact: true })
+
+    await item.focus()
+    await expect(item).toBeFocused()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(sidebar).toHaveCount(0)
+    await expect(listButton).toBeVisible()
+    await expect(listButton).toBeFocused()
+    await displayed(page, 1)
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect(sidebar).toBeVisible()
+    await reader.focus()
+    await expect(reader).toBeFocused()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(sidebar).toHaveCount(0)
+    await expect(reader).toBeFocused()
+    await displayed(page, 1)
+  })
+
   test('Tab reaches the slider before a long directory and still opens thumbnails and scenes', async ({ page }) => {
     const ledger = await open(page, longPages)
     const slider = pageSlider(page)
