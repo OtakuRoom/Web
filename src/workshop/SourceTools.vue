@@ -176,19 +176,51 @@ function submit() {
   const names = lines.map(line => line.length <= 4096 ? sharedSource(parseShare(line)) ?? line : line)
   void edit(async signal => ({ rows: await addSources(names, currentPolicy, 'Unknown', signal), lines }))
 }
+function fullyVisible(control: HTMLElement, panel: HTMLElement) {
+  const bounds = panel.getBoundingClientRect()
+  const { top, bottom } = control.getBoundingClientRect()
+  return top >= bounds.top && bottom <= bounds.bottom
+}
+
 async function reorder(name: string, delta: number, button: HTMLButtonElement) {
   if (pending.value || selected.value.length) return
   const index = visible.value.indexOf(name)
   const other = visible.value[index + delta]
-  if (!other || index < 0) return
+  const list = sourceOrder.value
+  const panel = list?.parentElement
+  if (!other || index < 0 || !list || !panel) return
   // Save one adjacent move at a time so a stale list cannot overwrite another tab's edits.
   const pair = delta > 0 ? [name, other] : [other, name]
-  const panel = sourceOrder.value?.parentElement
-  const scrollTop = panel?.scrollTop
-  await edit(signal => moveSource(pair[0], pair[1], currentPolicy, signal))
-  await nextTick()
-  if (!button.isConnected || panel?.scrollTop !== scrollTop) return
-  if (document.activeElement === button) button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  let chosen: HTMLElement = button
+  let scrollTop: number | undefined = panel.scrollTop
+  const choose = ({ target }: FocusEvent) => {
+    // Restoring focus to the same keyed control must not erase a user's scroll.
+    if (!(target instanceof HTMLElement) || target === chosen) return
+    chosen = target
+    scrollTop = fullyVisible(chosen, panel) ? panel.scrollTop : undefined
+  }
+  const followTab = () => {
+    // Some browsers scroll a newly focused control into view after focusin.
+    if (scrollTop === undefined && document.activeElement === chosen && fullyVisible(chosen, panel)) {
+      scrollTop = panel.scrollTop
+    }
+  }
+  const move = edit(signal => moveSource(pair[0], pair[1], currentPolicy, signal))
+  const signal = active.value?.signal
+  if (!signal) return move
+  list.addEventListener('focusin', choose, { signal })
+  panel.addEventListener('scroll', followTab, { signal })
+  try {
+    await move
+    await nextTick()
+    if (!signal.aborted && sourceOrder.value === list && chosen.isConnected && list.contains(chosen) &&
+        document.activeElement === chosen && panel.scrollTop === scrollTop && !fullyVisible(chosen, panel)) {
+      chosen.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  } finally {
+    list.removeEventListener('focusin', choose)
+    panel.removeEventListener('scroll', followTab)
+  }
 }
 function askToRemove(names: readonly string[]) {
   if (pending.value || !names.length) return
@@ -222,10 +254,12 @@ watch([saved, pending], ([names, busy], [previous]) => {
     // Moving a keyed row can blur the control chosen while waiting for the lock.
     const focused = document.activeElement
     const run = active.value
-    if (!(focused instanceof HTMLElement) || !sourceOrder.value?.contains(focused)) return
+    const list = sourceOrder.value
+    if (!(focused instanceof HTMLElement) || !list?.contains(focused)) return
     void nextTick(() => {
-      if (active.value === run && opened.value === 'manage' && !remove.value && document.activeElement === document.body &&
-          focused.isConnected && sourceOrder.value?.contains(focused)) focused.focus({ preventScroll: true })
+      if (active.value !== run || opened.value !== 'manage' || remove.value || sourceOrder.value !== list ||
+          !focused.isConnected || !list.contains(focused)) return
+      if (document.activeElement === document.body) focused.focus({ preventScroll: true })
     })
     return
   }

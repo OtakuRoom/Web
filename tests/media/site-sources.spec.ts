@@ -1395,8 +1395,10 @@ test('a long list keeps the save error and the result of retrying a move in view
   expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
 })
 
-for (const wheel of [false, true]) {
-  test('a queued move respects Tab focus' + (wheel ? ' and subsequent scrolling' : ''), async ({ page, context }) => {
+for (const [mode, suffix] of [
+  ['initial', ''], ['wheel', ' and subsequent scrolling'], ['edge', ' at the top edge'], ['small', ' after a small wheel scroll'],
+]) {
+  test('a queued move respects Tab focus' + suffix, async ({ page, context }) => {
     await prepare(context, {})
     await page.setViewportSize({ width: 1440, height: 900 })
     const [first, ...rest] = await Promise.all(Array.from({ length: 17 }, sourceName))
@@ -1417,6 +1419,7 @@ for (const wheel of [false, true]) {
     const chosen = await down.evaluateHandle(el => el)
     const panel = dialog.locator('.sheet-content')
     const top = () => panel.evaluate(el => el.scrollTop)
+    if (mode === 'edge' || mode === 'small') await down.evaluate(el => el.parentElement!.scrollIntoView({ block: 'start' }))
     let position = await top()
     await holdEdits(page)
     try {
@@ -1424,18 +1427,27 @@ for (const wheel of [false, true]) {
       await expect(dialog.getByRole('status')).toHaveText('Loading')
       await page.keyboard.press('Tab')
       await expect(down).toBeFocused()
-      if (wheel) {
+      if (mode === 'edge') await expect(down).toBeInViewport({ ratio: 1 })
+      if (mode === 'wheel') {
         await panel.hover()
         await page.mouse.wheel(0, 360)
         await expect.poll(top).toBeGreaterThan(position)
         position = await top()
+      }
+      if (mode === 'small') {
+        await panel.hover()
+        await page.mouse.wheel(0, -24)
+        await expect.poll(top).toBeLessThan(position)
+        position = await top()
+        await expect(down).toBeInViewport({ ratio: 1 })
       }
     } finally {
       await page.evaluate(() => window.dispatchEvent(new Event('release-edits')))
     }
     await expect(dialog.getByRole('status')).toHaveText('Order saved.')
     expect(await chosen.evaluate(el => el === document.activeElement)).toBe(true)
-    expect(Math.abs(await top() - position)).toBeLessThanOrEqual(1)
+    if (mode === 'edge') await expect(down).toBeInViewport({ ratio: 1 })
+    else expect(Math.abs(await top() - position)).toBeLessThanOrEqual(1)
     expect(await page.evaluate(key => [Reflect.get(window, 'orderWrites'), JSON.parse(localStorage.getItem(key)!)], savedKey))
       .toEqual([1, [own, first, ...rest]])
   })
