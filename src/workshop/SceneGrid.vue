@@ -3,7 +3,7 @@ import { returnOrigin, saveView, browseControlsReady, viewRevision, viewState } 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { beginBrowse, isOrdinaryScene } from '../reader/browseIntent'
-import { sceneGridDensity } from '../app/preferences'
+import { sceneGridDensity, sceneGridUnsaved } from '../app/preferences'
 import { albumPath, historyAlbumKey } from '../app/links'
 import { canReadScenes, type AlbumView, type PublicScene } from '../app/runtime'
 import { t, useLabels } from '../locales'
@@ -24,6 +24,7 @@ const labels = useLabels({
   type: ['场景类型', '場景類型', 'Scene type', 'シーンの種類'],
   page: ['场景分页', '場景分頁', 'Scene pages', 'シーンのページ'],
   density: ['场景布局', '場景佈局', 'Scene layout', 'シーン表示'],
+  densityUnsaved: ['无法保存场景布局，刷新后可能失效。', '無法儲存場景佈局，重新整理後可能失效。', 'Scene layout could not be saved and may reset on reload.', 'シーン表示を保存できません。再読み込みすると設定が戻る場合があります。'],
   compact: ['紧凑布局', '緊湊佈局', 'Compact grid', 'コンパクト'],
   standard: ['默认布局', '預設佈局', 'Default grid', '標準'],
   spacious: ['宽松布局', '寬鬆佈局', 'Spacious grid', 'ゆったり'],
@@ -208,6 +209,7 @@ onBeforeUnmount(() => life.abort())
         </button>
       </div>
     </div>
+    <p v-if="view.scenes.length > 1 && sceneGridUnsaved" class="danger" role="status">{{ labels.densityUnsaved }}</p>
     <p v-if="!view.scenes.length" class="empty-state" role="status">{{ labels.empty }}</p>
     <div v-else-if="!results.length" class="empty-state">
       <p role="status">{{ labels.noMatch }}</p>
