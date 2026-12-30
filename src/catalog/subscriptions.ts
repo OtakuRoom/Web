@@ -150,12 +150,20 @@ export async function removeSources(inputs: readonly string[], current: Policy, 
   let selected: readonly string[]
   try { selected = parseSourceList(inputs) } catch { return 'changed' as const }
   if (!selected.length) return 'changed' as const
+  let policyUnavailable = false
   const outcome = await update(names => {
+    if (selected.some(name => !names.includes(name))) return 'blocked'
     const policy = unref(current)
-    if (!policy || selected.some(name => policy.official.includes(name) || !names.includes(name))) return 'blocked'
+    if (!policy) {
+      // A refresh during the lock wait can leave an unchanged selection eligible for retry.
+      policyUnavailable = true
+      return 'blocked'
+    }
+    if (selected.some(name => policy.official.includes(name))) return 'blocked'
     // Restricted custom sources may be forgotten, but cannot become newly authorized by this edit.
     return names.filter(name => !selected.includes(name))
   }, signal)
+  if (outcome === 'blocked' && policyUnavailable) return 'failure' as const
   return outcome === 'saved' ? 'removed' as const : outcome === 'storage' ? outcome : 'changed' as const
 }
 

@@ -165,6 +165,24 @@ describe('source preferences and signed catalog', () => {
     expect(customSources.value).toEqual(existing)
   })
 
+  it('distinguishes a policy refresh from a missing selection inside the removal lock', async () => {
+    const { values, storage } = browser()
+    const current = shallowRef<ReturnType<typeof policy> | undefined>(policy())
+    values.set(key, JSON.stringify([a, b]))
+    configureSite({})
+    const queued = removeSources([a, b], current)
+    current.value = undefined
+    expect(await queued).toBe('failure')
+    expect(values.get(key)).toBe(JSON.stringify([a, b]))
+    expect(customSources.value).toEqual([a, b])
+
+    values.set(key, JSON.stringify([a]))
+    expect(await removeSources([a, b], current)).toBe('changed')
+    expect(customSources.value).toEqual([a])
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(storage.removeItem).not.toHaveBeenCalled()
+  })
+
   it('requires fresh confirmation when selected membership or official status changes before removal', async () => {
     const { values, storage } = browser()
     const current = shallowRef(policy())

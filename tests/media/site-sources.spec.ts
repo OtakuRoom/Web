@@ -593,6 +593,39 @@ async function openRemoval(page: Page, from: 'manage' | 'source', oversized = fa
   return trigger
 }
 
+test('a policy refresh during the removal lock wait preserves selection until explicit retry', async ({ page }) => {
+  await openSubscriptions(page, 'manage')
+  const box = page.getByRole('checkbox', { includeHidden: true })
+  await box.press('Space')
+  await page.getByRole('button', { name: 'Unsubscribe (1)' }).press('Enter')
+  const confirmation = page.getByRole('dialog', { name: 'Unsubscribe?' })
+  const retry = confirmation.getByRole('button', { name: 'Retry' })
+  await holdEdits(page)
+  try {
+    await unsubscribe(page).press('Enter')
+    await expect.poll(() => page.evaluate(async key =>
+      (await navigator.locks.query()).pending?.filter(lock => lock.name === key).length, savedKey)).toBe(1)
+    await page.evaluate(() => dispatchEvent(new Event('checking-sources')))
+  } finally {
+    await page.evaluate(() => dispatchEvent(new Event('release-edits')))
+  }
+  await expect(confirmation.getByRole('alert')).toContainText('Could not load source')
+  await expect(confirmation.getByText(own, { exact: true })).toBeVisible()
+  await expect(retry).toBeFocused()
+  await expect(box).toBeChecked()
+  await page.evaluate(() => dispatchEvent(new Event('checked-sources')))
+  await expect(cards(page)).toHaveCount(2)
+  await expect(retry).toBeFocused()
+  expect(await page.evaluate(key => navigator.locks.request(key, () => localStorage.getItem(key)), savedKey))
+    .toBe(JSON.stringify([own]))
+  await retry.press('Enter')
+  await expect(confirmation).toHaveCount(0)
+  await expect(page.getByText('Subscription removed.')).toBeVisible()
+  await expect(addSource(page)).toBeFocused()
+  expect(await page.evaluate(key => [localStorage.getItem(key), localStorage.getItem('test-purchases')], savedKey))
+    .toEqual([null, null])
+})
+
 for (const stage of ['while selecting', 'before confirmation', 'during the edit lock wait', 'after a failed removal']) {
   test('another tab removes the last subscription ' + stage, async ({ page, context }) => {
     const queued = stage === 'during the edit lock wait'
