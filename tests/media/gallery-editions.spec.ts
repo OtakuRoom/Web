@@ -80,6 +80,8 @@ test.describe('touch gallery', () => {
     const order = [entries[0].path, catalog.album, path]
     const links = (selector: string) => page.locator(selector).evaluateAll(rows => rows.map(row => row.getAttribute('href')))
     expect(await reads()).toEqual({ names: 1, manifests: 1, scenes: 0 })
+    await expect(shelf.locator('a')).toHaveCount(3)
+    expect(await reads()).toEqual({ names: 1, manifests: 1, scenes: 0 })
     expect(await links('[data-shelf=watchlist] a')).toEqual(order)
     await expect(page.locator('.edition-note')).toHaveCount(1)
     await expect(link).toHaveAccessibleName(/有新版/)
@@ -120,8 +122,11 @@ test('watchlist search follows the new title and reacts to removal and undo in a
   const { catalog, path, title, entries, reads, visits, position } = await signedGallery(page)
   await page.goto('/search')
   await waitForFixtureOwner(page)
+  const complete = { names: catalog.names.length, manifests: catalog.names.length, scenes: 0 }
+  await expect.poll(reads).toEqual(complete)
   await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
   const initial = await reads()
+  expect(initial).toEqual(complete)
   const input = page.getByRole('searchbox')
   await input.fill('列车')
   await page.getByRole('button', { name: '进阶搜索' }).click()
@@ -392,8 +397,15 @@ test('a late conflict stays out of the watchlist through offline Back and a part
   }))
   await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)),
     { key: fixtureAccountKey('otakuroom-favorites'), rows: entries })
-  await page.goto('/categories/all?section=watchlist')
+  // Establish the synthetic owner before the first held publication read.
+  // A real startup catalog change retires the previous attempt by design.
+  await page.goto('/settings')
   await waitForFixtureOwner(page)
+  await page.evaluate(async () => {
+    const { openPage } = await import('/src/app/navigation.ts' as string)
+    openPage('/categories/all?section=watchlist', true)
+  })
+  await expect(page).toHaveURL('/categories/all?section=watchlist')
   const links = page.locator('.album-grid .gallery-link')
   const titles = links.locator('strong')
   await expect(titles).toHaveText(['雨夜', '落雪'])

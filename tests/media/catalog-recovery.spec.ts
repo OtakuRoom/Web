@@ -896,8 +896,20 @@ for (const change of ['account', 'policy', 'catalog']) {
     const query = albumQuery(page)
     await query.fill('Volume')
     const link = page.getByRole('link', { name: /^Volume 20 / })
+    async function searchHint() {
+      try {
+        return await page.evaluate(async () => {
+          const { personalScope, personalViewMatches } = await import('/src/account/personalScope.ts' as string) as typeof import('../../src/account/personalScope')
+          const { viewRevision, viewState } = await import('/src/app/navigation.ts' as string) as typeof import('../../src/app/navigation')
+          const saved = viewState().gallery
+          return { confirmed: !!personalScope.value, revision: history.state?.viewRevision === viewRevision.value,
+            rawDraft: history.state?.gallery?.name === 'Volume', owner: personalViewMatches(saved?.viewOwner), query: saved?.name === 'Volume' }
+        })
+      } catch { return { unavailable: true } }
+    }
     await link.evaluate(el => el.scrollIntoView({ block: 'center' }))
     const before = await link.boundingBox()
+    const beforeHint = change === 'account' ? await searchHint() : undefined
     await clickInPlace(page, link)
     await expect(page.locator('.scene-grid')).toBeVisible()
     // Chromium may update navigator before dispatching its window event.
@@ -907,7 +919,10 @@ for (const change of ['account', 'policy', 'catalog']) {
     await page.waitForFunction(() => !navigator.onLine)
     await page.goBack()
     await expect(page.locator('.offline-list')).toContainText('Offline. Showing the last loaded list.')
-    await expect(query).toHaveValue('Volume')
+    if (change === 'account') {
+      const afterHint = await searchHint()
+      await expect(query, JSON.stringify({ beforeHint, afterHint })).toHaveValue('Volume')
+    } else await expect(query).toHaveValue('Volume')
     await expect(link).toBeFocused()
     expect(Math.abs((await link.boundingBox())!.y - before!.y)).toBeLessThanOrEqual(2)
     await page.evaluate(reason => Reflect.get(window, 'invalidate')(reason), change)

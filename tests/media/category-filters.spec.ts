@@ -276,6 +276,7 @@ test.describe('desktop category filters', () => {
     const edit = button(page, '编辑过滤项')
     const panel = page.getByRole('dialog')
     const chips = page.getByRole('button', { name: /^(全部|长篇|短篇)$/ })
+    await expect(edit).toBeEnabled()
     await edit.press('Enter')
     await createRange(panel, '长篇', '最少场景数', 8)
     await createRange(panel, '短篇', '最多场景数', 3)

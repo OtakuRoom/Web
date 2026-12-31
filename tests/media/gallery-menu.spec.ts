@@ -3,7 +3,7 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { prepareCatalog } from './app-catalog'
-import { fixtureAccountKey } from './personal-fixture'
+import { fixtureAccountKey, waitForFixtureOwner } from './personal-fixture'
 
 async function prepare(page: Page, fixed?: 'single') {
   const catalog = await prepareCatalog(page, { fixed })
@@ -210,6 +210,7 @@ test('Back cancels an upgrade and only a new explicit confirmation replaces the 
   await page.addInitScript(({ key, row }) => localStorage.setItem(key, JSON.stringify([row])),
     { key: fixtureAccountKey('otakuroom-favorites'), row: saved })
   await page.goto('/search?page=2')
+  await waitForFixtureOwner(page)
   await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
   const before = await activity(page)
   const entries = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!), fixtureAccountKey('otakuroom-favorites'))

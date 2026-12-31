@@ -38,7 +38,15 @@ function synchronize(event?: StorageEvent) {
     if (!event?.storageArea || event.storageArea === localStorage) show(snapshot(key))
   } catch { show([]) }
 }
-watch(personalScope, () => synchronize(), { flush: 'sync' })
+// Only confirmed owner hydration may retain independent verified public observations.
+let ownerHydration: typeof personalScope.value
+export function hydratingSubscriptions() { return !!ownerHydration && personalScope.value === ownerHydration }
+watch(personalScope, owner => {
+  const previous = ownerHydration
+  ownerHydration = owner
+  try { synchronize() }
+  finally { ownerHydration = previous }
+}, { flush: 'sync' })
 
 // A queued import may run before the browser delivers another tab's storage
 // event. Refresh both the commit check and the offers in the open editor.

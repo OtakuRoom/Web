@@ -13,10 +13,10 @@ const version = import.meta.env.OTAKU_WEB_VERSION
 const help = useLabels({
   title: ['本地数据与阅读恢复', '本機資料與閱讀復原', 'Local data and reading recovery', 'ローカルデータと閲覧の再開'],
   privacy: [
-    '共用同一浏览器个人资料时，其他账号也可能看到你在本站的历史记录和关注列表。阅读进度按账号分别保存。',
-    '使用同一個瀏覽器設定檔時，其他帳號造訪本站也可能看到你的歷史記錄和關注清單。閱讀進度按帳號分開儲存。',
-    'Other accounts using this site in the same browser profile may see your history and watchlist. Reading progress is saved separately for each account.',
-    '同じブラウザプロファイルでこのサイトを開くと、別のアカウントでも履歴やウォッチリストが見える場合があります。閲覧位置はアカウントごとに保存されます。',
+    '历史记录、关注列表、自加订阅和保存的筛选按已确认账号保存在本浏览器中。明确未登录时使用独立匿名记录，身份尚未确认时不显示个人记录。阅读进度按账号保存，主题、语言等设备偏好仍共用。记录不会自动跨设备同步。',
+    '歷史記錄、關注清單、自行新增的訂閱和儲存的篩選條件按已確認帳號保存在本瀏覽器中。確定未登入時使用獨立匿名記錄，身分尚未確認時不顯示個人記錄。閱讀進度按帳號儲存，主題、語言等裝置偏好仍共用。記錄不會自動跨裝置同步。',
+    'History, watchlists, user-added subscriptions and saved filters are stored in this browser for the confirmed account. Signed-out use has separate anonymous records; personal records stay hidden while identity is unresolved. Reading progress is saved per account. Device preferences such as theme and language are shared. Records do not sync automatically across devices.',
+    '履歴、ウォッチリスト、自分で追加した購読先、保存した絞り込み条件は、このブラウザ内で確認済みのアカウントごとに保存されます。ログアウト状態が確認された場合は独立した匿名の記録を使い、アカウントの状態が確認できない間は個人の記録を表示しません。閲覧位置はアカウントごとに保存され、テーマや言語などの端末設定は共通です。記録は端末間で自動同期されません。',
   ],
   signIn: [
     '请妥善保存登录令牌，切勿分享。清除本站数据可能会丢失登录信息和本地消费提醒。',

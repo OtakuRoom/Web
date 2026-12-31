@@ -242,9 +242,17 @@ export async function loadAlbum(input: string, sourceHint: string | undefined, s
     return {
       source: view.source, album, scenes,
       async loadRating(active) {
-        validate(name, active, revision)
+        // A retained public directory may request its rating in a new catalog revision.
+        const ratingRevision = sourceCatalogRevision.value
+        validate(name, active, ratingRevision)
+        if (ratingRevision !== revision && (sourceHint === undefined ||
+            !previewSourceNames('official').includes(name) && !previewSourceNames('great').includes(name))) {
+          throw Error('The source catalog changed.')
+        }
+        if (!currentPublication(view.source)) throw Error('The publication changed.')
         const stats = await reader.readAlbumRating(album, active)
-        validate(name, active, revision)
+        validate(name, active, ratingRevision)
+        if (!currentPublication(view.source)) throw Error('The publication changed.')
         return stats
       },
     }

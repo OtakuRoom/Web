@@ -3,7 +3,7 @@ import { accountRevision, accountSession, accountState, configurePersonalAccount
 import { canonicalSource } from '../catalog/identity'
 import { decodeSourcePolicy, type CatalogSources, type SourcePolicy } from '../catalog/policy'
 import { verifiedPublicationPaths } from '../catalog/snapshots'
-import { buildCatalog, customSources, fixedSources } from '../catalog/subscriptions'
+import { buildCatalog, customSources, fixedSources, hydratingSubscriptions } from '../catalog/subscriptions'
 import type { PublicationReader } from '../catalog/publications'
 import type { NetworkClient } from '../network/client'
 import { waitFor } from '../network/abort-scope'
@@ -84,7 +84,7 @@ function publish(policy?: SourcePolicy, previousCustom?: readonly string[]) {
   // The App uses Unknown without a trusted location. Browser locale is not a country.
   const next = policy && buildCatalog(policy, 'Unknown')
   const previous = catalog.value
-  const samePublicPolicy = previousCustom !== undefined && policy && currentPolicy.value === policy && !pendingPolicy.value
+  const samePublicPolicy = previousCustom !== undefined && hydratingSubscriptions() && policy && currentPolicy.value === policy && !pendingPolicy.value
   catalog.value = next
   currentPolicy.value = policy
   const changed = previous && (!next || next.all.length !== previous.all.length ||

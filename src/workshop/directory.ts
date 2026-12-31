@@ -235,7 +235,8 @@ export function useDirectory<T extends PublicationSource | { source: Publication
       for (const name of selected) {
         const row = retained(name)
         if (!row?.data || row.failed || row.loading || options.partial?.(row.data)) continue
-        const source = 'source' in row.data ? row.data.source : row.data
+        const data: PublicationSource | { source: PublicationSource } = row.data
+        const source: PublicationSource = 'source' in data ? data.source : data
         if (paths.get(name) === source.signedPath && source.sourceName === name && currentPublication(source)) {
           kept.set(name, row)
         }

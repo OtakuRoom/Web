@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CID } from 'multiformats/cid'
 import { base36 } from 'multiformats/bases/base36'
 import { expectAccountWithoutResume, albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
-import { fixtureAccountKey } from './personal-fixture'
+import { fixtureAccountKey, waitForFixtureOwner } from './personal-fixture'
 
 // The checked-in two-second VP9 clip was generated with ffmpeg and has no audio.
 const sample = "await (await fetch('/tests/media/fixtures/colors-vp9.mp4')).blob()"
@@ -1436,6 +1436,7 @@ for (const paid of [false, true]) test.describe('reader tab return with ' + (pai
     await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'cn'))
     const activate = (control: Locator) => paid ? control.press('Enter') : control.tap()
     await page.goto(albumPath)
+    await waitForFixtureOwner(page)
     const filter = page.locator('.directory .list-filter')
     await filter.fill('Video')
     const card = page.locator('.scene-grid a')

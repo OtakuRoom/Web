@@ -1,4 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { accountState } from '../account/browser'
+import { personalScope } from '../account/personalScope'
 import { parseSceneHint, parseShare, sourceHintOf } from '../app/links'
 import { retainedPublications } from '../app/connection'
 import {
@@ -201,15 +203,25 @@ export function useAlbum(path: () => string) {
   // Ratings belong to the album header. Keep the issued directory intact so
   // a late response cannot restart reading or move the current selection.
   const score = shallowRef<AlbumRating>()
-  const paused = () => suspended.value || pendingPolicy.value || offline.value || !!location.value?.reading
-  watch([current, paused], async ([snapshot, hidden], [previous], onCleanup) => {
+  let completed = false
+  // The initial catalog can gain private memberships when the account settles.
+  // Do not start an optional rating against that incomplete revision.
+  const initializingCatalog = () => isProductionReading() && !personalScope.value &&
+    ['idle', 'connecting', 'signed-in'].includes(accountState.value.status)
+  const paused = () => suspended.value || pendingPolicy.value || offline.value ||
+    !!location.value?.reading || initializingCatalog()
+  watch([current, paused, sourceCatalogRevision], async ([snapshot, hidden], [previous, wasHidden], onCleanup) => {
     if (snapshot !== previous) score.value = snapshot?.view.album
-    if (hidden || !snapshot?.view.loadRating || score.value?.rating !== undefined) return
+    if (snapshot !== previous || hidden !== wasHidden) completed = false
+    if (hidden || !snapshot?.view.loadRating || score.value?.rating !== undefined || completed) return
     const request = new AbortController()
     onCleanup(() => request.abort())
     try {
       const stats = await snapshot.view.loadRating(request.signal)
-      if (!request.signal.aborted && !paused() && current.value === snapshot) score.value = stats
+      if (!request.signal.aborted && !paused() && current.value === snapshot) {
+        score.value = stats
+        completed = true
+      }
     } catch { /* A missing score leaves the directory available. */ }
   })
   return { location, current, score, phase, offline, slow, open, withdraw }
