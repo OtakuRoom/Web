@@ -127,10 +127,20 @@ watch(shareRows, () => shareButton.value?.close(), { flush: 'sync' })
 const panel = ref<'detail' | 'similar' | 'scope'>()
 const selectedTag = ref('')
 const origin = ref('album-detail')
+const scopePanel = ref<HTMLElement>()
 function show(kind: NonNullable<typeof panel.value>, place: string, key = '') {
+  const focused = document.activeElement
+  const restore = panel.value === 'detail' && kind === 'scope' && focused?.closest('.album-detail')
   origin.value = place
   selectedTag.value = key
   panel.value = kind
+  if (restore) void nextTick(() => {
+    const active = document.activeElement
+    if (panel.value === 'scope' && !focused?.isConnected &&
+        (!active || active === document.body || active === scopePanel.value?.closest('dialog'))) {
+      scopePanel.value?.querySelector<HTMLAnchorElement>('a')?.focus({ preventScroll: true })
+    }
+  })
 }
 
 const tags = computed(() => {
@@ -360,7 +370,7 @@ function backToAlbum() {
                     :to="{ path: '/search', query: { q: album.name } }">{{ labels.byTitle }}</RouterLink>
         <RouterLink v-else-if="!comparing" class="button tonal" to="/search">{{ gallery.search }}</RouterLink>
       </div>
-      <div v-else-if="panel === 'scope'" class="stack">
+      <div v-else-if="panel === 'scope'" ref="scopePanel" class="stack">
         <template v-if="choice">
           <h3 dir="auto">{{ choice.name }}</h3>
           <RouterLink v-for="(to, i) in choice.targets" :key="to.path" class="button tonal" :to="to">
