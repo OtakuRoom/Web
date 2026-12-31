@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { personalScope } from '../account/personalScope'
 import { viewRevision } from '../app/navigation'
 import { type PublicationSource, currentPolicy, isProductionReading, loadSourceSummary, previewSourceNames } from '../app/runtime'
-import { customSources, fixedSources, orderableSources } from '../catalog/subscriptions'
+import { customSources, fixedSources, orderableSources, refreshSubscriptions, subscriptionsUnavailable } from '../catalog/subscriptions'
 import { t } from '../locales'
 import { retryRead } from '../network/read-retry'
 import Artwork from '../ui/Artwork.vue'
@@ -16,8 +17,7 @@ import SourceTools from './SourceTools.vue'
 import { sourceLabels as labels } from './sourceLabels'
 import { useSourceRetry } from './sourceRetry'
 
-// Custom subscriptions belong to this site and browser profile so tabs can
-// share a list without syncing it to a reader's account.
+// Custom subscriptions belong to the current confirmed personal scope in this browser.
 const editable = computed(() => isProductionReading() && !fixedSources.value)
 // A saved address can identify a subscription after reload. A previous
 // title could misidentify the source until its current details are verified.
@@ -42,11 +42,28 @@ const { list, loading, waiting, failed, slow, offline, refresh } = useDirectory<
 })
 const { retry, retrying } = useSourceRetry(list, refresh)
 const sources = computed(() => list.value.flatMap(row => row.data ? [row.data] : []))
+
+async function retrySaved(event: MouseEvent) {
+  const button = event.currentTarget as HTMLButtonElement
+  const owner = personalScope.value
+  const path = route.fullPath
+  const focused = document.activeElement === button
+  if (!owner) return
+  refreshSubscriptions()
+  if (!focused || subscriptionsUnavailable.value) return
+  await nextTick()
+  if (personalScope.value === owner && visit === viewRevision.value && route.fullPath === path &&
+      !button.isConnected && document.activeElement === document.body) tools.value?.focusAdd()
+}
 </script>
 
 <template>
   <section class="page subscriptions" :data-loading="loading">
     <span class="sr-only" role="status">{{ retrying ? labels.loading : '' }}</span>
+    <div v-if="editable && (!personalScope || subscriptionsUnavailable)" class="row card" role="status">
+      <span>{{ personalScope ? labels.readUnavailable : labels.scopeUnavailable }}</span>
+      <button v-if="personalScope && subscriptionsUnavailable" type="button" class="button" @click="retrySaved">{{ labels.retrySaved }}</button>
+    </div>
     <div v-if="offline || slow || failed && list.length" class="network-status row card" role="status">
       <span>{{ offline ? sources.length ? status.offline : t.offline : slow ? status.slow : labels.failure }}</span>
       <button v-if="failed && !offline && !loading" class="button" @click="refresh('all')">{{ t.retry }}</button>
@@ -89,7 +106,7 @@ const sources = computed(() => list.value.flatMap(row => row.data ? [row.data] :
         </template>
       </li>
     </ul>
-    <div v-else class="empty-state">
+    <div v-else-if="!editable || (personalScope && !subscriptionsUnavailable)" class="empty-state">
       <Icon name="pin" :size="40" />
       <p>{{ editable ? labels.empty : labels.nothing }}</p>
       <RouterLink v-if="editable" to="/explore" class="button tonal">{{ labels.discover }}</RouterLink>

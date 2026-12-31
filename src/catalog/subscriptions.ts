@@ -8,8 +8,10 @@ import { canListSource, catalogSources, type SourcePolicy } from './policy'
 const storageKey = 'otakuroom-custom-sources-v1'
 const site = shallowRef<readonly string[]>()
 const saved = shallowRef<readonly string[]>([])
+const unavailable = shallowRef(false)
 export const customSources = readonly(saved)
 export const fixedSources = readonly(site)
+export const subscriptionsUnavailable = readonly(unavailable)
 
 type Policy = MaybeRef<SourcePolicy | undefined>
 type Outcome = 'saved' | 'duplicate' | 'invalid' | 'storage' | 'blocked'
@@ -22,10 +24,12 @@ function snapshot(key: string): readonly string[] {
   return parseSourceList(JSON.parse(raw))
 }
 
-function show(names: readonly string[]) {
+function show(names: readonly string[], readFailed = false) {
+  if (readFailed) unavailable.value = true
   if (names.length !== saved.value.length || names.some((name, index) => saved.value[index] !== name)) {
     saved.value = names
   }
+  if (!readFailed) unavailable.value = false
 }
 
 function synchronize(event?: StorageEvent) {
@@ -36,7 +40,7 @@ function synchronize(event?: StorageEvent) {
   if (event && event.key !== null && event.key !== key) return
   try {
     if (!event?.storageArea || event.storageArea === localStorage) show(snapshot(key))
-  } catch { show([]) }
+  } catch { show([], true) }
 }
 // Only confirmed owner hydration may retain independent verified public observations.
 let ownerHydration: typeof personalScope.value
