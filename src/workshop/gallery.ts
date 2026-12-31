@@ -34,7 +34,7 @@ export function publicGalleryName(route: LocationQuery, path?: string): string |
   const state = viewState()
   const saved = state.gallery
   const tag = Object.hasOwn(route, 'tag') ? route.tag : undefined
-  if (!path || route.section !== undefined || state.galleryScope !== galleryScope.value || saved?.viewOwner || saved?.publicPath !== path ||
+  if (!path || (route.section !== undefined && route.section !== 'relevance') || state.galleryScope !== galleryScope.value || saved?.viewOwner || saved?.publicPath !== path ||
       (tag !== undefined && typeof tag !== 'string') || saved.linkedTag !== tag) return
   return typeof saved.publicName === 'string' ? saved.publicName.slice(0, 160) : undefined
 }

@@ -171,7 +171,7 @@ function snapshot(preferOwner = false) {
   const publicName = publicGalleryName(route.query, route.path)
   const tag = linkedTag()
   const model = query.value
-  const plainPublic = !selected.value && !model.preset && !model.invalidCriteria && model.sort === 'relevance' &&
+  const plainPublic = (!selected.value || selected.value === 'relevance') && !model.preset && !model.invalidCriteria && model.sort === 'relevance' &&
     model.category === (category?.id ?? null) && activeFilters(model, categoryPage) === Number(typeof tag === 'string')
   const urlName = typeof route.query.q === 'string' ? route.query.q.slice(0, 160) : ''
   const newPublicName = !viewOwner && pendingEdit?.visit === privateVisitKey() && !pendingEdit.owner &&
