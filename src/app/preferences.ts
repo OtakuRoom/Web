@@ -4,6 +4,7 @@ import { useLabels } from '../locales'
 export const appearance = useLabels({
   language: ['语言', '語言', 'Language', '言語'],
   theme: ['外观', '外觀', 'Appearance', '外観'],
+  themeUnsaved: ['无法保存外观设置，刷新后可能失效。', '無法儲存外觀設定，重新整理後可能失效。', 'Appearance settings could not be saved and may reset on reload.', '外観設定を保存できません。再読み込みすると設定が戻る場合があります。'],
   content: ['内容与封面', '內容與封面', 'Content and Covers', 'コンテンツとカバー'],
   coverDisplay: ['封面显示', '封面顯示', 'Cover Display', 'カバー表示'],
   blurCover: ['封面毛玻璃', '封面毛玻璃', 'Cover blur', 'カバーのぼかし'],
@@ -14,6 +15,7 @@ export const appearance = useLabels({
   system: ['跟随系统', '跟隨系統', 'System', 'システムに合わせる'],
   collapse: ['收起导航栏', '收合導覽列', 'Collapse navigation', 'ナビゲーションを折りたたむ'],
   expand: ['展开导航栏', '展開導覽列', 'Expand navigation', 'ナビゲーションを展開'],
+  railUnsaved: ['无法保存导航栏布局，刷新后可能失效。', '無法儲存導覽列佈局，重新整理後可能失效。', 'Navigation layout could not be saved and may reset on reload.', 'ナビゲーションの表示を保存できません。再読み込みすると設定が戻る場合があります。'],
   open: ['打开链接', '開啟連結', 'Open link', 'リンクを開く'],
   paste: ['御宅室分享链接', '御宅室分享連結', 'OtakuRoom share link', '御宅室の共有リンク'],
   invalid: ['请输入有效的来源、相册或场景链接。', '請輸入有效的來源、相簿或場景連結。', 'Enter a valid source, album or scene link.', '有効なソース、アルバム、シーンのリンクを入力してください。'],
@@ -116,8 +118,10 @@ watchSyncEffect(() => {
 })
 
 export const themes = ['system', 'light', 'dark'] as const
-export const theme = preference('otakuroom-theme', themes, 'system')
-export const rail = preference('otakuroom-navigation', ['expanded', 'collapsed'] as const, 'expanded')
+export const themeUnsaved = ref(false)
+export const theme = preference('otakuroom-theme', themes, 'system', themeUnsaved)
+export const railUnsaved = ref(false)
+export const rail = preference('otakuroom-navigation', ['expanded', 'collapsed'] as const, 'expanded', railUnsaved)
 const system = window.matchMedia('(prefers-color-scheme: dark)')
 const dark = ref(system.matches)
 system.addEventListener('change', event => { dark.value = event.matches })

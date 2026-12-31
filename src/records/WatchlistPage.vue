@@ -26,6 +26,19 @@ const rows = computed(() => entries.value.flatMap(entry => {
 }))
 watch(updates, offers => { if (!offers.size) onlyNew.value = false }, { flush: 'sync' })
 
+// Checking refreshes RecordLink. Restore only the control lost in that refresh.
+watch(checked, async () => {
+  const active = document.activeElement
+  const row = active?.closest('li')
+  if (!row || !shelf.value?.contains(row)) return
+  const selector = active?.matches('a[data-place]') ? 'a[data-place]' :
+    active?.matches('.remove-favorite') ? '.remove-favorite' : ''
+  if (!selector) return
+  await nextTick()
+  if (!row.isConnected || active?.isConnected || document.activeElement !== document.body) return
+  row.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true })
+})
+
 let index = 0
 function remove(before: FavoriteEntry, at: number, event: MouseEvent) {
   if (actions.value?.busy) return

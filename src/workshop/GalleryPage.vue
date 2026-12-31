@@ -155,11 +155,17 @@ function commit() {
 }
 function reset(scope: 'manual' | 'all') {
   const previous = query.value.preset
+  const focused = document.activeElement
+  const restoreSearch = scope === 'all' && !previous && focused?.matches('.empty-state button:focus-visible') &&
+    page.value?.contains(focused)
   query.value = { ...emptyAlbumQuery(), category: category?.id ?? null, preset: scope === 'manual' ? previous : undefined }
   commit()
   if (previous && scope === 'all') {
     void nextTick(() => page.value?.querySelector<HTMLElement>('.presets [aria-pressed=true]')?.focus({ preventScroll: true }))
-  }
+  } else if (restoreSearch) void nextTick(() => {
+    if (!focused?.isConnected && document.activeElement === document.body)
+      page.value?.querySelector<HTMLInputElement>('.catalog-search input[type=search]')?.focus({ preventScroll: true })
+  })
 }
 function update() {
   accept()

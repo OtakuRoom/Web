@@ -2,7 +2,7 @@
 import { t, locale, localeOptions, languageUnsaved, useLabels } from '../locales'
 import Icon from '../ui/Icon.vue'
 import CoverControls from './CoverControls.vue'
-import { appearance, theme, themes } from './preferences'
+import { appearance, theme, themes, themeUnsaved } from './preferences'
 
 const version = import.meta.env.OTAKU_WEB_VERSION
 
@@ -58,6 +58,7 @@ const help = useLabels({
           <option v-for="mode in themes" :key="mode" :value="mode">{{ appearance[mode] }}</option>
         </select>
       </label>
+      <p v-if="themeUnsaved" class="danger" role="status">{{ appearance.themeUnsaved }}</p>
     </section>
     <section class="card" :aria-label="appearance.coverDisplay">
       <h2>{{ appearance.content }}</h2>
