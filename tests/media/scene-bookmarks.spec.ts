@@ -14,13 +14,17 @@ const card = (page: Page, n: number) => page.locator('li[data-place="scene-frame
 const visits = (page: Page) => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]')
   .map((item: { path: string }) => item.path), fixtureAccountKey('otakuroom-history'))
 
-async function directory(page: Page, empty = false) {
+async function directory(page: Page, empty = false, holdOwner = false) {
   const frames = Array.from({ length: 611 }, (_, i) => {
     const n = i + 1, identity = 'frame-' + n
     return { identity, ipfsHash: fixtureCid(identity), version: 1, actionNum: 1, kind: n === 501 ? 3 : 0,
       bookmark: empty ? '' : titles[n] ?? '第 ' + n + ' 话' }
   })
-  await serveCatalog(page, fixtureModule + `
+  const fixture = holdOwner ? fixtureModule.replace('await accountSession.start()', `
+    await new Promise(done => window.finishBookmarkLogin = done)
+    await accountSession.start()
+  `) : fixtureModule
+  await serveCatalog(page, fixture + `
     Object.assign(album, ${JSON.stringify(edition)}, { sceneNum: 611 })
     scenes.splice(0, scenes.length, ...${JSON.stringify(frames)})
     const read = loadSceneContent
@@ -138,7 +142,43 @@ test('keyboard jumps leave the explicit scene and the separate last-read action 
   const top = await page.evaluate(() => scrollY)
   await page.keyboard.press('Enter')
   const last = panel.getByRole('button', { name: '最近阅读：97/611', exact: true })
-  await expect(last).toBeVisible()
+  try {
+    await expect(last).toBeVisible()
+  } catch (error) {
+    let timeout: number | undefined
+    try {
+      const diagnostic = page.evaluate(async ({ key, expected, route, scene, source, book, edition }) => {
+        const dialog = document.querySelector('dialog[open]')
+        const recent = dialog?.querySelector('.bookmark.recent')
+        const focus = document.activeElement
+        const state = {
+          routeMatches: location.pathname + location.search + location.hash === route,
+          bookmarkDialog: !!dialog?.querySelector('.bookmark-pages'),
+          recentButton: !!recent,
+          recentLabelMatches: recent?.getAttribute('aria-label') === '最近阅读：97/611',
+          triggerFocused: !!focus?.matches('.bookmark-trigger'),
+          explicitCardFocused: !!focus?.closest('[data-place="scene-frame-611"]'),
+          storedMatches: localStorage.getItem(key) === expected,
+        }
+        try {
+          const { personalScope } = await import('/src/account/personalScope.ts' as string) as typeof import('../../src/account/personalScope')
+          const { owner, waiting, inScope } = await import('/src/records/scope.ts' as string) as typeof import('../../src/records/scope')
+          const { lastReadForAlbum } = await import('/src/records/storage.ts' as string) as typeof import('../../src/records/storage')
+          const { canReadScenes, previewSourceNames } = await import('/src/app/runtime.ts' as string) as typeof import('../../src/app/runtime')
+          return { ...state, confirmed: personalScope.value?.kind === 'account' && owner.value === 'test-user',
+            resumeAllowed: canReadScenes() && !waiting.value && previewSourceNames().includes(source) && inScope(scene),
+            matchingProgress: lastReadForAlbum('test-user', { ...edition, sourceName: source, ipfsHash: book })?.path === scene }
+        } catch { return { ...state, modulesUnavailable: true } }
+      }, { key: progressKey, expected: saved, route: url, scene: scenePath('frame-97'), source: sourceName,
+        book: fixtureCid('reader-album'), edition }).catch(() => undefined)
+      const facts = await Promise.race([diagnostic, new Promise<undefined>(resolve => { timeout = setTimeout(resolve, 1000) })])
+      console.info('Scene bookmark return diagnostics:', JSON.stringify(facts ?? { unavailable: true }))
+    } catch { /* Preserve the original assertion failure. */ }
+    finally {
+      if (timeout !== undefined) clearTimeout(timeout)
+      throw error
+    }
+  }
   await pages.selectOption('12')
   await expect(rows).toHaveCount(34)
   await expect(rows.last()).toHaveAccessibleName('场景 611 · ' + finale)
@@ -208,4 +248,26 @@ test('Undo in another tab restores the last-read shortcut without reopening the 
   await expect(panel.getByRole('button', { name: '最近阅读：97/611' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(trigger).toBeFocused()
+})
+
+test('a late initial account confirmation does not reclaim bookmark focus', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { trigger, panel, primary } = await directory(page, false, true)
+  await page.addInitScript(({ key, saved }) => localStorage.setItem(key, saved), { key: progressKey, saved })
+  const url = albumPath + '&scene=frame-611'
+  await page.goto(url)
+  await page.waitForFunction(() => Reflect.has(window, 'finishBookmarkLogin'))
+  await expect(card(page, 611)).toBeFocused()
+  await trigger.focus()
+  await expect(trigger).toBeFocused()
+  await page.evaluate(() => Reflect.get(window, 'finishBookmarkLogin')())
+  await waitForFixtureOwner(page)
+  // Observe the actual scheduled selection work after confirmation.
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => done())))
+  await expect(trigger).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(panel.getByRole('button', { name: '最近阅读：97/611', exact: true })).toBeVisible()
+  await expect(primary).toHaveAccessibleName(/打开\s*611/)
+  await expect(page).toHaveURL(url)
+  expect(await page.evaluate(key => localStorage.getItem(key), progressKey)).toBe(saved)
 })

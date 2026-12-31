@@ -186,7 +186,13 @@ async function locate(index?: number) {
   if (!restoring && !query.value && kind.value === null && index !== undefined) page.value = Math.floor(index / pageSize)
   await nextTick()
   if (interacted || !grid.value) return
-  if (!restoring) return center(grid.value.querySelector<HTMLElement>('li:has([aria-current])'))
+  if (!restoring) {
+    const card = grid.value.querySelector<HTMLElement>('li:has([aria-current])')
+    // A late selection must not reclaim focus from another control.
+    const active = document.activeElement
+    if (active && active !== card && !active.matches('body, #main')) return
+    return center(card)
+  }
   if (destination || !fromReader || typeof previous?.anchor !== 'string') return
   const card = sceneCard(previous.anchor)
   // Keep the control or exact card offset restored by navigation. Reloading
