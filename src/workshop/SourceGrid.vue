@@ -3,12 +3,14 @@ import { computed, nextTick, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { personalScope } from '../account/personalScope'
 import { viewRevision } from '../app/navigation'
-import { type PublicationSource, currentPolicy, isProductionReading, loadSourceSummary, previewSourceNames } from '../app/runtime'
+import { type PublicationSource, currentPolicy, isProductionReading, loadSourceSummary, pendingPolicy, previewSourceNames } from '../app/runtime'
+import { currentPublication } from '../catalog/snapshots'
 import { customSources, fixedSources, orderableSources, refreshSubscriptions, subscriptionsUnavailable } from '../catalog/subscriptions'
 import { t } from '../locales'
 import { retryRead } from '../network/read-retry'
 import Artwork from '../ui/Artwork.vue'
 import Icon from '../ui/Icon.vue'
+import ShareButton from '../ui/ShareButton.vue'
 import { useDirectory } from './directory'
 import { status } from './labels'
 import { sourceTitle } from './metadataFormat'
@@ -49,6 +51,18 @@ function retryLabel(address: string, name?: string) {
   const duplicate = title && list.value.some(row => row.name !== address &&
     (sourceTitle(row.data?.name) || row.name) === title)
   return t.value.retry + ' · ' + (title ? duplicate ? title + ' · ' + address : title : address)
+}
+
+const shareableSources = computed(() => new Set(list.value.flatMap(row =>
+  row.data && row.name === row.data.sourceName && !row.loading && !row.failed ? [row.data] : [])))
+
+function canShare(source?: PublicationSource) {
+  return !!source && !pendingPolicy.value && currentPublication(source) && shareableSources.value.has(source)
+}
+
+function shareLabel(address: string, name?: string) {
+  const title = sourceTitle(name)
+  return t.value.share + ' · ' + (title && title !== address ? title + ' · ' + address : address)
 }
 
 async function retrySaved(event: MouseEvent) {
@@ -96,6 +110,10 @@ async function retrySaved(event: MouseEvent) {
             {{ labels.publisher }} <b>{{ row.data.publisherName }}</b>
           </span>
           <SourceFacts :source="row.data" />
+          <div v-if="canShare(row.data)" class="source-share">
+            <ShareButton :key="row.data.signedPath" :target="{ kind: 'source', sourceName: row.name }" compact
+                         :title="shareLabel(row.name, row.data.name)" :available="() => canShare(row.data)" />
+          </div>
           <span v-if="row.failed" class="stale muted">{{ labels.stale }}</span>
           <button v-if="row.failed" class="icon-button retry" :disabled="offline"
                   :aria-label="retryLabel(row.name, row.data.name)" @click="retry($event, row.name)">
@@ -181,6 +199,8 @@ async function retrySaved(event: MouseEvent) {
 .publisher b { font-size: 14px; color: var(--primary); font-weight: 500 }
 .source-facts { margin-top: auto; width: 100% }
 .retry { position: absolute; right: 6px; top: 6px; background: var(--surface); color: var(--danger) }
+.source-share { position: absolute; right: 6px; top: 6px; z-index: 1 }
+.source-share :deep(.publication-share) { background: var(--surface) }
 .bottom-tools {
   position: fixed;
   inset: auto env(safe-area-inset-right) var(--bottom-height) calc(var(--rail) + env(safe-area-inset-left));
