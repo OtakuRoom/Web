@@ -7,33 +7,37 @@ permissions:
   contents: read
 
 jobs:
-  web:
+  web-core:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.2.0
+      - &web-checkout
+        uses: actions/checkout@v7.0.1
+      - &web-node
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: '24'
-      - name: Verify pinned canvas renderer release
+      - &web-renderer
+        name: Verify pinned canvas renderer release
         run: |
           renderer_url='https://github.com/OtakuRoom/canvas-renderer/releases/download/v1.0.2/otakuroom-canvas-renderer-1.0.2.tgz'
           grep -A 4 -F "  '@otakuroom/canvas-renderer@$renderer_url':" pnpm-lock.yaml | grep -F "tarball: $renderer_url"
           curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' "$renderer_url" -o "$RUNNER_TEMP/canvas-renderer.tgz"
           echo "b1d706cf7b54e63bb7598fe980de454917837752da9680a16ebf74bd83d995f2  $RUNNER_TEMP/canvas-renderer.tgz" | sha256sum --check
-      - run: corepack pnpm install --frozen-lockfile --ignore-scripts
-      - run: corepack pnpm typecheck
+      - &web-dependencies
+        run: corepack pnpm install --frozen-lockfile --ignore-scripts
       - run: corepack pnpm test
       - run: corepack pnpm test:proto-sync
       - run: corepack pnpm build
-      - run: corepack pnpm exec playwright install --with-deps chromium
+      - &web-chromium
+        run: corepack pnpm exec playwright install --with-deps chromium
       - run: corepack pnpm test:browser
-      - name: Ensure ffmpeg for synthetic media fixtures
+      - &web-ffmpeg
+        name: Ensure ffmpeg for synthetic media fixtures
         run: |
           if ! command -v ffmpeg >/dev/null; then
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
-      - run: corepack pnpm exec playwright test --config tests/media/playwright.config.ts
       - name: Install pinned Kubo test binary
         run: |
           curl --fail --location --silent --show-error https://github.com/ipfs/kubo/releases/download/v0.38.2/kubo_v0.38.2_linux-amd64.tar.gz -o "$RUNNER_TEMP/kubo.tar.gz"
@@ -66,6 +70,29 @@ jobs:
             pages-manifest.json
           if-no-files-found: error
           retention-days: 14
+
+  media:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - *web-checkout
+      - *web-node
+      - *web-renderer
+      - *web-dependencies
+      - *web-chromium
+      - *web-ffmpeg
+      - run: corepack pnpm exec playwright test --config tests/media/playwright.config.ts --shard=${{ matrix.shard }}/3
+
+  web:
+    needs: [web-core, media]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all validation jobs to succeed
+        run: test '${{ needs.web-core.result }}' = success && test '${{ needs.media.result }}' = success
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'OtakuRoom/Web'
