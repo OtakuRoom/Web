@@ -350,7 +350,7 @@ test.describe('touch sharing', () => {
           await dialog.getByRole('button', { name: close, exact: true }).tap()
           await expect(trigger).toBeFocused()
         } catch (error) {
-          let timeout: number | undefined
+          let timeout: ReturnType<typeof setTimeout> | undefined
           try {
             const state = await Promise.race([page.evaluate(({ scene, code }) => {
               const panel = document.querySelector<HTMLDialogElement>('dialog:has(.reader-actions)')
