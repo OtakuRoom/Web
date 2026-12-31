@@ -29,6 +29,7 @@ import PresetBar from './PresetBar.vue'
 import { filters } from './presetLabels'
 import { emptyAlbumQuery, type AlbumEntry } from './query'
 import SourceFacts from './SourceFacts.vue'
+import SourceRatingDistribution from './SourceRatingDistribution.vue'
 import { sourceLabels } from './sourceLabels'
 import SourceSubscription from './SourceSubscription.vue'
 
@@ -378,6 +379,7 @@ watch(router.currentRoute, (to, from) => {
           <Icon :name="expanded ? 'up' : 'down'" :size="18" />
         </button>
       </div>
+      <SourceRatingDistribution :source="source" :entries="entries" :eligible="canAct" />
     </article>
     <div v-else-if="scoped && !selected && loading" class="source-heading source-placeholder" aria-hidden="true">
       <div class="source-icon skeleton" />
