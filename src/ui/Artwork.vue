@@ -87,7 +87,7 @@ function stop() {
 }
 
 function schedule() {
-  if (!near || queue.has(read) || current || url.value) return
+  if ((!near && !manual.value) || queue.has(read) || current || url.value) return
   state.value = 'queued'
   if (props.demand === 'paused') return
   queue.add(read)
