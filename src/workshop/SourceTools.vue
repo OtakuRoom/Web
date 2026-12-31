@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } fr
 import { personalScope } from '../account/personalScope'
 import { sharedSource, parseShare } from '../app/links'
 import { currentPolicy, loadSourceNames, type PublicationSource } from '../app/runtime'
+import { parseSourceList } from '../catalog/config'
 import {
   addSources, customSources, fixedSources, moveSource, orderableSources, removeSources, subscriptionsUnavailable, type SourceAddition,
 } from '../catalog/subscriptions'
@@ -177,6 +178,23 @@ function submit() {
   // Check pasted addresses locally so typing cannot trigger a preview request.
   // Keep titled shares in Open Link so readers can check the destination before subscribing.
   const names = lines.map(line => line.length <= 4096 ? sharedSource(parseShare(line)) ?? line : line)
+  // A wholly malformed batch cannot write anything and needs no policy refresh.
+  const hasCandidate = names.some(name => {
+    try { parseSourceList([name]); return true } catch { return false }
+  })
+  if (!hasCandidate) {
+    clearTimeout(timer)
+    result.value = lines.length === 1 ? 'invalid' : undefined
+    batch.value = undefined
+    if (lines.length > 1) {
+      address.value = lines.join('\n')
+      batch.value = {
+        counts: { added: 0, duplicate: 0, invalid: lines.length, blocked: 0, storage: 0 },
+        lines: { invalid: lines.slice(0, 3).map((_, index) => index + 1), blocked: [], storage: [] },
+      }
+    }
+    return
+  }
   void edit(async signal => ({ rows: await addSources(names, currentPolicy, 'Unknown', signal), lines }))
 }
 function fullyVisible(control: HTMLElement, panel: HTMLElement) {

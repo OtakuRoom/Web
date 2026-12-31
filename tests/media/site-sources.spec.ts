@@ -230,6 +230,46 @@ test('mixed errors show at most three line numbers per reason and keep every lin
   await expect(input).not.toHaveAttribute('aria-describedby')
 })
 
+test('wholly invalid source input gives local feedback even when policy refresh is unavailable', async ({ page, context }) => {
+  await prepare(context, {})
+  await page.goto('/')
+  await expect(cards(page)).toHaveCount(1)
+  await addSource(page).click()
+  await page.evaluate(() => {
+    Reflect.set(window, 'invalidBatchRefreshes', 0)
+    Reflect.set(window, 'beforeRefresh', () => {
+      Reflect.set(window, 'invalidBatchRefreshes', Number(Reflect.get(window, 'invalidBatchRefreshes')) + 1)
+      throw Error('Synthetic policy unavailable')
+    })
+  })
+  const input = address(page)
+  const notice = page.getByRole('alert')
+  const refreshes = () => page.evaluate(() => Reflect.get(window, 'invalidBatchRefreshes'))
+  const invalid = 'https://unrelated.invalid/'
+  await input.fill(invalid)
+  await submit(page).click()
+  await expect(notice).toHaveText('Enter a valid source link or IPNS name.')
+  await expect(input).toHaveValue(invalid)
+  expect(await refreshes()).toBe(0)
+
+  const invalidLines = [invalid, 'not a source']
+  await input.fill(['', '  ' + invalidLines[0], invalidLines[1] + '  '].join('\n'))
+  await submit(page).click()
+  await expect(notice).toHaveText('Invalid: 2')
+  await expect(input).toHaveValue(invalidLines.join('\n'))
+  await expect(input).not.toHaveAttribute('aria-describedby')
+  expect(await refreshes()).toBe(0)
+
+  const mixed = [own, invalid].join('\n')
+  await input.fill(mixed)
+  await submit(page).click()
+  await expect(notice).toHaveText('Could not load source')
+  await expect(input).toHaveValue(mixed)
+  expect(await refreshes()).toBe(1)
+  await expect(cards(page)).toHaveCount(1)
+  expect(await page.evaluate(key => [localStorage.getItem(key), sessionStorage.getItem('outside'), localStorage.getItem('test-purchases')], savedKey)).toEqual([null, null, null])
+})
+
 test('reopening Add starts with an empty form and no prior batch summary', async ({ page, context }) => {
   await prepare(context, {})
   await page.goto('/')

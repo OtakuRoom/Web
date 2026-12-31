@@ -463,7 +463,41 @@ test.describe('waterfall progress', () => {
 for (const compact of [true, false]) {
   test('the first and last fraction of a long scroll stay reachable at ' + (compact ? 390 : 1440), async ({ page }) => {
     await page.setViewportSize(compact ? { width: 390, height: 844 } : { width: 1440, height: 900 })
-    const ledger = await open(page, longPages, 'tileTop')
+    const ledger = await open(page, longPages, 'tileTop').catch(async error => {
+      if (!compact) throw error
+      let clearDiagnosticTimeout = () => {}
+      try {
+        const snapshot = await Promise.race([
+          page.evaluate(() => {
+            const stage = document.querySelector('.reader-stage')
+            const first = stage?.querySelector('[data-page="0"]')
+            const image = first?.querySelector('img')
+            return {
+              headerMounted: !!document.querySelector('.reader-toolbar'),
+              expectedLocale: document.documentElement.lang === 'zh-Hans',
+              stageMounted: !!stage,
+              accessLoading: !!document.querySelector('.reader-surface .loading-reader'),
+              frameCount: stage?.querySelectorAll('.reader-action').length ?? 0,
+              firstMounted: !!first,
+              firstNear: !!first && !first.classList.contains('distant'),
+              firstProblem: !!first?.querySelector('.reader-message'),
+              firstLoading: !!first?.querySelector('.spinner'),
+              imageMounted: !!image,
+              expectedTitle: image?.alt === '第 1 页',
+              imageReady: !!image && image.complete && image.naturalWidth > 0,
+              confirmMounted: !!document.querySelector('[data-testid="confirm-scene"]'),
+            }
+          }),
+          new Promise<undefined>(resolve => {
+            const timeout = setTimeout(() => resolve(undefined), 1000)
+            clearDiagnosticTimeout = () => clearTimeout(timeout)
+          }),
+        ])
+        console.info('Compact long-scroll initial failure (post-error):', snapshot ?? 'unavailable')
+      } catch { /* Preserve the original failure even if diagnostics fail. */ }
+      finally { clearDiagnosticTimeout() }
+      throw error
+    })
     const stage = page.locator('.reader-stage')
     const slider = progressSlider(page)
     for (const end of [false, true]) {
