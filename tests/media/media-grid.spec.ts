@@ -46,6 +46,39 @@ async function openScenes(page: Page, count = 8) {
   await expect(page.locator('.scene-grid > li')).toHaveCount(Math.min(count, 96))
 }
 
+test('reports a scene layout save failure and clears it after a successful change', async ({ page }) => {
+  await page.addInitScript(() => {
+    const key = 'otakuroom-scene-grid-density'
+    const setItem = Storage.prototype.setItem
+    let rejectSave = true
+    window.addEventListener('allow-scene-density-save', () => { rejectSave = false })
+    Storage.prototype.setItem = function (name, value) {
+      if (this === localStorage && name === key && rejectSave) throw new DOMException('Full', 'QuotaExceededError')
+      setItem.call(this, name, value)
+    }
+  })
+  await openScenes(page, 2)
+  const layout = page.getByRole('combobox', { name: 'Scene layout', exact: true })
+  const warning = page.getByText('Scene layout could not be saved and may reset on reload.', { exact: true })
+  const grid = page.locator('ul.scene-grid')
+  await expect(layout).toHaveValue('default')
+  await expect(warning).toHaveCount(0)
+  await layout.selectOption('compact')
+  await expect(grid).toHaveAttribute('data-density', 'compact')
+  await expect(warning).toBeVisible()
+  await expect(warning).toHaveAttribute('role', 'status')
+  expect(await page.evaluate(() => localStorage.getItem('otakuroom-scene-grid-density'))).toBeNull()
+
+  await page.evaluate(() => window.dispatchEvent(new Event('allow-scene-density-save')))
+  await layout.selectOption('spacious')
+  await expect(grid).toHaveAttribute('data-density', 'spacious')
+  await expect(warning).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('otakuroom-scene-grid-density'))).toBe('spacious')
+  await page.reload()
+  await expect(layout).toHaveValue('spacious')
+  await expect(warning).toHaveCount(0)
+})
+
 async function measure(page: Page, selector = 'ul.scene-grid') {
   return page.locator(selector).evaluate(async grid => {
     await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))

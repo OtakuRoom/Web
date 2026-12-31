@@ -24,9 +24,15 @@ function detect(): Locale {
 
 export const locale = ref<Locale>(detect())
 export const languageTag = computed(() => lang[locale.value])
-watch(locale, choice => {
+export const languageUnsaved = ref(false)
+watch(locale, (choice, previous) => {
   if (globalThis.document) document.documentElement.lang = lang[choice]
-  try { localStorage.setItem(preference, choice) } catch { /* Use the selection for this tab. */ }
+  try {
+    localStorage.setItem(preference, choice)
+    languageUnsaved.value = false
+  } catch { /* Keep the selection for this tab; initialization is not a user edit. */
+    if (previous !== undefined) languageUnsaved.value = true
+  }
 }, { immediate: true })
 
 type Translation = readonly [cn: string, tw: string, en: string, ja: string]
@@ -45,6 +51,7 @@ export function useLabels<K extends string>(messages: Record<K, Translation>) {
 export const t = useLabels({
   workshop: ['创意工坊', '創意工坊', 'Workshop', 'ワークショップ'],
   settings: ['设置', '設定', 'Settings', '設定'],
+  languageUnsaved: ['无法保存语言，刷新后可能恢复原设置。', '無法儲存語言，重新整理後可能恢復原設定。', 'Language could not be saved and may reset on reload.', '言語を保存できません。再読み込みすると元の設定に戻る場合があります。'],
   subscribed: ['订阅', '訂閱', 'Subscribed', '購読中'],
   explore: ['探索', '探索', 'Explore', '探す'],
   categories: ['分类', '分類', 'Category', 'カテゴリ'],
