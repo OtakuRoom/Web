@@ -30,15 +30,32 @@ export const sceneGridDensity = devicePreference('otakuroom-scene-grid-density',
 const gridKey = 'otakuroom-album-grid-ratio'
 export const albumGridRatio = ref(.4)
 export const gridUnsaved = ref(false)
-try {
-  const saved: unknown = JSON.parse(localStorage.getItem(gridKey) ?? 'null')
-  if (typeof saved === 'number' && saved >= 0 && saved <= 1) albumGridRatio.value = saved
-} catch { /* A missing or unreadable preference leaves the default grid in this tab. */ }
+let committedGridRatio = albumGridRatio.value
+
+function syncAlbumGridRatio(event?: StorageEvent) {
+  // Do not replace a local preview or a choice whose save failed.
+  if (gridUnsaved.value || albumGridRatio.value !== committedGridRatio ||
+      (event?.key != null && event.key !== gridKey)) return
+  try {
+    if (event?.storageArea && event.storageArea !== localStorage) return
+    const saved: unknown = JSON.parse(localStorage.getItem(gridKey) ?? 'null')
+    if (typeof saved === 'number' && saved >= 0 && saved <= 1) {
+      committedGridRatio = saved
+      albumGridRatio.value = saved
+    }
+  } catch { /* Keep this tab's current layout if storage cannot be read. */ }
+}
+
+syncAlbumGridRatio()
+window.addEventListener('storage', syncAlbumGridRatio)
+window.addEventListener('pageshow', event => { if (event.persisted) syncAlbumGridRatio() })
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncAlbumGridRatio() })
 
 // Dragging previews the layout continuously. Only commit the finished selection.
 export function saveAlbumGridRatio() {
   try {
     localStorage.setItem(gridKey, String(albumGridRatio.value))
+    committedGridRatio = albumGridRatio.value
     gridUnsaved.value = false
   } catch { /* Retain the preview for this tab and flag a possible reset on reload. */
     gridUnsaved.value = true
