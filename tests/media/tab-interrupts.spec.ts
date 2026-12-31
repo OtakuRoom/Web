@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Request } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { catalogModule } from './catalog-fixture'
 import { holdAccount, purchases } from './reader-actions'
@@ -32,7 +32,7 @@ async function filtered(page: Page) {
   return checkSearch
 }
 
-async function delayedSwitch(page: Page, interrupt: () => Promise<void>) {
+async function delayedSwitch(page: Page, interrupt: () => Promise<void>, activate = () => settings(page).tap()) {
   let release!: () => void
   const gate = new Promise<void>(resume => { release = resume })
   await page.route(settingsModule, async route => {
@@ -41,11 +41,11 @@ async function delayedSwitch(page: Page, interrupt: () => Promise<void>) {
   }, { times: 1 })
   const finished = page.waitForEvent('requestfinished', r => r.url().includes('/src/app/SettingsPage.vue'))
   try {
-    await settings(page).tap()
+    await activate()
     await expect(page.locator('.route-note[role=status]')).toBeVisible()
     await interrupt()
   } finally { release() }
-  await finished
+  return (await finished).url()
 }
 
 test.afterEach(async ({ page }) => {
@@ -75,6 +75,39 @@ test.describe('slow Settings import', () => {
       if (next === 'cancel') await checkSearch()
     })
   }
+  test('cancels a keyboard Settings wait and restores focus without leaving the current search', async ({ page }) => {
+    const checkSearch = await filtered(page)
+    for (let i = 0; i < 32 && !await settings(page).evaluate(el => el === document.activeElement); i++)
+      await page.keyboard.press('Shift+Tab')
+    await expect(settings(page)).toBeFocused()
+    let requests = 0
+    const record = (request: Request) => {
+      if (new URL(request.url()).pathname === '/src/app/SettingsPage.vue') requests++
+    }
+    page.on('request', record)
+    try {
+      const loaded = await delayedSwitch(page, async () => {
+        await expect(settings(page)).toBeFocused()
+        const cancel = page.locator('.route-note').getByRole('button', { name: '取消' })
+        for (let i = 0; i < 32 && !await cancel.evaluate(el => el === document.activeElement); i++)
+          await page.keyboard.press('Tab')
+        await expect(cancel).toBeFocused()
+        await page.keyboard.press('Enter')
+        await expect(page.locator('.route-note')).toHaveCount(0)
+        await checkSearch()
+        await expect(settings(page)).toBeFocused()
+      }, () => page.keyboard.press('Enter'))
+      expect(new URL(loaded).origin).toBe(new URL(page.url()).origin)
+      expect(new URL(loaded).pathname).toBe('/src/app/SettingsPage.vue')
+      await page.evaluate(async url => {
+        await import(url)
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      }, loaded)
+      expect(requests).toBe(1)
+      await checkSearch()
+      await expect(settings(page)).toBeFocused()
+    } finally { page.off('request', record) }
+  })
 })
 
 test('a failed Settings transfer opens a clean retry without replacing the original search', async ({ page }) => {
