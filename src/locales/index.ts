@@ -1,4 +1,5 @@
 import { computed, ref, watch } from 'vue'
+import { devicePreference } from '../ui/devicePreference'
 
 export const localeOptions = { cn: '简体中文', tw: '繁體中文', en: 'English', ja: '日本語' } as const
 export type Locale = keyof typeof localeOptions
@@ -6,10 +7,6 @@ const lang = { cn: 'zh-Hans', tw: 'zh-Hant', en: 'en', ja: 'ja' }
 const preference = 'otakuroom-language'
 
 function detect(): Locale {
-  try {
-    const choice = localStorage.getItem(preference)
-    if (choice && Object.hasOwn(localeOptions, choice)) return choice as Locale
-  } catch { /* Browser preferences remain available without persistent storage. */ }
   const browser = globalThis.navigator
   for (const name of browser?.languages?.length ? browser.languages : [browser?.language]) {
     if (!name) continue
@@ -22,17 +19,11 @@ function detect(): Locale {
   return 'en'
 }
 
-export const locale = ref<Locale>(detect())
-export const languageTag = computed(() => lang[locale.value])
 export const languageUnsaved = ref(false)
-watch(locale, (choice, previous) => {
+export const locale = devicePreference(preference, Object.keys(localeOptions) as Locale[], detect(), languageUnsaved)
+export const languageTag = computed(() => lang[locale.value])
+watch(locale, choice => {
   if (globalThis.document) document.documentElement.lang = lang[choice]
-  try {
-    localStorage.setItem(preference, choice)
-    languageUnsaved.value = false
-  } catch { /* Keep the selection for this tab; initialization is not a user edit. */
-    if (previous !== undefined) languageUnsaved.value = true
-  }
 }, { immediate: true })
 
 type Translation = readonly [cn: string, tw: string, en: string, ja: string]
