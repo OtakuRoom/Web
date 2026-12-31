@@ -30,6 +30,7 @@ type Batch = {
 const batch = shallowRef<Batch>()
 const hintId = useId()
 const selected = ref<string[]>([])
+let selectionAnchor: string | undefined
 const remove = ref<readonly string[]>()
 const sourceOrder = ref<HTMLElement>()
 const saved = computed(() => customSources.value.filter(name => !currentPolicy.value?.official.includes(name)))
@@ -98,11 +99,43 @@ function open(panel: 'add' | 'manage') {
   opened.value = panel
 }
 
+function setSelection(names: string[] = []) {
+  selectionAnchor = undefined
+  selected.value = names
+}
+
+function selectSource(id: string, event: MouseEvent) {
+  const names = saved.value
+  const target = names.indexOf(id)
+  if (!personalScope.value || opened.value !== 'manage' || pending.value || remove.value ||
+      subscriptionsUnavailable.value || fixedSources.value || target < 0) {
+    event.preventDefault()
+    return
+  }
+  const input = event.currentTarget as HTMLInputElement
+  const anchor = selectionAnchor === undefined ? -1 : names.indexOf(selectionAnchor)
+  if (event.shiftKey && currentPolicy.value && anchor >= 0) {
+    selected.value = names.slice(Math.min(anchor, target), Math.max(anchor, target) + 1)
+    // A native click can have unchecked an already selected range endpoint.
+    input.checked = true
+  } else {
+    selectionAnchor = id
+    if (input.checked) {
+      if (!selected.value.includes(id)) selected.value = [...selected.value, id]
+    } else selected.value = selected.value.filter(name => name !== id)
+  }
+}
+
+watch(saved, (names, previous) => {
+  if (names.length !== previous.length || names.some((name, index) => name !== previous[index])) selectionAnchor = undefined
+}, { flush: 'sync' })
+watch([currentPolicy, subscriptionsUnavailable], () => { selectionAnchor = undefined }, { flush: 'sync' })
+
 function close() {
   cancelEdit()
   opened.value = undefined
   address.value = ''
-  selected.value = []
+  setSelection()
 }
 watch(personalScope, () => { close(); clearTimeout(timer) }, { flush: 'sync' })
 
@@ -146,7 +179,7 @@ async function edit(write: (signal: AbortSignal) => Promise<EditResult | { rows:
     if (outcome === 'changed' && remove.value) resetSelection()
     if (outcome === 'removed') {
       remove.value = undefined
-      selected.value = []
+      setSelection()
       if (!saved.value.length) {
         close()
         void nextTick(() => addButton.value?.focus({ preventScroll: true }))
@@ -245,13 +278,14 @@ async function reorder(name: string, delta: number, button: HTMLButtonElement) {
 }
 function askToRemove(names: readonly string[]) {
   if (pending.value || !names.length) return
+  selectionAnchor = undefined
   result.value = undefined
   remove.value = [...names]
 }
 
 function resetSelection() {
   remove.value = undefined
-  selected.value = []
+  setSelection()
   focusFirstSource()
 }
 
@@ -334,13 +368,14 @@ onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
   </Sheet>
   <Sheet v-if="opened === 'manage'" :title="labels.manage" wide @close="close">
     <div v-if="saved.length > 1" class="row selection">
-      <button type="button" class="button" :aria-disabled="!canSelectAll" @click="canSelectAll && (selected = [...saved])">{{ labels.selectAll }}</button>
-      <button type="button" class="button" :aria-disabled="!canClear" @click="canClear && (selected = [])">{{ labels.clearSelection }}</button>
+      <button type="button" class="button" :aria-disabled="!canSelectAll" @click="canSelectAll && setSelection([...saved])">{{ labels.selectAll }}</button>
+      <button type="button" class="button" :aria-disabled="!canClear" @click="canClear && setSelection()">{{ labels.clearSelection }}</button>
     </div>
     <div ref="sourceOrder" class="source-order">
       <div v-for="{ id, title, showId, label } in subscriptions" :key="id" class="row ordered">
         <label class="row" :title="id">
-          <input v-model="selected" type="checkbox" :value="id" :aria-label="t.select + ' · ' + label" :disabled="pending">
+          <input type="checkbox" :checked="selected.includes(id)" :value="id" :aria-label="t.select + ' · ' + label"
+                 :disabled="pending" @click="selectSource(id, $event)">
           <span>
             <bdi v-if="title">{{ title }}</bdi>
             <bdi v-if="showId" dir="ltr" class="source-id">{{ id }}</bdi>
