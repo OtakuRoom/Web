@@ -173,7 +173,8 @@ export function useDirectory<T extends PublicationSource | { source: Publication
       complete()
       if (attempt === run) {
         retryInAttempt = undefined
-        loading.value = false
+        // A cancelled read cannot settle the directory while a policy is pending.
+        loading.value = pendingPolicy.value
         waiting.value = false
         clearTimeout(delay)
         clearTimeout(timer)
