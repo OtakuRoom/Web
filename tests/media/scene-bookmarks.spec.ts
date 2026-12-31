@@ -14,11 +14,11 @@ const card = (page: Page, n: number) => page.locator('li[data-place="scene-frame
 const visits = (page: Page) => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]')
   .map((item: { path: string }) => item.path), fixtureAccountKey('otakuroom-history'))
 
-async function directory(page: Page, empty = false, holdOwner = false) {
+async function directory(page: Page, empty = false, holdOwner = false, numericConflict = false) {
   const frames = Array.from({ length: 611 }, (_, i) => {
     const n = i + 1, identity = 'frame-' + n
     return { identity, ipfsHash: fixtureCid(identity), version: 1, actionNum: 1, kind: n === 501 ? 3 : 0,
-      bookmark: empty ? '' : titles[n] ?? '第 ' + n + ' 话' }
+      bookmark: empty ? '' : numericConflict && n === 502 ? '501' : titles[n] ?? '第 ' + n + ' 话' }
   })
   const fixture = holdOwner ? fixtureModule.replace('await accountSession.start()', `
     await new Promise(done => window.finishBookmarkLogin = done)
@@ -128,6 +128,33 @@ test('touch locates duplicate and numeric bookmarks across scene pages and filte
   await expect(scenes).toHaveValue('5')
   await located(page, 501)
   expect(await page.evaluate(key => localStorage.getItem(key), progressKey)).toBeNull()
+})
+
+test('distinguishes an original scene number from a different numeric bookmark', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { trigger, panel, pages } = await directory(page, false, false, true)
+  await page.goto(albumPath)
+  const search = page.getByRole('searchbox', { name: '搜索书签或场景编号' })
+  const image = page.getByRole('button', { name: '图片', exact: true })
+  await search.fill('501')
+  await expect(page.locator('.scene-grid li')).toHaveCount(2)
+  await expect(card(page, 501)).toHaveAttribute('aria-posinset', '501')
+  await expect(card(page, 501).getByRole('link')).toHaveAccessibleName('场景 501')
+  await expect(card(page, 502)).toHaveAttribute('aria-posinset', '502')
+  await expect(card(page, 502).getByRole('link')).toHaveAccessibleName('场景 502 · 501')
+  await image.tap()
+  await expect(page.locator('.scene-grid li')).toHaveCount(1)
+  await expect(card(page, 501)).toHaveCount(0)
+  await expect(card(page, 502)).toHaveAttribute('aria-posinset', '502')
+  await trigger.tap()
+  await pages.selectOption('10')
+  await expect(panel.getByRole('button', { name: '场景 501 · 501 · 定位时清除筛选', exact: true })).toBeVisible()
+  await panel.getByRole('button', { name: '场景 502 · 501', exact: true }).tap()
+  await located(page, 502)
+  await expect(search).toHaveValue('501')
+  await expect(image).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.scene-grid li')).toHaveCount(1)
+  await expect(page).toHaveURL(albumPath)
 })
 
 test('keyboard jumps leave the explicit scene and the separate last-read action intact', async ({ page }) => {
