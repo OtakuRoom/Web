@@ -4,6 +4,7 @@ import { create } from 'multiformats/hashes/digest'
 import { effectScope, nextTick, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { albumPath } from '../../src/app/links'
+import { retirePersonalScope, setPersonalScope } from '../../src/account/personalScope'
 import {
   loadAlbum, pendingPolicy, previewSourceNames, sourceCatalogRevision, type AlbumView,
 } from '../../src/app/runtime'
@@ -51,6 +52,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   scope.stop()
+  retirePersonalScope()
   configureSite({})
   vi.unstubAllGlobals()
 })
@@ -103,6 +105,8 @@ describe('album and scene links', () => {
   })
 
   it('requests ratings only on the album page and discards late scores after entering the reader', async () => {
+    // This runtime-only fixture has no account startup; establish its anonymous scope.
+    setPersonalScope('anonymous')
     let finish!: (score: { rating: number; ratingNum: number }) => void
     const loadRating = vi.fn(async (_signal: AbortSignal) => ({ rating: 4, ratingNum: 2 }))
       .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { catalogModule, serveCatalog } from './catalog-fixture'
 import { purchases } from './reader-actions'
+import { waitForFixtureOwner } from './personal-fixture'
 
 const directory = {
   name: '小岛',
@@ -132,4 +133,40 @@ test('a stale relevance shelf cannot open an empty search while clearing a large
   await resumeSearch(page)
   await expect(page).toHaveURL('/categories/manga')
   await expect(page.locator('.grid-heading .muted')).toHaveText('4100')
+})
+
+test('a new public query entered before identity settles belongs only to its browser visit', async ({ page }) => {
+  const body = await catalogModule([{ name: '小岛', albums: [
+    { name: '海港', systemTagIds: [2] },
+    { name: '雪山', systemTagIds: [2] },
+    { name: '浮岛', systemTagIds: [0] },
+  ] }])
+  const delayed = body.replace('await accountSession.start()', `
+    await new Promise(done => window.finishLogin = done)
+    await accountSession.start()
+  `)
+  await serveCatalog(page, delayed, 'cn')
+  await page.goto('/categories/manga')
+  await page.waitForFunction(() => Reflect.has(window, 'finishLogin'))
+  await expect(links(page)).toHaveCount(2)
+  const input = page.getByRole('searchbox')
+  await input.fill('海港')
+  await expect(links(page)).toHaveText(['海港'])
+  await page.getByRole('button', { name: /分类$/ }).click()
+  await page.getByRole('link', { name: '相册', exact: true }).click()
+  await expect(page).toHaveURL('/categories/album')
+  await expect(input).toHaveValue('')
+  await page.evaluate(() => Reflect.get(window, 'finishLogin')())
+  await waitForFixtureOwner(page)
+  await page.goBack()
+  await expect(page).toHaveURL('/categories/manga')
+  await expect(input).toHaveValue('海港')
+  await expect(links(page)).toHaveText(['海港'])
+  await page.evaluate(async () => {
+    const { accountSession } = await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+    await accountSession.signIn('z'.repeat(32))
+  })
+  await waitForFixtureOwner(page, 'test-second-user')
+  await expect(input).toHaveValue('')
+  await expect(links(page)).toHaveCount(2)
 })

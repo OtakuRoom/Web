@@ -28,7 +28,18 @@ export function activeFilters(query: GalleryQuery, categoryPage = false) {
     Number(query.minRating > 1) + Number(!!query.minScenes || !!query.maxScenes)
 }
 
-export function initialQuery(route: LocationQuery, category?: Category | null, search = false, key?: CategoryKey, scoped?: string, restorePrivate = true): GalleryQuery {
+// A newly entered public name can belong to the browser visit before any account is known.
+// Do not read the old unmarked gallery's name, or any private criteria, from this hint.
+export function publicGalleryName(route: LocationQuery, path?: string): string | undefined {
+  const state = viewState()
+  const saved = state.gallery
+  const tag = Object.hasOwn(route, 'tag') ? route.tag : undefined
+  if (!path || route.section !== undefined || state.galleryScope !== galleryScope.value || saved?.viewOwner || saved?.publicPath !== path ||
+      (tag !== undefined && typeof tag !== 'string') || saved.linkedTag !== tag) return
+  return typeof saved.publicName === 'string' ? saved.publicName.slice(0, 160) : undefined
+}
+
+export function initialQuery(route: LocationQuery, category?: Category | null, search = false, key?: CategoryKey, scoped?: string, restorePrivate = true, path?: string): GalleryQuery {
   const model: GalleryQuery = emptyAlbumQuery()
   const privateHints = restorePrivate && !!personalScope.value
   const state = privateHints ? viewState() : undefined
@@ -66,6 +77,8 @@ export function initialQuery(route: LocationQuery, category?: Category | null, s
       } else model.invalidCriteria = true
     }
   }
+  const publicName = restorePrivate ? publicGalleryName(route, path) : undefined
+  if (publicName !== undefined) model.name = publicName
   if (typeof route.q === 'string') model.name = route.q.slice(0, 160)
   if (linked) {
     if (typeof tag !== 'string' || !validTag(tag, scoped) || (tag.startsWith('source:') && !scoped)) {

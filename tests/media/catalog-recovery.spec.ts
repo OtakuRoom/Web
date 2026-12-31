@@ -892,7 +892,7 @@ for (const change of ['account', 'policy', 'catalog']) {
     await serveCatalog(page, body)
     await page.setViewportSize(phone)
     await page.goto('/search')
-    if (change === 'account') await waitForFixtureOwner(page)
+    await waitForFixtureOwner(page)
     const query = albumQuery(page)
     await query.fill('Volume')
     const link = page.getByRole('link', { name: /^Volume 20 / })

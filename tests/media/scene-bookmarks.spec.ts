@@ -3,7 +3,7 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { serveCatalog } from './catalog-fixture'
 import { albumPath, fixtureCid, fixtureModule, holdAccount, purchases, scenePath, sourceName } from './reader-actions'
-import { fixtureAccountKey } from './personal-fixture'
+import { fixtureAccountKey, waitForFixtureOwner } from './personal-fixture'
 
 const progressKey = 'otakuroom-last-read-v1:"test-user"'
 const edition = { identity: 'fixture', version: 1, signer: CID.parse(sourceName, base36).toString() }
@@ -133,6 +133,7 @@ test('keyboard jumps leave the explicit scene and the separate last-read action 
   const url = albumPath + '&scene=frame-611'
   await page.goto(url)
   await expect(card(page, 611)).toBeFocused()
+  await waitForFixtureOwner(page)
   await trigger.focus()
   const top = await page.evaluate(() => scrollY)
   await page.keyboard.press('Enter')

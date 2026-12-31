@@ -21,7 +21,7 @@ import AlbumLayout from './AlbumLayout.vue'
 import AlbumShelf from './AlbumShelf.vue'
 import AlbumTile from './AlbumTile.vue'
 import { galleryScope, rememberCategory } from './categoryFilters'
-import { activeFilters, initialQuery, pageSize, pathFor, shelfKeys, useGallery, type Shelf } from './gallery'
+import { activeFilters, initialQuery, pageSize, pathFor, publicGalleryName, shelfKeys, useGallery, type Shelf } from './gallery'
 import { gallery } from './galleryLabels'
 import { useGalleryLayout } from './galleryLayout'
 import { categoryOptions, status } from './labels'
@@ -43,7 +43,7 @@ const page = ref<HTMLElement>()
 const albumLayout = useGalleryLayout(page)
 const selected = computed(() => shelfKeys.find(key => key === route.query.section))
 const globalSearch = computed(() => route.name === 'search' && !selected.value)
-const readQuery = (restorePrivate = true) => initialQuery(route.query, category?.id, globalSearch.value, category?.key, scoped, restorePrivate)
+const readQuery = (restorePrivate = true) => initialQuery(route.query, category?.id, globalSearch.value, category?.key, scoped, restorePrivate, route.path)
 const {
   query, sources, loading, waiting, failed, slow, offline, partial, shown, verified, refresh, entries, results,
   deferred, accept, interact, canAct, currentPublication, invalidate, applied, shelf, updates, filtering, searchFailed, retrySearch,
@@ -61,6 +61,7 @@ function userInteraction() {
   dismissPending()
 }
 watch(personalScope, (next, previous) => {
+  if (previous && publicGalleryName(route.query, route.path) !== undefined) saveView({ gallery: undefined })
   if (!next) {
     pendingVisit = presentationVisit = privateVisitKey()
     pendingEdit = undefined
@@ -165,17 +166,29 @@ function linkedTag() {
   const tag = route.query.tag
   if (query.value.invalidCriteria || typeof tag === 'string' && query.value.required.includes(tag)) return tag
 }
-function snapshot() {
+function snapshot(preferOwner = false) {
   const viewOwner = personalViewMarker()
-  const gallery = viewOwner ? JSON.parse(JSON.stringify(query.value)) : undefined
-  if (gallery) {
+  const publicName = publicGalleryName(route.query, route.path)
+  const tag = linkedTag()
+  const model = query.value
+  const plainPublic = !selected.value && !model.preset && !model.invalidCriteria && model.sort === 'relevance' &&
+    model.category === (category?.id ?? null) && activeFilters(model, categoryPage) === Number(typeof tag === 'string')
+  const urlName = typeof route.query.q === 'string' ? route.query.q.slice(0, 160) : ''
+  const newPublicName = !viewOwner && pendingEdit?.visit === privateVisitKey() && !pendingEdit.owner &&
+    model.name !== (publicName ?? urlName)
+  const keepPublicName = (!viewOwner || !preferOwner) && publicName !== undefined && model.name === publicName
+  // Keep this newly entered public text with the visit, never assign it to a later account.
+  const publicDraft = plainPublic && (newPublicName || keepPublicName)
+  const gallery = publicDraft ? { publicName: model.name.slice(0, 160), publicPath: route.path, linkedTag: tag }
+    : viewOwner ? JSON.parse(JSON.stringify(model)) : undefined
+  if (gallery && !publicDraft) {
     gallery.viewOwner = viewOwner
-    gallery.linkedTag = linkedTag()
+    gallery.linkedTag = tag
   }
   return { viewRevision: viewRevision.value, galleryScope: galleryScope.value, gallery }
 }
-function saveEntry() {
-  saveView(snapshot())
+function saveEntry(preferOwner = false) {
+  saveView(snapshot(preferOwner))
 }
 // Snapshot even a default or inherited selection on entry. A later visit
 // to this category can otherwise change what the Back button restores.
@@ -210,7 +223,7 @@ function commit() {
   // remain canonical and cannot carry private history or an account identifier.
   if (emptyRelevance.value || route.query.page || route.query.q || route.query.tag !== linkedTag()) {
     const section = emptyRelevance.value ? undefined : selected.value
-    const target = { path: route.path, query: { section, tag: linkedTag() }, state: snapshot() }
+    const target = { path: route.path, query: { section, tag: linkedTag() }, state: snapshot(true) }
     const edit = pendingEdit
     if (edit) {
       edit.replacement = router.resolve(target).fullPath
@@ -222,7 +235,7 @@ function commit() {
           ? { visit: edit.visit, owner: edit.owner, revision: edit.revision } : undefined
       }
     })
-  } else saveEntry()
+  } else saveEntry(true)
 }
 function reset(scope: 'manual' | 'all') {
   const previous = query.value.preset

@@ -386,7 +386,8 @@ test('a late conflict stays out of the watchlist through offline Back and a part
         }
         async readFile(path, options) {
           if (path === '${manifests[1].metaIpfsHash}') {
-            if (!window.finishManifest) await new Promise(resolve => window.finishManifest = resolve)
+            window.heldConflictManifest ??= new Promise(resolve => window.finishManifest = resolve)
+            await window.heldConflictManifest
             if (window.conflictUnavailable) throw new DOMException('Slow manifest', 'TimeoutError')
           }
           const file = files[path.replace('/ipfs/', '')]
