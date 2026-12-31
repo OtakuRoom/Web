@@ -11,6 +11,7 @@ import Artwork from '../ui/Artwork.vue'
 import Icon from '../ui/Icon.vue'
 import { useDirectory } from './directory'
 import { status } from './labels'
+import { sourceTitle } from './metadataFormat'
 import PublicationLink from './PublicationLink.vue'
 import SourceFacts from './SourceFacts.vue'
 import SourceTools from './SourceTools.vue'
@@ -42,6 +43,13 @@ const { list, loading, waiting, failed, slow, offline, refresh } = useDirectory<
 })
 const { retry, retrying } = useSourceRetry(list, refresh)
 const sources = computed(() => list.value.flatMap(row => row.data ? [row.data] : []))
+
+function retryLabel(address: string, name?: string) {
+  const title = sourceTitle(name)
+  const duplicate = title && list.value.some(row => row.name !== address &&
+    (sourceTitle(row.data?.name) || row.name) === title)
+  return t.value.retry + ' · ' + (title ? duplicate ? title + ' · ' + address : title : address)
+}
 
 async function retrySaved(event: MouseEvent) {
   const button = event.currentTarget as HTMLButtonElement
@@ -90,7 +98,7 @@ async function retrySaved(event: MouseEvent) {
           <SourceFacts :source="row.data" />
           <span v-if="row.failed" class="stale muted">{{ labels.stale }}</span>
           <button v-if="row.failed" class="icon-button retry" :disabled="offline"
-                  :aria-label="t.retry + ' · ' + row.data.name" @click="retry($event, row.name)">
+                  :aria-label="retryLabel(row.name, row.data.name)" @click="retry($event, row.name)">
             <Icon name="retry" />
           </button>
         </template>
@@ -102,7 +110,7 @@ async function retrySaved(event: MouseEvent) {
             <code class="saved-address">{{ row.name }}</code>
           </template>
           <code v-else class="ellipsis" :title="row.name">{{ row.name }}</code>
-          <button class="button" :disabled="offline" @click="retry($event, row.name)">{{ t.retry }}</button>
+          <button class="button" :disabled="offline" :aria-label="retryLabel(row.name)" @click="retry($event, row.name)">{{ t.retry }}</button>
         </template>
       </li>
     </ul>
