@@ -231,7 +231,16 @@ for(const mode of ['update','changed','reissued','partial','stopped','other tab'
     if(mode==='update'){
       await dialog.getByRole('button',{name:'取消'}).click()
       await verify(1)
-      await page.getByRole('button',{name:'只看有新版'}).click()
+      const only = page.getByRole('button',{name:'只看有新版'})
+      const rows = page.locator('.saved-list a')
+      await only.click()
+      await expect(only).toHaveAttribute('aria-pressed','true')
+      await expect(rows).toHaveText(['夏'])
+      await only.click()
+      await expect(only).toHaveAttribute('aria-pressed','false')
+      await expect(rows).toHaveText(['春','夏','本机来源'])
+      await verify(1)
+      await only.click()
       await newer.click()
     }
     if(mode==='storage')await page.evaluate(key=>{
@@ -258,6 +267,13 @@ for(const mode of ['update','changed','reissued','partial','stopped','other tab'
     await expect(page.locator('.saved-list a')).toHaveText(['春','秋','本机来源'])
     await expect(page.locator('.saved-list a').nth(1)).toBeFocused()
     await verify(2,[editions[0],editions[2],saved[2]])
+    if(mode==='update'){
+      await check.click()
+      await expect(page.getByText('未发现新版',{exact:true})).toBeVisible()
+      await expect(page.getByRole('button',{name:'只看有新版'})).toHaveCount(0)
+      await expect(page.locator('.saved-list a')).toHaveText(['春','秋','本机来源'])
+      await verify(3,[editions[0],editions[2],saved[2]])
+    }
   })
 }
 
