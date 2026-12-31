@@ -81,29 +81,49 @@ test.describe('slow Settings import', () => {
       await page.keyboard.press('Shift+Tab')
     await expect(settings(page)).toBeFocused()
     let requests = 0
+    let phase = 'activation'
+    const observed: { request: Request; phase: string }[] = []
     const record = (request: Request) => {
-      if (new URL(request.url()).pathname === '/src/app/SettingsPage.vue') requests++
+      if (new URL(request.url()).pathname === '/src/app/SettingsPage.vue') {
+        requests++
+        observed.push({ request, phase })
+      }
     }
     page.on('request', record)
     try {
       const loaded = await delayedSwitch(page, async () => {
+        phase = 'notice'
         await expect(settings(page)).toBeFocused()
         const cancel = page.locator('.route-note').getByRole('button', { name: '取消' })
         for (let i = 0; i < 32 && !await cancel.evaluate(el => el === document.activeElement); i++)
           await page.keyboard.press('Tab')
         await expect(cancel).toBeFocused()
+        phase = 'cancel-requested'
         await page.keyboard.press('Enter')
         await expect(page.locator('.route-note')).toHaveCount(0)
+        phase = 'cancelled'
         await checkSearch()
         await expect(settings(page)).toBeFocused()
       }, () => page.keyboard.press('Enter'))
       expect(new URL(loaded).origin).toBe(new URL(page.url()).origin)
       expect(new URL(loaded).pathname).toBe('/src/app/SettingsPage.vue')
+      const beforeImport = requests
+      phase = 'explicit-test-import'
       await page.evaluate(async url => {
         await import(url)
         await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
       }, loaded)
-      expect(requests).toBe(1)
+      phase = 'settled'
+      try { expect(requests).toBe(1) }
+      catch (error) {
+        try {
+          console.log('Settings import request evidence', JSON.stringify({ beforeImport, requests,
+            observed: observed.map(({ request, phase }) => ({ phase, sameAsLoaded: request.url() === loaded,
+              resourceType: request.resourceType(), failed: !!request.failure(), redirected: !!request.redirectedFrom() })),
+          }))
+        } catch { /* Preserve the original assertion failure. */ }
+        throw error
+      }
       await checkSearch()
       await expect(settings(page)).toBeFocused()
     } finally { page.off('request', record) }

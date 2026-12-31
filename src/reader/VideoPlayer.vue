@@ -32,7 +32,7 @@ const retrying = ref(false)
 const rate = ref(props.initial?.rate ?? 1)
 const elapsed = ref(props.initial?.time ?? 0)
 const ready = ref(false)
-const rates = [.25, .5, .75, 1, 1.25, 1.5, 1.75, 2]
+const rates = [.25, .5, .75, .8, 1, 1.2, 1.25, 1.5, 1.75, 2]
 const message = computed(() => {
   const time = Math.floor(elapsed.value / 60) + ':' + String(Math.floor(elapsed.value % 60)).padStart(2, '0')
   return feedback.value && labels.value[feedback.value].replace('{time}', time)
