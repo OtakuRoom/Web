@@ -33,6 +33,7 @@ export function initialQuery(route: LocationQuery, category?: Category | null, s
   const privateHints = restorePrivate && !!personalScope.value
   const state = privateHints ? viewState() : undefined
   // A reload may keep the same history entry while a deployment changes sources.
+  const parked = typeof state?.galleryScope === 'string' && state.galleryScope === galleryScope.value
   const entry = (state?.galleryScope ?? '') === galleryScope.value && personalViewMatches(state?.gallery?.viewOwner)
     ? state?.gallery : undefined
   // A shared tag takes precedence over an unrelated history entry. Only
@@ -41,7 +42,7 @@ export function initialQuery(route: LocationQuery, category?: Category | null, s
   const tag = route.tag
   const saved = !privateHints ? undefined : linked
     ? (typeof tag === 'string' && entry?.linkedTag === tag ? entry : undefined)
-    : entry ?? (key && !route.q ? categoryState(key) : undefined)
+    : entry ?? (!parked && key && !route.q ? categoryState(key) : undefined)
   if (saved && typeof saved === 'object') {
     const valid = (n: number) => Number.isSafeInteger(n) && n >= 0
     if (typeof saved.name === 'string') model.name = saved.name.slice(0, 8192)

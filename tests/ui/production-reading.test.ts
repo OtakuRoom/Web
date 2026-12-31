@@ -164,7 +164,8 @@ describe('real account preflight fixture', () => {
     const state=shallowRef<import('../../src/account/session').AccountState>({status:'idle'})
     const session=new AccountSession({storage:{getItem:async key=>storage.get(key)??null,setItem:async(key,v)=>{storage.set(key,v)}},
       exclusive:action=>action(),newInstallationId:()=> 'synthetic-device',adapter:()=>account,onState:value=>{state.value=value}})
-    vi.doMock('../../src/account/browser',()=>({accountState:state,accountRevision:shallowRef(0),accountSession:session,installAccountAdapter:()=>{},observeInvitationRules:()=>{}}))
+    const configurePersonalAccount = vi.fn()
+    vi.doMock('../../src/account/browser',()=>({accountState:state,accountRevision:shallowRef(0),accountSession:session,installAccountAdapter:()=>{},observeInvitationRules:()=>{},configurePersonalAccount}))
     vi.doMock('../../src/network/client',()=>({NetworkClient:function(){return network}}))
     const access={edition:'album-1',sourceAddress:first,sceneIdentity:'synthetic-scene',sceneIpfsHash:album,sceneEncryptionData:'AQID',sceneKind:0}
     vi.doMock('../../src/catalog/publications',()=>({createPublicationReader:()=>({createNativeSceneAccess:()=>access,clearArtwork:vi.fn()})}))
@@ -177,6 +178,7 @@ describe('real account preflight fixture', () => {
     }}))
     const content=await import('../../src/app/runtime')
     await content.initializeConfiguredAccount()
+    expect(configurePersonalAccount).toHaveBeenCalledExactlyOnceWith(true)
     expect(await content.loadSourceNames(signal(),true)).toEqual([first])
     expect(state.value).toMatchObject({status:'signed-in',coin:100})
     expire=true

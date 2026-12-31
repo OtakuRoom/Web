@@ -3,6 +3,7 @@ import { returnOrigin, saveView, browseControlsReady, viewRevision, viewState } 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { personalScope, personalViewMarker, personalViewMatches } from '../account/personalScope'
+import { privateVisitKey } from '../records/scope'
 import { beginBrowse, isOrdinaryScene } from '../reader/browseIntent'
 import { sceneGridDensity, sceneGridUnsaved } from '../app/preferences'
 import { albumPath, historyAlbumKey } from '../app/links'
@@ -42,24 +43,29 @@ const grid = ref<HTMLUListElement>()
 const tools = ref<HTMLElement>()
 const history = window.history
 const initialScope = personalScope.value
-const saved = viewState().sceneList
-const previous = personalViewMatches(saved?.viewOwner) && saved?.album === path() && saved.route === history.state?.current ? saved : undefined
+function readPrevious() {
+  const saved = viewState().sceneList
+  return personalViewMatches(saved?.viewOwner) && saved?.album === path() && saved.route === history.state?.current ? saved : undefined
+}
+let previous = readPrevious()
 const router = useRouter()
 const browser = router.options.history
-const entry = history.state
-const forward = entry?.forward
 // A cold Back has no in-memory tab parent. Retain only the saved card's
 // same-scope presentation hint for this exact publication, not a route to
 // activate or permission to resume reading.
-const coldReader = previous && entry?.viewRevision === viewRevision.value &&
-  entry.current === path() && Number.isSafeInteger(entry.position) && entry.position >= 0 &&
-  browser.location === entry.current && browser.state.current === entry.current &&
-  browser.state.position === entry.position && browser.state.forward === forward &&
-  typeof forward === 'string' && forward.startsWith('/') && !forward.startsWith('//') &&
-  albumLocation(forward)?.reading && historyAlbumKey(forward) === path() ? forward : undefined
-const origin = returnOrigin() ?? coldReader
-const restoring = typeof origin === 'string'
-const fromReader = restoring && albumLocation(origin)?.reading
+function returning() {
+  const entry = history.state
+  const forward = entry?.forward
+  const coldReader = previous && entry?.viewRevision === viewRevision.value &&
+    entry.current === path() && Number.isSafeInteger(entry.position) && entry.position >= 0 &&
+    browser.location === entry.current && browser.state.current === entry.current &&
+    browser.state.position === entry.position && browser.state.forward === forward &&
+    typeof forward === 'string' && forward.startsWith('/') && !forward.startsWith('//') &&
+    albumLocation(forward)?.reading && historyAlbumKey(forward) === path() ? forward : undefined
+  const origin = returnOrigin() ?? coldReader
+  return { restoring: typeof origin === 'string', fromReader: typeof origin === 'string' && albumLocation(origin)?.reading }
+}
+let { restoring, fromReader } = returning()
 const choices = computed(() => {
   const kinds = new Set(props.view.scenes.map(scene => scene.kind))
   return Array.from(kinds).sort((a, b) => a - b)
@@ -70,14 +76,19 @@ const query = ref<string>(typeof previous?.query === 'string' ? previous.query :
 const kind = ref<number | null>(choices.value.includes(previous?.kind) ? previous.kind : null)
 const matches = computed(() => filterScenes(props.view.scenes, query.value, kind.value))
 const pages = computed(() => Math.ceil(matches.value.length / pageSize))
-const initialPage = !restoring && props.selected !== undefined ? Math.floor(props.selected / pageSize) : 0
 // Only a visible frame can advance the return location. Preserve the old
 // filter and card if the next scene only reached consent or was filtered out.
-const advanced = fromReader && previous?.anchor && props.displayed && previous.anchor !== props.displayed.identity
-  ? matches.value.findIndex(item => item.scene === props.displayed) : -1
-const destination = advanced >= 0 ? props.displayed : undefined
-const page = ref<number>(advanced >= 0 ? Math.floor(advanced / pageSize)
-  : Number.isSafeInteger(previous?.page) ? Math.max(0, previous.page) : initialPage)
+function presentationPage() {
+  const initialPage = !restoring && props.selected !== undefined ? Math.floor(props.selected / pageSize) : 0
+  const advanced = fromReader && previous?.anchor && props.displayed && previous.anchor !== props.displayed.identity
+    ? matches.value.findIndex(item => item.scene === props.displayed) : -1
+  return { destination: advanced >= 0 ? props.displayed : undefined,
+    page: advanced >= 0 ? Math.floor(advanced / pageSize)
+      : Number.isSafeInteger(previous?.page) ? Math.max(0, previous.page) : initialPage }
+}
+const initial = presentationPage()
+let destination = initial.destination
+const page = ref<number>(initial.page)
 const start = computed(() => Math.min(page.value, Math.max(0, pages.value - 1)) * pageSize)
 const results = computed(() => matches.value.slice(start.value, start.value + pageSize)
   .map(({ scene, index }) => ({ scene, index, title: sceneTitle(scene, index) })))
@@ -85,6 +96,22 @@ defineExpose({ results })
 const several = computed(() => choices.value.length > 1)
 const life = new AbortController()
 let interacted = false
+let pendingVisit = personalScope.value ? undefined : privateVisitKey()
+let hydrating = false
+function dismissPending() { if (!personalScope.value) pendingVisit = undefined }
+function restore() {
+  previous = readPrevious()
+  const context = returning()
+  restoring = context.restoring
+  fromReader = context.fromReader
+  hydrating = true
+  query.value = typeof previous?.query === 'string' ? previous.query : ''
+  kind.value = choices.value.includes(previous?.kind) ? previous.kind : null
+  const restored = presentationPage()
+  destination = restored.destination
+  page.value = restored.page
+  hydrating = false
+}
 
 function aspect(scene: PublicScene) {
   const size = scene.thumbnailSize
@@ -121,6 +148,7 @@ function clear() {
 
 async function changePage(next: number) {
   if (next < 0 || next >= pages.value) return
+  dismissPending()
   page.value = next
   await nextTick()
   const first = grid.value?.querySelector('li')
@@ -139,6 +167,7 @@ function center(card?: HTMLElement | null) {
 }
 
 async function jump(identity: string) {
+  dismissPending()
   let index = matches.value.findIndex(item => item.scene.identity === identity)
   if (index < 0) {
     index = props.view.scenes.findIndex(scene => scene.identity === identity)
@@ -172,15 +201,24 @@ async function locate(index?: number) {
 }
 
 // Reset before a bookmark chooses its page, without rendering an interim first page.
-watch(personalScope, (_, previous) => {
-  if (!previous) return
-  interacted = true
-  query.value = ''
-  kind.value = null
+watch(personalScope, (next, previousScope) => {
+  if (!next) {
+    pendingVisit = privateVisitKey()
+    restore()
+    return
+  }
+  if (previousScope || pendingVisit === privateVisitKey()) {
+    restore()
+    if (destination) save(destination.identity)
+    void locate(props.selected)
+  }
+  pendingVisit = undefined
+}, { flush: 'sync' })
+watch([query, kind], () => {
+  if (!hydrating) dismissPending()
   page.value = 0
 }, { flush: 'sync' })
-watch([query, kind], () => { page.value = 0 }, { flush: 'sync' })
-watch([query, kind, page], () => save())
+watch([query, kind, page], () => { if (!hydrating) save() }, { flush: 'sync' })
 watch(() => props.selected, locate)
 onMounted(() => {
   browseControlsReady()
@@ -188,7 +226,7 @@ onMounted(() => {
   // start. Park the displayed card, never a pending purchase.
   if (personalScope.value === initialScope && (destination || (!previous && page.value))) save(destination?.identity)
   for (const event of ['pointerdown', 'touchstart', 'wheel', 'keydown']) {
-    window.addEventListener(event, () => { interacted = true }, { once: true, passive: true, signal: life.signal })
+    window.addEventListener(event, () => { interacted = true; dismissPending() }, { passive: true, signal: life.signal })
   }
   void locate(props.selected)
 })

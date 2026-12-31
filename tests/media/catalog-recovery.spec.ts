@@ -153,6 +153,7 @@ for (const [path, move] of [['/', false], ['/', true], ['/explore', true]] as co
 test('a saved subscription survives a cold failure without restoring old source details', async ({ page, context }) => {
   const body = fixtureModule
     .replace('isProductionReading=()=>false', 'isProductionReading=()=>true')
+    .replace('sourceCatalogRevision={value:0,__v_isRef:true}', 'sourceCatalogRevision=shallowRef(0)')
     .replace('currentPolicy={__v_isRef:true,value:undefined}', `currentPolicy={__v_isRef:true,value:{
       official:[], great:[], blockedViewAndAdd:sessionStorage.blocked?[name]:[], blockedAdd:[], regionAccessPolicies:[]
     }}`)
@@ -167,6 +168,8 @@ test('a saved subscription survives a cold failure without restoring old source 
       return window.recovered ? {...source,name:'New title',signedPath:'/ipfs/${fixtureCid('updated source')}'} : source
     }`) + `
       import {buildCatalog} from '/src/catalog/subscriptions.ts'
+      import {shallowRef,watch} from '/node_modules/.vite/deps/vue.js'
+      watch(() => previewSourceNames().join(','), () => sourceCatalogRevision.value++, {flush:'sync'})
     `
   await serveCatalog(page, body)
   await page.setViewportSize({ width: 320, height: 568 })

@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { personalScope, personalViewMarker, personalViewMatches } from '../account/personalScope'
-import { saveView, viewState } from '../app/navigation'
+import { saveView, viewRevision, viewState } from '../app/navigation'
 import { sourceHintOf } from '../app/links'
 import { canReadScenes, currentPolicy, isProductionReading, previewSourceNames } from '../app/runtime'
 import { fixedSources } from '../catalog/subscriptions'
@@ -29,6 +29,11 @@ export function resumeFor(names: readonly string[], album?: PublicAlbum) {
   if (entry && allowed(entry.path)) return entry
 }
 
+// Compare the existing browser visit and revision, without storing identity or hints.
+export function privateVisitKey() {
+  return JSON.stringify([viewRevision.value, history.state?.current, history.state?.position])
+}
+
 // These filters belong to a single browser history entry. Preserve them on
 // Back without putting private queries or saved paths in shareable URLs.
 export function useRecordView() {
@@ -38,6 +43,17 @@ export function useRecordView() {
   const scenes = ref(admitted && saved?.scenes === true)
   const list = ref(saved?.list === true)
   const expanded = ref<string[]>(admitted && Array.isArray(saved?.expanded) ? saved.expanded.filter((x: unknown) => typeof x === 'string') : [])
+  let pendingVisit = personalScope.value ? undefined : privateVisitKey()
+  let hydrating = false
+  function restore() {
+    const saved = viewState().records
+    const admitted = personalViewMatches(saved?.viewOwner)
+    hydrating = true
+    query.value = admitted && typeof saved?.query === 'string' ? saved.query : ''
+    scenes.value = admitted && saved?.scenes === true
+    expanded.value = admitted && Array.isArray(saved?.expanded) ? saved.expanded.filter((x: unknown) => typeof x === 'string') : []
+    hydrating = false
+  }
   const online = ref(navigator.onLine)
   const connect = () => { online.value = navigator.onLine }
   onMounted(() => {
@@ -49,15 +65,20 @@ export function useRecordView() {
     window.removeEventListener('offline', connect)
   })
   watch([query, scenes, list, expanded], ([query, scenes, list, expanded]) => {
+    if (hydrating) return
     const viewOwner = personalViewMarker()
+    if (!viewOwner) pendingVisit = undefined
     const records = viewOwner ? { viewOwner, query, scenes, list, expanded: [...expanded] } : { list }
     saveView({ records })
-  })
-  watch(personalScope, (_, previous) => {
-    if (!previous) return
-    query.value = ''
-    scenes.value = false
-    expanded.value = []
+  }, { flush: 'sync' })
+  watch(personalScope, (next, previous) => {
+    if (!next) {
+      pendingVisit = privateVisitKey()
+      restore()
+      return
+    }
+    if (previous || pendingVisit === privateVisitKey()) restore()
+    pendingVisit = undefined
   }, { flush: 'sync' })
   const needle = computed(() => query.value.trim().toLocaleLowerCase())
   return { query, needle, scenes, expanded, list, online }

@@ -1,7 +1,8 @@
-import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { takeBrowse, type BrowsePermit } from './browseIntent'
 import { accountRevision, accountSession, accountState, receiptRevision } from '../account/browser'
+import { personalScope } from '../account/personalScope'
 import { MissingAuthorization, PurchaseBlockedBeforeSend, PurchaseDenied, type ReadingTarget } from '../account/session'
 import {
   canReadScenes, loadSceneContent, pendingPolicy, previewSourceNames, sourceCatalogRevision,
@@ -15,6 +16,7 @@ import { abortScope, waitFor } from '../network/abort-scope'
 import { albumEntry } from '../records/edition'
 import type { SceneHistory } from '../records/sceneHistory'
 import { beginLastRead, readViewportVisit, rememberLastRead, type ViewportHint } from '../records/storage'
+import { viewportHint } from '../records/viewport'
 import type { AttachmentReview } from './access'
 import { viewportBinding } from './position'
 import { frameInView, readingPaused, visualMedia, type ReaderAction } from './state'
@@ -50,6 +52,8 @@ function reserve(target: ReadingTarget, signal: AbortSignal) {
 }
 
 function openProgress(owner: string, view: AlbumView, scene: PublicScene, signal: AbortSignal) {
+  const personal = personalScope.value
+  if (personal?.kind !== 'account' || personal.key !== owner) return
   const { album, source } = view
   const { sourceName: name, signedPath } = source
   const revision = accountRevision.value
@@ -57,7 +61,7 @@ function openProgress(owner: string, view: AlbumView, scene: PublicScene, signal
   const entry = albumEntry(album, scene, signedPath)
   // A final sample can outlive the component, but not its principal or
   // publication. An IPNS head can move without a catalog revision.
-  const current = () => accountRevision.value === revision && sourceCatalogRevision.value === catalog &&
+  const current = () => personalScope.value === personal && accountRevision.value === revision && sourceCatalogRevision.value === catalog &&
     accountState.value.status === 'signed-in' && accountState.value.userId === owner &&
     !pendingPolicy.value && previewSourceNames().includes(name) && currentPath(name, signedPath)
   return { owner, entry, binding: viewportBinding(view, scene), current, unchanged: beginLastRead(owner, entry.path, signal) }
@@ -72,7 +76,7 @@ function makeSession({ view, scene, visits }: Publication, owner: string) {
     edition: readingEdition(view.album, scene),
   }
   const progress = visits ? undefined : openProgress(owner, view, scene, controller.signal)
-  return { controller, target, scene, view, progress, reserved: false, reported: false, attachmentShown: false }
+  return { controller, target, scene, view, owner, progress, progressReported: false, reserved: false, reported: false, attachmentShown: false }
 }
 type Session = ReturnType<typeof makeSession>
 
@@ -87,6 +91,7 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
   const receiptFailed = ref(false)
   const savingReceipt = ref(false)
   let checkpoint: ReturnType<typeof rememberLastRead>
+  let pendingProgress: { session: Session; item: ReaderAction; frame: Element; hint?: ViewportHint } | undefined
   const visitToken = ref<string>()
   let confirmation: (() => Promise<void>) | undefined
   const user = computed(() => accountState.value.status === 'signed-in' ? accountState.value.userId : undefined)
@@ -121,6 +126,7 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
     current.value?.controller.abort()
     current.value = undefined
     checkpoint = undefined
+    pendingProgress = undefined
     visitToken.value = undefined
     confirmation = undefined
     receiptFailed.value = savingReceipt.value = false
@@ -320,9 +326,19 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
     if (frameInView(frame)) return scene
   }
 
+  // Account state can render before the identity command settles its personal scope.
+  // Bind a visit at the first verified owner without reopening or restarting its reader.
+  function bindProgress(session: Session) {
+    if (!session.progress && !session.progressReported && !props.visits &&
+        active(session) && user.value === session.owner && allowed.value) {
+      session.progress = openProgress(session.owner, session.view, session.scene, session.controller.signal)
+    }
+    return session.progress
+  }
+
   function savedViewport() {
     const session = current.value
-    const visit = session?.progress
+    const visit = session && bindProgress(session)
     if (!session || !active(session) || !content.value || session.reported || !visit?.current()) return
     return readViewportVisit(visit.owner, visit.entry.path, session.view.album, visit.binding, visit.unchanged)
   }
@@ -331,10 +347,46 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
   // receipt, start a read or create a record for a hidden or failed page.
   function progress(item: ReaderAction, frame: Element, hint: ViewportHint) {
     const session = current.value
+    const pending = pendingProgress
+    const personal = personalScope.value
+    if (pending && session && pending.session === session && user.value === session.owner &&
+        (!personal || personal.kind === 'account' && personal.key === session.owner) &&
+        pending.item === item && pending.frame === frame && item.id === hint.action &&
+        presentedScene(session, item, frame)) {
+      const sample = viewportHint(hint)
+      if (sample) pending.hint = sample
+    }
     if (checkpoint && session?.reported && item.id === hint.action && presentedScene(session, item, frame)) {
       if (leaving) checkpoint.update(hint, leaving)
       else checkpoint.update(hint)
     }
+  }
+
+  function recordProgress(session: Session, item: ReaderAction, frame: Element, hint?: ViewportHint) {
+    if (props.visits) return
+    const pending = pendingProgress
+    const previous = pending && pending.session === session && pending.item === item &&
+      pending.frame === frame ? pending.hint : undefined
+    const sample = hint?.action === item.id ? viewportHint(hint) : undefined
+    const latest = sample ?? previous
+    const visit = bindProgress(session)
+    if (!visit) {
+      // Keep at most the current visible sample in memory. Recheck presentation
+      // after the same owner is confirmed; it must still be this reader and visible.
+      if (!personalScope.value && user.value === session.owner) {
+        pendingProgress = { session, item, frame, hint: latest }
+      }
+      return
+    }
+    pendingProgress = undefined
+    if (!session.progressReported) {
+      session.progressReported = true
+      const { owner, entry, binding, current, unchanged } = visit
+      checkpoint = rememberLastRead(owner, entry, session.view.album, {
+        binding, current, unchanged, hint: latest,
+      })
+      visitToken.value = checkpoint?.token
+    } else if (hint && hint.action === item.id) checkpoint?.update(hint)
   }
 
   function visible(item: ReaderAction, frame: Element, hint?: ViewportHint) {
@@ -343,13 +395,7 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
     const scene = presentedScene(session, item, frame)
     if (!scene) return
     const attachment = scene.layout === 'attachment' || videoAction(item)
-    if (!session.reported && !props.visits && session.progress) {
-      const { owner, entry, binding, current, unchanged } = session.progress
-      checkpoint = rememberLastRead(owner, entry, session.view.album, {
-        binding, current, unchanged, hint: hint?.action === item.id ? hint : undefined,
-      })
-      visitToken.value = checkpoint?.token
-    } else if (hint && hint.action === item.id) checkpoint?.update(hint)
+    recordProgress(session, item, frame, hint)
 
     // Reading history leaves normal progress alone. Delivery still needs
     // confirmation for this exact edition, including paid attachments.
@@ -361,6 +407,23 @@ export function useReaderSession(props: Publication, allowSlide: (scene: PublicS
     return true
   }
 
+  watch(personalScope, personal => {
+    const session = current.value
+    if (!session) return
+    if (personal && (personal.kind !== 'account' || personal.key !== session.owner)) {
+      pendingProgress = undefined
+      return
+    }
+    if (!personal) return
+    // The records store must finish its synchronous owner reset before a new visit captures its baseline.
+    void nextTick(() => {
+      if (personalScope.value !== personal || current.value !== session || !bindProgress(session)) return
+      const pending = pendingProgress
+      pendingProgress = undefined
+      if (pending?.session === session && presentedScene(session, pending.item, pending.frame))
+        recordProgress(session, pending.item, pending.frame, pending.hint)
+    })
+  }, { flush: 'sync' })
   watch([accountRevision, sourceCatalogRevision], stop, { flush: 'sync' })
   // Watch getters only. A shallow source in this tuple would force a complete
   // reload whenever the same user receives a new balance.

@@ -117,6 +117,53 @@ it('requires separate consent, ignores repeated taps and does not re-enter on a 
   expect(rememberLastRead).toHaveBeenCalledTimes(1)
 })
 
+it.each([false, true])('records the still-visible viewport after its pending owner is confirmed, with movement: %s', async moved => {
+  retirePersonalScope()
+  access.mockResolvedValue('authorized')
+  read.mockResolvedValue(content)
+  const reader = await mount()
+  await vi.waitFor(() => expect(reader.phase.value).toBe('ready'))
+  const clip = content.actions[1]
+  const frame = {} as Element
+  reader.visible(clip, frame, point)
+  const expected = moved ? { ...point, video: { time: 21, rate: 1.25 } } : point
+  if (moved) reader.progress(clip, frame, expected)
+  expect(displayed).toHaveBeenCalledOnce()
+  expect(rememberLastRead).not.toHaveBeenCalled()
+  expect(localStorage.getItem(key)).toBeNull()
+
+  setPersonalScope('account', 'reader')
+  await vi.waitFor(() => expect(localStorage.getItem(key)).not.toBeNull())
+  const saved = JSON.parse(localStorage.getItem(key)!)
+  expect(saved.path).toBe(albumEntry(view.album, scene).path)
+  expect(saved.viewport.hint).toEqual(expected)
+  expect(rememberLastRead).toHaveBeenCalledOnce()
+  expect(displayed).toHaveBeenCalledOnce()
+  expect(read.mock.calls.map(call => call[2])).toEqual(['reload'])
+})
+
+it('discards a pending visible sample for a different personal owner, even if the old owner returns', async () => {
+  retirePersonalScope()
+  access.mockResolvedValue('authorized')
+  read.mockResolvedValue(content)
+  const reader = await mount()
+  await vi.waitFor(() => expect(reader.phase.value).toBe('ready'))
+  reader.visible(content.actions[1], {} as Element, point)
+  expect(displayed).toHaveBeenCalledOnce()
+  expect(rememberLastRead).not.toHaveBeenCalled()
+
+  setPersonalScope('account', 'other-reader')
+  await nextTick()
+  retirePersonalScope()
+  setPersonalScope('account', 'reader')
+  await nextTick()
+  expect(localStorage.getItem(key)).toBeNull()
+  expect(localStorage.getItem('otakuroom-last-read-v1:"other-reader"')).toBeNull()
+  expect(rememberLastRead).not.toHaveBeenCalled()
+  expect(displayed).toHaveBeenCalledOnce()
+  expect(read.mock.calls.map(call => call[2])).toEqual(['reload'])
+})
+
 it.each(['video', 'attachment'] as const)('keeps only eligible frames after a clip in a %s scene', async layout => {
   const patch = vi.fn()
   vi.mocked(rememberLastRead).mockReturnValue({ token: 'test-visit', update: patch })

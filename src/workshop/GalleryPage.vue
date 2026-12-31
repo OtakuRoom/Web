@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { personalScope, personalViewMarker } from '../account/personalScope'
 import { sourceHintOf } from '../app/links'
-import { goBack, openPage, preserveListFocus, saveView, viewRevision } from '../app/navigation'
+import { goBack, openPage, preserveListFocus, saveView, viewRevision, viewState } from '../app/navigation'
 import { pendingPolicy } from '../app/runtime'
 import UnavailablePage from '../app/UnavailablePage.vue'
 import { fixedSources } from '../catalog/subscriptions'
@@ -11,6 +11,7 @@ import { t, useLabels } from '../locales'
 import { sourceEntry } from '../records/edition'
 import FollowButton from '../records/FollowButton.vue'
 import { favorites, history as visits } from '../records/storage'
+import { privateVisitKey } from '../records/scope'
 import Artwork from '../ui/Artwork.vue'
 import Icon from '../ui/Icon.vue'
 import ShareButton from '../ui/ShareButton.vue'
@@ -48,8 +49,24 @@ const {
   deferred, accept, interact, canAct, currentPublication, invalidate, applied, shelf, updates, filtering, searchFailed, retrySearch,
   enabled, active, missingCriteria, book, read: readFilters, update: updateFilters,
 } = useGallery(route.path, invalid ? '' : scoped, readQuery(), selected, category?.key)
-watch(personalScope, (_, previous) => {
+let pendingVisit = personalScope.value ? undefined : privateVisitKey()
+function dismissPending() { if (!personalScope.value) pendingVisit = undefined }
+function userInteraction() {
+  interact()
+  dismissPending()
+}
+watch(personalScope, (next, previous) => {
+  if (!next) {
+    pendingVisit = privateVisitKey()
+    query.value = readQuery(false)
+    return
+  }
   if (previous) query.value = readQuery(false)
+  else if (!leaving && pendingVisit === privateVisitKey()) {
+    query.value = readQuery()
+    normalizeEntry()
+  }
+  pendingVisit = undefined
 }, { flush: 'sync' })
 const emptyRelevance = computed(() => selected.value === 'relevance' && !query.value.name.trim())
 const busy = computed(() => loading.value || filtering.value)
@@ -139,18 +156,24 @@ function saveEntry() {
 }
 // Snapshot even a default or inherited selection on entry. A later visit
 // to this category can otherwise change what the Back button restores.
-onMounted(() => {
+function normalizeEntry() {
   if (emptyRelevance.value) {
     // A copied section link has no search snapshot. Keep any explicit tag.
     const params = { ...route.query, section: undefined, page: undefined }
     void router.replace({ path: route.path, query: params, hash: route.hash, state: snapshot() })
   } else if (category) saveEntry()
+}
+onMounted(() => {
+  // Preserve a marked visit until its identity resolves. An untouched public
+  // category can still park a neutral initial visit while waiting.
+  if (personalScope.value || !viewState().gallery?.viewOwner) normalizeEntry()
 })
 function select(id?: string) {
   query.value = { ...query.value, preset: id }
   commit()
 }
 function commit() {
+  if (!personalScope.value) pendingVisit = undefined
   if (category) rememberCategory(category.key, query.value)
   interact()
   accept()
@@ -191,6 +214,7 @@ function backToGallery() {
   goBack(router.resolve({ path: route.path, query: { tag, q } }).fullPath)
 }
 function navigate(section?: Shelf, to?: number) {
+  if (!personalScope.value) pendingVisit = undefined
   if (section === 'relevance' && !query.value.name.trim()) return
   const target = { path: route.path, query: { section, tag: linkedTag(), page: to && to > 1 ? to : undefined }, state: snapshot() }
   void router.push(target).then(async () => {
@@ -209,7 +233,8 @@ onBeforeUnmount(router.onError(() => { leaving = false }))
 // Retire the rejected rows immediately. Pick the new slice before Vue patches
 // the keyed grid so the surviving link or More button never gets unmounted.
 watch([shown, visible, query, router.currentRoute], ([views, , model, to], [before, cards, prior, from]) => {
-  if (leaving || !page.value || to !== from || model !== prior || views === before) return
+  if (leaving || !page.value || to !== from || model !== prior || views === before ||
+      (!personalScope.value && pendingVisit === privateVisitKey())) return
   const withdrawn = before.some(row => {
     const next = views.find(view => view.source.sourceName === row.source.sourceName)
     return !next || next.source.signedPath !== row.source.signedPath ||
@@ -249,6 +274,7 @@ watch([shown, visible, query, router.currentRoute], ([views, , model, to], [befo
 
 // Clearing relevance can leave two entries with the same URL but different searches.
 watch(router.currentRoute, (to, from) => {
+  if (!personalScope.value && pendingVisit !== privateVisitKey()) pendingVisit = undefined
   if (to.path === from.path) query.value = readQuery()
 })
 </script>
@@ -256,7 +282,8 @@ watch(router.currentRoute, (to, from) => {
 <template>
   <UnavailablePage v-if="unavailable" :offline="offline" :retryable="!invalid && (failed || partial)" @retry="refresh('all')" />
   <section v-else ref="page" tabindex="-1" class="page search-view" :style="albumLayout" :aria-busy="busy" :data-loading="busy"
-           @focusin="interact" @pointerdown="interact" @touchstart.passive="interact">
+           @focusin="interact" @pointerdown="userInteraction" @touchstart.passive="userInteraction"
+           @keydown="dismissPending" @wheel.passive="dismissPending">
     <article v-if="source && entry && !selected" class="source-heading">
       <div class="source-icon"><Artwork :source="source" /></div>
       <div class="source-info">
