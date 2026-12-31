@@ -25,7 +25,6 @@ const labels = useLabels({
   other: ['其他', '其他', 'Other', 'その他'],
   type: ['场景类型', '場景類型', 'Scene type', 'シーンの種類'],
   page: ['场景分页', '場景分頁', 'Scene pages', 'シーンのページ'],
-  random: ['随机定位场景', '隨機定位場景', 'Locate a random scene', 'ランダムなシーンカードを表示'],
   density: ['场景布局', '場景佈局', 'Scene layout', 'シーン表示'],
   densityUnsaved: ['无法保存场景布局，刷新后可能失效。', '無法儲存場景佈局，重新整理後可能失效。', 'Scene layout could not be saved and may reset on reload.', 'シーン表示を保存できません。再読み込みすると設定が戻る場合があります。'],
   compact: ['紧凑布局', '緊湊佈局', 'Compact grid', 'コンパクト'],
@@ -254,10 +253,7 @@ onBeforeUnmount(() => life.abort())
         <input v-model="query" class="list-filter" type="search" autocomplete="off" maxlength="160"
                :aria-label="labels.search" :placeholder="labels.search" data-place="scene-search">
       </label>
-      <SceneBookmarks :scenes="view.scenes" :matches="matches" :last="last" @jump="jump" />
-      <button v-if="matches.length > 1" type="button" class="icon-button" :aria-label="labels.random" :title="labels.random" @click="random">
-        <Icon name="random" :size="21" />
-      </button>
+      <SceneBookmarks :scenes="view.scenes" :matches="matches" :last="last" @jump="jump" @random="random" />
       <label class="scene-density" :title="labels.density">
         <Icon name="grid" :size="21" />
         <select v-model="sceneGridDensity" :aria-label="labels.density">
