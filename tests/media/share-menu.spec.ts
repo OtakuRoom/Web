@@ -335,18 +335,44 @@ test.describe('touch sharing', () => {
     const options = page.locator('dialog:has(.reader-actions)')
     for (const [code, name, close] of [['en', 'Share', 'Close'], ['cn', '分享', '关闭'],
       ['tw', '分享', '關閉'], ['ja', '共有', '閉じる']]) {
-      await options.locator('.language select').selectOption(code)
-      const trigger = options.getByRole('button', { name, exact: true })
-      await trigger.tap()
-      const dialog = page.getByRole('dialog', { name, exact: true })
-      await expect(dialog).toBeVisible()
-      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth &&
-        [...el.querySelectorAll('button,a')].every(control => {
-          const { width, height } = control.getBoundingClientRect()
-          return width >= 44 && height >= 44
-        }))).toBe(true)
-      await dialog.getByRole('button', { name: close, exact: true }).tap()
-      await expect(trigger).toBeFocused()
+      await test.step('Reader share locale ' + code, async () => {
+        try {
+          await options.locator('.language select').selectOption(code)
+          const trigger = options.getByRole('button', { name, exact: true })
+          await trigger.tap()
+          const dialog = page.getByRole('dialog', { name, exact: true })
+          await expect(dialog).toBeVisible()
+          expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth &&
+            [...el.querySelectorAll('button,a')].every(control => {
+              const { width, height } = control.getBoundingClientRect()
+              return width >= 44 && height >= 44
+            }))).toBe(true)
+          await dialog.getByRole('button', { name: close, exact: true }).tap()
+          await expect(trigger).toBeFocused()
+        } catch (error) {
+          let timeout: number | undefined
+          try {
+            const state = await Promise.race([page.evaluate(({ scene, code }) => {
+              const panel = document.querySelector<HTMLDialogElement>('dialog:has(.reader-actions)')
+              const select = panel?.querySelector<HTMLSelectElement>('.language select')
+              const more = document.querySelector('.reader-options')
+              const share = panel?.querySelector('.publication-share')
+              return {
+                expectedRoute: location.pathname + location.search === scene,
+                optionsMounted: !!panel, optionsOpen: panel?.open === true,
+                languagePresent: !!select, localeMatches: select?.value === code,
+                morePresent: !!more, moreFocused: !!more && document.activeElement === more,
+                sharePresent: !!share, shareFocused: !!share && document.activeElement === share,
+              }
+            }, { scene: catalog.scene, code }), new Promise<undefined>(resolve => {
+              timeout = setTimeout(() => resolve(undefined), 1000)
+            })])
+            if (state) console.info('Reader share locale failure', code, state)
+          } catch { /* The test may already be timed out; retain its original error. */ }
+          finally { if (timeout !== undefined) clearTimeout(timeout) }
+          throw error
+        }
+      })
     }
     await page.keyboard.press('Escape')
     await expect(page.locator('.reader-options')).toBeFocused()
