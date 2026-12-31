@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { holdAccount, purchases } from './reader-actions'
-import { fixtureAccountKey } from './personal-fixture'
+import { fixtureAccountKey, waitForFixtureOwner } from './personal-fixture'
 
 async function subscriptions(page: Page) {
   const catalog = await prepareCatalog(page)
@@ -25,6 +25,61 @@ async function subscriptions(page: Page) {
   const reads = () => page.evaluate(() => Reflect.get(window, 'reads') as string[])
   return { ...catalog, links, reads }
 }
+
+for (const mode of ['read', 'parse']) test('a subscription ' + mode + ' failure is not an empty saved list', async ({ page }) => {
+  const catalog = await prepareCatalog(page)
+  const key = fixtureAccountKey('otakuroom-custom-sources-v1')
+  await page.addInitScript(({ key, mode }) => {
+    Reflect.set(window, 'unreadableSubscriptions', true)
+    const get = Storage.prototype.getItem
+    Storage.prototype.getItem = function (name) {
+      if (name === key && Reflect.get(window, 'unreadableSubscriptions')) {
+        if (mode === 'read') throw new DOMException('Unavailable', 'SecurityError')
+        return '{'
+      }
+      return get.call(this, name)
+    }
+  }, { key, mode })
+  await page.goto('/')
+  await waitForFixtureOwner(page)
+  const links = page.locator('.source-grid a')
+  const notice = page.getByRole('status').filter({ hasText: '暂时无法读取本机订阅。' })
+  const add = page.getByRole('button', { name: '添加来源' })
+  const manage = page.getByRole('button', { name: '管理订阅' })
+  await expect(notice).toBeVisible()
+  await expect(links).toHaveText(catalog.titles.slice(0, 1))
+  await expect(add).toBeDisabled()
+  await expect(manage).toHaveCount(0)
+
+  const retry = notice.getByRole('button', { name: '重试读取订阅' })
+  await retry.focus()
+  await retry.press('Enter')
+  await expect(retry).toBeFocused()
+  await expect(notice).toBeVisible()
+  await expect(add).toBeDisabled()
+
+  await page.evaluate(() => Reflect.set(window, 'unreadableSubscriptions', false))
+  await retry.press('Enter')
+  await expect(notice).toHaveCount(0)
+  await expect(links).toHaveText(catalog.titles.slice(0, 6))
+  await expect(add).toBeEnabled()
+  await expect(add).toBeFocused()
+  await expect(manage).toBeVisible()
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), key)).toEqual(catalog.names.slice(1, 6))
+
+  // An actually empty saved list is distinct from the unreadable snapshot.
+  await page.evaluate(async key => {
+    localStorage.removeItem(key)
+    const { refreshSubscriptions } = await import('/src/catalog/subscriptions.ts' as string)
+    refreshSubscriptions()
+  }, key)
+  await expect(links).toHaveText(catalog.titles.slice(0, 1))
+  await expect(notice).toHaveCount(0)
+  await expect(add).toBeEnabled()
+  await expect(manage).toHaveCount(0)
+  expect(await purchases(page)).toBe(0)
+  expect(catalog.outside).toEqual([])
+})
 
 test('editing a subscription rechecks only added names and drops even permitted off-grid observations', async ({ page }) => {
   const { names, titles, links, reads, outside } = await subscriptions(page)
