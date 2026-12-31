@@ -20,6 +20,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ select: [id?: string]; read: []; update: [book: PresetBook] }>()
 const strip = ref<HTMLElement>()
+const editButton = ref<HTMLButtonElement>()
 const opening = ref(false)
 const original = shallowRef<PresetBook>()
 const names = computed(() => presetTitles(props.enabled, props.views))
@@ -29,6 +30,23 @@ function open() {
   opening.value = true
   void nextTick(() => {
     if (opening.value && typeof props.book !== 'string') original.value = props.book
+  })
+}
+function retry(event: MouseEvent) {
+  const owner = personalScope.value
+  if (!owner) return
+  if (opening.value) return open()
+  const control = event.currentTarget as HTMLButtonElement
+  const focused = document.activeElement === control
+  const parent = strip.value
+  const selection = props.selection
+  emit('read')
+  if (focused && parent) void nextTick(() => {
+    if (personalScope.value !== owner || strip.value !== parent || props.selection !== selection ||
+        control.isConnected || document.activeElement !== document.body) return
+    const restored = selection ? parent.querySelector<HTMLButtonElement>('[aria-pressed=true]') : null
+    const target = restored ?? editButton.value
+    target?.focus({ preventScroll: true })
   })
 }
 function close() {
@@ -63,16 +81,16 @@ watch([() => props.selection, names], reveal, { flush: 'post' })
         <span class="ellipsis" dir="auto">{{ names.get(item.id) }}</span>
       </button>
     </div>
-    <button type="button" class="button edit-presets" :aria-label="filters.edit" :title="filters.edit" :disabled="!personalScope"
+    <button ref="editButton" type="button" class="button edit-presets" :aria-label="filters.edit" :title="filters.edit" :disabled="!personalScope"
             aria-haspopup="dialog" @click="open">
       <Icon name="edit" :size="19" /><span>{{ filters.edit }}</span>
     </button>
     <slot />
   </div>
-  <div v-if="opening && !original && typeof book === 'string'" class="row problem" role="alert">
+  <div v-if="personalScope && !original && typeof book === 'string'" class="row problem" role="alert">
     <span>{{ filters[book] }}</span>
-    <button type="button" class="button" @click="open">{{ t.retry }}</button>
-    <button type="button" class="icon-button" :aria-label="t.close" @click="close"><Icon name="close" /></button>
+    <button type="button" class="button" @click="retry">{{ t.retry }}</button>
+    <button v-if="opening" type="button" class="icon-button" :aria-label="t.close" @click="close"><Icon name="close" /></button>
   </div>
   <PresetDialog v-if="original" :category="category" :initial="original" :current="current" :views="views" :entries="entries"
                 @update="emit('update', $event)" @close="close" />
