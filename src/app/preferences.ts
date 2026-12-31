@@ -1,5 +1,6 @@
-import { computed, ref, shallowRef, watchEffect, watchSyncEffect, type Ref } from 'vue'
+import { computed, ref, shallowRef, watchEffect, watchSyncEffect } from 'vue'
 import { useLabels } from '../locales'
+import { devicePreference } from '../ui/devicePreference'
 
 export const appearance = useLabels({
   language: ['语言', '語言', 'Language', '言語'],
@@ -22,30 +23,9 @@ export const appearance = useLabels({
   skip: ['跳到正文', '跳至內容', 'Skip to content', 'コンテンツへ移動'],
 })
 
-function preference<T extends string>(key: string, allowed: readonly T[], initial: T, unsaved?: Ref<boolean>) {
-  let saved = initial
-  try {
-    const stored = localStorage.getItem(key)
-    saved = allowed.find(item => item === stored) ?? initial
-  } catch { /* Continue with defaults for this tab. */ }
-  const choice = ref<T>(saved)
-  let initialWrite = true
-  watchEffect(() => {
-    const value = choice.value
-    try {
-      localStorage.setItem(key, value)
-      if (!initialWrite && unsaved) unsaved.value = false
-    } catch {
-      if (!initialWrite && unsaved) unsaved.value = true
-    }
-    initialWrite = false
-  })
-  return choice
-}
-
 // Three committed presets, rather than the App's continuous slider, keep responsive column changes distinct without repeated layout work during a drag.
 export const sceneGridUnsaved = ref(false)
-export const sceneGridDensity = preference('otakuroom-scene-grid-density', ['compact', 'default', 'spacious'] as const, 'default', sceneGridUnsaved)
+export const sceneGridDensity = devicePreference('otakuroom-scene-grid-density', ['compact', 'default', 'spacious'] as const, 'default', sceneGridUnsaved)
 
 const gridKey = 'otakuroom-album-grid-ratio'
 export const albumGridRatio = ref(.4)
@@ -119,9 +99,9 @@ watchSyncEffect(() => {
 
 export const themes = ['system', 'light', 'dark'] as const
 export const themeUnsaved = ref(false)
-export const theme = preference('otakuroom-theme', themes, 'system', themeUnsaved)
+export const theme = devicePreference('otakuroom-theme', themes, 'system', themeUnsaved)
 export const railUnsaved = ref(false)
-export const rail = preference('otakuroom-navigation', ['expanded', 'collapsed'] as const, 'expanded', railUnsaved)
+export const rail = devicePreference('otakuroom-navigation', ['expanded', 'collapsed'] as const, 'expanded', railUnsaved)
 const system = window.matchMedia('(prefers-color-scheme: dark)')
 const dark = ref(system.matches)
 system.addEventListener('change', event => { dark.value = event.matches })
