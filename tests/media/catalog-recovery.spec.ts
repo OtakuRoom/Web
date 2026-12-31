@@ -224,6 +224,7 @@ test('only empty recommendations and unfiltered categories offer a way to subscr
     await expect(subscriptions).toHaveAttribute('href', '/')
     await context.setOffline(true)
     await expect(subscriptions).toHaveCount(0)
+    await expect(page.getByText(path === '/explore' ? 'No sources available' : 'No albums yet', { exact: true })).toHaveCount(0)
     await context.setOffline(false)
     await subscriptions.click()
     await expect(page).toHaveURL('/')
