@@ -9,7 +9,7 @@ test('clearing an empty album search keeps keyboard focus in the search field', 
   const search = page.getByRole('searchbox', { name: 'Search albums' })
   const cards = page.locator('.album-grid .gallery-link')
   await expect(cards).toHaveCount(2)
-  await search.fill('Unmatched title')
+  await search.fill('ZZZZZZZZZZ')
   await search.press('Enter')
   await expect(page.getByText('No matching results.')).toBeVisible()
 
