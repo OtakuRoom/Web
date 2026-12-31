@@ -16,20 +16,27 @@ const settled = (page: Page) => expect(page.locator('.search-view')).toHaveAttri
 // The directory exceeds one full batch. Hold just its first posted continuation
 // until a newer user action has settled, even on a fast machine.
 async function holdSearch(page: Page, text = '海港') {
-  await page.evaluate(() => {
-    const Native = MessageChannel
-    window.MessageChannel = class extends Native {
-      constructor() {
-        super()
-        window.MessageChannel = Native
-        this.port1.addEventListener('message', event => {
-          event.stopImmediatePropagation()
-          Reflect.set(window, 'resumeSearch', () => this.port1.dispatchEvent(new MessageEvent('message')))
-        }, { once: true })
+  const input = page.getByRole('searchbox')
+  await input.evaluate((field, expected) => {
+    field.addEventListener('input', () => {
+      if (!(field instanceof HTMLInputElement) || field.value !== expected) return
+      const Native = MessageChannel
+      window.MessageChannel = class extends Native {
+        constructor() {
+          super()
+          window.MessageChannel = Native
+          this.port1.addEventListener('message', event => {
+            event.stopImmediatePropagation()
+            Reflect.set(window, 'resumeSearch', () => {
+              Reflect.deleteProperty(window, 'resumeSearch')
+              this.port1.dispatchEvent(new MessageEvent('message'))
+            })
+          }, { once: true })
+        }
       }
-    }
-  })
-  await page.getByRole('searchbox').fill(text)
+    }, { capture: true, once: true })
+  }, text)
+  await input.fill(text)
   await page.waitForFunction(() => Reflect.has(window, 'resumeSearch'))
   await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'true')
 }
@@ -48,6 +55,7 @@ test('a superseded search cannot replace the newer page or its return position',
   await page.setViewportSize({ width: 390, height: 844 })
   await serveCatalog(page, await catalogModule([directory]), 'cn')
   await page.goto('/search')
+  await waitForFixtureOwner(page)
   await settled(page)
   await expect(page.locator('.grid-heading .muted')).toHaveText('4200')
   await holdSearch(page)
@@ -82,6 +90,7 @@ test('leaving a busy category preserves the new category and its independent que
   await page.setViewportSize({ width: 1440, height: 900 })
   await serveCatalog(page, await catalogModule([directory]), 'cn')
   await page.goto('/categories/manga')
+  await waitForFixtureOwner(page)
   await expect(page.locator('.grid-heading .muted')).toHaveText('4100')
   await settled(page)
   await holdSearch(page)

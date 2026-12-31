@@ -1498,7 +1498,35 @@ for (const paid of [false, true]) test.describe('reader tab return with ' + (pai
     }
     await activate(page.getByRole('button', { name: '返回相册' }))
     await expect(page).toHaveURL(albumPath)
-    await expect(filter).toHaveValue('Video')
+    try {
+      await expect(filter).toHaveValue('Video')
+    } catch (error) {
+      const state = await page.evaluate(async () => {
+        const { viewState, viewRevision } = await import('/src/app/navigation.ts' as string)
+        const { personalScope, personalViewMatches } = await import('/src/account/personalScope.ts' as string)
+        const raw = history.state
+        const hint = viewState().sceneList
+        const here = location.pathname + location.search + location.hash
+        return {
+          ownerReady: !!personalScope.value,
+          fixtureOwner: personalScope.value?.kind === 'account' && personalScope.value.key === 'test-user',
+          revisionMatches: raw?.viewRevision === viewRevision.value,
+          actualRouteMatches: raw?.current === here,
+          rawHint: !!raw?.sceneList,
+          admittedHint: !!hint,
+          rawOwnerMatches: personalViewMatches(raw?.sceneList?.viewOwner),
+          admittedOwnerMatches: personalViewMatches(hint?.viewOwner),
+          rawQueryMatches: raw?.sceneList?.query === 'Video',
+          admittedQueryMatches: hint?.query === 'Video',
+          rawAlbumMatches: raw?.sceneList?.album === here,
+          admittedAlbumMatches: hint?.album === here,
+          rawRouteMatches: raw?.sceneList?.route === here,
+          admittedRouteMatches: hint?.route === here,
+        }
+      }).catch(() => undefined)
+      console.info('Scene list return diagnostics:', JSON.stringify(state ?? { unavailable: true }))
+      throw error
+    }
     await expect(card).toHaveAttribute('href', scenePath())
     await expect(card).toBeInViewport()
     await expect(page.locator('.scene-grid li:focus-within')).toHaveCount(1)
