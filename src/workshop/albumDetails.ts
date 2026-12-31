@@ -1,5 +1,8 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { accountState } from '../account/browser'
+import { personalScope } from '../account/personalScope'
 import { parseSceneHint, parseShare, sourceHintOf } from '../app/links'
+import { retainedPublications } from '../app/connection'
 import {
   currentPolicy, isProductionReading, loadAlbum, pendingPolicy, previewSourceNames,
   sourceCatalogRevision, type AlbumRating, type AlbumView, type PublicScene,
@@ -145,6 +148,20 @@ export function useAlbum(path: () => string) {
     offline.value = false
     if (phase.value === 'failed') void open()
   }
+  // Only an already verified explicit public album may survive this revision.
+  // Source-less publisher choices and reader admissions still revalidate normally.
+  function retains(snapshot: Directory, target: AlbumLocation, revision: number) {
+    const source = snapshot.view.source
+    return phase.value === 'ready' && target.source === source.sourceName && !target.reading &&
+      !fixedSources.value && !pendingPolicy.value && previewSourceNames().includes(source.sourceName) &&
+      retainedPublications(revision)?.get(source.sourceName) === source.signedPath &&
+      currentPublication(source) && sameAlbum(target, snapshot.view)
+  }
+  watch(sourceCatalogRevision, revision => {
+    const snapshot = directory.value
+    const target = location.value
+    if (snapshot && target && retains(snapshot, target, revision)) snapshot.revision = revision
+  }, { flush: 'sync' })
   watch([() => location.value?.cid, () => location.value?.source, sourceCatalogRevision, fixedSources], open,
     { immediate: true })
   watch(pendingPolicy, pending => {
@@ -171,8 +188,11 @@ export function useAlbum(path: () => string) {
 
   const current = computed(() => {
     const snapshot = directory.value
-    if (snapshot?.revision !== sourceCatalogRevision.value || !location.value ||
-        !sameAlbum(location.value, snapshot.view)) return
+    const target = location.value
+    const revision = sourceCatalogRevision.value
+    if (!snapshot || !target ||
+        (snapshot.revision !== revision && !retains(snapshot, target, revision)) ||
+        !sameAlbum(target, snapshot.view)) return
     if (!pendingPolicy.value && !previewSourceNames().includes(snapshot.view.source.sourceName)) return
     return snapshot
   })
@@ -183,15 +203,25 @@ export function useAlbum(path: () => string) {
   // Ratings belong to the album header. Keep the issued directory intact so
   // a late response cannot restart reading or move the current selection.
   const score = shallowRef<AlbumRating>()
-  const paused = () => suspended.value || pendingPolicy.value || offline.value || !!location.value?.reading
-  watch([current, paused], async ([snapshot, hidden], [previous], onCleanup) => {
+  let completed = false
+  // The initial catalog can gain private memberships when the account settles.
+  // Do not start an optional rating against that incomplete revision.
+  const initializingCatalog = () => isProductionReading() && !personalScope.value &&
+    ['idle', 'connecting', 'signed-in'].includes(accountState.value.status)
+  const paused = () => suspended.value || pendingPolicy.value || offline.value ||
+    !!location.value?.reading || initializingCatalog()
+  watch([current, paused, sourceCatalogRevision], async ([snapshot, hidden], [previous, wasHidden], onCleanup) => {
     if (snapshot !== previous) score.value = snapshot?.view.album
-    if (hidden || !snapshot?.view.loadRating || score.value?.rating !== undefined) return
+    if (snapshot !== previous || hidden !== wasHidden) completed = false
+    if (hidden || !snapshot?.view.loadRating || score.value?.rating !== undefined || completed) return
     const request = new AbortController()
     onCleanup(() => request.abort())
     try {
       const stats = await snapshot.view.loadRating(request.signal)
-      if (!request.signal.aborted && !paused() && current.value === snapshot) score.value = stats
+      if (!request.signal.aborted && !paused() && current.value === snapshot) {
+        score.value = stats
+        completed = true
+      }
     } catch { /* A missing score leaves the directory available. */ }
   })
   return { location, current, score, phase, offline, slow, open, withdraw }

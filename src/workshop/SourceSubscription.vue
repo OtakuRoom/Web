@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { personalScope } from '../account/personalScope'
 import { currentPolicy, isProductionReading, loadSourceNames } from '../app/runtime'
 import { canSubscribe, customSources, setSubscription } from '../catalog/subscriptions'
 import { t, useLabels } from '../locales'
@@ -9,7 +10,7 @@ import { sourceTitle } from './metadataFormat'
 import { sourceLabels } from './sourceLabels'
 
 const props = defineProps<{ name: string; title?: string }>()
-const eligible = computed(() => isProductionReading() && canSubscribe(props.name, currentPolicy.value))
+const eligible = computed(() => !!personalScope.value && isProductionReading() && canSubscribe(props.name, currentPolicy.value))
 const saved = computed(() => customSources.value.includes(props.name))
 const active = shallowRef<AbortController>()
 const busy = computed(() => !!active.value)
@@ -53,6 +54,7 @@ function toggle() {
   if (saved.value) asking.value = true
   else void change(true)
 }
+watch(personalScope, cancel, { flush: 'sync' })
 watch([() => props.name, saved, eligible], cancel)
 onBeforeUnmount(cancel)
 </script>

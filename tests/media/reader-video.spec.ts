@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CID } from 'multiformats/cid'
 import { base36 } from 'multiformats/bases/base36'
 import { expectAccountWithoutResume, albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
+import { fixtureAccountKey, waitForFixtureOwner } from './personal-fixture'
 
 // The checked-in two-second VP9 clip was generated with ffmpeg and has no audio.
 const sample = "await (await fetch('/tests/media/fixtures/colors-vp9.mp4')).blob()"
@@ -1310,7 +1311,7 @@ for (const advanceWhileConfirming of [true, false]) test(
     await seek(.25)
     const before = await videoBookmark(history)
     expect(before.previous).toEqual([other])
-    const visits = () => history.evaluate(() => JSON.parse(localStorage.getItem('otakuroom-history') ?? '[]'))
+    const visits = () => history.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]'), fixtureAccountKey('otakuroom-history'))
     const original = await visits()
     const remove = (cid: string) => history.locator('[data-intent="forget:/album/view/' + cid + '?source=' + sourceName + '"]')
     const confirm = history.locator('[data-intent=confirm-history]')
@@ -1435,6 +1436,7 @@ for (const paid of [false, true]) test.describe('reader tab return with ' + (pai
     await page.addInitScript(() => localStorage.setItem('otakuroom-language', 'cn'))
     const activate = (control: Locator) => paid ? control.press('Enter') : control.tap()
     await page.goto(albumPath)
+    await waitForFixtureOwner(page)
     const filter = page.locator('.directory .list-filter')
     await filter.fill('Video')
     const card = page.locator('.scene-grid a')
@@ -1496,7 +1498,35 @@ for (const paid of [false, true]) test.describe('reader tab return with ' + (pai
     }
     await activate(page.getByRole('button', { name: '返回相册' }))
     await expect(page).toHaveURL(albumPath)
-    await expect(filter).toHaveValue('Video')
+    try {
+      await expect(filter).toHaveValue('Video')
+    } catch (error) {
+      const state = await page.evaluate(async () => {
+        const { viewState, viewRevision } = await import('/src/app/navigation.ts' as string)
+        const { personalScope, personalViewMatches } = await import('/src/account/personalScope.ts' as string)
+        const raw = history.state
+        const hint = viewState().sceneList
+        const here = location.pathname + location.search + location.hash
+        return {
+          ownerReady: !!personalScope.value,
+          fixtureOwner: personalScope.value?.kind === 'account' && personalScope.value.key === 'test-user',
+          revisionMatches: raw?.viewRevision === viewRevision.value,
+          actualRouteMatches: raw?.current === here,
+          rawHint: !!raw?.sceneList,
+          admittedHint: !!hint,
+          rawOwnerMatches: personalViewMatches(raw?.sceneList?.viewOwner),
+          admittedOwnerMatches: personalViewMatches(hint?.viewOwner),
+          rawQueryMatches: raw?.sceneList?.query === 'Video',
+          admittedQueryMatches: hint?.query === 'Video',
+          rawAlbumMatches: raw?.sceneList?.album === here,
+          admittedAlbumMatches: hint?.album === here,
+          rawRouteMatches: raw?.sceneList?.route === here,
+          admittedRouteMatches: hint?.route === here,
+        }
+      }).catch(() => undefined)
+      console.info('Scene list return diagnostics:', JSON.stringify(state ?? { unavailable: true }))
+      throw error
+    }
     await expect(card).toHaveAttribute('href', scenePath())
     await expect(card).toBeInViewport()
     await expect(page.locator('.scene-grid li:focus-within')).toHaveCount(1)

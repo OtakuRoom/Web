@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { serveCatalog, sourcePath } from './catalog-fixture'
 import { albumPath, fixtureModule, purchases, scenePath, sourceName } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 const images = fixtureModule.replace('red.png', 'cover.jpg')
 const key = 'otakuroom-cover-blur'
@@ -53,12 +54,12 @@ test('cover blur retains its level when off and applies before the first album i
 test('dedicated site keeps fallback album art blurred in history and watchlist', async ({ page }) => {
   await serveCatalog(page, images)
   await page.route('**/config.json', route => route.fulfill({ json: { sources: [sourceName] } }))
-  await page.addInitScript(({ key, path }) => {
+  await page.addInitScript(({ key, path, favoriteKey, historyKey }) => {
     localStorage.setItem(key, JSON.stringify({ enabled: true, strength: 5 }))
     const rows = JSON.stringify([{ path, title: 'Earlier scene' }])
-    localStorage.setItem('otakuroom-favorites', rows)
-    localStorage.setItem('otakuroom-history', rows)
-  }, { key, path: scenePath('earlier') })
+    localStorage.setItem(favoriteKey, rows)
+    localStorage.setItem(historyKey, rows)
+  }, { key, path: scenePath('earlier'), favoriteKey: fixtureAccountKey('otakuroom-favorites'), historyKey: fixtureAccountKey('otakuroom-history') })
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto(albumPath)

@@ -1,3 +1,4 @@
+import { personalScope, personalViewMatches } from '../account/personalScope'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 import type { LocationQuery } from 'vue-router'
 import { viewState } from '../app/navigation'
@@ -27,17 +28,32 @@ export function activeFilters(query: GalleryQuery, categoryPage = false) {
     Number(query.minRating > 1) + Number(!!query.minScenes || !!query.maxScenes)
 }
 
-export function initialQuery(route: LocationQuery, category?: Category | null, search = false, key?: CategoryKey, scoped?: string): GalleryQuery {
-  const model: GalleryQuery = emptyAlbumQuery()
+// A newly entered public name can belong to the browser visit before any account is known.
+// Do not read the old unmarked gallery's name, or any private criteria, from this hint.
+export function publicGalleryName(route: LocationQuery, path?: string): string | undefined {
   const state = viewState()
+  const saved = state.gallery
+  const tag = Object.hasOwn(route, 'tag') ? route.tag : undefined
+  if (!path || (route.section !== undefined && route.section !== 'relevance') || state.galleryScope !== galleryScope.value || saved?.viewOwner || saved?.publicPath !== path ||
+      (tag !== undefined && typeof tag !== 'string') || saved.linkedTag !== tag) return
+  return typeof saved.publicName === 'string' ? saved.publicName.slice(0, 160) : undefined
+}
+
+export function initialQuery(route: LocationQuery, category?: Category | null, search = false, key?: CategoryKey, scoped?: string, restorePrivate = true, path?: string): GalleryQuery {
+  const model: GalleryQuery = emptyAlbumQuery()
+  const privateHints = restorePrivate && !!personalScope.value
+  const state = privateHints ? viewState() : undefined
   // A reload may keep the same history entry while a deployment changes sources.
-  const entry = (state?.galleryScope ?? '') === galleryScope.value ? state?.gallery : undefined
+  const parked = typeof state?.galleryScope === 'string' && state.galleryScope === galleryScope.value
+  const entry = (state?.galleryScope ?? '') === galleryScope.value && personalViewMatches(state?.gallery?.viewOwner)
+    ? state?.gallery : undefined
   // A shared tag takes precedence over an unrelated history entry. Only
   // filters saved on this particular link may further narrow it on Back.
   const linked = Object.hasOwn(route, 'tag')
   const tag = route.tag
-  const saved = linked ? (typeof tag === 'string' && entry?.linkedTag === tag ? entry : undefined)
-    : entry ?? (key && !route.q ? categoryState(key) : undefined)
+  const saved = !privateHints ? undefined : linked
+    ? (typeof tag === 'string' && entry?.linkedTag === tag ? entry : undefined)
+    : entry ?? (!parked && key && !route.q ? categoryState(key) : undefined)
   if (saved && typeof saved === 'object') {
     const valid = (n: number) => Number.isSafeInteger(n) && n >= 0
     if (typeof saved.name === 'string') model.name = saved.name.slice(0, 8192)
@@ -61,6 +77,8 @@ export function initialQuery(route: LocationQuery, category?: Category | null, s
       } else model.invalidCriteria = true
     }
   }
+  const publicName = restorePrivate ? publicGalleryName(route, path) : undefined
+  if (publicName !== undefined) model.name = publicName
   if (typeof route.q === 'string') model.name = route.q.slice(0, 160)
   if (linked) {
     if (typeof tag !== 'string' || !validTag(tag, scoped) || (tag.startsWith('source:') && !scoped)) {

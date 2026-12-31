@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { personalViewMarker, retirePersonalScope, setPersonalScope } from '../../src/account/personalScope'
 import type { SourceView } from '../../src/app/runtime'
 import type { PublicAlbum } from '../../src/catalog/publications'
 import { forgetPublication, peekVerifiedDirectory, readPublication, resetPublications, saveDirectory, takeDirectory } from '../../src/catalog/snapshots'
@@ -25,6 +26,7 @@ const scan = (albums: PublicAlbum[], title = seed.album.name) =>
   findSimilarAlbums({ source, album: album('seed', { name: title }) }, [view(albums)], new AbortController().signal)
 
 afterEach(() => {
+  retirePersonalScope()
   resetPublications()
   vi.unstubAllGlobals()
 })
@@ -110,14 +112,16 @@ it('offers two scopes only for a system tag and preserves colons in a publisher 
   expect(tagSearchTargets('system:2', name, [other])).toEqual([])
   expect(tagSearchTargets('system:2', name, [name, name])).toHaveLength(1)
   expect(tagSearchTargets('system:2', name, [name, other]).map(item => item.path)).toEqual([here, '/search'])
-  vi.stubGlobal('history', { state: { gallery: { required: ['system:2'] } } })
+  setPersonalScope('account', 'fixture-owner')
+  vi.stubGlobal('history', { state: { gallery: { viewOwner: personalViewMarker(), required: ['system:2'] } } })
   expect(initialQuery({ tag: key }, undefined, false, undefined, name).required).toEqual([key])
   expect(initialQuery({ tag: key }, undefined, false, undefined, other).invalidCriteria).toBe(true)
   expect(initialQuery({ tag: key }).invalidCriteria).toBe(true)
 })
 
 it('refuses malformed URL conditions even with a valid older history draft', () => {
-  const gallery = { linkedTag: 'system:2', required: ['system:2'], excluded: ['system:5'] }
+  setPersonalScope('account', 'fixture-owner')
+  const gallery = { viewOwner: personalViewMarker(), linkedTag: 'system:2', required: ['system:2'], excluded: ['system:5'] }
   vi.stubGlobal('history', { state: { gallery } })
   for (const tag of [null, '', 'system:02', 'system:100', 'system:999', 'other', ['system:2', 'system:2'],
     sourceTag(name, ''), sourceTag(name, 'a\nb')]) {
@@ -127,4 +131,13 @@ it('refuses malformed URL conditions even with a valid older history draft', () 
   expect(initialQuery({ tag: 'system:0' }).required).toEqual(['system:0'])
   gallery.excluded.push('')
   expect(initialQuery({ tag: 'system:2' }).invalidCriteria).toBe(true)
+  gallery.excluded.pop()
+  retirePersonalScope()
+  expect(initialQuery({ tag: 'system:2' }).excluded).toEqual([])
+  setPersonalScope('account', 'other-owner')
+  expect(initialQuery({ tag: 'system:2' }).excluded).toEqual([])
+  setPersonalScope('account', 'fixture-owner')
+  expect(initialQuery({ tag: 'system:2' }).excluded).toEqual(['system:5'])
+  gallery.viewOwner = undefined
+  expect(initialQuery({ tag: 'system:2' }).excluded).toEqual([])
 })

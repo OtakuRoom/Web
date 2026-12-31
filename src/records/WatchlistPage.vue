@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { personalScope } from '../account/personalScope'
 import { languageTag, t } from '../locales'
 import Icon from '../ui/Icon.vue'
 import { useEditionCheck } from './checkEditions'
@@ -68,7 +69,8 @@ async function focusRow(edit: FavoriteEdit) {
         <Icon :name="checking ? 'stop' : 'refresh'" :size="18" />{{ checking ? labels.stop : labels.check }}
       </button>
     </RecordTools>
-    <div v-if="waiting || favoritesUnavailable || checking || checked || updates.size || incomplete.size" class="row status" role="status">
+    <p v-if="!personalScope" class="status" role="status">{{ labels.scopeUnavailable }}</p>
+    <div v-else-if="waiting || favoritesUnavailable || checking || checked || updates.size || incomplete.size" class="row status" role="status">
       <RecordAccess v-if="waiting" :online="online" />
       <template v-else-if="favoritesUnavailable">
         <span>{{ labels.unavailable }}</span><button class="button" @click="refreshFavorites()">{{ t.retry }}</button>
@@ -88,7 +90,7 @@ async function focusRow(edit: FavoriteEdit) {
         <span v-else-if="checked && !updates.size">{{ labels.current }}</span>
       </template>
     </div>
-    <div v-if="!rows.length && !waiting && !favoritesUnavailable" class="empty-state">
+    <div v-if="personalScope && !rows.length && !waiting && !favoritesUnavailable" class="empty-state">
       <Icon name="star" :size="42" />
       <p>{{ needle || onlyNew ? labels.noResults : labels.emptyWatchlist }}</p>
     </div>

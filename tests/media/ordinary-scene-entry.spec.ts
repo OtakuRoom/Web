@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { purchases } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 test('an explicit verified image scene entry unlocks once and history never buys again', async ({ page }, testInfo) => {
   const catalog = await prepareCatalog(page)
@@ -70,8 +71,8 @@ test('a direct address and a refresh cannot generate ordinary entry consent', as
 
 test('an explicit saved scene uses the current signed immutable target without rewriting normal progress', async ({ page }) => {
   const catalog = await prepareCatalog(page, { locale: 'en' })
-  await page.addInitScript(path => localStorage.setItem('otakuroom-history',
-    JSON.stringify([{ path, title: 'Saved image' }])), catalog.scene)
+  await page.addInitScript(({ key, path }) => localStorage.setItem(key,
+    JSON.stringify([{ path, title: 'Saved image' }])), { key: fixtureAccountKey('otakuroom-history'), path: catalog.scene })
   await page.goto('/history')
   await expect(page.locator('.account-enter')).toHaveAttribute('title', 'test-user')
   await page.getByRole('button', { name: 'Scene History' }).click()

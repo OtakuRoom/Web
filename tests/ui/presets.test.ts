@@ -3,6 +3,7 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { create } from 'multiformats/hashes/digest'
 import type { PublicationSource } from '../../src/catalog/publications'
+import { retirePersonalScope, setPersonalScope } from '../../src/account/personalScope'
 import { emptyAlbumQuery, sourceTag, systemTag, type AlbumQuery } from '../../src/workshop/query'
 import {
   editablePreset, parseSourceFilter, presetValidator, readPresets, savePresets, watchPresets,
@@ -36,6 +37,8 @@ function browser() {
   vi.stubGlobal('localStorage', storage)
   vi.stubGlobal('window', tab)
   vi.stubGlobal('navigator', { locks: { request } })
+  retirePersonalScope()
+  setPersonalScope('anonymous')
   function key(fixed?: string[]) {
     readPresets(fixed)
     return storage.getItem.mock.lastCall![0]
@@ -45,7 +48,10 @@ function browser() {
   }
   return { data, key, request, storage, notify, tab }
 }
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  retirePersonalScope()
+  vi.unstubAllGlobals()
+})
 
 describe('saved workshop filters', () => {
   it('saves individual definitions immediately and keeps enabled order independent for each category', async () => {
@@ -164,6 +170,63 @@ describe('saved workshop filters', () => {
 })
 
 describe('preset persistence under contention and storage failures', () => {
+  it('keeps saved filters private across account changes, tabs and a queued edit', async () => {
+    const { data, key, storage, notify } = browser()
+    const legacy = 'otakuroom-presets-v1:normal'
+    const empty = { items: [], enabled: {} }
+    const first = item(1), second = item(2), anonymous = item(3)
+    const change = (item: SavedPreset) => ({ kind: 'create', item } as const)
+    data.set(legacy, JSON.stringify({ items: [item(4)], enabled: {} }))
+    expect(book()).toEqual(empty)
+    const anonBook = book(await savePresets(undefined, book(), change(anonymous)))
+    const changed = vi.fn()
+    const stop = watchPresets(undefined, changed)
+    try {
+      retirePersonalScope()
+      expect(book()).toEqual(empty)
+      expect(changed).toHaveBeenLastCalledWith(empty)
+      expect(await savePresets(undefined, book(), change(first))).toBe('aborted')
+      setPersonalScope('account', 'A')
+      const aBook = book(await savePresets(undefined, book(), change(first)))
+      const aKey = key()
+      const queued = savePresets(undefined, aBook, change(second))
+
+      retirePersonalScope()
+      setPersonalScope('account', 'B')
+      const bKey = key()
+      expect(await queued).toBe('aborted')
+      expect(book()).toEqual(empty)
+      const bBook = book(await savePresets(undefined, book(), change(second)))
+      changed.mockClear()
+      data.set(aKey, JSON.stringify({ ...aBook, enabled: { all: [first.id] } }))
+      notify(aKey)
+      expect(changed).not.toHaveBeenCalled()
+      expect(book()).toEqual(bBook)
+      data.set(bKey, JSON.stringify({ ...bBook, enabled: { all: [second.id] } }))
+      notify(bKey)
+      expect(changed).toHaveBeenLastCalledWith({ ...bBook, enabled: { all: [second.id] } })
+
+      retirePersonalScope()
+      setPersonalScope('account', 'A')
+      const original = book()
+      expect(original).toEqual({ ...aBook, enabled: { all: [first.id] } })
+      expect(changed).toHaveBeenLastCalledWith(original)
+      const stale = savePresets(undefined, original, change(second))
+      retirePersonalScope()
+      setPersonalScope('account', 'A')
+      expect(await stale).toBe('aborted')
+      expect(book()).toEqual(original)
+
+      retirePersonalScope()
+      setPersonalScope('anonymous')
+      expect(book()).toEqual(anonBook)
+      expect(changed).toHaveBeenLastCalledWith(anonBook)
+      expect(data.get(legacy)).toBe(JSON.stringify({ items: [item(4)], enabled: {} }))
+      expect(storage.getItem).not.toHaveBeenCalledWith(legacy)
+      expect(storage.setItem).not.toHaveBeenCalledWith(legacy, expect.anything())
+    } finally { stop() }
+  })
+
   it('rechecks the latest book under the Web Lock, including the impact of a pending deletion', async () => {
     const { data, key, storage } = browser()
     const first = item(1)

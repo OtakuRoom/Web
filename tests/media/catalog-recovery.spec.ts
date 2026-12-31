@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { catalogModule, serveCatalog, sourcePath } from './catalog-fixture'
 import { albumPath, confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath, sourceName } from './reader-actions'
+import { fixtureAccountKey, waitForFixtureOwner } from './personal-fixture'
 
 const phone = { width: 390, height: 844 }
 const cards = (page: Page) => page.locator('.album-grid .gallery-link')
@@ -152,6 +153,7 @@ for (const [path, move] of [['/', false], ['/', true], ['/explore', true]] as co
 test('a saved subscription survives a cold failure without restoring old source details', async ({ page, context }) => {
   const body = fixtureModule
     .replace('isProductionReading=()=>false', 'isProductionReading=()=>true')
+    .replace('sourceCatalogRevision={value:0,__v_isRef:true}', 'sourceCatalogRevision=shallowRef(0)')
     .replace('currentPolicy={__v_isRef:true,value:undefined}', `currentPolicy={__v_isRef:true,value:{
       official:[], great:[], blockedViewAndAdd:sessionStorage.blocked?[name]:[], blockedAdd:[], regionAccessPolicies:[]
     }}`)
@@ -166,11 +168,14 @@ test('a saved subscription survives a cold failure without restoring old source 
       return window.recovered ? {...source,name:'New title',signedPath:'/ipfs/${fixtureCid('updated source')}'} : source
     }`) + `
       import {buildCatalog} from '/src/catalog/subscriptions.ts'
+      import {shallowRef,watch} from '/node_modules/.vite/deps/vue.js'
+      watch(() => previewSourceNames().join(','), () => sourceCatalogRevision.value++, {flush:'sync'})
     `
   await serveCatalog(page, body)
   await page.setViewportSize({ width: 320, height: 568 })
   await page.goto('/')
-  await page.evaluate(id => localStorage.setItem('otakuroom-custom-sources-v1', JSON.stringify([id])), sourceName)
+  await page.evaluate(({ key, id }) => localStorage.setItem(key, JSON.stringify([id])),
+    { key: fixtureAccountKey('otakuroom-custom-sources-v1'), id: sourceName })
   await page.reload()
   const row = page.locator('.source-grid li')
   await expect(row.getByRole('link')).toHaveText('Test source')
@@ -204,7 +209,7 @@ test('a saved subscription survives a cold failure without restoring old source 
   await expect(page.getByText('No subscriptions yet')).toBeVisible()
   await expect(row).toHaveCount(0)
   await expect(page.locator('main')).not.toContainText(sourceName)
-  expect(await page.evaluate(() => localStorage.getItem('otakuroom-custom-sources-v1'))).toBe(JSON.stringify([sourceName]))
+  expect(await page.evaluate(key => localStorage.getItem(key), fixtureAccountKey('otakuroom-custom-sources-v1'))).toBe(JSON.stringify([sourceName]))
   expect(await purchases(page)).toBe(0)
 })
 
@@ -887,11 +892,24 @@ for (const change of ['account', 'policy', 'catalog']) {
     await serveCatalog(page, body)
     await page.setViewportSize(phone)
     await page.goto('/search')
+    await waitForFixtureOwner(page)
     const query = albumQuery(page)
     await query.fill('Volume')
     const link = page.getByRole('link', { name: /^Volume 20 / })
+    async function searchHint() {
+      try {
+        return await page.evaluate(async () => {
+          const { personalScope, personalViewMatches } = await import('/src/account/personalScope.ts' as string) as typeof import('../../src/account/personalScope')
+          const { viewRevision, viewState } = await import('/src/app/navigation.ts' as string) as typeof import('../../src/app/navigation')
+          const saved = viewState().gallery
+          return { confirmed: !!personalScope.value, revision: history.state?.viewRevision === viewRevision.value,
+            rawDraft: history.state?.gallery?.name === 'Volume', owner: personalViewMatches(saved?.viewOwner), query: saved?.name === 'Volume' }
+        })
+      } catch { return { unavailable: true } }
+    }
     await link.evaluate(el => el.scrollIntoView({ block: 'center' }))
     const before = await link.boundingBox()
+    const beforeHint = change === 'account' ? await searchHint() : undefined
     await clickInPlace(page, link)
     await expect(page.locator('.scene-grid')).toBeVisible()
     // Chromium may update navigator before dispatching its window event.
@@ -901,7 +919,10 @@ for (const change of ['account', 'policy', 'catalog']) {
     await page.waitForFunction(() => !navigator.onLine)
     await page.goBack()
     await expect(page.locator('.offline-list')).toContainText('Offline. Showing the last loaded list.')
-    await expect(query).toHaveValue('Volume')
+    if (change === 'account') {
+      const afterHint = await searchHint()
+      await expect(query, JSON.stringify({ beforeHint, afterHint })).toHaveValue('Volume')
+    } else await expect(query).toHaveValue('Volume')
     await expect(link).toBeFocused()
     expect(Math.abs((await link.boundingBox())!.y - before!.y)).toBeLessThanOrEqual(2)
     await page.evaluate(reason => Reflect.get(window, 'invalidate')(reason), change)

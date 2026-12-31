@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { accountRevision } from '../account/browser'
+import { personalScope } from '../account/personalScope'
 import { socialShareLinks } from '../app/links'
 import { previewSourceNames, sourceCatalogRevision } from '../app/runtime'
 import type { PublicationSource, PublicAlbum } from '../catalog/publications'
@@ -56,6 +57,7 @@ function close() {
   sharing.value = false
 }
 watch([accountRevision, sourceCatalogRevision], close, { flush: 'sync' })
+watch(personalScope, () => { close(); target.value = undefined }, { flush: 'sync' })
 watch(links, value => { if (!value) close() })
 
 function open(item: AlbumEntry, anchor: HTMLButtonElement) {
@@ -68,7 +70,7 @@ defineExpose({ open, watchlist: actions, selectSource })
 function change() {
   const selected = menu.value
   const next = choice.value
-  if (!selected || !next || !links.value || !selected.anchor.isConnected ||
+  if (!personalScope.value || !selected || !next || !links.value || !selected.anchor.isConnected ||
       actions.value?.busy || next.action === 'conflict') return
   target.value = { ...selected.item, place: selected.anchor.dataset.place }
   close()
@@ -128,7 +130,7 @@ async function afterEdit(edit: FavoriteEdit) {
         <Icon name="share" :size="21" />{{ words.share }}
       </button>
       <p v-if="choice.action === 'conflict'" role="status">{{ labels.conflict }}</p>
-      <button v-else type="button" class="button" :aria-disabled="!!actions?.busy"
+      <button v-else type="button" class="button" :aria-disabled="!personalScope || !!actions?.busy"
               :aria-haspopup="choice.action === 'update' ? 'dialog' : undefined"
               :data-intent="'follow:' + choice.action + ':' + menu.entry.path" @click="change">
         <Icon :name="choice.action === 'remove' ? 'starFill' : 'star'" :size="21" />

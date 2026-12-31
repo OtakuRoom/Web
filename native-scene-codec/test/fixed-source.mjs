@@ -143,14 +143,17 @@ export async function verifyFixedSource({context,base,client,fixture,sourceName,
   })
 
   const scene='/album/view/'+albumCid+'/scene/test-scene?source='
-  await page.addInitScript(({scene,sourceName,outside})=>{
-    if (localStorage.getItem('otakuroom-history')) return
-    localStorage.setItem('otakuroom-custom-sources-v1',JSON.stringify([outside]))
+  // These records belong to the existing synthetic account, not legacy browser-wide data.
+  const personalKey=base=>base+':scope-v1:'+JSON.stringify(['account','local-user'])
+  const historyKey=personalKey('otakuroom-history'), customKey=personalKey('otakuroom-custom-sources-v1')
+  await page.addInitScript(({scene,sourceName,outside,historyKey,customKey})=>{
+    if (localStorage.getItem(historyKey)) return
+    localStorage.setItem(customKey,JSON.stringify([outside]))
     localStorage.setItem('otakuroom-last-read-v1:"local-user"',JSON.stringify({title:'Foreign progress',path:scene+outside}))
-    localStorage.setItem('otakuroom-history',JSON.stringify([
+    localStorage.setItem(historyKey,JSON.stringify([
       {title:'Allowed history',path:scene+sourceName},{title:'Foreign history',path:scene+outside},
     ]))
-  },{scene,sourceName,outside})
+  },{scene,sourceName,outside,historyKey,customKey})
   await page.goto(base+'/history')
   const accountButton=page.getByRole('button',{name:'Account',exact:true})
   await accountButton.click()
@@ -174,10 +177,10 @@ export async function verifyFixedSource({context,base,client,fixture,sourceName,
   await confirmation.getByRole('button',{name:'Clear all'}).click()
   await page.getByRole('button',{name:'Undo',exact:true}).waitFor()
   assert.equal(await clear.count(),0)
-  assert.deepEqual(await page.evaluate(()=>[
-    ...JSON.parse(localStorage.getItem('otakuroom-history')).map(item=>item.title),
+  assert.deepEqual(await page.evaluate(historyKey=>[
+    ...JSON.parse(localStorage.getItem(historyKey)).map(item=>item.title),
     JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"local-user"'))?.title,
-  ]),['Foreign history','Foreign progress'])
+  ],historyKey),['Foreign history','Foreign progress'])
   await page.goto(base+scene+outside)
   await page.getByText('This link is outside the sources available on this site.').waitFor()
   assert.deepEqual(reads,[],'foreign history or link reached publication I/O')

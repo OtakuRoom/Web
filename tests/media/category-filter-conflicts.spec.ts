@@ -2,12 +2,13 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { catalogModule, serveCatalog } from './catalog-fixture'
 import { purchases } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 const button = (owner: Page | Locator, name: string) => owner.getByRole('button', { name, exact: true })
 const title = (panel: Locator) => panel.getByRole('textbox', { name: '名称', exact: true })
 const minimum = (panel: Locator) => panel.getByRole('spinbutton', { name: '最少场景数' })
 const albums = (page: Page) => page.locator('.album-grid').getByRole('link')
-const normalKey = 'otakuroom-presets-v1:normal'
+const normalKey = fixtureAccountKey('otakuroom-presets-v1:normal')
 const saved = (page: Page) => page.evaluate(key => localStorage.getItem(key), normalKey)
 
 async function openManga(page: Page) {
@@ -93,7 +94,8 @@ test('category controls survive subscription changes without broadening a missin
   // Only subscriptions make these two publishers part of the signed catalog.
   const [selected, added] = names.slice(4, 6)
   await page.goto('/tests/media/fixtures/red.png')
-  await page.evaluate(name => localStorage.setItem('otakuroom-custom-sources-v1', JSON.stringify([name])), selected)
+  await page.evaluate(({ key, name }) => localStorage.setItem(key, JSON.stringify([name])),
+    { key: fixtureAccountKey('otakuroom-custom-sources-v1'), name: selected })
   await page.goto('/categories/manga')
   await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
   await createAndEnable(await openPanel(page), '选集', 2)

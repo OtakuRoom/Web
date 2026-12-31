@@ -4,6 +4,7 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { holdVisit } from './visit-lock'
 import { expectAccountWithoutResume, openReaderHistory, albumPath, fixtureCid, fixtureModule, purchases, scenePath, sourceName } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 const key = 'otakuroom-last-read-v1:"test-user"'
 const signer = CID.parse(sourceName, base36).toString()
@@ -686,7 +687,7 @@ for (const undo of [false, true]) {
     await peer.locator('[data-intent=clear-history]').click()
     await peer.locator('[data-intent=confirm-history]').click()
     await expect.poll(() => progress(page)).toBeNull()
-    const history = () => page.evaluate(() => localStorage.getItem('otakuroom-history'))
+    const history = () => page.evaluate(key => localStorage.getItem(key), fixtureAccountKey('otakuroom-history'))
     expect(await history()).toBeNull()
     if (undo) {
       await peer.locator('[data-intent=undo-history]').click()
@@ -702,7 +703,7 @@ for (const undo of [false, true]) {
     await page.keyboard.press('Escape')
     await expect.poll(grant).toBe('displayed')
     await expect.poll(async () => (await center(page))?.page).toBe('1')
-    const settled = () => page.evaluate(() => navigator.locks.request('otakuroom-history', () => {}))
+    const settled = () => page.evaluate(key => navigator.locks.request(key, () => {}), fixtureAccountKey('otakuroom-history'))
     await settled()
     expect.soft(await progress(page)).toEqual(latest)
 
@@ -875,10 +876,10 @@ for (const undo of [false, true]) {
     await expect.poll(async () => (await center(page))?.page).toBe('1')
     await page.locator('.scene-reader').press('End')
     await expect(image(page, 3)).toBeInViewport()
-    await page.evaluate(async () => {
+    await page.evaluate(async key => {
       for (let n = 0; n < 5; n++) await new Promise(requestAnimationFrame)
-      await navigator.locks.request('otakuroom-history', () => {})
-    })
+      await navigator.locks.request(key, () => {})
+    }, fixtureAccountKey('otakuroom-history'))
     expect(await progress(page)).toEqual(saved)
     expect(ledger).toEqual(['buy_scene', 'buy_scene'])
   })

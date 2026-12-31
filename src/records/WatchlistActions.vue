@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, shallowRef, watch, watchEffect } from 'vue'
 import { accountRevision } from '../account/browser'
+import { personalScope } from '../account/personalScope'
 import { sourceCatalogRevision } from '../app/runtime'
 import { languageTag, t } from '../locales'
 import { abortScope, waitFor } from '../network/abort-scope'
@@ -58,7 +59,7 @@ async function dismiss() {
 }
 // A newer signed head suspends access before the catalog revision can change.
 // Discard the confirmation and abort any edit even if the same sources return.
-watch([accountRevision, () => sourceCatalogRevision.value, waiting], stop, { flush: 'sync' })
+watch([accountRevision, personalScope, () => sourceCatalogRevision.value, waiting], stop, { flush: 'sync' })
 watch(() => props.current?.(), valid => {
   if (valid !== false) return
   const updating = notice.value?.message === 'checking' || notice.value?.updating
@@ -88,14 +89,14 @@ function choose(next: FollowChoice, entry: FavoriteEntry, signedPath: string) {
 }
 
 function confirm(before: FavoriteEntry, offer: EditionOffer, button?: HTMLButtonElement) {
-  if (busy.value || waiting.value || props.current?.() === false) return
+  if (!personalScope.value || busy.value || waiting.value || props.current?.() === false) return
   trigger = button
   notice.value = undefined
   confirmation.value = { before, ...offer }
 }
 
 async function apply(edit: Change, button?: HTMLButtonElement) {
-  if (busy.value || waiting.value || props.current?.() === false || !currentEdit(edit)) return
+  if (!personalScope.value || busy.value || waiting.value || props.current?.() === false || !currentEdit(edit)) return
   if (button) trigger = button
   confirmation.value = undefined
   notice.value = undefined

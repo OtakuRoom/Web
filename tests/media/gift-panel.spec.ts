@@ -18,6 +18,7 @@ async function prepare(page: Page, gift?: GiftFixture, start = '/history', viaAc
     contentType: 'text/javascript',
     body: `
       import { accountState } from '/src/account/browser.ts'
+      import { setPersonalScope } from '/src/account/personalScope.ts'
       import { shallowRef } from '/node_modules/.vite/deps/vue.js'
       const gift = ${JSON.stringify(gift ?? {official:[]})}
       let official = gift.official
@@ -37,8 +38,15 @@ async function prepare(page: Page, gift?: GiftFixture, start = '/history', viaAc
       window.addEventListener('fixture-ambiguous-gift', () => { official=[...official,gift.secondary];currentPolicy.value=policy();sourceCatalogRevision.value++ })
       export function initializeConfiguredAccount() {
         accountState.value = { status: 'signed-in', userId: 'fixture-reader' }
-        window.addEventListener('fixture-sign-out', () => { accountState.value = { status: 'signed-out' } })
-        window.addEventListener('fixture-account-change', () => { accountState.value = { status: 'signed-in', userId:'fixture-replacement' } })
+        setPersonalScope('account', 'fixture-reader')
+        window.addEventListener('fixture-sign-out', () => {
+          accountState.value = { status: 'signed-out' }
+          setPersonalScope('anonymous')
+        })
+        window.addEventListener('fixture-account-change', () => {
+          accountState.value = { status: 'signed-in', userId:'fixture-replacement' }
+          setPersonalScope('account', 'fixture-replacement')
+        })
       }
       export const isProductionReading=()=>true, isPublicMetadataOnly=()=>false, canReadScenes=()=>true
       export const previewSourceNames=(group='all')=>currentPolicy.value && ['all','official'].includes(group)?official:[]

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
+import { personalScope } from '../account/personalScope'
 import { t } from '../locales'
 import Icon from '../ui/Icon.vue'
 import { followChoice } from './edition'
@@ -29,7 +30,7 @@ const binding = computed(() => {
 })
 
 function change() {
-  if (actions.value?.busy || waiting.value || !inScope(props.entry.path)) return
+  if (!personalScope.value || actions.value?.busy || waiting.value || !inScope(props.entry.path)) return
   const next = choice.value
   if (trigger.value && next.action !== 'conflict') emit('select', trigger.value)
   actions.value?.choose(next, props.entry, props.signedPath)
@@ -43,7 +44,7 @@ async function restoreFocus() {
 <template>
   <button ref="trigger" type="button" class="bookmark" :data-intent="'follow:' + choice.action + ':' + binding" :class="compact ? 'icon-button' : 'button tonal'"
           :aria-pressed="choice.action === 'remove'" :aria-haspopup="choice.action === 'update' ? 'dialog' : undefined" :aria-label="label" :title="label"
-          :aria-disabled="waiting || !!actions?.busy || choice.action === 'conflict'" @click="change">
+          :aria-disabled="!personalScope || waiting || !!actions?.busy || choice.action === 'conflict'" @click="change">
     <Icon :name="choice.action === 'conflict' ? 'alert' : choice.action === 'remove' ? 'starFill' : 'star'" :size="compact ? 23 : 20" />
     <span v-if="!compact">{{ label }}</span>
   </button>

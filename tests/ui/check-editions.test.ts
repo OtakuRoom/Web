@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { accountRevision } from '../../src/account/browser'
+import { retirePersonalScope, setPersonalScope } from '../../src/account/personalScope'
 import { loadSource, loadSourceNames, pendingPolicy, previewSourceNames, sourceCatalogRevision, type SourceView } from '../../src/app/runtime'
 import { forgetPublication, readPublication, rememberArtwork, saveDirectory, takeDirectory } from '../../src/catalog/snapshots'
 import { recordPreview } from '../../src/records/artwork'
@@ -47,6 +48,7 @@ let state: ReturnType<typeof useEditionCheck>
 const online = ref(true)
 beforeEach(async () => {
   vi.resetAllMocks()
+  setPersonalScope('account', 'a')
   favoritesUnavailable.value = pendingPolicy.value = false
   online.value = true
   favorites.value = [a.saved, b.saved, c.saved]
@@ -58,12 +60,16 @@ beforeEach(async () => {
   await state.check()
   expect(state.updates.value.size).toBe(3)
 })
-afterEach(() => { scope.stop(); vi.unstubAllGlobals() })
+afterEach(() => { scope.stop(); retirePersonalScope(); vi.unstubAllGlobals() })
 
 for (const action of ['remove', 'replace']) {
   it('retains independent offers across the storage refresh and ' + action, async () => {
+    const key = 'otakuroom-favorites:scope-v1:["account","a"]'
     let disk = JSON.stringify(favorites.value)
-    vi.stubGlobal('localStorage', { getItem: () => disk, setItem: (_: string, value: string) => { disk = value } })
+    vi.stubGlobal('localStorage', {
+      getItem: (name: string) => name === key ? disk : null,
+      setItem: (name: string, value: string) => { expect(name).toBe(key); disk = value },
+    })
     const before = state.updates.value.get(b.saved.path)
     const after = action === 'replace' ? a.next : undefined
     if (after) expect(await verifyEdition(a.saved, state.updates.value.get(a.saved.path)!, new AbortController().signal)).toBe(true)
@@ -130,7 +136,7 @@ it('never reports all current after an unchecked addition or a changed list duri
 
 it('clears all offers on a policy, account, connectivity, storage or page lifetime change', async () => {
   for (const change of [
-    () => { sourceCatalogRevision.value++ }, () => { accountRevision.value++ },
+    () => { sourceCatalogRevision.value++ }, () => { retirePersonalScope(); accountRevision.value++; setPersonalScope('account', 'a') },
     () => { pendingPolicy.value = true }, () => { favoritesUnavailable.value = true }, () => { online.value = false },
   ]) {
     change()

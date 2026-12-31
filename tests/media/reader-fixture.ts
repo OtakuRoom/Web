@@ -10,6 +10,7 @@ export const fixtureSigner = CID.parse(source, base36).toString()
 export const fixtureModule=`
 import {readingEdition} from '/src/catalog/identity.ts'
 import {accountSession,installAccountAdapter} from '/src/account/browser.ts'
+import {configurePersonalAccount} from '/src/account/browser.ts'
 import {UserAccountClient} from '/src/network/user-account.ts'
 import {user} from '/src/content/schema/user.static.js'
 const name='${source}'
@@ -19,6 +20,7 @@ const scenes=[{identity:'one',bookmark:'Scene one',ipfsHash:'scene-one',version:
 const image=async()=>await (await fetch('/tests/media/fixtures/red.png')).blob()
 let started
 export function initializeConfiguredAccount(){return started??=(async()=>{
+  configurePersonalAccount(true)
   const req=user.UserServerRequest,res=user.UserServerResponse
   const response=body=>res.encode(body).finish()
   const count=name=>localStorage.setItem(name,String(Number(localStorage.getItem(name)??0)+1))

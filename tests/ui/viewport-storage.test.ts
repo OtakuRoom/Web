@@ -8,6 +8,8 @@ const other = 'k51qzi5uqu5diawzktwy3wpi6urg11uya4ykceva88yde9j44fzcalo4nspjga'
 const [album, scene, publication] = await Promise.all([1, 2, 3].map(async n =>
   CID.createV1(0x55, await sha256.digest(Uint8Array.of(n))).toString()))
 const key = 'otakuroom-last-read-v1:"a"'
+const historyKey = 'otakuroom-history:scope-v1:["account","a"]'
+const exitKey = 'otakuroom-reader-exit-v1:scope-v1:["account","a"]'
 const entry = { path: '/album/view/' + album + '/scene/one?source=' + source, title: 'One' }
 const second = { path: entry.path.replace('one?', 'two?'), title: 'Two' }
 const elsewhere = { path: entry.path.replace(source, other), title: 'Elsewhere' }
@@ -19,6 +21,8 @@ const visit = { binding, hint, current: () => true }
 
 async function tab() {
   vi.resetModules()
+  const { setPersonalScope } = await import('../../src/account/personalScope')
+  setPersonalScope('account', 'a')
   return import('../../src/records/storage')
 }
 
@@ -256,7 +260,7 @@ it('checks ownership and policy at the lock and coalesces rapid pending updates 
   expect(saved().viewport.hint).toEqual(hint)
   current = true
   for (let n = 1; n <= 100; n++) patch.update({ ...next, x: n / 100 })
-  expect(locks.request.mock.calls.map(([key]) => key)).toEqual(Array(4).fill('otakuroom-history'))
+  expect(locks.request.mock.calls.map(([key]) => key)).toEqual(Array(4).fill(historyKey))
   await locks.release()
   expect(setItem).toHaveBeenCalledTimes(2)
   expect(saved().viewport.hint).toEqual({ ...next, x: 1 })
@@ -291,7 +295,7 @@ it.each([true, false])('checks the visit removed in another tab before first pro
   const { records, disk } = await setup()
   const peer = await tab()
   const locks = delayLocks()
-  disk.set('otakuroom-history', JSON.stringify([entry, elsewhere]))
+  disk.set(historyKey, JSON.stringify([entry, elsewhere]))
   const remove = peer.prepareRemoval('a', path => path === (same ? entry : elsewhere).path)
   const result = remove(() => true)
   // The first frame is visible before removal completes. Neither tab has a progress row yet.
@@ -299,7 +303,7 @@ it.each([true, false])('checks the visit removed in another tab before first pro
   await locks.release()
   expect(await result).toBe('done')
   expect(disk.has(key)).toBe(false)
-  expect(JSON.parse(disk.get('otakuroom-history')!)).toEqual([same ? elsewhere : entry])
+  expect(JSON.parse(disk.get(historyKey)!)).toEqual([same ? elsewhere : entry])
   await locks.release()
   patch.update(next)
   await locks.release()
@@ -364,8 +368,8 @@ it('protects a signed bookmark for a different scene and a first navigation stil
   records.remember(entry)
   const start = records.beginLastRead('a', entry.path)
   await locks.release()
-  expect(JSON.parse(disk.get('otakuroom-history')!)).toEqual([entry])
-  disk.delete('otakuroom-history')
+  expect(JSON.parse(disk.get(historyKey)!)).toEqual([entry])
+  disk.delete(historyKey)
   expect(records.rememberLastRead('a', entry, edition, { ...visit, unchanged: start })).toBeUndefined()
   expect(locks.request).toHaveBeenCalledTimes(1)
   expect(disk.has(key)).toBe(false)
@@ -468,7 +472,7 @@ it('drops only the removed memory-only visit on a peer history event, even if Un
   const events = new EventTarget()
   vi.stubGlobal('window', events)
   records.restoreLibrary(new AbortController().signal)
-  const history = 'otakuroom-history'
+  const history = historyKey
   const all = JSON.stringify([entry, elsewhere])
   disk.set(history, all)
   const full = () => { throw new DOMException('Quota', 'QuotaExceededError') }
@@ -494,7 +498,7 @@ it('does not recover an erased scene on a fresh navigation before the peer event
   records.remember(second)
   records.rememberLastRead('a', second, edition, visit)
   expect(records.readViewportVisit('a', entry.path, edition, binding)?.hint).toEqual(hint)
-  disk.set('otakuroom-history', JSON.stringify([second]))
+  disk.set(historyKey, JSON.stringify([second]))
   records.remember(entry)
   expect(records.readViewportVisit('a', entry.path, edition, binding)).toBeUndefined()
   expect(records.readViewportVisit('a', second.path, edition, binding)?.hint).toEqual(hint)
@@ -506,8 +510,8 @@ it('a tab exit can only refine its stored visit while the history lock is pendin
   const first = saved()
   const locks = delayLocks()
   let raw: string | null = null
-  const store = vi.fn((_key: string, value: string) => { raw = value })
-  vi.stubGlobal('sessionStorage', { getItem: () => raw, setItem: store })
+  const store = vi.fn((name: string, value: string) => { expect(name).toBe(exitKey); raw = value })
+  vi.stubGlobal('sessionStorage', { getItem: (name: string) => name === exitKey ? raw : null, setItem: store })
   const frame = { ...hint, video: { time: 17, rate: 1.5 } }
   patch.update({ ...frame, video: { ...frame.video, muted: true, volume: .25 }, path: 'private' } as ViewportHint, 'exit')
   expect(store).toHaveBeenCalledOnce()
@@ -543,7 +547,8 @@ it('does not start a fresh history lock while freezing a tab with a valid exit s
   const locks = delayLocks()
   let raw: string | null = null
   vi.stubGlobal('sessionStorage', {
-    getItem: () => raw, setItem: (_key: string, value: string) => { raw = value },
+    getItem: (name: string) => name === exitKey ? raw : null,
+    setItem: (name: string, value: string) => { expect(name).toBe(exitKey); raw = value },
   })
   patch.update(next, 'freeze')
   expect(locks.request).not.toHaveBeenCalled()

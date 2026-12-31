@@ -5,6 +5,7 @@ import { sha256 } from 'multiformats/hashes/sha2'
 import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, purchases, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
 import { swipeReader } from './reader-touch'
 import { holdVisit } from './visit-lock'
+import { fixtureAccountKey } from './personal-fixture'
 
 async function historyFromReader(page: Page) {
   await page.locator('.reader-options').click()
@@ -140,7 +141,7 @@ for (const delay of ['visible sample', 'history write'] as const) {
       expect(geometry.visible).toBe(true)
       if (!lock) expect(geometry.queuedFrame).toBeGreaterThan(0)
       expect(await stored()).toBe('one')
-      const waiting = await page.evaluate(async () => (await navigator.locks.query()).pending?.some(item => item.name === 'otakuroom-history'))
+      const waiting = await page.evaluate(async key => (await navigator.locks.query()).pending?.some(item => item.name === key), fixtureAccountKey('otakuroom-history'))
       expect(waiting).toBe(!!lock)
       timeline.push({ before: 'scene change', ...geometry, lockQueued: waiting, diskAction: await stored() })
       releaseAccount = await holdAccount(page)
@@ -579,7 +580,7 @@ test('compact scene actions retain precise favorites, App links and unobstructed
   await expect(app).toHaveAttribute('href','https://go.otakuroom.net/album/view/'+albumCid+'?scene=one')
   await save.click()
   await expect(remove).toHaveAttribute('aria-pressed','true')
-  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('otakuroom-favorites')!))).toEqual([{path:scene,title:'Test album · Scene one'}])
+  expect(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)!),fixtureAccountKey('otakuroom-favorites'))).toEqual([{path:scene,title:'Test album · Scene one'}])
   expect(await count()).toBe(0)
   await page.keyboard.press('Escape')
   await confirmScene(page,0)
@@ -620,7 +621,7 @@ test('compact scene actions retain precise favorites, App links and unobstructed
   await options.click()
   await remove.click()
   await expect(save).toHaveAttribute('aria-pressed','false')
-  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('otakuroom-favorites')!))).toEqual([])
+  expect(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)!),fixtureAccountKey('otakuroom-favorites'))).toEqual([])
   await save.press('Enter')
   await expect(remove).toHaveAttribute('aria-pressed','true')
   await page.keyboard.press('Escape')

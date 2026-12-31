@@ -1,5 +1,6 @@
 import { computed, shallowRef, watch, type Ref } from 'vue'
 import { accountRevision } from '../account/browser'
+import { personalScope } from '../account/personalScope'
 import { viewRevision } from '../app/navigation'
 import { currentPolicy, isProductionReading, previewSourceNames, type SourceView } from '../app/runtime'
 import type { PublicationSource } from '../catalog/publications'
@@ -14,10 +15,10 @@ const remembered = new Map<CategoryKey, GalleryQuery>()
 export const galleryScope = computed(() => fixedSources.value ? [...fixedSources.value].sort().join(',') : '')
 // Keep the reader's criteria across subscription changes. Recheck
 // those against the current directory before displaying any matches.
-watch([accountRevision, fixedSources, viewRevision], () => remembered.clear(), { flush: 'sync' })
+watch([accountRevision, personalScope, fixedSources, viewRevision], () => remembered.clear(), { flush: 'sync' })
 
 export function rememberCategory(key: CategoryKey, query: GalleryQuery) {
-  remembered.set(key, query)
+  if (personalScope.value) remembered.set(key, query)
 }
 
 export function categoryState(key: CategoryKey) {
@@ -93,6 +94,9 @@ export function publishedFilters(views: SourceView[], key: CategoryKey, book: Pr
 
 export function useCategoryFilters(key: CategoryKey | undefined, views: Ref<SourceView[]>, query: Ref<GalleryQuery>) {
   const book = shallowRef<PresetRead>({ items: [], enabled: {} })
+  watch(personalScope, (_, previous) => {
+    if (previous && query.value.preset) query.value = { ...query.value, preset: undefined }
+  }, { flush: 'sync' })
   function read() { book.value = readPresets(fixedSources.value) }
   if (key) watch(fixedSources, (fixed, _, cleanup) => {
     read()

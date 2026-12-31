@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { catalogModule, serveCatalog, sourcePath } from './catalog-fixture'
 import { fixtureCid, purchases, sourceName } from './reader-actions'
 import { fixtureSigner } from './reader-fixture'
+import { fixtureAccountKey } from './personal-fixture'
 
 const phone = { width: 390, height: 844 }
 const desktop = { width: 1440, height: 900 }
@@ -17,10 +18,11 @@ function favorite(index: number) {
 }
 
 async function records(page: Page, favorites: (number | string)[], visits: string[]) {
-  await page.addInitScript(({ followed, visits }) => {
-    localStorage.setItem('otakuroom-favorites', JSON.stringify(followed))
-    localStorage.setItem('otakuroom-history', JSON.stringify(visits.map(path => ({ path, title: 'Saved title' }))))
-  }, { followed: favorites.map(entry => typeof entry === 'number' ? favorite(entry) : { path: entry, title: 'Saved title' }), visits })
+  await page.addInitScript(({ followed, visits, favoriteKey, historyKey }) => {
+    localStorage.setItem(favoriteKey, JSON.stringify(followed))
+    localStorage.setItem(historyKey, JSON.stringify(visits.map(path => ({ path, title: 'Saved title' }))))
+  }, { followed: favorites.map(entry => typeof entry === 'number' ? favorite(entry) : { path: entry, title: 'Saved title' }), visits,
+    favoriteKey: fixtureAccountKey('otakuroom-favorites'), historyKey: fixtureAccountKey('otakuroom-history') })
 }
 
 test.afterEach(async ({ page }) => {
@@ -74,10 +76,10 @@ test('a single followed album stays isolated through search, sorting and removin
   await expect(page).toHaveURL(sourcePath + '?section=history')
   await expect(grid).toHaveText(['画集 4'])
   await expect(page.locator('.shuffle')).toHaveCount(0)
-  await page.evaluate(() => {
-    localStorage.removeItem('otakuroom-history')
-    dispatchEvent(new StorageEvent('storage', { key: 'otakuroom-history', storageArea: localStorage }))
-  })
+  await page.evaluate(key => {
+    localStorage.removeItem(key)
+    dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }))
+  }, fixtureAccountKey('otakuroom-history'))
   await expect(grid).toHaveCount(0)
   await expect(heading.locator('h2')).toHaveText('历史记录')
   await expect(page.getByText('暂无相册')).toBeVisible()
@@ -129,11 +131,10 @@ test('an already loaded match appears if a record change empties the current lis
   await page.evaluate(() => Reflect.get(window, 'finishRead')())
   await expect(page.locator('.catalog-new-results')).toBeVisible()
   await expect(titles(page)).toHaveText(['画集 0'])
-  await page.evaluate(row => {
-    const key = 'otakuroom-favorites'
+  await page.evaluate(({ row, key }) => {
     localStorage.setItem(key, JSON.stringify([row]))
     dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }))
-  }, favorite(9))
+  }, { row: favorite(9), key: fixtureAccountKey('otakuroom-favorites') })
   await expect(titles(page)).toHaveText(['画集 9'])
   await expect(page.locator('.catalog-new-results')).toHaveCount(0)
 })

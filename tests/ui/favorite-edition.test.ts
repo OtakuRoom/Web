@@ -1,9 +1,10 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { loadSource, loadSourceNames, sourceCatalogRevision, type SourceView } from '../../src/app/runtime'
 import { favoriteEntry, galleryWatchlist, inspectEdition, verifyEdition } from '../../src/records/edition'
 import { favoriteSource, favorites } from '../../src/records/storage'
+import { retirePersonalScope, setPersonalScope } from '../../src/account/personalScope'
 
 vi.mock('../../src/app/runtime', () => ({
   loadSource:vi.fn(), loadSourceNames:vi.fn(), sourceCatalogRevision:{value:0},
@@ -23,7 +24,8 @@ const view: SourceView = {
   albums:[album], partial:false,
 }
 
-afterEach(() => { favorites.value=[]; vi.resetAllMocks(); sourceCatalogRevision.value=0 })
+beforeEach(() => setPersonalScope('account', 'a'))
+afterEach(() => { retirePersonalScope(); favorites.value=[]; vi.resetAllMocks(); sourceCatalogRevision.value=0 })
 
 it('checks only album favorites with a single source, valid CID and complete edition metadata',()=>{
   expect(favoriteSource(before)).toBe(sourceName)

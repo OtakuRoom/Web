@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { holdAccount, purchases } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 async function subscriptions(page: Page) {
   const catalog = await prepareCatalog(page)
@@ -58,14 +59,14 @@ test('editing a subscription rechecks only added names and drops even permitted 
 // Apply the latest stored list through the same synchronization used by
 // cross-tab storage events, without requiring a second network client.
 async function synchronize(page: Page, subscriptions: string[]) {
-  return page.evaluate(async names => {
+  return page.evaluate(async ({ key, names }) => {
     const { refreshSubscriptions } = await import('/src/catalog/subscriptions.ts' as string)
     const { sourceCatalogRevision } = await import('/src/app/runtime.ts' as string)
     const before = sourceCatalogRevision.value
-    localStorage.setItem('otakuroom-custom-sources-v1', JSON.stringify(names))
+    localStorage.setItem(key, JSON.stringify(names))
     refreshSubscriptions()
     return sourceCatalogRevision.value - before
-  }, subscriptions)
+  }, { key: fixtureAccountKey('otakuroom-custom-sources-v1'), names: subscriptions })
 }
 
 test('a removed recommendation stays allowed but resubscribing must resolve it again', async ({ page }) => {

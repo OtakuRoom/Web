@@ -6,13 +6,16 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { create } from 'multiformats/hashes/digest'
 import { p2p } from '../../src/content/schema/user.static.js'
+import { personalScope, personalStorageKey, retirePersonalScope, setPersonalScope } from '../../src/account/personalScope'
 import { catalogAllowsStoredPath, decodeSourcePolicy } from '../../src/catalog/policy'
 import {
   addSource, addSources, buildCatalog, canSubscribe, configureSite, customSources, fixedSources, moveSource, orderableSources,
   removeSources, setSubscription,
 } from '../../src/catalog/subscriptions'
 
-const key = 'otakuroom-custom-sources-v1'
+const legacyKey = 'otakuroom-custom-sources-v1'
+const key = personalStorageKey(legacyKey, { kind: 'anonymous', key: '' })
+const currentKey = () => personalStorageKey(legacyKey, personalScope.value!)
 const id = (n: number) => CID.createV1(0x72, create(0x12, new Uint8Array(32).fill(n))).toString(base36)
 const [a, b, c, d] = [1, 2, 3, 4].map(id)
 const alias = (name: string) => '/ipns/' + peerIdFromString(name).toString()
@@ -35,6 +38,9 @@ function browser() {
     return edit()
   })
   vi.stubGlobal('navigator', { locks: { request } })
+  configureSite({ sources: [a] })
+  retirePersonalScope()
+  setPersonalScope('anonymous')
   function notify(changed: string | null = key, area: object = storage) {
     tab.dispatchEvent(Object.assign(new Event('storage'), { key: changed, storageArea: area, newValue: null }))
   }
@@ -42,10 +48,61 @@ function browser() {
 }
 afterEach(() => {
   configureSite({ sources: [a] })
+  retirePersonalScope()
   vi.unstubAllGlobals()
 })
 
 describe('source preferences and signed catalog', () => {
+  it('separates anonymous and account sources, including writes queued before an account change', async () => {
+    const { values, storage, notify } = browser()
+    const signed = policy({ official: [d] })
+    values.set(legacyKey, JSON.stringify([c]))
+    configureSite({})
+    expect(customSources.value).toEqual([])
+    expect(await addSource(c, signed, 'Unknown')).toBe('added')
+
+    retirePersonalScope()
+    expect(customSources.value).toEqual([])
+    expect(await addSource(b, signed, 'Unknown')).toBe('blocked')
+    setPersonalScope('account', 'A')
+    const aKey = currentKey()
+    expect(customSources.value).toEqual([])
+    expect(await addSource(a, signed, 'Unknown')).toBe('added')
+    const queued = addSources([a, b], signed, 'Unknown')
+
+    retirePersonalScope()
+    setPersonalScope('account', 'B')
+    const bKey = currentKey()
+    expect(await queued).toEqual([{ input: a, outcome: 'blocked' }, { input: b, outcome: 'blocked' }])
+    expect(customSources.value).toEqual([])
+    expect(await addSource(b, signed, 'Unknown')).toBe('added')
+    expect(buildCatalog(signed, 'Unknown').official).toEqual([d])
+
+    values.set(aKey, JSON.stringify([a, c]))
+    notify(aKey)
+    expect(customSources.value).toEqual([b])
+    values.set(bKey, JSON.stringify([b, c]))
+    notify(bKey)
+    expect(customSources.value).toEqual([b, c])
+
+    retirePersonalScope()
+    setPersonalScope('account', 'A')
+    expect(customSources.value).toEqual([a, c])
+    const stale = addSource(b, signed, 'Unknown')
+    retirePersonalScope()
+    setPersonalScope('account', 'A')
+    expect(await stale).toBe('blocked')
+    expect(customSources.value).toEqual([a, c])
+
+    retirePersonalScope()
+    setPersonalScope('anonymous')
+    expect(customSources.value).toEqual([c])
+    expect(values.get(legacyKey)).toBe(JSON.stringify([c]))
+    expect(storage.getItem).not.toHaveBeenCalledWith(legacyKey)
+    expect(storage.setItem).not.toHaveBeenCalledWith(legacyKey, expect.anything())
+    expect(storage.removeItem).not.toHaveBeenCalledWith(legacyKey)
+  })
+
   it('keeps official and featured membership signed and manages only local additions', async () => {
     const { values } = browser()
     const signed = policy({ official: [a], great: [b, a], blockedAdd: [a] })

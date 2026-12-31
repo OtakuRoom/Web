@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { holdAccount, ordinaryScene, purchases } from './reader-actions'
+import { fixtureAccountKey, fixtureAnonymousKey } from './personal-fixture'
 
 async function sharedAlbum(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -134,6 +135,17 @@ test('explicit ordinary reading through B uses only B after both publishers serv
 
 test('a manifest started before sign-out in another tab cannot choose the publisher on Back', async ({ page, context }) => {
   const { catalog, a, b, path, reads, check, open } = await sharedAlbum(page)
+  // This fixture has two public publishers. Neither account has a private subscription.
+  // Override the generic catalog seed whichever init script runs first.
+  await page.addInitScript(({ accountKey, anonymousKey }) => {
+    localStorage.setItem('otakuroom-language', 'cn')
+    localStorage.setItem(accountKey, '[]')
+    localStorage.setItem(anonymousKey, '[]')
+    localStorage.setItem('catalog-seeded', '1')
+  }, {
+    accountKey: fixtureAccountKey('otakuroom-custom-sources-v1'),
+    anonymousKey: fixtureAnonymousKey('otakuroom-custom-sources-v1'),
+  })
   let release!: () => void
   const blocked = new Promise<void>(resolve => { release = resolve })
   let waiting = false

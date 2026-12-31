@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch, watchSyncEffect, type Ref } from 'vue'
 import { accountRevision } from '../account/browser'
+import { personalScope } from '../account/personalScope'
 import { loadSource, loadSourceNames, pendingPolicy, previewSourceNames, sourceCatalogRevision, type SourceView } from '../app/runtime'
 import { currentPath, forgetPublication, readPublication, rememberArtwork } from '../catalog/snapshots'
 import { abortScope, waitFor } from '../network/abort-scope'
@@ -91,7 +92,7 @@ export function useEditionCheck(online: Ref<boolean>) {
 
   // Observe values only. Mixing shallow refs into this tuple would cancel
   // our own policy refresh when the signed list is republished unchanged.
-  watch([favoritesUnavailable, () => accountRevision.value, () => sourceCatalogRevision.value, waiting,
+  watch([favoritesUnavailable, () => personalScope.value, () => accountRevision.value, () => sourceCatalogRevision.value, waiting,
     () => pendingPolicy.value, online, () => previewSourceNames().join(',')], stop, { flush: 'sync' })
   globalThis.window?.addEventListener('pagehide', stop)
   onScopeDispose(() => {
@@ -100,7 +101,7 @@ export function useEditionCheck(online: Ref<boolean>) {
   })
 
   async function check(retry = false) {
-    if (checking.value || waiting.value || pendingPolicy.value || !online.value || favoritesUnavailable.value) return
+    if (!personalScope.value || checking.value || waiting.value || pendingPolicy.value || !online.value || favoritesUnavailable.value) return
     if (retry && !incomplete.value.size) return
     const wholeList = !retry || checked.value
     if (!retry) stop()

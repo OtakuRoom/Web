@@ -4,8 +4,9 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { prepareCatalog } from './app-catalog'
 import { holdAccount, ordinaryScene, purchases } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
-const key = 'otakuroom-history'
+const key = fixtureAccountKey('otakuroom-history')
 const progress = 'otakuroom-last-read-v1:"test-user"'
 
 async function openHistory(page: Page) {
@@ -113,10 +114,10 @@ test('album history keeps full titles, source and edition boundaries, and exact 
     { title: '场景标题', path: catalog.scene.replace(catalog.cid, version) },
     { title, path: alias },
   ]
-  await page.addInitScript(({ key, visits, favorite }) => {
+  await page.addInitScript(({ key, visits, favorite, favoriteKey }) => {
     localStorage.setItem(key, JSON.stringify(visits))
-    localStorage.setItem('otakuroom-favorites', JSON.stringify([favorite]))
-  }, { key, visits, favorite: { title, path: otherVersion, album: {
+    localStorage.setItem(favoriteKey, JSON.stringify([favorite]))
+  }, { key, visits, favoriteKey: fixtureAccountKey('otakuroom-favorites'), favorite: { title, path: otherVersion, album: {
     signer: CID.parse(catalog.sourceName, base36).toString(), identity: 'edition-0', version: 2,
   } } })
   await page.goto('/history')

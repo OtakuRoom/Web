@@ -14,7 +14,7 @@ import { restoreLibrary } from '../records/storage'
 import Icon from '../ui/Icon.vue'
 import { currentPolicy, initializeConfiguredAccount, isProductionReading, loadSourceNames, sourceCatalogRevision } from './runtime'
 import { activeTab, failedPage, guardIntent, goBack, openPage, pageWait, resetVisits, switchTab, viewRevision } from './navigation'
-import { retainedSubscriptions } from './connection'
+import { retainedPublications, retainedSubscriptions } from './connection'
 import { appearance, rail, railUnsaved } from './preferences'
 import WorkshopTabs from './WorkshopTabs.vue'
 import OpenLink from './OpenLink.vue'
@@ -117,7 +117,11 @@ async function start() {
 }
 
 // Publication evidence spans routes, including links that bypass the gallery.
-watch(sourceCatalogRevision, revision => resetPublications(retainedSubscriptions(revision)), { flush: 'sync' })
+watch(sourceCatalogRevision, revision => {
+  const subscriptions = retainedSubscriptions(revision)
+  const publications = retainedPublications(revision)
+  resetPublications(publications && subscriptions ? new Map([...subscriptions, ...publications]) : publications ?? subscriptions)
+}, { flush: 'sync' })
 watch([accountRevision, fixedSources], () => {
   clearMatches()
   clearSnapshots()

@@ -14,8 +14,10 @@ function fixture() {
   }
   const make = (adapter?: AccountAdapter) => {
     const states: AccountState[] = []
-    const session = new AccountSession({storage,exclusive,newInstallationId:()=> 'local-installation',adapter:()=>adapter,onState:state=>states.push(state)})
-    return {session, states, state:()=>states.at(-1)}
+    const owners: (string | null | undefined)[] = []
+    const session = new AccountSession({storage,exclusive,newInstallationId:()=> 'local-installation',adapter:()=>adapter,
+      onState:state=>states.push(state),onPersonalOwner:owner=>owners.push(owner)})
+    return {session, states, owners, state:()=>states.at(-1)}
   }
   const adapter = () => ({
     peerIdentity: vi.fn(async()=> 'fixture-authenticated-peer'),
@@ -30,6 +32,55 @@ function fixture() {
 }
 
 describe('account identity and authoritative wallet',()=>{
+  it('retires the personal scope while an account switch is queued and ignores ordinary late wallet states', async () => {
+    const { make, adapter } = fixture()
+    const api = adapter()
+    const { session, owners, state } = make(api)
+    await session.start()
+    expect(owners.at(-1)).toBe('user-a')
+    let started!: () => void, release!: (value: { coin: number }) => void
+    const entered = new Promise<void>(resolve => { started = resolve })
+    const held = new Promise<{ coin: number }>(resolve => { release = resolve })
+    api.userDetail.mockImplementationOnce(() => { started(); return held })
+    const refresh = session.syncWallet()
+    await entered
+    const switching = session.signIn(otherId)
+    expect(owners.at(-1)).toBeUndefined()
+    // The normal wallet observer may still render the previously confirmed account.
+    session.invalidateWallet()
+    expect(state()).toMatchObject({ status: 'signed-in', userId: 'user-a' })
+    expect(owners.at(-1)).toBeUndefined()
+    release({ coin: 8 })
+    await refresh
+    await switching
+    expect(owners.filter(owner => owner !== undefined)).toEqual(['user-a', 'user-b'])
+  })
+
+  it('does not publish the intermediate owner when a later identity command is already queued', async () => {
+    const { make, adapter } = fixture()
+    const { session, owners } = make(adapter())
+    await session.start()
+    const switching = session.signIn(otherId)
+    const signingOut = session.signOut()
+    expect(owners.at(-1)).toBeUndefined()
+    await Promise.all([switching, signingOut])
+    expect(owners.filter(owner => owner !== undefined)).toEqual(['user-a', null])
+  })
+
+  it('distinguishes an unverified saved identity in another tab from a confirmed sign-out', async () => {
+    const { make, adapter } = fixture()
+    const first = make(adapter()), second = make(adapter())
+    await first.session.start()
+    await second.session.start()
+    await second.session.signIn(otherId)
+    await first.session.storageChanged()
+    expect(first.state()?.status).toBe('signed-out')
+    expect(first.owners.at(-1)).toBeUndefined()
+    await second.session.signOut()
+    await first.session.storageChanged()
+    expect(first.owners.at(-1)).toBeNull()
+  })
+
   it('only creates once across tabs, restores the exact installation and account, and never puts its private ID into state',async()=>{
     const {make,adapter}=fixture()
     const a=adapter(), b=adapter()

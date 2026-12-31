@@ -4,6 +4,7 @@ import { CID } from 'multiformats/cid'
 import { prepareCatalog } from './app-catalog'
 import { expectAccountWithoutResume, openReaderHistory, albumPath, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath } from './reader-actions'
 import { fixtureSigner } from './reader-fixture'
+import { fixtureAccountKey } from './personal-fixture'
 
 const key = 'otakuroom-last-read-v1:"test-user"'
 
@@ -47,8 +48,8 @@ for (const origin of ['/', '/account', '/history']) {
     await expect(page.locator('[data-place=album-open]')).toHaveText('打开')
     await expect(page.locator('.scene-list [role=status]')).toHaveText('未能匹配原阅读进度，请重新选择场景。')
     await expect(page.locator('.scene-reader, .scene-grid [aria-current]')).toHaveCount(0)
-    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('otakuroom-history') ?? '[]')
-      .map((row: { path: string }) => row.path))).toEqual([catalog.album])
+    await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]')
+      .map((row: { path: string }) => row.path), fixtureAccountKey('otakuroom-history'))).toEqual([catalog.album])
     await page.goBack()
     await expect(page).toHaveURL(entry)
     await expect(resume).toHaveAttribute('href', catalog.scene)
@@ -124,15 +125,15 @@ test('signed resume rechecks the active account after a delayed directory read',
   await release()
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('confirm-scene')).toBeEnabled()
-  await page.evaluate(() => {
+  await page.evaluate(key => {
     sessionStorage.setItem('delayLogin', '1')
-    localStorage.removeItem('otakuroom-history')
-  })
+    localStorage.removeItem(key)
+  }, fixtureAccountKey('otakuroom-history'))
   await reloadEntry(page)
   await page.waitForFunction(() => Reflect.has(window, 'releaseLogin'))
   await expect(page.locator('.album-view.loading-panel [role=status]')).toHaveText('Checking your account and reading progress')
   await expect(page.locator('.scene-reader, [role=alert]')).toHaveCount(0)
-  expect(await page.evaluate(() => localStorage.getItem('otakuroom-history'))).toBeNull()
+  expect(await page.evaluate(key => localStorage.getItem(key), fixtureAccountKey('otakuroom-history'))).toBeNull()
   await page.evaluate(() => {
     sessionStorage.removeItem('delayLogin')
     Reflect.get(window, 'releaseLogin')()

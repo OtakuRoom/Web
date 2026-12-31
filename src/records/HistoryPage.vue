@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import { useRouter } from 'vue-router'
 import { openBrowseRecord } from '../reader/browseIntent'
 import { accountRevision, accountState } from '../account/browser'
+import { personalScope } from '../account/personalScope'
 import { historyAlbumKey, parseShare } from '../app/links'
 import { preserveListFocus } from '../app/navigation'
 import { canReadScenes, pendingPolicy, previewSourceNames, sourceCatalogRevision } from '../app/runtime'
@@ -120,7 +121,7 @@ function reset() {
   confirmation.value = pending.value = outcome.value = undefined
   busy.value = undoing.value = false
 }
-watch([owner, accountRevision, () => sourceCatalogRevision.value], reset, { flush: 'sync' })
+watch([personalScope, owner, accountRevision, () => sourceCatalogRevision.value], reset, { flush: 'sync' })
 watch(waiting, checking => { if (checking) confirmation.value = undefined })
 onBeforeUnmount(reset)
 
@@ -173,7 +174,8 @@ const notice = computed(() => {
       <button v-if="hasRecords && !retry" class="icon-button" :title="labels.clear" :aria-label="labels.clear"
               data-intent="clear-history" aria-haspopup="dialog" :disabled="waiting || busy || connecting" @click="ask()"><Icon name="trash" /></button>
     </RecordTools>
-    <div v-if="waiting || notice" class="row status" role="status">
+    <p v-if="!personalScope" class="status" role="status">{{ labels.scopeUnavailable }}</p>
+    <div v-else-if="waiting || notice" class="row status" role="status">
       <RecordAccess v-if="waiting" :online="online" />
       <span v-else>{{ notice }}</span>
       <button v-if="pending && (!waiting || pendingPolicy)" class="button" data-intent="undo-history" :disabled="waiting || busy"
@@ -182,7 +184,7 @@ const notice = computed(() => {
               @click="reset(); refreshHistory(owner)">{{ t.retry }}</button>
     </div>
     <ResumeLink v-if="showResume" :names="previewSourceNames()" />
-    <div v-if="!groups.length && !showResume && !waiting && !historyUnavailable && !retry" class="empty-state">
+    <div v-if="personalScope && !groups.length && !showResume && !waiting && !historyUnavailable && !retry" class="empty-state">
       <Icon name="history" :size="42" />
       <p>{{ needle ? labels.noResults : hasRecords ? t.empty : labels.emptyHistory }}</p>
     </div>

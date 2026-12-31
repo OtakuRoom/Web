@@ -3,6 +3,7 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { prepareCatalog } from './app-catalog'
 import { holdVisit } from './visit-lock'
+import { fixtureAccountKey } from './personal-fixture'
 
 const purchases = (page: Page) => page.evaluate(() => Number(localStorage.getItem('test-purchases')))
 const position = (page: Page) => page.evaluate(() =>
@@ -224,9 +225,9 @@ test('a late history reorder respects the user scrolling away from the focused c
   await page.goto(catalog.home)
   const popular = page.locator('[data-shelf=popular] a')
   await expect(popular).toHaveCount(12)
-  await popular.evaluateAll(links => localStorage.setItem('otakuroom-history', JSON.stringify(
+  await popular.evaluateAll((links, key) => localStorage.setItem(key, JSON.stringify(
     links.map(link => ({ path: link.getAttribute('href'), title: link.textContent })),
-  )))
+  )), fixtureAccountKey('otakuroom-history'))
   await page.reload()
   const shelf = page.locator('[data-shelf=history]')
   const href = await shelf.locator('a').nth(2).getAttribute('href')

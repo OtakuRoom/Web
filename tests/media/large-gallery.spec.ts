@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { catalogModule, serveCatalog } from './catalog-fixture'
 import { purchases } from './reader-actions'
+import { waitForFixtureOwner } from './personal-fixture'
 
 const directory = {
   name: '小岛',
@@ -15,20 +16,27 @@ const settled = (page: Page) => expect(page.locator('.search-view')).toHaveAttri
 // The directory exceeds one full batch. Hold just its first posted continuation
 // until a newer user action has settled, even on a fast machine.
 async function holdSearch(page: Page, text = '海港') {
-  await page.evaluate(() => {
-    const Native = MessageChannel
-    window.MessageChannel = class extends Native {
-      constructor() {
-        super()
-        window.MessageChannel = Native
-        this.port1.addEventListener('message', event => {
-          event.stopImmediatePropagation()
-          Reflect.set(window, 'resumeSearch', () => this.port1.dispatchEvent(new MessageEvent('message')))
-        }, { once: true })
+  const input = page.getByRole('searchbox')
+  await input.evaluate((field, expected) => {
+    field.addEventListener('input', () => {
+      if (!(field instanceof HTMLInputElement) || field.value !== expected) return
+      const Native = MessageChannel
+      window.MessageChannel = class extends Native {
+        constructor() {
+          super()
+          window.MessageChannel = Native
+          this.port1.addEventListener('message', event => {
+            event.stopImmediatePropagation()
+            Reflect.set(window, 'resumeSearch', () => {
+              Reflect.deleteProperty(window, 'resumeSearch')
+              this.port1.dispatchEvent(new MessageEvent('message'))
+            })
+          }, { once: true })
+        }
       }
-    }
-  })
-  await page.getByRole('searchbox').fill(text)
+    }, { capture: true, once: true })
+  }, text)
+  await input.fill(text)
   await page.waitForFunction(() => Reflect.has(window, 'resumeSearch'))
   await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'true')
 }
@@ -47,6 +55,7 @@ test('a superseded search cannot replace the newer page or its return position',
   await page.setViewportSize({ width: 390, height: 844 })
   await serveCatalog(page, await catalogModule([directory]), 'cn')
   await page.goto('/search')
+  await waitForFixtureOwner(page)
   await settled(page)
   await expect(page.locator('.grid-heading .muted')).toHaveText('4200')
   await holdSearch(page)
@@ -81,6 +90,8 @@ test('leaving a busy category preserves the new category and its independent que
   await page.setViewportSize({ width: 1440, height: 900 })
   await serveCatalog(page, await catalogModule([directory]), 'cn')
   await page.goto('/categories/manga')
+  await waitForFixtureOwner(page)
+  await expect(page.locator('.grid-heading .muted')).toHaveText('4100')
   await settled(page)
   await holdSearch(page)
   await expect(page.locator('[data-shelf=relevance]')).toHaveCount(0)
@@ -131,4 +142,51 @@ test('a stale relevance shelf cannot open an empty search while clearing a large
   await resumeSearch(page)
   await expect(page).toHaveURL('/categories/manga')
   await expect(page.locator('.grid-heading .muted')).toHaveText('4100')
+})
+
+test('a new public query entered before identity settles belongs only to its browser visit', async ({ page }) => {
+  const matches = Array.from({ length: 9 }, (_, i) => i === 0 ? '海港' : '海港 ' + i)
+  const body = await catalogModule([{ name: '小岛', albums: [
+    ...matches.map(name => ({ name, systemTagIds: [2] })),
+    { name: '雪山', systemTagIds: [2] },
+    { name: '浮岛', systemTagIds: [0] },
+  ] }])
+  const delayed = body.replace('await accountSession.start()', `
+    await new Promise(done => window.finishLogin = done)
+    await accountSession.start()
+  `)
+  await serveCatalog(page, delayed, 'cn')
+  await page.goto('/categories/manga')
+  await page.waitForFunction(() => Reflect.has(window, 'finishLogin'))
+  await expect(links(page)).toHaveCount(matches.length + 1)
+  const input = page.getByRole('searchbox')
+  await input.fill('海港')
+  await expect(links(page)).toHaveText(matches)
+  const seeAll = page.locator('[data-place=all-relevance]')
+  await seeAll.press('Enter')
+  await expect(page).toHaveURL('/categories/manga?section=relevance')
+  await expect(input).toHaveValue('海港')
+  await expect(links(page)).toHaveText(matches)
+  await page.goBack()
+  await expect(page).toHaveURL('/categories/manga')
+  await expect(input).toHaveValue('海港')
+  await expect(seeAll).toBeFocused()
+  await expect(links(page)).toHaveText(matches)
+  await page.getByRole('button', { name: /分类$/ }).click()
+  await page.getByRole('link', { name: '相册', exact: true }).click()
+  await expect(page).toHaveURL('/categories/album')
+  await expect(input).toHaveValue('')
+  await page.evaluate(() => Reflect.get(window, 'finishLogin')())
+  await waitForFixtureOwner(page)
+  await page.goBack()
+  await expect(page).toHaveURL('/categories/manga')
+  await expect(input).toHaveValue('海港')
+  await expect(links(page)).toHaveText(matches)
+  await page.evaluate(async () => {
+    const { accountSession } = await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+    await accountSession.signIn('z'.repeat(32))
+  })
+  await waitForFixtureOwner(page, 'test-second-user')
+  await expect(input).toHaveValue('')
+  await expect(links(page)).toHaveCount(matches.length + 1)
 })

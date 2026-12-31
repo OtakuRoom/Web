@@ -3,6 +3,7 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { prepareCatalog } from './app-catalog'
+import { fixtureAccountKey, waitForFixtureOwner } from './personal-fixture'
 
 async function prepare(page: Page, fixed?: 'single') {
   const catalog = await prepareCatalog(page, { fixed })
@@ -13,14 +14,30 @@ async function prepare(page: Page, fixed?: 'single') {
     body: `
       import { localClient as fixture } from '/tests/media/app-art/network.ts?fixture'
       window.catalogReads = 0
-      export const localClient = issues => class extends fixture(issues) {
-        observeOperation(listener) {
-          super.observeOperation(listener)
-          addEventListener('signed-head', () => listener('pending'))
-        }
-        readFile(path, options) {
-          if (!path.endsWith('/crop_thumbnail')) window.catalogReads++
-          return super.readFile(path, options)
+      export const localClient = issues => {
+        const counts = window.catalogSourceReads ??= issues.map(() => [0, 0, 0])
+        const paths = new Map()
+        issues.forEach(({ manifest }, index) => {
+          paths.set(manifest.metaIpfsHash, [index, 1])
+          paths.set(manifest.extendIpfsHash, [index, 2])
+        })
+        return class extends fixture(issues) {
+          observeOperation(listener) {
+            super.observeOperation(listener)
+            addEventListener('signed-head', () => listener('pending'))
+          }
+          async resolveName(name, options) {
+            const path = await super.resolveName(name, options)
+            const index = issues.findIndex(issue => issue.manifest.sourceAddress === name)
+            if (index >= 0) paths.set(path, [index, 0])
+            return path
+          }
+          readFile(path, options) {
+            if (!path.endsWith('/crop_thumbnail')) window.catalogReads++
+            const owner = paths.get(path)
+            if (owner) counts[owner[0]][owner[1]]++
+            return super.readFile(path, options)
+          }
         }
       }
     `,
@@ -34,11 +51,11 @@ async function prepare(page: Page, fixed?: 'single') {
   return catalog
 }
 
-const activity = (page: Page) => page.evaluate(() => ({
+const activity = (page: Page) => page.evaluate(key => ({
   reads: Reflect.get(window, 'catalogReads'),
-  history: localStorage.getItem('otakuroom-history'),
+  history: localStorage.getItem(key),
   purchases: Number(localStorage.getItem('test-purchases')),
-}))
+}), fixtureAccountKey('otakuroom-history'))
 
 test('keyboard sharing keeps the scrolled, filtered catalog and copies only the selected public album', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -117,7 +134,7 @@ test.describe('single-source phone', () => {
     await expect(saved.locator('a')).toHaveAttribute('href', catalog.album)
     await expect(dialog).toHaveCount(0)
     await expect(trigger).toBeFocused()
-    const favorites = () => page.evaluate(() => JSON.parse(localStorage.getItem('otakuroom-favorites') ?? '[]'))
+    const favorites = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]'), fixtureAccountKey('otakuroom-favorites'))
     const entry = await favorites()
     expect(entry).toMatchObject([{ path: catalog.album, title: catalog.albumTitle,
       album: { identity: 'edition-0', version: 1, signer: expect.any(String) } }])
@@ -171,12 +188,12 @@ test('a slow watchlist save shows progress without interrupting a later share', 
   await page.goto('/search')
   const trigger = page.locator('.album-grid .album-more').first()
   await expect(trigger).toBeVisible()
-  await page.evaluate(() => new Promise<void>(started => {
-    void navigator.locks.request('otakuroom-favorites', () => new Promise<void>(release => {
+  await page.evaluate(key => new Promise<void>(started => {
+    void navigator.locks.request(key, () => new Promise<void>(release => {
       window.addEventListener('release-edit', () => release(), { once: true })
       started()
     }))
-  }))
+  }), fixtureAccountKey('otakuroom-favorites'))
   const dialog = page.getByRole('dialog')
   await trigger.click()
   await dialog.getByRole('button', { name: '添加到关注列表' }).click()
@@ -206,11 +223,19 @@ test('Back cancels an upgrade and only a new explicit confirmation replaces the 
     path: '/album/view/' + old + '?source=' + catalog.sourceName, title: '列车初版',
     album: { signer, identity: 'edition-1', version: 1 },
   }
-  await page.addInitScript(row => localStorage.setItem('otakuroom-favorites', JSON.stringify([row])), saved)
+  await page.addInitScript(({ key, row }) => localStorage.setItem(key, JSON.stringify([row])),
+    { key: fixtureAccountKey('otakuroom-favorites'), row: saved })
   await page.goto('/search?page=2')
+  await waitForFixtureOwner(page)
+  // All nine permitted sources must be present before counting menu activity.
+  await expect(page.locator('.grid-heading .muted')).toHaveText('85')
   await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
+  const sourceReads = () => page.evaluate(() => Reflect.get(window, 'catalogSourceReads'))
+  const expectedReads = Array.from({ length: 9 }, () => [1, 1, 1])
+  expect(await sourceReads()).toEqual(expectedReads)
   const before = await activity(page)
-  const entries = () => page.evaluate(() => JSON.parse(localStorage.getItem('otakuroom-favorites')!))
+  expect(before).toEqual({ reads: 27, history: null, purchases: 0 })
+  const entries = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!), fixtureAccountKey('otakuroom-favorites'))
   const dialog = page.getByRole('dialog')
   const card = page.locator('.album-grid .album-tile').filter({ hasText: '穿过风之谷地的列车' })
   const review = async () => {
@@ -223,6 +248,7 @@ test('Back cancels an upgrade and only a new explicit confirmation replaces the 
     await expect(dialog).toContainText(signer)
     expect(await entries()).toEqual([saved])
     expect(await activity(page)).toEqual(before)
+    expect(await sourceReads()).toEqual(expectedReads)
   }
   await review()
   await page.goBack()

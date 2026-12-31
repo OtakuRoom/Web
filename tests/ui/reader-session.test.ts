@@ -1,6 +1,7 @@
 import { effectScope, nextTick, type EffectScope } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { accountRevision, accountSession, accountState } from '../../src/account/browser'
+import { retirePersonalScope, setPersonalScope } from '../../src/account/personalScope'
 import { MissingAuthorization } from '../../src/account/session'
 import { loadSceneContent, pendingPolicy, type AlbumView, type SceneContent } from '../../src/app/runtime'
 import { forgetPublication, readPublication, resetPublications } from '../../src/catalog/snapshots'
@@ -56,6 +57,7 @@ let available = true
 
 beforeEach(async () => {
   vi.resetAllMocks()
+  setPersonalScope('account', 'reader')
   const disk = new Map<string, string>()
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => disk.get(key) ?? null,
@@ -77,7 +79,7 @@ beforeEach(async () => {
     },
   } })
 })
-afterEach(() => { active.stop(); vi.unstubAllGlobals() })
+afterEach(() => { active.stop(); retirePersonalScope(); vi.unstubAllGlobals() })
 
 async function mount(publication = view) {
   const session = active.run(() => useReaderSession({ view: publication, scene }, () => false))!
@@ -113,6 +115,53 @@ it('requires separate consent, ignores repeated taps and does not re-enter on a 
     edition: JSON.stringify(['day', source, view.album.ipfsHash, 2, 1, 2]),
   }, undefined)
   expect(rememberLastRead).toHaveBeenCalledTimes(1)
+})
+
+it.each([false, true])('records the still-visible viewport after its pending owner is confirmed, with movement: %s', async moved => {
+  retirePersonalScope()
+  access.mockResolvedValue('authorized')
+  read.mockResolvedValue(content)
+  const reader = await mount()
+  await vi.waitFor(() => expect(reader.phase.value).toBe('ready'))
+  const clip = content.actions[1]
+  const frame = {} as Element
+  reader.visible(clip, frame, point)
+  const expected = moved ? { ...point, video: { time: 21, rate: 1.25 } } : point
+  if (moved) reader.progress(clip, frame, expected)
+  expect(displayed).toHaveBeenCalledOnce()
+  expect(rememberLastRead).not.toHaveBeenCalled()
+  expect(localStorage.getItem(key)).toBeNull()
+
+  setPersonalScope('account', 'reader')
+  await vi.waitFor(() => expect(localStorage.getItem(key)).not.toBeNull())
+  const saved = JSON.parse(localStorage.getItem(key)!)
+  expect(saved.path).toBe(albumEntry(view.album, scene).path)
+  expect(saved.viewport.hint).toEqual(expected)
+  expect(rememberLastRead).toHaveBeenCalledOnce()
+  expect(displayed).toHaveBeenCalledOnce()
+  expect(read.mock.calls.map(call => call[2])).toEqual(['reload'])
+})
+
+it('discards a pending visible sample for a different personal owner, even if the old owner returns', async () => {
+  retirePersonalScope()
+  access.mockResolvedValue('authorized')
+  read.mockResolvedValue(content)
+  const reader = await mount()
+  await vi.waitFor(() => expect(reader.phase.value).toBe('ready'))
+  reader.visible(content.actions[1], {} as Element, point)
+  expect(displayed).toHaveBeenCalledOnce()
+  expect(rememberLastRead).not.toHaveBeenCalled()
+
+  setPersonalScope('account', 'other-reader')
+  await nextTick()
+  retirePersonalScope()
+  setPersonalScope('account', 'reader')
+  await nextTick()
+  expect(localStorage.getItem(key)).toBeNull()
+  expect(localStorage.getItem('otakuroom-last-read-v1:"other-reader"')).toBeNull()
+  expect(rememberLastRead).not.toHaveBeenCalled()
+  expect(displayed).toHaveBeenCalledOnce()
+  expect(read.mock.calls.map(call => call[2])).toEqual(['reload'])
 })
 
 it.each(['video', 'attachment'] as const)('keeps only eligible frames after a clip in a %s scene', async layout => {
@@ -214,6 +263,7 @@ it('invalidates consent at policy suspension and aborts the old account before a
   expect(beforeSend).toThrow()
   pendingPolicy.value = false
   expect(beforeSend).toThrow()
+  retirePersonalScope()
   accountRevision.value++
   expect(signal.aborted).toBe(true)
   release(content)

@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { nativeShare, parseShare, sharedSource, sourceHintOf } from './links'
 import { currentPolicy, isProductionReading, loadSourceNames, previewSourceNames } from './runtime'
 import { addSource, fixedSources } from '../catalog/subscriptions'
+import { personalScope } from '../account/personalScope'
 import { canListSource } from '../catalog/policy'
 import { t, useLabels } from '../locales'
 import { sourceLabels } from '../workshop/sourceLabels'
@@ -18,7 +19,7 @@ const native = computed(() => route.name === 'source' && source.value ? nativeSh
 const source = computed(() => sharedSource(link.value))
 const outside = computed(() => !!fixedSources.value && !!sourceHintOf(route.fullPath) &&
   !fixedSources.value.includes(sourceHintOf(route.fullPath)!))
-const canAdd = computed(() => isProductionReading() && !fixedSources.value && source.value && currentPolicy.value &&
+const canAdd = computed(() => !!personalScope.value && isProductionReading() && !fixedSources.value && source.value && currentPolicy.value &&
   !previewSourceNames().includes(source.value) && canListSource(currentPolicy.value, source.value, 'Unknown'))
 const blocked = computed(() => isProductionReading() && !fixedSources.value && source.value && currentPolicy.value &&
   !previewSourceNames().includes(source.value) && !canListSource(currentPolicy.value, source.value, 'Unknown'))
@@ -26,31 +27,52 @@ const consent = ref<HTMLButtonElement>()
 watch(canAdd, async possible => {
   if (!possible) return
   await nextTick()
+  if (!canAdd.value) return
   if (document.activeElement === document.body || document.activeElement?.id === 'main') consent.value?.focus()
 }, { immediate: true })
 const pending = ref(false)
 const error = ref(false)
-const lifetime = new AbortController()
+let active: AbortController | undefined
+function cancelAdd() {
+  active?.abort()
+  active = undefined
+  pending.value = error.value = false
+}
+watch([personalScope, () => route.fullPath], cancelAdd, { flush: 'sync' })
 const labels = useLabels({
   add: ['添加来源并打开', '新增來源並開啟', 'Add source and open', 'ソースを追加して開く'],
   notAdded: ['此链接来自未订阅的来源', '此連結來自尚未訂閱的來源', 'This link is from a source you haven’t added.', 'このリンクは未登録のソースです'],
   failed: ['无法添加来源', '無法新增來源', 'Could not add source', 'ソースを追加できませんでした'],
 })
 
-// A shared address can suggest a source, but only an explicit choice may add it to this browser.
+// The choice belongs to the current visit and personal record owner.
 async function add() {
-  if (!canAdd.value || pending.value || !source.value) return
+  const owner = personalScope.value
+  if (!owner || !canAdd.value || pending.value || !source.value) return
   const name = source.value
+  const path = route.fullPath
+  const task = new AbortController()
+  active = task
+  const current = () => active === task && !task.signal.aborted && personalScope.value === owner && route.fullPath === path
   error.value = false
   pending.value = true
   try {
-    await loadSourceNames(lifetime.signal, true)
-    const outcome = await addSource(name, currentPolicy, 'Unknown', lifetime.signal)
+    await loadSourceNames(task.signal, true)
+    if (!current()) return
+    const outcome = await addSource(name, currentPolicy, 'Unknown', task.signal)
+    if (!current()) return
     if (outcome !== 'added' && outcome !== 'duplicate') error.value = true
     else emit('retry')
-  } catch { error.value = true } finally { pending.value = false }
+  } catch {
+    if (current()) error.value = true
+  } finally {
+    if (active === task) {
+      active = undefined
+      pending.value = false
+    }
+  }
 }
-onBeforeUnmount(() => lifetime.abort())
+onBeforeUnmount(cancelAdd)
 </script>
 
 <template>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { accountRevision } from '../account/browser'
+import { personalScope } from '../account/personalScope'
 import type { SourceView } from '../app/runtime'
 import { fixedSources } from '../catalog/subscriptions'
 import { t } from '../locales'
@@ -38,7 +39,7 @@ const progress = ref<HTMLElement>()
 const error = ref('')
 const life = new AbortController()
 let trigger: HTMLElement | undefined
-watch([fixedSources, accountRevision], () => { life.abort(); emit('close') }, { flush: 'sync' })
+watch([fixedSources, accountRevision, personalScope], () => { life.abort(); emit('close') }, { flush: 'sync' })
 onBeforeUnmount(() => life.abort())
 
 function sameChoice(a: PresetChoice, b: PresetChoice) {

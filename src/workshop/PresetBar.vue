@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import { personalScope } from '../account/personalScope'
 import type { SourceView } from '../app/runtime'
 import { t } from '../locales'
 import Icon from '../ui/Icon.vue'
@@ -23,6 +24,7 @@ const opening = ref(false)
 const original = shallowRef<PresetBook>()
 const names = computed(() => presetTitles(props.enabled, props.views))
 function open() {
+  if (!personalScope.value) return
   emit('read')
   opening.value = true
   void nextTick(() => {
@@ -33,6 +35,7 @@ function close() {
   opening.value = false
   original.value = undefined
 }
+watch(personalScope, close, { flush: 'sync' })
 
 function reveal() {
   const parent = strip.value
@@ -60,7 +63,7 @@ watch([() => props.selection, names], reveal, { flush: 'post' })
         <span class="ellipsis" dir="auto">{{ names.get(item.id) }}</span>
       </button>
     </div>
-    <button type="button" class="button edit-presets" :aria-label="filters.edit" :title="filters.edit"
+    <button type="button" class="button edit-presets" :aria-label="filters.edit" :title="filters.edit" :disabled="!personalScope"
             aria-haspopup="dialog" @click="open">
       <Icon name="edit" :size="19" /><span>{{ filters.edit }}</span>
     </button>

@@ -59,6 +59,16 @@ export function currentPublication(source: PublicationSource) {
   return currentPath(source.sourceName, source.signedPath)
 }
 
+// This does not establish access. The caller supplies independently approved public names.
+export function verifiedPublicationPaths(names: readonly string[]): ReadonlyMap<string, string> {
+  const paths = new Map<string, string>()
+  for (const name of names) {
+    const head = heads.get(name)
+    if (head?.verified) paths.set(name, head.path)
+  }
+  return paths
+}
+
 export function resetPublications(retained?: ReadonlyMap<string, string>) {
   if (!retained?.size) heads.clear()
   else for (const [name, head] of heads) {

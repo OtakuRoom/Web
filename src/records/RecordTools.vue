@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { personalScope } from '../account/personalScope'
 import { t } from '../locales'
 import Icon from '../ui/Icon.vue'
 import { labels } from './labels'
@@ -17,7 +18,7 @@ defineExpose({ focus: () => input.value?.focus({ preventScroll: true }) })
     <label class="row">
       <Icon name="search" :size="20" />
       <input ref="input" v-model="query" name="record-filter" class="list-filter" type="search" autocomplete="off"
-             :aria-label="t.search" :placeholder="labels.search" maxlength="300">
+             :aria-label="t.search" :placeholder="labels.search" :disabled="!personalScope" maxlength="300">
     </label>
     <slot />
     <button class="icon-button" :aria-label="list ? labels.grid : labels.list" :title="list ? labels.grid : labels.list"

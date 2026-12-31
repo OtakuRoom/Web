@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { personalScope, personalViewMarker, personalViewMatches } from '../account/personalScope'
 import { sourceHintOf } from '../app/links'
-import { goBack, openPage, preserveListFocus, saveView, viewRevision } from '../app/navigation'
+import { goBack, openPage, preserveListFocus, saveView, viewRevision, viewState } from '../app/navigation'
 import { pendingPolicy } from '../app/runtime'
 import UnavailablePage from '../app/UnavailablePage.vue'
 import { fixedSources } from '../catalog/subscriptions'
@@ -10,6 +11,7 @@ import { t, useLabels } from '../locales'
 import { sourceEntry } from '../records/edition'
 import FollowButton from '../records/FollowButton.vue'
 import { favorites, history as visits } from '../records/storage'
+import { privateVisitKey } from '../records/scope'
 import Artwork from '../ui/Artwork.vue'
 import Icon from '../ui/Icon.vue'
 import ShareButton from '../ui/ShareButton.vue'
@@ -19,7 +21,7 @@ import AlbumLayout from './AlbumLayout.vue'
 import AlbumShelf from './AlbumShelf.vue'
 import AlbumTile from './AlbumTile.vue'
 import { galleryScope, rememberCategory } from './categoryFilters'
-import { activeFilters, initialQuery, pageSize, pathFor, shelfKeys, useGallery, type Shelf } from './gallery'
+import { activeFilters, initialQuery, pageSize, pathFor, publicGalleryName, shelfKeys, useGallery, type Shelf } from './gallery'
 import { gallery } from './galleryLabels'
 import { useGalleryLayout } from './galleryLayout'
 import { categoryOptions, status } from './labels'
@@ -41,14 +43,57 @@ const page = ref<HTMLElement>()
 const albumLayout = useGalleryLayout(page)
 const selected = computed(() => shelfKeys.find(key => key === route.query.section))
 const globalSearch = computed(() => route.name === 'search' && !selected.value)
-const readQuery = () => initialQuery(route.query, category?.id, globalSearch.value, category?.key, scoped)
+const readQuery = (restorePrivate = true) => initialQuery(route.query, category?.id, globalSearch.value, category?.key, scoped, restorePrivate, route.path)
 const {
   query, sources, loading, waiting, failed, slow, offline, partial, shown, verified, refresh, entries, results,
   deferred, accept, interact, canAct, currentPublication, invalidate, applied, shelf, updates, filtering, searchFailed, retrySearch,
   enabled, active, missingCriteria, book, read: readFilters, update: updateFilters,
 } = useGallery(route.path, invalid ? '' : scoped, readQuery(), selected, category?.key)
+let pendingVisit = personalScope.value ? undefined : privateVisitKey()
+let pendingEdit: { visit: string; owner: unknown; replacement?: string; position?: number; revision: string } | undefined
+let presentationVisit = privateVisitKey()
+const pendingPresentation = ref(!personalScope.value && !!viewState().gallery?.viewOwner)
+function dismissPending() {
+  if (!personalScope.value && !pendingPresentation.value) pendingVisit = undefined
+}
+function userInteraction() {
+  interact()
+  dismissPending()
+}
+watch(personalScope, (next, previous) => {
+  if (previous && publicGalleryName(route.query, route.path) !== undefined) saveView({ gallery: undefined })
+  if (!next) {
+    pendingVisit = presentationVisit = privateVisitKey()
+    pendingEdit = undefined
+    pendingPresentation.value = !!viewState().gallery?.viewOwner
+    query.value = readQuery(false)
+    return
+  }
+  if (previous) {
+    pendingEdit = undefined
+    query.value = readQuery(false)
+  } else if (!leaving && pendingVisit === privateVisitKey()) {
+    query.value = readQuery()
+    normalizeEntry()
+  } else if (!leaving && pendingEdit?.visit === privateVisitKey()) {
+    // A fresh public draft is local while unresolved. Only a verified same owner can retain it on Back.
+    if (pendingEdit.owner && !personalViewMatches(pendingEdit.owner)) {
+      pendingEdit = undefined
+      query.value = readQuery(false)
+    } else if (personalViewMatches(pendingEdit.owner)) {
+      if (category) rememberCategory(category.key, query.value)
+      saveEntry()
+    }
+  }
+  pendingVisit = undefined
+  if (!pendingEdit?.replacement || pendingEdit.visit !== privateVisitKey()) pendingEdit = undefined
+  pendingPresentation.value = pendingPresentation.value && applied.value !== query.value
+}, { flush: 'sync' })
+watch(applied, () => {
+  if (personalScope.value && applied.value === query.value) pendingPresentation.value = false
+}, { flush: 'sync' })
 const emptyRelevance = computed(() => selected.value === 'relevance' && !query.value.name.trim())
-const busy = computed(() => loading.value || filtering.value)
+const busy = computed(() => loading.value || filtering.value || pendingPresentation.value)
 const missing = computed(() => (active.value === null || missingCriteria.value) && !loading.value)
 const slowSearch = ref(false)
 watch(filtering, (pending, _, cleanup) => {
@@ -121,28 +166,56 @@ function linkedTag() {
   const tag = route.query.tag
   if (query.value.invalidCriteria || typeof tag === 'string' && query.value.required.includes(tag)) return tag
 }
-function snapshot() {
-  const gallery = JSON.parse(JSON.stringify(query.value))
-  gallery.linkedTag = linkedTag()
+function snapshot(preferOwner = false) {
+  const viewOwner = personalViewMarker()
+  const publicName = publicGalleryName(route.query, route.path)
+  const tag = linkedTag()
+  const model = query.value
+  const plainPublic = (!selected.value || selected.value === 'relevance') && !model.preset && !model.invalidCriteria && model.sort === 'relevance' &&
+    model.category === (category?.id ?? null) && activeFilters(model, categoryPage) === Number(typeof tag === 'string')
+  const urlName = typeof route.query.q === 'string' ? route.query.q.slice(0, 160) : ''
+  const newPublicName = !viewOwner && pendingEdit?.visit === privateVisitKey() && !pendingEdit.owner &&
+    model.name !== (publicName ?? urlName)
+  const keepPublicName = (!viewOwner || !preferOwner) && publicName !== undefined && model.name === publicName
+  // Keep this newly entered public text with the visit, never assign it to a later account.
+  const publicDraft = plainPublic && (newPublicName || keepPublicName)
+  const gallery = publicDraft ? { publicName: model.name.slice(0, 160), publicPath: route.path, linkedTag: tag }
+    : viewOwner ? JSON.parse(JSON.stringify(model)) : undefined
+  if (gallery && !publicDraft) {
+    gallery.viewOwner = viewOwner
+    gallery.linkedTag = tag
+  }
   return { viewRevision: viewRevision.value, galleryScope: galleryScope.value, gallery }
 }
-function saveEntry() {
-  saveView(snapshot())
+function saveEntry(preferOwner = false) {
+  saveView(snapshot(preferOwner))
 }
 // Snapshot even a default or inherited selection on entry. A later visit
 // to this category can otherwise change what the Back button restores.
-onMounted(() => {
+function normalizeEntry() {
   if (emptyRelevance.value) {
     // A copied section link has no search snapshot. Keep any explicit tag.
     const params = { ...route.query, section: undefined, page: undefined }
     void router.replace({ path: route.path, query: params, hash: route.hash, state: snapshot() })
   } else if (category) saveEntry()
+}
+onMounted(() => {
+  // Preserve a marked visit until its identity resolves. An untouched public
+  // category can still park a neutral initial visit while waiting.
+  if (personalScope.value || !viewState().gallery?.viewOwner) normalizeEntry()
 })
 function select(id?: string) {
   query.value = { ...query.value, preset: id }
   commit()
 }
 function commit() {
+  if (!personalScope.value) {
+    pendingVisit = undefined
+    const visit = privateVisitKey()
+    const owner = pendingEdit?.visit === visit ? pendingEdit.owner : viewState().gallery?.viewOwner
+    pendingEdit = { visit, owner, revision: viewRevision.value }
+  } else pendingEdit = undefined
+  pendingPresentation.value = false
   if (category) rememberCategory(category.key, query.value)
   interact()
   accept()
@@ -150,8 +223,19 @@ function commit() {
   // remain canonical and cannot carry private history or an account identifier.
   if (emptyRelevance.value || route.query.page || route.query.q || route.query.tag !== linkedTag()) {
     const section = emptyRelevance.value ? undefined : selected.value
-    void router.replace({ path: route.path, query: { section, tag: linkedTag() }, state: snapshot() })
-  } else saveEntry()
+    const target = { path: route.path, query: { section, tag: linkedTag() }, state: snapshot(true) }
+    const edit = pendingEdit
+    if (edit) {
+      edit.replacement = router.resolve(target).fullPath
+      edit.position = history.state?.position
+    }
+    void router.replace(target).finally(() => {
+      if (edit && pendingEdit === edit) {
+        pendingEdit = !personalScope.value && !leaving && privateVisitKey() === edit.visit
+          ? { visit: edit.visit, owner: edit.owner, revision: edit.revision } : undefined
+      }
+    })
+  } else saveEntry(true)
 }
 function reset(scope: 'manual' | 'all') {
   const previous = query.value.preset
@@ -183,6 +267,10 @@ function backToGallery() {
   goBack(router.resolve({ path: route.path, query: { tag, q } }).fullPath)
 }
 function navigate(section?: Shelf, to?: number) {
+  if (!personalScope.value) {
+    pendingVisit = undefined
+    pendingEdit = undefined
+  }
   if (section === 'relevance' && !query.value.name.trim()) return
   const target = { path: route.path, query: { section, tag: linkedTag(), page: to && to > 1 ? to : undefined }, state: snapshot() }
   void router.push(target).then(async () => {
@@ -201,7 +289,8 @@ onBeforeUnmount(router.onError(() => { leaving = false }))
 // Retire the rejected rows immediately. Pick the new slice before Vue patches
 // the keyed grid so the surviving link or More button never gets unmounted.
 watch([shown, visible, query, router.currentRoute], ([views, , model, to], [before, cards, prior, from]) => {
-  if (leaving || !page.value || to !== from || model !== prior || views === before) return
+  if (leaving || !page.value || to !== from || model !== prior || views === before ||
+      (!personalScope.value && pendingVisit === privateVisitKey())) return
   const withdrawn = before.some(row => {
     const next = views.find(view => view.source.sourceName === row.source.sourceName)
     return !next || next.source.signedPath !== row.source.signedPath ||
@@ -241,6 +330,25 @@ watch([shown, visible, query, router.currentRoute], ([views, , model, to], [befo
 
 // Clearing relevance can leave two entries with the same URL but different searches.
 watch(router.currentRoute, (to, from) => {
+  const visit = privateVisitKey()
+  if (pendingEdit?.replacement === to.fullPath && pendingEdit.visit === presentationVisit &&
+      pendingEdit.position === history.state?.position && pendingEdit.revision === viewRevision.value) {
+    // A canonical replacement initiated by this edit stays in the same visit.
+    presentationVisit = visit
+    if (personalScope.value) {
+      if (personalViewMatches(pendingEdit.owner)) saveEntry()
+      pendingEdit = undefined
+    } else pendingEdit = { visit, owner: pendingEdit.owner, revision: viewRevision.value }
+    return
+  }
+  if (presentationVisit !== visit) {
+    presentationVisit = visit
+    pendingEdit = undefined
+    if (!personalScope.value) {
+      pendingVisit = visit
+      pendingPresentation.value = !!viewState().gallery?.viewOwner
+    }
+  }
   if (to.path === from.path) query.value = readQuery()
 })
 </script>
@@ -248,7 +356,8 @@ watch(router.currentRoute, (to, from) => {
 <template>
   <UnavailablePage v-if="unavailable" :offline="offline" :retryable="!invalid && (failed || partial)" @retry="refresh('all')" />
   <section v-else ref="page" tabindex="-1" class="page search-view" :style="albumLayout" :aria-busy="busy" :data-loading="busy"
-           @focusin="interact" @pointerdown="interact" @touchstart.passive="interact">
+           @focusin="interact" @pointerdown="userInteraction" @touchstart.passive="userInteraction"
+           @keydown="dismissPending" @wheel.passive="dismissPending">
     <article v-if="source && entry && !selected" class="source-heading">
       <div class="source-icon"><Artwork :source="source" /></div>
       <div class="source-info">
@@ -276,7 +385,7 @@ watch(router.currentRoute, (to, from) => {
       <div class="actions" />
       <div class="intro skeleton" />
     </div>
-    <AlbumFilters :key="JSON.stringify(route.query.tag)" v-model="query" :sources="sources" :entries="entries" :all-sources="!scoped" :results="results"
+    <AlbumFilters :key="JSON.stringify(route.query.tag)" v-model="query" :sources="sources" :entries="entries" :all-sources="!scoped" :results="pendingPresentation ? [] : results"
                   :category-page="categoryPage" :global-search="globalSearch" :publisher="scoped ? verified[0] : undefined"
                   @interact="interact" @commit="commit" @random="random" @reset="reset('manual')">
       <AlbumLayout v-if="!category" />
@@ -299,18 +408,21 @@ watch(router.currentRoute, (to, from) => {
       <button v-if="deferred" class="button tonal" type="button" @click="update">{{ gallery.update }}</button>
       <button v-else-if="!busy && !offline" class="button tonal" type="button" @click="refresh()">{{ t.retry }}</button>
     </div>
-    <template v-if="overview">
+    <template v-if="!pendingPresentation && overview">
       <AlbumShelf v-for="row in shelves" :key="row.key" :name="row.key" :title="titles[row.key]"
                   :albums="row.albums" :updates="row.key === 'watchlist' ? updates : undefined"
                   :can-act="canAct" @all="navigate(row.key)" @more="showActions" />
     </template>
-    <div v-if="selected || results.length" ref="gridHead" tabindex="-1" class="grid-heading row"
+    <div v-if="selected || (!pendingPresentation && results.length)" ref="gridHead" tabindex="-1" class="grid-heading row"
          :class="{ 'sr-only': !selected && !overview && pageCount <= 1 }">
       <button v-if="selected" type="button" class="icon-button" :aria-label="t.back" @click="backToGallery"><Icon name="back" /></button>
       <h2>{{ titles[selected ?? applied.scope ?? 'all'] }}</h2>
-      <span v-if="results.length || !(loading || partial || failed || offline)" class="muted">{{ results.length }}</span>
+      <span v-if="!pendingPresentation && (results.length || !(loading || partial || failed || offline))" class="muted">{{ results.length }}</span>
     </div>
-    <div v-if="searchFailed" class="empty-state" role="alert">
+    <div v-if="pendingPresentation" class="placeholders" aria-hidden="true">
+      <div v-for="n in 12" :key="n" class="skeleton" />
+    </div>
+    <div v-else-if="searchFailed" class="empty-state" role="alert">
       <p>{{ t.failed }}</p>
       <button type="button" class="button tonal" @click="retrySearch">{{ t.retry }}</button>
     </div>
@@ -347,7 +459,7 @@ watch(router.currentRoute, (to, from) => {
         </button>
       </div>
     </template>
-    <AlbumActions :key="route.fullPath" ref="actions" :items="results" :current="currentPublication" @invalid="invalidate" />
+    <AlbumActions :key="route.fullPath" ref="actions" :items="pendingPresentation ? [] : results" :current="currentPublication" @invalid="invalidate" />
   </section>
 </template>
 
