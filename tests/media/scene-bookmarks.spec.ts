@@ -138,7 +138,43 @@ test('keyboard jumps leave the explicit scene and the separate last-read action 
   const top = await page.evaluate(() => scrollY)
   await page.keyboard.press('Enter')
   const last = panel.getByRole('button', { name: '最近阅读：97/611', exact: true })
-  await expect(last).toBeVisible()
+  try {
+    await expect(last).toBeVisible()
+  } catch (error) {
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    try {
+      const diagnostic = page.evaluate(async ({ key, expected, route, scene, source, book, edition }) => {
+        const dialog = document.querySelector('dialog[open]')
+        const recent = dialog?.querySelector('.bookmark.recent')
+        const focus = document.activeElement
+        const state = {
+          routeMatches: location.pathname + location.search + location.hash === route,
+          bookmarkDialog: !!dialog?.querySelector('.bookmark-pages'),
+          recentButton: !!recent,
+          recentLabelMatches: recent?.getAttribute('aria-label') === '最近阅读：97/611',
+          triggerFocused: !!focus?.matches('.bookmark-trigger'),
+          explicitCardFocused: !!focus?.closest('[data-place="scene-frame-611"]'),
+          storedMatches: localStorage.getItem(key) === expected,
+        }
+        try {
+          const { personalScope } = await import('/src/account/personalScope.ts' as string) as typeof import('../../src/account/personalScope')
+          const { owner, waiting, inScope } = await import('/src/records/scope.ts' as string) as typeof import('../../src/records/scope')
+          const { lastReadForAlbum } = await import('/src/records/storage.ts' as string) as typeof import('../../src/records/storage')
+          const { canReadScenes, previewSourceNames } = await import('/src/app/runtime.ts' as string) as typeof import('../../src/app/runtime')
+          return { ...state, confirmed: personalScope.value?.kind === 'account' && owner.value === 'test-user',
+            resumeAllowed: canReadScenes() && !waiting.value && previewSourceNames().includes(source) && inScope(scene),
+            matchingProgress: lastReadForAlbum('test-user', { ...edition, sourceName: source, ipfsHash: book })?.path === scene }
+        } catch { return { ...state, modulesUnavailable: true } }
+      }, { key: progressKey, expected: saved, route: url, scene: scenePath('frame-97'), source: sourceName,
+        book: fixtureCid('reader-album'), edition }).catch(() => undefined)
+      const facts = await Promise.race([diagnostic, new Promise<undefined>(resolve => { timeout = setTimeout(resolve, 1000) })])
+      console.info('Scene bookmark return diagnostics:', JSON.stringify(facts ?? { unavailable: true }))
+    } catch { /* Preserve the original assertion failure. */ }
+    finally {
+      if (timeout !== undefined) clearTimeout(timeout)
+      throw error
+    }
+  }
   await pages.selectOption('12')
   await expect(rows).toHaveCount(34)
   await expect(rows.last()).toHaveAccessibleName('场景 611 · ' + finale)
