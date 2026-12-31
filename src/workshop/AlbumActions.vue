@@ -26,6 +26,7 @@ const words = useLabels({
   share: ['生成分享链接', '生成分享連結', 'Generate Share Link', '共有リンクを生成'],
   add: ['添加到关注列表', '新增到關注清單', 'Add to watchlist', 'ウォッチリストに追加'],
   remove: ['从关注列表移除', '從關注清單移除', 'Remove from watchlist', 'ウォッチリストから削除'],
+  reopen: ['如需操作关注列表，请关闭并重新打开菜单。', '如需操作關注清單，請關閉並重新開啟選單。', 'To use watchlist actions, close and reopen this menu.', 'ウォッチリストを操作するには、このメニューを閉じて開き直してください。'],
 })
 const actions = ref<InstanceType<typeof WatchlistActions>>()
 const menu = shallowRef<{ item: AlbumEntry; entry: FavoriteEntry; anchor: HTMLButtonElement; owner: typeof personalScope.value }>()
@@ -143,6 +144,7 @@ async function afterEdit(edit: FavoriteEdit) {
         <Icon :name="choice.action === 'remove' ? 'starFill' : 'star'" :size="21" />
         {{ choice.action === 'update' ? labels.update : words[choice.action] }}
       </button>
+      <p v-else-if="personalScope && !menu.owner" class="owner-reopen-hint" role="status">{{ words.reopen }}</p>
     </div>
   </Sheet>
   <WatchlistActions ref="actions" :current="current" announce-add
