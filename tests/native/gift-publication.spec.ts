@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer, type ViteDevServer } from 'vite'
 import { createFixtureNetwork } from '../network/fixture'
+import { fixtureAnonymousKey } from '../media/personal-fixture'
 import { Root, parse } from 'protobufjs'
 import { p2p as operation } from '../../src/content/schema/user.static.js'
 
@@ -136,7 +137,8 @@ test('signed isolated publications control gifts, subscriptions and partial albu
       ? route.continue()
       : route.fulfill({contentType:'text/javascript',body:`
         export * from '/src/app/runtime.ts?app'
-        export const initializeConfiguredAccount=async()=>{}
+        import {configurePersonalAccount} from '/src/account/browser.ts'
+        export const initializeConfiguredAccount=async()=>{configurePersonalAccount(false)}
       `}))
     const loopback={isolated:true,bootstrapAddresses:[network.bootstrapAddress],isolatedOperationName:operationName}
     await page.route(base+'src/network/client.ts*',route=>new URL(route.request().url()).searchParams.has('local')
@@ -227,7 +229,7 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     expect(await reads()).toEqual([2,3])
     // The publisher replaces an album with a different signed CID. Updating a
     // favorite is an explicit local action, independent of paid scene access.
-    const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('otakuroom-favorites')??'[]'))
+    const saved=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)??'[]'),fixtureAnonymousKey('otakuroom-favorites'))
     await page.getByRole('button',{name:'Add to watchlist'}).click()
     await expect(page.locator('.bookmark')).toHaveAttribute('aria-pressed','true')
     const [first]=await saved()
@@ -292,11 +294,11 @@ test('signed isolated publications control gifts, subscriptions and partial albu
 
     // A shared custom source is not a subscription. Recheck the signed policy
     // on consent even if the published catalog itself is still empty.
-    await page.evaluate(()=>localStorage.removeItem('otakuroom-custom-sources-v1'))
+    await page.evaluate(key=>localStorage.removeItem(key),fixtureAnonymousKey('otakuroom-custom-sources-v1'))
     const destination = new URL(currentPath,base)
     destination.pathname += '/scene/River'
     const add = page.getByRole('button',{name:'Add source and open'})
-    const subscription = () => page.evaluate(()=>localStorage.getItem('otakuroom-custom-sources-v1'))
+    const subscription = () => page.evaluate(key=>localStorage.getItem(key),fixtureAnonymousKey('otakuroom-custom-sources-v1'))
     const resolutions = () => page.evaluate(()=>Reflect.get(window,'sourceReads'))
     await publishPolicy({blockedAdd:[blocked]})
     await page.goto(destination.href)

@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { catalogModule, serveCatalog, sourcePath } from './catalog-fixture'
 import { albumPath, confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath, sourceName } from './reader-actions'
-import { fixtureAccountKey } from './personal-fixture'
+import { fixtureAccountKey, waitForFixtureOwner } from './personal-fixture'
 
 const phone = { width: 390, height: 844 }
 const cards = (page: Page) => page.locator('.album-grid .gallery-link')
@@ -892,6 +892,7 @@ for (const change of ['account', 'policy', 'catalog']) {
     await serveCatalog(page, body)
     await page.setViewportSize(phone)
     await page.goto('/search')
+    if (change === 'account') await waitForFixtureOwner(page)
     const query = albumQuery(page)
     await query.fill('Volume')
     const link = page.getByRole('link', { name: /^Volume 20 / })

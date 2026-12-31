@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { parseSceneHint, parseShare, sourceHintOf } from '../app/links'
+import { retainedPublications } from '../app/connection'
 import {
   currentPolicy, isProductionReading, loadAlbum, pendingPolicy, previewSourceNames,
   sourceCatalogRevision, type AlbumRating, type AlbumView, type PublicScene,
@@ -145,6 +146,20 @@ export function useAlbum(path: () => string) {
     offline.value = false
     if (phase.value === 'failed') void open()
   }
+  // Only an already verified explicit public album may survive this revision.
+  // Source-less publisher choices and reader admissions still revalidate normally.
+  function retains(snapshot: Directory, target: AlbumLocation, revision: number) {
+    const source = snapshot.view.source
+    return phase.value === 'ready' && target.source === source.sourceName && !target.reading &&
+      !fixedSources.value && !pendingPolicy.value && previewSourceNames().includes(source.sourceName) &&
+      retainedPublications(revision)?.get(source.sourceName) === source.signedPath &&
+      currentPublication(source) && sameAlbum(target, snapshot.view)
+  }
+  watch(sourceCatalogRevision, revision => {
+    const snapshot = directory.value
+    const target = location.value
+    if (snapshot && target && retains(snapshot, target, revision)) snapshot.revision = revision
+  }, { flush: 'sync' })
   watch([() => location.value?.cid, () => location.value?.source, sourceCatalogRevision, fixedSources], open,
     { immediate: true })
   watch(pendingPolicy, pending => {
@@ -171,8 +186,11 @@ export function useAlbum(path: () => string) {
 
   const current = computed(() => {
     const snapshot = directory.value
-    if (snapshot?.revision !== sourceCatalogRevision.value || !location.value ||
-        !sameAlbum(location.value, snapshot.view)) return
+    const target = location.value
+    const revision = sourceCatalogRevision.value
+    if (!snapshot || !target ||
+        (snapshot.revision !== revision && !retains(snapshot, target, revision)) ||
+        !sameAlbum(target, snapshot.view)) return
     if (!pendingPolicy.value && !previewSourceNames().includes(snapshot.view.source.sourceName)) return
     return snapshot
   })

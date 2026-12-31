@@ -2,6 +2,7 @@ import { shallowRef, watch } from 'vue'
 import { accountRevision, accountSession, accountState, configurePersonalAccount, installAccountAdapter, observeInvitationRules } from '../account/browser'
 import { canonicalSource } from '../catalog/identity'
 import { decodeSourcePolicy, type CatalogSources, type SourcePolicy } from '../catalog/policy'
+import { verifiedPublicationPaths } from '../catalog/snapshots'
 import { buildCatalog, customSources, fixedSources } from '../catalog/subscriptions'
 import type { PublicationReader } from '../catalog/publications'
 import type { NetworkClient } from '../network/client'
@@ -63,7 +64,7 @@ export function requireSource(name: string) {
 
 type SubscriptionGrid = (eligible: readonly string[], revised: boolean) => ReadonlyMap<string, string> | undefined
 let grid: SubscriptionGrid | undefined
-let membership: { revision: number; paths: ReadonlyMap<string, string> } | undefined
+let membership: { revision: number; paths?: ReadonlyMap<string, string>; publicPaths?: ReadonlyMap<string, string> } | undefined
 
 export function bindSubscriptionGrid(select: SubscriptionGrid, signal: AbortSignal) {
   grid = select
@@ -74,10 +75,16 @@ export function retainedSubscriptions(revision: number) {
   return membership?.revision === revision ? membership.paths : undefined
 }
 
+// Only a verified public head can survive this exact custom-membership revision.
+export function retainedPublications(revision: number) {
+  return membership?.revision === revision ? membership.publicPaths : undefined
+}
+
 function publish(policy?: SourcePolicy, previousCustom?: readonly string[]) {
   // The App uses Unknown without a trusted location. Browser locale is not a country.
   const next = policy && buildCatalog(policy, 'Unknown')
   const previous = catalog.value
+  const samePublicPolicy = previousCustom !== undefined && policy && currentPolicy.value === policy && !pendingPolicy.value
   catalog.value = next
   currentPolicy.value = policy
   const changed = previous && (!next || next.all.length !== previous.all.length ||
@@ -92,7 +99,9 @@ function publish(policy?: SourcePolicy, previousCustom?: readonly string[]) {
   if (changed) {
     if (!next) accountSession.revokeReadingGrants?.()
     else for (const key of previous.all) if (!next.all.includes(key)) accountSession.revokeReadingGrants?.(key)
-    if (paths) membership = { revision: sourceCatalogRevision.value + 1, paths }
+    const publicPaths = samePublicPolicy && previous && next && build.production
+      ? verifiedPublicationPaths([...next.official, ...next.great].filter(name => previous.all.includes(name))) : undefined
+    if (paths || publicPaths) membership = { revision: sourceCatalogRevision.value + 1, paths, publicPaths }
     try { sourceCatalogRevision.value++ }
     finally { membership = undefined }
   }

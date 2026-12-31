@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { accountRevision } from '../account/browser'
-import { bindSubscriptionGrid, retainedSubscriptions } from '../app/connection'
-import { currentPolicy, loadSourceNames, pendingPolicy, sourceCatalogRevision } from '../app/runtime'
+import { bindSubscriptionGrid, retainedPublications, retainedSubscriptions } from '../app/connection'
+import { currentPolicy, loadSourceNames, pendingPolicy, previewSourceNames, sourceCatalogRevision } from '../app/runtime'
 import type { PublicationSource } from '../catalog/publications'
 import { currentPublication, readPublication } from '../catalog/snapshots'
 import { abortScope, waitFor } from '../network/abort-scope'
@@ -227,6 +227,29 @@ export function useDirectory<T extends PublicationSource | { source: Publication
     } else void refresh('membership')
   }
   watch(sourceCatalogRevision, revision => {
+    const paths = retainedPublications(revision)
+    if (paths && !options.activeSubscriptions) {
+      const allowed = previewSourceNames()
+      const selected = options.select(allowed)
+      const kept = new Map<string, Row<T>>()
+      for (const name of selected) {
+        const row = retained(name)
+        if (!row?.data || row.failed || row.loading || options.partial?.(row.data)) continue
+        const source = 'source' in row.data ? row.data.source : row.data
+        if (paths.get(name) === source.signedPath && source.sourceName === name && currentPublication(source)) {
+          kept.set(name, row)
+        }
+      }
+      const settled = !loading.value && !failed.value && !offline.value &&
+        selected.length === rows.value.size && selected.every(name => kept.has(name))
+      attempt?.abort()
+      if (kept.size !== rows.value.size) rows.value = kept
+      if (allowed.length !== available.value.length || allowed.some((name, i) => name !== available.value[i])) {
+        available.value = allowed
+      }
+      if (!settled) void refresh('membership')
+      return
+    }
     invalidate(options.activeSubscriptions && retainedSubscriptions(revision))
   }, { flush: 'sync' })
   watch(accountRevision, () => invalidate(), { flush: 'sync' })

@@ -6,7 +6,7 @@ import { album, p2p } from '../../src/content/schema/publication.static.js'
 import { prepareCatalog } from './app-catalog'
 import { catalogModule, serveCatalog, sourcePath } from './catalog-fixture'
 import { fixtureCid, purchases, sourceName } from './reader-actions'
-import { fixtureAccountKey } from './personal-fixture'
+import { fixtureAccountKey, waitForFixtureOwner } from './personal-fixture'
 
 const phone = { width: 390, height: 844 }
 const positionKey = 'otakuroom-last-read-v1:"test-user"'
@@ -73,6 +73,7 @@ test.describe('touch gallery', () => {
   test('a signed successor stays in saved order, opens only public details and restores the scrolled shelf', async ({ page }) => {
     const { catalog, path, title, position, entries, reads, visits } = await signedGallery(page)
     await page.goto(catalog.source)
+    await waitForFixtureOwner(page)
     await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
     const shelf = page.locator('[data-shelf=watchlist]')
     const link = shelf.locator('.gallery-link').filter({ hasText: title })
@@ -118,6 +119,7 @@ test('watchlist search follows the new title and reacts to removal and undo in a
   await page.setViewportSize({ width: 1440, height: 900 })
   const { catalog, path, title, entries, reads, visits, position } = await signedGallery(page)
   await page.goto('/search')
+  await waitForFixtureOwner(page)
   await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
   const initial = await reads()
   const input = page.getByRole('searchbox')
@@ -134,6 +136,7 @@ test('watchlist search follows the new title and reacts to removal and undo in a
   const other = await context.newPage()
   const second = await prepareCatalog(other)
   await other.goto('/favorites')
+  await waitForFixtureOwner(other)
   await other.getByRole('button', { name: '取消关注 · 初版', exact: true }).click()
   await expect(page.getByText('没有匹配的相册')).toBeVisible()
   await expect(link).toHaveCount(0)
@@ -390,6 +393,7 @@ test('a late conflict stays out of the watchlist through offline Back and a part
   await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)),
     { key: fixtureAccountKey('otakuroom-favorites'), rows: entries })
   await page.goto('/categories/all?section=watchlist')
+  await waitForFixtureOwner(page)
   const links = page.locator('.album-grid .gallery-link')
   const titles = links.locator('strong')
   await expect(titles).toHaveText(['雨夜', '落雪'])

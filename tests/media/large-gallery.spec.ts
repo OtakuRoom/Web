@@ -81,6 +81,7 @@ test('leaving a busy category preserves the new category and its independent que
   await page.setViewportSize({ width: 1440, height: 900 })
   await serveCatalog(page, await catalogModule([directory]), 'cn')
   await page.goto('/categories/manga')
+  await expect(page.locator('.grid-heading .muted')).toHaveText('4100')
   await settled(page)
   await holdSearch(page)
   await expect(page.locator('[data-shelf=relevance]')).toHaveCount(0)

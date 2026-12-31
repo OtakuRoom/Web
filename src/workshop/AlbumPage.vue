@@ -71,7 +71,9 @@ watch(() => route.fullPath, path => {
 // needs a fresh match before mounting the reader or recording a scene visit.
 function checkResume() {
   if (!checkingResume.value || !current.value || pendingPolicy.value) return
-  if (canReadScenes() && ['idle', 'connecting'].includes(accountState.value.status)) return
+  const state = accountState.value
+  if (canReadScenes() && (['idle', 'connecting'].includes(state.status) ||
+      (state.status === 'signed-in' && owner.value !== state.userId))) return
   const { album } = current.value.view
   const saved = resumeFor(previewSourceNames(), album)
   if (saved?.path === route.fullPath && hinted.value !== undefined) checkingResume.value = false
