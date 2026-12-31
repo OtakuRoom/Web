@@ -5,7 +5,7 @@ import { openBrowseRecord } from '../reader/browseIntent'
 import { accountRevision, accountState } from '../account/browser'
 import { personalScope } from '../account/personalScope'
 import { historyAlbumKey, parseShare } from '../app/links'
-import { preserveListFocus } from '../app/navigation'
+import { openPage, preserveListFocus } from '../app/navigation'
 import { canReadScenes, pendingPolicy, previewSourceNames, sourceCatalogRevision } from '../app/runtime'
 import { fixedSources } from '../catalog/subscriptions'
 import { languageTag, t } from '../locales'
@@ -96,6 +96,12 @@ const records = computed(() => {
 const groups = computed(() => records.value.filter(group => matchesTitle(group.entry) || group.visits.some(matchesTitle)))
 
 const visitList = computed(() => scenes.value ? groups.value.map(row => row.entry) : undefined)
+
+function viewAlbum(key: string) {
+  if (!personalScope.value || waiting.value || !scenes.value || !groups.value.some(group => group.key === key)) return
+  const path = historyAlbumKey(key)
+  if (path && inScope(path)) openPage(path)
+}
 
 watch(history, preserveListFocus)
 
@@ -195,6 +201,11 @@ const notice = computed(() => {
                   :aria-label="[group.album ? labels.removeBook : labels.removeOne, group.entry.title, group.edition?.hint].filter(Boolean).join(' · ')"
                   :title="group.album ? labels.removeBook : labels.removeOne" @click="ask(group)"><Icon name="trash" :size="19" /></button>
         </RecordLink>
+        <button v-if="scenes" type="button" class="button tonal history-album" :disabled="waiting || !personalScope"
+                :aria-label="labels.viewAlbum + ' · ' + group.entry.title" :data-place="'history-album:' + group.key"
+                :data-intent="'history-album:' + group.key" @click="viewAlbum(group.key)">
+          <Icon name="book" :size="18" />{{ labels.viewAlbum }}
+        </button>
         <details v-if="group.visits.length" :open="expanded.includes(group.key)">
           <summary @click.prevent="toggle(group.key)">
             <Icon name="right" :size="14" />
@@ -232,6 +243,8 @@ const notice = computed(() => {
 .history-tabs button { min-height: 48px; flex: 1; max-width: 240px; padding-inline: 4px; text-wrap: balance; color: var(--muted); border-block-end: 3px solid transparent }
 .history-tabs button:hover { background: var(--pressed) }
 .history-tabs button[aria-pressed=true] { border-color: var(--primary); color: var(--primary); font-weight: 650 }
+.history-album { width: 100%; min-height: 44px; margin-top: 5px; padding-inline: 6px }
+.rows .history-album { margin-top: 0; border-radius: 0 0 12px 12px }
 details { font-size: .92rem }
 summary {
   display: flex; align-items: center; gap: 4px; min-height: 44px;

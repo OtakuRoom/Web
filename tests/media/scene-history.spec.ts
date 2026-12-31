@@ -172,6 +172,39 @@ test('choosing Scene History while the current owner is being verified survives 
   expect(outside).toEqual([])
 })
 
+test('Scene History opens the selected scene’s exact album without entering the reader', async ({ page }) => {
+  const { a, b, outside } = await prepare(page, 390)
+  const entries = [{ path: a(36), title: '第 36 话' }, { path: b(3), title: '等待风来' }]
+  await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)),
+    { key: fixtureAccountKey('otakuroom-history'), rows: entries })
+  await page.goto('/history')
+  await waitForFixtureOwner(page)
+  const mode = page.getByRole('button', { name: '场景历史记录' })
+  const rows = page.locator('.saved-list .record a')
+  await mode.click()
+  await expect(rows).toHaveText(entries.map(row => row.title))
+  expect(await rows.evaluateAll(links => links.map(link => link.getAttribute('href')))).toEqual(entries.map(row => row.path))
+
+  const viewAlbum = page.getByRole('button', { name: '查看相册 · 等待风来', exact: true })
+  await expect(viewAlbum).toBeVisible()
+  expect(await viewAlbum.evaluate(button => button.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
+  await viewAlbum.focus()
+  await viewAlbum.press('Enter')
+  await expect(page).toHaveURL(b(3).replace('/scene/edition-100-3', ''))
+  await expect(page.locator('.album-info h2')).toHaveText('午睡的猫店长')
+  await expect(page.locator('.scene-reader')).toHaveCount(0)
+  expect(await purchases(page)).toBe(0)
+
+  await page.goBack()
+  await expect(page).toHaveURL('/history')
+  await expect(mode).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows).toHaveText(entries.map(row => row.title))
+  expect(await rows.evaluateAll(links => links.map(link => link.getAttribute('href')))).toEqual(entries.map(row => row.path))
+  await expect(viewAlbum).toBeFocused()
+  expect(await purchases(page)).toBe(0)
+  expect(outside).toEqual([])
+})
+
 test('only matching visits take part, and Back restores the selected row and filter', async ({ page }) => {
   const { a, b, consent, next, outside } = await prepare(page, 390)
   const entries = Array.from({ length: 28 }, (_, i) => ({ path: a(i + 7), title: '第 ' + (i + 7) + ' 话' }))
