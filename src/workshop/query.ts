@@ -4,7 +4,13 @@ export const categoryIds = { all: null, album: 0, manga: 2, webtoon: 3, anime: 5
 export type CategoryKey = keyof typeof categoryIds
 export type Category = NonNullable<typeof categoryIds[CategoryKey]>
 export const categories = Object.values(categoryIds).filter(value => value !== null)
-export type AlbumSort = 'relevance' | 'published' | 'rating' | 'popular'
+export const albumSorts = ['relevance', 'published', 'rating', 'popular', 'sceneCountAsc', 'sceneCountDesc'] as const
+export type AlbumSort = typeof albumSorts[number]
+
+// The public projection uses zero for absent or invalid scene counts.
+export function knownSceneCount(album: PublicAlbum) {
+  return Number.isSafeInteger(album.sceneNum) && album.sceneNum > 0 ? album.sceneNum : undefined
+}
 export type TagMode = 'required' | 'any' | 'excluded'
 export interface AlbumEntry { source: PublicationSource; album: PublicAlbum }
 export interface AlbumQuery {
@@ -165,7 +171,11 @@ function albumSearch(query: AlbumQuery, preset?: AlbumQuery) {
         if (score < 15) return
       }
     }
-    const rank = sort === 'relevance' ? score : sort === 'published' ? album.publishedTimestamp
+    let rank: number | undefined
+    if (sort === 'sceneCountAsc' || sort === 'sceneCountDesc') {
+      const count = knownSceneCount(album)
+      rank = count === undefined ? -Infinity : sort === 'sceneCountAsc' ? -count : count
+    } else rank = sort === 'relevance' ? score : sort === 'published' ? album.publishedTimestamp
       : albumRank(album, sort, order.get(source.sourceName)!, now)
     ranked.push({ entry, score, rank: rank ?? -1 })
   }

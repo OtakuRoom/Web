@@ -11,7 +11,7 @@ import { favoriteSource, favoritesUnavailable, history as visits, type FavoriteE
 import { categoryState, criteriaAvailable, galleryScope, useCategoryFilters } from './categoryFilters'
 import { useDirectory } from './directory'
 import { validTag } from './tags'
-import { rankedShelf, categories, emptyAlbumQuery, filterAlbums, filterAlbumsAsync, type AlbumEntry, type AlbumQuery, type Category, type CategoryKey } from './query'
+import { albumSorts, rankedShelf, categories, emptyAlbumQuery, filterAlbums, filterAlbumsAsync, type AlbumEntry, type AlbumQuery, type Category, type CategoryKey } from './query'
 
 // Page the results to limit how many cards a phone renders at once.
 export const pageSize = 60
@@ -61,7 +61,7 @@ export function initialQuery(route: LocationQuery, category?: Category | null, s
     if (key && typeof saved.preset === 'string' && saved.preset) model.preset = saved.preset
     if (search && (saved.scope === 'watchlist' || saved.scope === 'history')) model.scope = saved.scope
     if (categories.includes(saved.category)) model.category = saved.category
-    if (['relevance', 'published', 'rating', 'popular'].includes(saved.sort)) model.sort = saved.sort
+    if (albumSorts.includes(saved.sort)) model.sort = saved.sort
     if (valid(saved.minScenes)) model.minScenes = saved.minScenes
     if (valid(saved.maxScenes)) model.maxScenes = saved.maxScenes
     if (Number.isFinite(saved.minRating) && saved.minRating >= 1 && saved.minRating <= 5) model.minRating = saved.minRating

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { catalogModule, serveCatalog, sourcePath } from './catalog-fixture'
 import { fixtureCid, purchases, sourceName } from './reader-actions'
+import { waitForFixtureOwner } from './personal-fixture'
 
 function entry(identity: string, name: string, category: number, sceneNum: number, publishedTimestamp: number, customTagKeys: string[] = []) {
   return {
@@ -109,6 +110,67 @@ test('search edits stay in the anchored dialog until apply, and browser Back res
   await expect(sort).toHaveValue('published')
   await page.getByRole('button', { name: 'Clear filters' }).click()
   await expect(titles).toHaveText(['Blue moon', 'Red garden', 'Blue dusk'])
+})
+
+test('sorts albums by scene count in both directions and restores that order on Back', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const outside: string[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (['http:', 'https:'].includes(url.protocol) && url.hostname !== '127.0.0.1') outside.push(url.hostname)
+  })
+  await serveCatalog(page, await catalogModule([harbor, island],
+    'globalThis.sceneCountDirectoryReads = (globalThis.sceneCountDirectoryReads ?? 0) + 1; return view'))
+  await page.goto('/search')
+  await waitForFixtureOwner(page)
+  await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
+  const titles = page.locator('.album-grid .card-meta strong')
+  await expect(titles).toHaveCount(3)
+  const readCount = () => page.evaluate(() => Number(Reflect.get(globalThis, 'sceneCountDirectoryReads') ?? 0))
+  const reads = await readCount()
+  expect(reads).toBeGreaterThan(0)
+  const sort = page.getByRole('combobox', { name: 'Sort by' })
+  await sort.selectOption({ label: 'Scene count · low to high' })
+  await expect(titles).toHaveText(['Red garden', 'Blue moon', 'Blue dusk'])
+  await sort.selectOption({ label: 'Scene count · high to low' })
+  await expect(titles).toHaveText(['Blue dusk', 'Blue moon', 'Red garden'])
+  expect(await readCount()).toBe(reads)
+  expect(await purchases(page)).toBe(0)
+  await page.locator('.album-grid a').first().click()
+  await expect(page.locator('.album-info h2')).toHaveText('Blue dusk')
+  await expect(page.locator('.scene-grid li')).toHaveCount(20)
+  await expect(page.locator('.scene-reader')).toHaveCount(0)
+  await page.goBack()
+  await expect(sort).toHaveValue('sceneCountDesc')
+  await expect(titles).toHaveText(['Blue dusk', 'Blue moon', 'Red garden'])
+  const trigger = page.locator('.filter-trigger')
+  const dialog = page.getByRole('dialog', { name: 'Advanced Search', exact: true })
+  await trigger.click()
+  await dialog.getByRole('button', { name: 'Manga', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect(titles).toHaveText(['Blue dusk', 'Blue moon'])
+  await sort.selectOption({ label: 'Scene count · low to high' })
+  await expect(titles).toHaveText(['Blue moon', 'Blue dusk'])
+  await page.goto('/search?q=Blue')
+  await waitForFixtureOwner(page)
+  await expect(page.getByRole('searchbox')).toHaveValue('Blue')
+  await expect(sort).toHaveValue('relevance')
+  expect(outside).toEqual([])
+})
+
+test('does not offer scene-count sorting when every count is unknown', async ({ page }) => {
+  const unknown = { ...harbor, albums: [
+    entry('empty', 'Unknown one', 0, 0, 100),
+    entry('unknown', 'Unknown two', 0, 0, 200),
+  ] }
+  await serveCatalog(page, await catalogModule([unknown]))
+  await page.goto('/search')
+  await waitForFixtureOwner(page)
+  await expect(page.locator('.album-grid .card-meta strong')).toHaveText(['Unknown one', 'Unknown two'])
+  const sort = page.getByRole('combobox', { name: 'Sort by' })
+  await expect(sort).toHaveValue('relevance')
+  await expect(sort.locator('[value=sceneCountAsc]')).toHaveJSProperty('disabled', true)
+  await expect(sort.locator('[value=sceneCountDesc]')).toHaveJSProperty('disabled', true)
 })
 
 for (const [width, height] of [[390, 844], [1440, 900]]) {
