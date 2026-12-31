@@ -1,4 +1,4 @@
-import { createSSRApp, h } from 'vue'
+import { createSSRApp, h, nextTick } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { afterEach, expect, it, vi } from 'vitest'
 import { emptyAlbumQuery, type AlbumEntry } from '../../src/workshop/query'
@@ -40,6 +40,37 @@ it.each([
     ['source:fixture:/g/second  name', 'Night sky · ' + display],
     ['source:fixture:/g/Third', 'Third · ' + display],
   ])
+})
+
+it('keeps the current language on failed storage, reports only changes and clears on a successful save', async () => {
+  const stored = new Map<string, string>()
+  stored.set('otakuroom-language', 'en')
+  const setItem = vi.fn<(key: string, value: string) => void>()
+  setItem.mockImplementation(() => { throw Error('storage unavailable') })
+  vi.stubGlobal('localStorage', { getItem: (key: string) => stored.get(key) ?? null, setItem })
+  vi.stubGlobal('document', { documentElement: { lang: '' } })
+  const { locale, languageTag, languageUnsaved, t } = await import('../../src/locales')
+  expect(languageUnsaved.value).toBe(false)
+  for (const [value, tag, notice] of [
+    ['cn', 'zh-Hans', '无法保存语言，刷新后可能恢复原设置。'],
+    ['tw', 'zh-Hant', '無法儲存語言，重新整理後可能恢復原設定。'],
+    ['ja', 'ja', '言語を保存できません。再読み込みすると元の設定に戻る場合があります。'],
+    ['en', 'en', 'Language could not be saved and may reset on reload.'],
+  ] as const) {
+    locale.value = value
+    await nextTick()
+    expect(languageTag.value).toBe(tag)
+    expect(document.documentElement.lang).toBe(tag)
+    expect(languageUnsaved.value).toBe(true)
+    expect(t.value.languageUnsaved).toBe(notice)
+    expect(stored.get('otakuroom-language')).toBe('en')
+  }
+  setItem.mockImplementation((key, value) => { stored.set(key, value) })
+  locale.value = 'tw'
+  await nextTick()
+  expect(languageTag.value).toBe('zh-Hant')
+  expect(stored.get('otakuroom-language')).toBe('tw')
+  expect(languageUnsaved.value).toBe(false)
 })
 
 it('keeps system language tag identities while translating labels in all four locales', async () => {

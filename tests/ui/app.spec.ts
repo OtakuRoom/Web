@@ -116,6 +116,40 @@ test('the four languages select and persist without horizontal scrolling', async
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-Hant')
 })
 
+test('shows a localized language save failure beside either selector without losing the choice', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('otakuroom-language', 'en')
+    const setItem = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'otakuroom-language' && value !== 'en') throw Error('storage unavailable')
+      setItem.call(this, key, value)
+    }
+  })
+  await page.route('**/*', route => {
+    return new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort('blockedbyclient')
+  })
+  for (const [path, locale, tag, message] of [
+    ['/settings', 'cn', 'zh-Hans', '无法保存语言，刷新后可能恢复原设置。'],
+    ['/', 'ja', 'ja', '言語を保存できません。再読み込みすると元の設定に戻る場合があります。'],
+  ]) {
+    await page.goto(path)
+    const selector = page.locator('.language select')
+    const notice = page.getByRole('status').filter({ hasText: message })
+    await expect(selector).toHaveValue('en')
+    await expect(page.getByText('Language could not be saved and may reset on reload.', { exact: true })).toHaveCount(0)
+    await selector.selectOption(locale)
+    await expect(notice).toBeVisible()
+    await expect(selector).toHaveValue(locale)
+    await expect(page.locator('html')).toHaveAttribute('lang', tag)
+    expect(await page.evaluate(() => localStorage.getItem('otakuroom-language'))).toBe('en')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth))
+    await selector.selectOption('en')
+    await expect(page.getByText('Language could not be saved and may reset on reload.', { exact: true })).toHaveCount(0)
+    await expect(notice).toHaveCount(0)
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  }
+})
+
 test('settings help works locally without an account in all four languages', async ({ page, isMobile }) => {
   await page.goto('/settings')
   const panel = page.locator('main details')
