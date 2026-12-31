@@ -260,6 +260,41 @@ for(const mode of ['update','changed','reissued','partial','stopped','other tab'
   })
 }
 
+test('finishing an edition check keeps focus on the selected favorite or search', async ({ page }) => {
+  const body = watchlistCatalog() + `
+    const read = loadSource
+    loadSource = async (...args) => {
+      const view = await read(...args)
+      await new Promise(resolve => window.resumeFocusCheck = () => {
+        delete window.resumeFocusCheck
+        resolve()
+      })
+      return view
+    }`
+  await page.route('**/src/app/runtime.ts*', route => route.fulfill({ contentType: 'text/javascript', body }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(({ key, saved }) => localStorage.setItem(key, JSON.stringify(saved)), { key, saved })
+  await page.goto('/favorites')
+  await page.locator('.language select').selectOption('cn')
+  const check = page.getByRole('button', { name: '检查新版' })
+  const link = page.getByRole('link', { name: '夏', exact: true })
+  const row = page.locator('.saved-list li').filter({ has: link })
+  const offer = row.getByRole('button', { name: /^有新版/ })
+
+  for (const target of [link, row.locator('.remove-favorite'), page.getByRole('searchbox')]) {
+    await check.press('Enter')
+    await page.waitForFunction(() => Reflect.has(window, 'resumeFocusCheck'))
+    await target.focus()
+    await expect(target).toBeFocused()
+    await page.evaluate(() => Reflect.get(window, 'resumeFocusCheck')())
+    await expect(offer).toBeVisible()
+    await expect(check).toBeVisible()
+    await expect(target).toBeFocused()
+    await expect(page).toHaveURL(/\/favorites$/)
+  }
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), key)).toEqual(saved)
+})
+
 test('edition checks and queued retries keep keyboard focus without stealing it from search', async ({ page }) => {
   const body = watchlistCatalog() + `
     const read = loadSource

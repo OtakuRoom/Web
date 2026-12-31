@@ -15,7 +15,7 @@ import Icon from '../ui/Icon.vue'
 import { currentPolicy, initializeConfiguredAccount, isProductionReading, loadSourceNames, sourceCatalogRevision } from './runtime'
 import { activeTab, failedPage, guardIntent, goBack, openPage, pageWait, resetVisits, switchTab, viewRevision } from './navigation'
 import { retainedSubscriptions } from './connection'
-import { appearance, rail } from './preferences'
+import { appearance, rail, railUnsaved } from './preferences'
 import WorkshopTabs from './WorkshopTabs.vue'
 import OpenLink from './OpenLink.vue'
 import RouteNotice from './RouteNotice.vue'
@@ -201,6 +201,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <p v-if="!settingsRoot && languageUnsaved" class="danger language-status" role="status">{{ t.languageUnsaved }}</p>
+      <p v-if="railUnsaved" class="danger rail-status" role="status">{{ appearance.railUnsaved }}</p>
       <WorkshopTabs v-if="inWorkshop" />
     </header>
     <main id="main" tabindex="-1">
@@ -288,10 +289,12 @@ html[data-theme=dark] .coin { color: #ffcc6b }
 .language:hover { background: var(--pressed) }
 .language select { position: absolute; inset: 0; width: 44px; opacity: 0 }
 .language:focus-within { outline: 3px solid var(--primary) }
-.language-status { padding: 0 var(--gutter) 8px; flex-basis: 100% }
+.language-status, .rail-status { padding: 0 var(--gutter) 8px; flex-basis: 100% }
+.rail-status { display: none }
 .gift-enter { color: var(--primary) }
 @media (min-width: 1080px) {
   .rail-toggle { display: inline-flex; margin: 0 0 16px }
+  .rail-status { display: block }
   html[data-rail=expanded] .site-nav :is(a, .chat-nav) { font-size: 14px; gap: 6px; min-height: 72px }
 }
 @media (max-width: 1079px) {
