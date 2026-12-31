@@ -1,5 +1,5 @@
 import { shallowRef, watch } from 'vue'
-import { accountRevision, accountSession, accountState, installAccountAdapter, observeInvitationRules } from '../account/browser'
+import { accountRevision, accountSession, accountState, configurePersonalAccount, installAccountAdapter, observeInvitationRules } from '../account/browser'
 import { canonicalSource } from '../catalog/identity'
 import { decodeSourcePolicy, type CatalogSources, type SourcePolicy } from '../catalog/policy'
 import { buildCatalog, customSources, fixedSources } from '../catalog/subscriptions'
@@ -157,6 +157,7 @@ export function initializeConfiguredAccount(retry = false) {
   if (retry && (['error', 'creation-uncertain'].includes(accountState.value.status) ||
       (accountState.value.status === 'signed-out' && !accountSession.canSignIn))) startup = undefined
   startup ??= (async () => {
+    configurePersonalAccount(build.account)
     if (build.account) {
       try {
         const [client, { UserAccountClient }] = await Promise.all([network(), import('../network/user-account')])

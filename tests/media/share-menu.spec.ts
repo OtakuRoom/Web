@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { serveCatalog } from './catalog-fixture'
 import { albumPath, fixtureCid, fixtureModule, purchases, scenePath } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 async function prepare(page: Page) {
   const catalog = await prepareCatalog(page, { locale: 'en' })
@@ -27,7 +28,7 @@ test('opening a pasted Markdown share requires submit and only locates the selec
   await page.getByRole('button', { name: '御宅室分享链接' }).click()
   const dialog = page.getByRole('dialog', { name: '御宅室分享链接' })
   const field = dialog.getByRole('textbox')
-  const subscriptions = () => page.evaluate(() => localStorage.getItem('otakuroom-custom-sources-v1'))
+  const subscriptions = () => page.evaluate(key => localStorage.getItem(key), fixtureAccountKey('otakuroom-custom-sources-v1'))
   const before = await subscriptions()
   const reads = await page.evaluateHandle(async () => {
     const { network } = await import('/src/app/connection.ts' as string) as typeof import('../../src/app/connection')
@@ -236,7 +237,7 @@ test('sharing distinguishes equal bookmarks by original scene number within the 
     loadSceneContent = () => { window.readAttempt = true; throw Error('Unexpected read') }
   `)
   await page.goto(albumPath)
-  const location = () => page.evaluate(() => [history.length, localStorage.getItem('otakuroom-history')])
+  const location = () => page.evaluate(key => [history.length, localStorage.getItem(key)], fixtureAccountKey('otakuroom-history'))
   const trigger = page.locator('.album-info .publication-share')
   const dialog = page.locator('.share-dialog')
   const target = dialog.getByRole('combobox')

@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { accountState } from '../account/browser'
+import { personalScope, personalViewMarker, personalViewMatches } from '../account/personalScope'
 import { saveView, viewState } from '../app/navigation'
 import { sourceHintOf } from '../app/links'
 import { canReadScenes, currentPolicy, isProductionReading, previewSourceNames } from '../app/runtime'
@@ -7,7 +7,7 @@ import { fixedSources } from '../catalog/subscriptions'
 import { lastReadFor, lastReadForAlbum } from './storage'
 import type { PublicAlbum } from '../catalog/publications'
 
-export const owner = computed(() => accountState.value.status === 'signed-in' ? accountState.value.userId : '')
+export const owner = computed(() => personalScope.value?.kind === 'account' ? personalScope.value.key : '')
 // A saved location is no proof of current access. Keep the list unavailable
 // during verification so a failed check never looks like an empty library.
 export const waiting = computed(() => isProductionReading() && !currentPolicy.value && !previewSourceNames().length)
@@ -33,10 +33,11 @@ export function resumeFor(names: readonly string[], album?: PublicAlbum) {
 // Back without putting private queries or saved paths in shareable URLs.
 export function useRecordView() {
   const saved = viewState().records
-  const query = ref<string>(typeof saved?.query === 'string' ? saved.query : '')
-  const scenes = ref(saved?.scenes === true)
+  const admitted = personalViewMatches(saved?.viewOwner)
+  const query = ref<string>(admitted && typeof saved?.query === 'string' ? saved.query : '')
+  const scenes = ref(admitted && saved?.scenes === true)
   const list = ref(saved?.list === true)
-  const expanded = ref<string[]>(Array.isArray(saved?.expanded) ? saved.expanded.filter((x: unknown) => typeof x === 'string') : [])
+  const expanded = ref<string[]>(admitted && Array.isArray(saved?.expanded) ? saved.expanded.filter((x: unknown) => typeof x === 'string') : [])
   const online = ref(navigator.onLine)
   const connect = () => { online.value = navigator.onLine }
   onMounted(() => {
@@ -48,9 +49,16 @@ export function useRecordView() {
     window.removeEventListener('offline', connect)
   })
   watch([query, scenes, list, expanded], ([query, scenes, list, expanded]) => {
-    const records = { query, scenes, list, expanded: [...expanded] }
+    const viewOwner = personalViewMarker()
+    const records = viewOwner ? { viewOwner, query, scenes, list, expanded: [...expanded] } : { list }
     saveView({ records })
   })
+  watch(personalScope, (_, previous) => {
+    if (!previous) return
+    query.value = ''
+    scenes.value = false
+    expanded.value = []
+  }, { flush: 'sync' })
   const needle = computed(() => query.value.trim().toLocaleLowerCase())
   return { query, needle, scenes, expanded, list, online }
 }

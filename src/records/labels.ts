@@ -5,6 +5,7 @@ export const labels = useLabels({
   scenes: ['场景历史记录', '場景歷史記錄', 'Scene History', 'シーン履歴'],
   emptyWatchlist: ['还没有关注的内容', '還沒有關注的內容', 'Your watchlist is empty', 'ウォッチリストは空です'],
   emptyHistory: ['暂无历史记录', '暫無歷史記錄', 'No history yet', '履歴はまだありません'],
+  scopeUnavailable: ['暂时无法确认当前账号，个人记录已隐藏。', '暫時無法確認目前帳號，個人記錄已隱藏。', 'Personal records are hidden until the account is confirmed.', 'アカウントを確認できるまで個人の記録は表示されません。'],
   noMatches: ['没有符合条件的相册', '沒有符合條件的相簿', 'No matching albums found', '条件に一致するアルバムがありません'],
   noResults: ['没有符合条件的记录', '沒有符合條件的記錄', 'No matching records', '一致する履歴がありません'],
   search: ['搜索标题…', '搜尋標題…', 'Search titles…', 'タイトルで検索…'],

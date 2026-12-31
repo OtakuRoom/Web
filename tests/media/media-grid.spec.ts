@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { catalogModule, serveCatalog, sourcePath } from './catalog-fixture'
 import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 const dimensions = [[90, 120], [140, 90], [120, 120], [90, 130], [120, 90], [105, 130], [192, 72], [90, 115]]
 
@@ -586,7 +587,7 @@ test('hover and keyboard preview signed metadata without changing navigation or 
   const box = (await icon.boundingBox())!
   const x = box.x + box.width / 2, y = box.y + box.height / 2
   expect(await source.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [x, y])).toBe(true)
-  const history = () => page.evaluate(() => localStorage.getItem('otakuroom-history'))
+  const history = () => page.evaluate(key => localStorage.getItem(key), fixtureAccountKey('otakuroom-history'))
   await page.mouse.move(x, y)
   expect(await tip.count()).toBe(0)
   await expect(tip).toContainText(catalog.sourceTitle)
@@ -692,7 +693,7 @@ test('touch and hold previews an album and releasing the finger does not open it
   await page.keyboard.press('Escape')
   await expect(tip).toHaveCount(0)
   await expect(page).toHaveURL('/search')
-  expect(await page.evaluate(() => localStorage.getItem('otakuroom-history'))).toBeNull()
+  expect(await page.evaluate(key => localStorage.getItem(key), fixtureAccountKey('otakuroom-history'))).toBeNull()
   await first.tap()
   await expect(page).toHaveURL(catalog.album)
   await expect(page.locator('.scene-grid li')).toHaveCount(36)

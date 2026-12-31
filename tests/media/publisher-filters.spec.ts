@@ -4,9 +4,10 @@ import { base36 } from 'multiformats/bases/base36'
 import { prepareCatalog } from './app-catalog'
 import { catalogModule, serveCatalog } from './catalog-fixture'
 import { fixtureCid, purchases, sourceName } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 const button = (owner: Page | Locator, name: string) => owner.getByRole('button', { name, exact: true })
-const normal = 'otakuroom-presets-v1:normal'
+const normal = fixtureAccountKey('otakuroom-presets-v1:normal')
 const publisher = {
   name: '灯塔',
   tags: { '/g/Night': { l10nName: { 1: '夜色' } } },
@@ -145,11 +146,11 @@ for (const delivery of ['normal notification', 'delayed notification']) {
     const second = await prepareCatalog(other)
     if (delivery === 'delayed notification') {
       // The other tab's write can be visible before this tab processes its storage event.
-      await page.addInitScript(() => {
+      await page.addInitScript(key => {
         window.addEventListener('storage', event => {
-          if (event.key === 'otakuroom-custom-sources-v1') event.stopImmediatePropagation()
+          if (event.key === key) event.stopImmediatePropagation()
         }, true)
-      })
+      }, fixtureAccountKey('otakuroom-custom-sources-v1'))
     }
     await page.goto('/categories/all')
     await other.goto('/source/view/' + names[1])
@@ -166,7 +167,7 @@ for (const delivery of ['normal notification', 'delayed notification']) {
       await expect(button(other.locator('.source-heading'), '订阅')).toBeVisible()
       if (delivery === 'normal notification') await expect(offer).toHaveCount(0)
       else await expect(offer).toBeChecked()
-      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('otakuroom-custom-sources-v1')!))
+      const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), fixtureAccountKey('otakuroom-custom-sources-v1'))
       expect(saved).not.toContain(names[1])
     })
     await expect(offer).toHaveCount(0)

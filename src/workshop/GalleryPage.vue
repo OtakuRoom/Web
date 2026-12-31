@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { personalScope, personalViewMarker } from '../account/personalScope'
 import { sourceHintOf } from '../app/links'
 import { goBack, openPage, preserveListFocus, saveView, viewRevision } from '../app/navigation'
 import { pendingPolicy } from '../app/runtime'
@@ -41,12 +42,15 @@ const page = ref<HTMLElement>()
 const albumLayout = useGalleryLayout(page)
 const selected = computed(() => shelfKeys.find(key => key === route.query.section))
 const globalSearch = computed(() => route.name === 'search' && !selected.value)
-const readQuery = () => initialQuery(route.query, category?.id, globalSearch.value, category?.key, scoped)
+const readQuery = (restorePrivate = true) => initialQuery(route.query, category?.id, globalSearch.value, category?.key, scoped, restorePrivate)
 const {
   query, sources, loading, waiting, failed, slow, offline, partial, shown, verified, refresh, entries, results,
   deferred, accept, interact, canAct, currentPublication, invalidate, applied, shelf, updates, filtering, searchFailed, retrySearch,
   enabled, active, missingCriteria, book, read: readFilters, update: updateFilters,
 } = useGallery(route.path, invalid ? '' : scoped, readQuery(), selected, category?.key)
+watch(personalScope, (_, previous) => {
+  if (previous) query.value = readQuery(false)
+}, { flush: 'sync' })
 const emptyRelevance = computed(() => selected.value === 'relevance' && !query.value.name.trim())
 const busy = computed(() => loading.value || filtering.value)
 const missing = computed(() => (active.value === null || missingCriteria.value) && !loading.value)
@@ -122,8 +126,12 @@ function linkedTag() {
   if (query.value.invalidCriteria || typeof tag === 'string' && query.value.required.includes(tag)) return tag
 }
 function snapshot() {
-  const gallery = JSON.parse(JSON.stringify(query.value))
-  gallery.linkedTag = linkedTag()
+  const viewOwner = personalViewMarker()
+  const gallery = viewOwner ? JSON.parse(JSON.stringify(query.value)) : undefined
+  if (gallery) {
+    gallery.viewOwner = viewOwner
+    gallery.linkedTag = linkedTag()
+  }
   return { viewRevision: viewRevision.value, galleryScope: galleryScope.value, gallery }
 }
 function saveEntry() {

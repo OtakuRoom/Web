@@ -5,8 +5,9 @@ import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { fixtureModule } from './reader-fixture'
 import { fixtureCid, purchases } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
-const key='otakuroom-favorites'
+const key=fixtureAccountKey('otakuroom-favorites')
 test.beforeEach(async({context,page,baseURL})=>{
   const origin = new URL(baseURL!).origin
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())

@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { purchases } from './reader-actions'
 import { holdVisit } from './visit-lock'
+import { fixtureAccountKey } from './personal-fixture'
 
 for (const edit of ['first frame', 'zoom']) {
   test('a Gift lookup replacing the signed directory cancels a queued ' + edit + ' save', async ({ page }) => {
@@ -33,8 +34,8 @@ for (const edit of ['first frame', 'zoom']) {
     await expect(page.getByTestId('confirm-scene')).toBeEnabled()
     const original = await state()
     expect(original).toMatchObject({ current: true, allowed: true })
-    const read = () => page.evaluate(() => navigator.locks.request('otakuroom-history', () =>
-      JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"test-user"') ?? 'null')))
+    const read = () => page.evaluate(key => navigator.locks.request(key, () =>
+      JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"test-user"') ?? 'null')), fixtureAccountKey('otakuroom-history'))
     const display = async () => {
       await page.getByTestId('confirm-scene').click()
       await expect(page.locator('.reader-stage img')).toBeInViewport()

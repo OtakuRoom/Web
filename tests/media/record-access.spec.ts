@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { prepareCatalog } from './app-catalog'
+import { fixtureAccountKey } from './personal-fixture'
 
 for (const view of ['history', 'favorites']) {
   test(view + ' keeps private titles hidden after a verification failure and retries on demand or reconnect', async ({ page, context }) => {
@@ -15,7 +16,7 @@ for (const view of ['history', 'favorites']) {
       const signer = CID.parse(sourceName, base36).toString()
       return { ...entry, album: { signer, identity: 'edition-0', version: 1 } }
     })
-    const key = 'otakuroom-' + view
+    const key = fixtureAccountKey('otakuroom-' + view)
     await page.addInitScript(({ entries, key }) => {
       localStorage.setItem(key, JSON.stringify(entries))
       sessionStorage.setItem('policy-unavailable', 'yes')

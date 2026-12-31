@@ -1,3 +1,5 @@
+import { watch } from 'vue'
+import { personalScope, personalStorageKey, type PersonalScope } from '../account/personalScope'
 import { editStorage } from '../app/storageLock'
 import { parseSourceList } from '../catalog/config'
 import { canonicalSource } from '../catalog/identity'
@@ -215,7 +217,12 @@ function validBook(book: PresetBook, accepts: CheckSource) {
   return true
 }
 
-function snapshot({ key, accepts }: ReturnType<typeof scopeFor>): PresetRead {
+function storageScope(fixed: Fixed, owner: PersonalScope) {
+  const scope = scopeFor(fixed)
+  return { ...scope, key: personalStorageKey(scope.key, owner) }
+}
+
+function snapshot({ key, accepts }: ReturnType<typeof storageScope>): PresetRead {
   let raw
   try { raw = localStorage.getItem(key) } catch { return 'storage' }
   if (raw === null) return { items: [], enabled: {} }
@@ -227,25 +234,30 @@ function snapshot({ key, accepts }: ReturnType<typeof scopeFor>): PresetRead {
 }
 
 export function readPresets(fixed?: Fixed): PresetRead {
-  try { return snapshot(scopeFor(fixed)) } catch { return 'invalid' }
+  const owner = personalScope.value
+  if (!owner) return { items: [], enabled: {} }
+  try { return snapshot(storageScope(fixed, owner)) } catch { return 'invalid' }
 }
 
 export function watchPresets(fixed: Fixed, onChange: (value: PresetRead) => void) {
-  let key: string
-  try { key = scopeFor(fixed).key } catch {
+  let base: string
+  try { base = scopeFor(fixed).key } catch {
     onChange('invalid')
     return () => {}
   }
   const refresh = () => onChange(readPresets(fixed))
   function changed(event: StorageEvent) {
-    if (event.key !== null && event.key !== key) return
+    const owner = personalScope.value
+    if (!owner || (event.key !== null && event.key !== personalStorageKey(base, owner))) return
     try { if (event.storageArea && event.storageArea !== localStorage) return }
     catch { return onChange('storage') }
     refresh()
   }
+  const stop = watch(personalScope, refresh, { flush: 'sync' })
   window.addEventListener('storage', changed)
   window.addEventListener('pageshow', refresh)
   return () => {
+    stop()
     window.removeEventListener('storage', changed)
     window.removeEventListener('pageshow', refresh)
   }
@@ -288,12 +300,13 @@ function revise(book: PresetBook, change: PresetChange): PresetResult {
 /** One locked replacement commits the library and every affected ordered list together. */
 export async function savePresets(fixed: Fixed, expected: PresetBook, change: PresetChange,
     parent?: AbortSignal, current?: () => boolean): Promise<PresetResult> {
-  if (parent?.aborted) return 'aborted'
+  const owner = personalScope.value
+  if (parent?.aborted || !owner) return 'aborted'
   // Freeze the intent before queuing. Editing a form while another tab holds the
   // lock must not change the pending write or turn a deleted ID into an import.
-  let scope: ReturnType<typeof scopeFor>, before: string, after: string
+  let scope: ReturnType<typeof storageScope>, before: string, after: string
   try {
-    scope = scopeFor(fixed)
+    scope = storageScope(fixed, owner)
     before = JSON.stringify(expected)
     const next = revise(expected, change)
     if (typeof next === 'string') return next
@@ -304,7 +317,8 @@ export async function savePresets(fixed: Fixed, expected: PresetBook, change: Pr
 
   const { signal, dispose } = abortScope(5000, parent)
   try {
-    return await editStorage(navigator.locks, scope.key, signal, (): PresetResult => {
+    const result = await editStorage(navigator.locks, scope.key, signal, (): PresetResult => {
+      if (personalScope.value !== owner) return 'aborted'
       const latest = snapshot(scope)
       if (typeof latest === 'string') return latest
       if (JSON.stringify(latest) !== before) return 'conflict'
@@ -312,8 +326,9 @@ export async function savePresets(fixed: Fixed, expected: PresetBook, change: Pr
       if (after !== before) localStorage.setItem(scope.key, after)
       return JSON.parse(after)
     })
+    return personalScope.value === owner ? result : 'aborted'
   } catch {
-    if (parent?.aborted) return 'aborted'
+    if (parent?.aborted || personalScope.value !== owner) return 'aborted'
     return signal.aborted ? 'timeout' : 'storage'
   } finally { dispose() }
 }

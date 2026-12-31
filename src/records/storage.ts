@@ -1,4 +1,5 @@
-import { computed, ref, shallowReactive, shallowRef } from 'vue'
+import { computed, ref, shallowReactive, shallowRef, watch } from 'vue'
+import { personalScope, personalStorageKey, type PersonalScope } from '../account/personalScope'
 import { albumPath, historyAlbumKey, parseShare, sourceHintOf } from '../app/links'
 import { editStorage } from '../app/storageLock'
 import type { PublicAlbum } from '../catalog/publications'
@@ -26,11 +27,12 @@ interface ViewportVisit {
 type Scope = (path: string) => boolean
 type FavoriteResult = 'saved' | 'unchanged' | 'conflict' | 'storage'
 
-// Tabs in this browser profile share the site's history and watchlist across
-// account switches. Keep progress separate to avoid resuming at another
-// account's last page.
-const watchlist = 'otakuroom-favorites'
-const visits = 'otakuroom-history'
+// Personal records use a new scope. Unowned browser data is never attributed to an account.
+const watchlistKey = (scope: PersonalScope) => personalStorageKey('otakuroom-favorites', scope)
+const visitsKey = (scope: PersonalScope) => personalStorageKey('otakuroom-history', scope)
+const ownsProgress = (user: string, scope = personalScope.value) =>
+  !!scope && scope.kind === 'account' && !!user && scope.key === user
+const sameScope = (scope: PersonalScope | undefined) => !!scope && personalScope.value === scope
 const prefix = 'otakuroom-last-read-v1:'
 const exitPoint = 'otakuroom-reader-exit-v1'
 const progressKey = (user: string) => prefix + JSON.stringify(user)
@@ -60,10 +62,10 @@ function decodeList(raw: string | null) {
   return rows as unknown[]
 }
 
-function readList(key: string) {
+function readList(key: string, historySnapshot = false) {
   const raw = localStorage.getItem(key)
   const rows = decodeList(raw)
-  if (key === visits) displayedHistory = raw
+  if (historySnapshot) displayedHistory = raw
   return rows
 }
 
@@ -103,7 +105,7 @@ function positions(key: string, refresh = false) {
 }
 
 export function lastReadFor(user: string, allowed?: Scope) {
-  if (!user) return
+  if (!ownsProgress(user)) return
   const found = positions(progressKey(user)).find((row): row is Position => isPosition(row) && (!allowed || allowed(row.path)))
   return found && pathAndTitle(found)
 }
@@ -114,7 +116,7 @@ function positionFor(rows: unknown[] | undefined, album: string | undefined) {
 }
 
 export function lastReadForAlbum(user: string, album: Pick<PublicAlbum, keyof Edition | 'sourceName' | 'ipfsHash'>) {
-  if (!user || !isEdition(album)) return
+  if (!ownsProgress(user) || !isEdition(album)) return
   const found = positionFor(positions(progressKey(user)), historyAlbumKey(albumPath(album.ipfsHash, album.sourceName)))
   if (found && sameEdition(found.edition, album)) return pathAndTitle(found)
 }
@@ -144,7 +146,8 @@ function retainPrevious(key: string, previous: Position | undefined, next: Posit
 
 /** Only consult after independently authorizing and decoding the current scene. */
 export function readViewportVisit(user: string, path: string, edition: Edition, binding: ViewportBinding, unchanged?: VisitGuard) {
-  if (!user || !isEdition(edition)) return
+  const personal = personalScope.value
+  if (!personal || !ownsProgress(user, personal) || !isEdition(edition)) return
   const key = progressKey(user)
   const state = readProgress(key)
   if (unchanged && !unchanged(state)) return
@@ -152,7 +155,7 @@ export function readViewportVisit(user: string, path: string, edition: Edition, 
   if (row && row.path !== path) {
     const prior = earlier.get(path)
     const current = savedViewport(row.viewport)
-    if (prior?.key !== key || !current || current.token !== prior.latest || !prior.current() || !hasVisit(path) ||
+    if (prior?.key !== key || !current || current.token !== prior.latest || !prior.current() || !hasVisit(path, personal) ||
         !sameEdition(row.edition, edition) || current.signedPath !== binding.signedPath) return
     row = prior.row
   }
@@ -160,7 +163,7 @@ export function readViewportVisit(user: string, path: string, edition: Edition, 
   const saved = savedViewport(row.viewport)
   if (!saved || !sameBinding(saved, binding)) return
   try {
-    const exit = JSON.parse(sessionStorage.getItem(exitPoint) ?? 'null')
+    const exit = JSON.parse(sessionStorage.getItem(personalStorageKey(exitPoint, personal)) ?? 'null')
     const hint = exit?.token === saved.token && viewportHint(exit.hint)
     if (hint) return { ...saved, hint }
   } catch {
@@ -171,11 +174,16 @@ export function readViewportVisit(user: string, path: string, edition: Edition, 
 
 // Serialize browser edits to both history keys. Reread inside the lock, since
 // a different tab's storage event can be delivered after this edit.
-export async function withHistoryLock<T>(action: () => T) {
+export async function withHistoryLock<T>(action: () => T, personal = personalScope.value) {
+  if (!personal || !sameScope(personal)) throw Error('Personal scope changed.')
+  const apply = () => {
+    if (!sameScope(personal)) throw Error('Personal scope changed.')
+    return action()
+  }
   const locks = globalThis.window?.navigator?.locks
-  if (!locks) return action()
+  if (!locks) return apply()
   const scope = abortScope(5_000)
-  try { return await editStorage(locks, visits, scope.signal, action) }
+  try { return await editStorage(locks, visitsKey(personal), scope.signal, apply) }
   finally { scope.dispose() }
 }
 
@@ -206,9 +214,10 @@ function updateProgress(
 // The first visible frame can be queued behind another tab's removal before
 // this album has a progress row. Probe the exact visit without changing the
 // history snapshot shown to the user for removal and undo.
-function hasVisit(path: string) {
+function hasVisit(path: string, personal: PersonalScope) {
+  if (!sameScope(personal)) return false
   try {
-    const rows: unknown = JSON.parse(localStorage.getItem(visits) ?? '[]')
+    const rows: unknown = JSON.parse(localStorage.getItem(visitsKey(personal)) ?? '[]')
     return Array.isArray(rows) && rows.some(row => row?.path === path && isVisit(row))
   } catch {
     // A blocked read or malformed list cannot confirm a previously seen visit.
@@ -220,6 +229,8 @@ function hasVisit(path: string) {
 // visit, not its coordinates or the order of other books. A queued navigation
 // may become the first removable record while the reader is still opening.
 export function beginLastRead(user: string, path: string, signal?: AbortSignal): VisitGuard {
+  const personal = personalScope.value
+  if (!personal || !ownsProgress(user, personal)) return () => false
   const key = progressKey(user)
   // A peer can remove and undo a displaced scene between decoding and
   // presentation. Neither its presence nor the current album row reveals
@@ -237,16 +248,16 @@ export function beginLastRead(user: string, path: string, signal?: AbortSignal):
   // the reader starts opening its successor. Only accept that exact token.
   const queued = [...waiting].find(item => item.key === key && item.album === album)?.row
   const navigation = recording?.path === path ? recording : undefined
-  let listed = hasVisit(path)
+  let listed = hasVisit(path, personal)
   let valid = true
   return state => {
-    if (!valid || visit.removed || readable !== !!state) return valid = false
+    if (!sameScope(personal) || !valid || visit.removed || readable !== !!state) return valid = false
     const row = positionFor(state?.rows, album)
     if (!sameVisit(prior, row)) {
       if (!queued?.viewport || !sameVisit(queued, row)) return valid = false
       prior = row
     }
-    const present = hasVisit(path)
+    const present = hasVisit(path, personal)
     if ((listed || navigation?.saved) && !present) return valid = false
     listed = present
     return true
@@ -260,8 +271,10 @@ export function beginLastRead(user: string, path: string, signal?: AbortSignal):
 export function rememberLastRead(
   user: string, entry: LibraryEntry, publication: Edition, view?: ViewportVisit,
 ) {
-  const current = view?.current
-  if (!user || !isEdition(publication) || (current && !current())) return
+  const personal = personalScope.value
+  if (!personal || !ownsProgress(user, personal) || !isEdition(publication)) return
+  const current = view && (() => sameScope(personal) && view.current())
+  if (current && !current()) return
   const { signer, identity, version } = publication
   const latest: Position = { ...pathAndTitle(entry), edition: { signer, identity, version } }
   if (!isPosition(latest)) return
@@ -294,9 +307,9 @@ export function rememberLastRead(
       })]
     })
     if (current) retainPrevious(key, previous, latest, current)
-  }).catch(() => {
+  }, personal).catch(() => {
     waiting.delete(intent)
-    historyUnavailable.value = true
+    if (sameScope(personal)) historyUnavailable.value = true
   })
 
   if (!viewport || !current) return
@@ -310,7 +323,7 @@ export function rememberLastRead(
       const saved = positionFor(readProgress(key)?.committed, album)
       if (sameVisit(saved, latest)) {
         try {
-          sessionStorage.setItem(exitPoint, JSON.stringify({ token: viewport.token, hint }))
+          sessionStorage.setItem(personalStorageKey(exitPoint, personal), JSON.stringify({ token: viewport.token, hint }))
           // A fresh lock callback can evict a frozen page from the back/forward
           // cache. Its next visible frame will take the usual history lock.
           if (leaving === 'freeze' && !pending) return
@@ -333,7 +346,7 @@ export function rememberLastRead(
         updated[rows.indexOf(row)] = { ...row, viewport: { ...row.viewport, hint: settled } }
         return updated
       })
-    }).catch(() => {
+    }, personal).catch(() => {
       // Never retry a rejected edit against a later history snapshot.
       pending = undefined
     })
@@ -343,6 +356,7 @@ export function rememberLastRead(
 
 export function forgetLastRead(user: string, allowed: Scope): boolean {
   if (!user) return true
+  if (!ownsProgress(user)) return false
   const key = progressKey(user)
   const prior = progress.get(key)
   try {
@@ -375,23 +389,27 @@ function recent(rows: LibraryEntry[]) {
   return rows.filter(row => selected.has(row) || free-- > 0)
 }
 
-function writeHistory(rows: unknown[]) {
+function writeHistory(personal: PersonalScope, rows: unknown[]) {
   const raw = rows.length ? JSON.stringify(rows) : null
-  if (raw === null) localStorage.removeItem(visits)
-  else localStorage.setItem(visits, raw)
+  const key = visitsKey(personal)
+  if (raw === null) localStorage.removeItem(key)
+  else localStorage.setItem(key, raw)
   displayedHistory = raw
 }
 
 export function refreshHistory(user?: string) {
-  if (user) positions(progressKey(user), true)
+  const personal = personalScope.value
+  if (!personal) return
+  if (user && ownsProgress(user, personal)) positions(progressKey(user), true)
   try {
-    history.value = recent(readList(visits).filter(isVisit))
+    history.value = recent(readList(visitsKey(personal), true).filter(isVisit))
     historyUnavailable.value = false
   } catch { historyUnavailable.value = true }
 }
 
 export function remember(entry: LibraryEntry) {
-  if (!isVisit(entry) || parseShare(entry.path) !== entry.path) return
+  const personal = personalScope.value
+  if (!personal || !isVisit(entry) || parseShare(entry.path) !== entry.path) return
   const addition = pathAndTitle(entry)
   const visit = { path: addition.path, saved: false }
   recording = visit
@@ -399,7 +417,7 @@ export function remember(entry: LibraryEntry) {
     let latest = history.value
     let raw: unknown[] = []
     try {
-      raw = readList(visits)
+      raw = readList(visitsKey(personal), true)
       latest = raw.filter(isVisit)
       // A delayed storage event must not let re-adding a deleted scene
       // restore its displaced viewport.
@@ -409,25 +427,29 @@ export function remember(entry: LibraryEntry) {
     history.value = recent([addition, ...latest.filter(item => item.path !== addition.path)])
     if (!historyUnavailable.value) {
       const saved = new Set(history.value)
-      writeHistory([addition, ...raw.filter(row => !isVisit(row) || saved.has(row))])
+      writeHistory(personal, [addition, ...raw.filter(row => !isVisit(row) || saved.has(row))])
       visit.saved = true
     }
-  }).catch(() => { historyUnavailable.value = true }).finally(() => {
+  }, personal).catch(() => { if (sameScope(personal)) historyUnavailable.value = true }).finally(() => {
     if (recording === visit) recording = undefined
   })
 }
 
 export function historyVersion(user?: string): string | undefined {
+  const personal = personalScope.value
+  if (!personal || (user && !ownsProgress(user, personal))) return
   try {
-    return JSON.stringify([localStorage.getItem(visits), user ? localStorage.getItem(progressKey(user)) : null])
+    return JSON.stringify([localStorage.getItem(visitsKey(personal)), user ? localStorage.getItem(progressKey(user)) : null])
   } catch { return }
 }
 
 export function clearHistory(allowed: Scope): boolean {
+  const personal = personalScope.value
+  if (!personal) return false
   try {
-    const all = readList(visits)
+    const all = readList(visitsKey(personal), true)
     const kept = all.filter(item => !isVisit(item) || !allowed(item.path))
-    if (all.length !== kept.length) writeHistory(kept)
+    if (all.length !== kept.length) writeHistory(personal, kept)
     history.value = recent(kept.filter(isVisit))
     historyUnavailable.value = false
     return true
@@ -510,8 +532,10 @@ export function sameFavorite(left: FavoriteEntry, right: FavoriteEntry) {
 }
 
 export function refreshFavorites() {
+  const personal = personalScope.value
+  if (!personal) return
   try {
-    const raw = readList(watchlist)
+    const raw = readList(watchlistKey(personal))
     malformedFavorites.value = raw.filter(malformedAlbum)
     favorites.value = raw.filter(isFavorite)
     favoritesUnavailable.value = false
@@ -521,7 +545,7 @@ export function refreshFavorites() {
 
 // Retry against committed rows. Keep unrelated entries and the position
 // of an edition update.
-function changeFavorite({ before, after, index = 0 }: FavoriteEdit, allowed?: Scope): FavoriteResult {
+function changeFavorite(personal: PersonalScope, { before, after, index = 0 }: FavoriteEdit, allowed?: Scope): FavoriteResult {
   if (!before && !after) return 'conflict'
   if ([before, after].some(entry => entry && (!isFavorite(entry) || (allowed && !allowed(entry.path))))) return 'conflict'
   const raw = refreshFavorites()
@@ -550,21 +574,25 @@ function changeFavorite({ before, after, index = 0 }: FavoriteEdit, allowed?: Sc
   } else {
     return before && matchingFavorite(before) !== undefined ? 'conflict' : 'unchanged'
   }
-  localStorage.setItem(watchlist, JSON.stringify(raw))
+  localStorage.setItem(watchlistKey(personal), JSON.stringify(raw))
   favorites.value = raw.filter(isFavorite)
   return 'saved'
 }
 
 export async function editFavorite(change: FavoriteEdit, allowed?: Scope, parent?: AbortSignal): Promise<FavoriteResult> {
+  const personal = personalScope.value
+  if (!personal) return 'conflict'
   const scope = abortScope(5_000, parent)
   try {
     const apply = () => {
       scope.signal.throwIfAborted()
-      return changeFavorite(change, allowed)
+      if (!sameScope(personal)) return 'conflict' as const
+      return changeFavorite(personal, change, allowed)
     }
     const locks = globalThis.navigator?.locks
-    return locks ? await editStorage(locks, watchlist, scope.signal, apply) : apply()
-  } catch { return parent?.aborted ? 'conflict' : 'storage' }
+    const result = locks ? await editStorage(locks, watchlistKey(personal), scope.signal, apply) : apply()
+    return sameScope(personal) ? result : 'conflict'
+  } catch { return parent?.aborted || !sameScope(personal) ? 'conflict' : 'storage' }
   finally { scope.dispose() }
 }
 
@@ -577,14 +605,16 @@ function discardVisits(matches: (key: string, path: string) => boolean) {
 // A peer can remove a scene even when this tab's last progress write
 // exceeded quota. Use the event snapshots since Undo may already have run.
 // Durable positions have their own key and can outlive the 100-visit list.
-function discardRemovedVisits(event: StorageEvent) {
+function discardRemovedVisits(event: StorageEvent, personal: PersonalScope) {
   if (!event.oldValue) return
   const removed = new Set(decodeList(event.oldValue).filter(isVisit).map(row => row.path))
   for (const row of decodeList(event.newValue)) if (isVisit(row)) removed.delete(row.path)
   if (!removed.size) return
-  discardVisits((_, path) => removed.has(path))
+  if (personal.kind !== 'account') return
+  const owner = progressKey(personal.key)
+  discardVisits((key, path) => key === owner && removed.has(path))
   for (const [key, state] of progress) {
-    if (state.rows === state.committed) continue
+    if (key !== owner || state.rows === state.committed) continue
     const rows = state.rows.filter(row => !isPosition(row) || !removed.has(row.path) ||
       state.committed.some(saved => isPosition(saved) && sameVisit(saved, row)))
     if (rows.length !== state.rows.length) progress.set(key, { ...state, rows })
@@ -594,16 +624,30 @@ function discardRemovedVisits(event: StorageEvent) {
 // Startup defers all local reads until deployment configuration is known.
 export function restoreLibrary(signal: AbortSignal) {
   function sync(key: string | null) {
-    if (!key || key === watchlist) refreshFavorites()
-    if (!key || key === visits) refreshHistory()
+    const personal = personalScope.value
+    if (!personal) return
+    if (!key || key === watchlistKey(personal)) refreshFavorites()
+    if (!key || key === visitsKey(personal)) refreshHistory()
     if (!key) { progress.clear(); discardVisits(() => true) }
-    else if (key.startsWith(prefix) && progress.has(key)) positions(key, true)
+    else if (personal.kind === 'account' && key === progressKey(personal.key) && progress.has(key)) positions(key, true)
   }
-  sync(null)
+  const stop = watch(personalScope, () => {
+    history.value = []
+    favorites.value = []
+    malformedFavorites.value = []
+    displayedHistory = undefined
+    recording = undefined
+    historyUnavailable.value = favoritesUnavailable.value = false
+    progress.clear()
+    discardVisits(() => true)
+    sync(null)
+  }, { immediate: true, flush: 'sync' })
+  signal.addEventListener('abort', stop, { once: true })
   window.addEventListener('storage', event => {
-    if (event.storageArea && event.storageArea !== localStorage) return
-    if (event.key === visits) {
-      try { discardRemovedVisits(event) }
+    const personal = personalScope.value
+    if (!personal || (event.storageArea && event.storageArea !== localStorage)) return
+    if (event.key === visitsKey(personal)) {
+      try { discardRemovedVisits(event, personal) }
       catch { earlier.clear() }
     }
     sync(event.key)
@@ -619,6 +663,9 @@ type RemovalStatus = 'done' | 'changed' | 'read' | 'history' | 'progress' | 'bot
 // Each key can fail independently. A retry must never repeat a successful clear
 // or replace an edit made by another tab while the confirmation was open.
 export function prepareRemoval(user: string, allowed: Scope) {
+  const personal = personalScope.value
+  if (!personal || (personal.kind === 'account' ? user !== personal.key : !!user))
+    return async (_active: () => boolean): Promise<RemovalStatus> => 'changed'
   const original = historyVersion(user)
   const [seenHistory, seenProgress] = original ? JSON.parse(original) : []
   const current = progress.get(progressKey(user))
@@ -637,7 +684,7 @@ export function prepareRemoval(user: string, allowed: Scope) {
   return async (active: () => boolean): Promise<RemovalStatus> => {
     try {
       return await withHistoryLock((): RemovalStatus => {
-        if (!active()) return 'changed'
+        if (!active() || !sameScope(personal)) return 'changed'
         const now = historyVersion(user)
         if (!original || !expected || !now) return 'read'
         const [expectedHistory, expectedProgress] = JSON.parse(expected)
@@ -654,7 +701,7 @@ export function prepareRemoval(user: string, allowed: Scope) {
         }
 
         try {
-          if (newHistory !== seenHistory) restore(visits, seenHistory)
+          if (newHistory !== seenHistory) restore(visitsKey(personal), seenHistory)
           if (user && newProgress !== seenProgress) {
             const restored = restoredProgress(seenProgress, newProgress, allowed, () => crypto.randomUUID())
             if (restored !== newProgress) restore(progressKey(user), restored)
@@ -665,7 +712,7 @@ export function prepareRemoval(user: string, allowed: Scope) {
           expected = historyVersion(user)
           refreshHistory(user)
         }
-      })
-    } catch { return removed ? 'undoFailed' : 'read' }
+      }, personal)
+    } catch { return !sameScope(personal) ? 'changed' : removed ? 'undoFailed' : 'read' }
   }
 }

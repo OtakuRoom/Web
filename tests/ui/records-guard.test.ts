@@ -9,7 +9,7 @@ const entry = (name: string, page = 'one') => ({
   path: '/album/view/' + cid.toV1().toString() + '/scene/' + page + '?source=' + name, title: page,
 })
 const edition = { signer: source, identity: 'one', version: 1 }
-const historyKey = 'otakuroom-history'
+const historyKey = 'otakuroom-history:scope-v1:["account","a"]'
 const progressKey = 'otakuroom-last-read-v1:"a"'
 const otherKey = 'otakuroom-last-read-v1:"b"'
 const allowed = (path: string) => path.endsWith('?source=' + source)
@@ -27,6 +27,8 @@ async function setup() {
   const getItem = vi.fn((name: string) => disk.get(name) ?? null)
   vi.stubGlobal('localStorage', { getItem, setItem, removeItem: (key: string) => disk.delete(key) })
   vi.stubGlobal('window', { addEventListener: vi.fn() })
+  const { setPersonalScope } = await import('../../src/account/personalScope')
+  setPersonalScope('account', 'a')
   const records = await import('../../src/records/storage')
   records.restoreLibrary(new AbortController().signal)
   return { records, disk, original, hidden, current, setItem, getItem }
@@ -40,7 +42,8 @@ it('restores a scoped removal exactly, preserving unrelated accounts, source fie
   expect(await apply(() => true)).toBe('done')
   expect(records.history.value).toEqual([hidden])
   expect(records.lastReadFor('a', allowed)).toBeUndefined()
-  expect(records.lastReadFor('b')).toEqual(current)
+  expect(records.lastReadFor('b')).toBeUndefined()
+  expect(JSON.parse(disk.get(otherKey)!)).toEqual({ ...current, edition })
   expect(JSON.parse(disk.get(progressKey)!)).toEqual({ ...hidden, edition })
   expect(await apply(() => true)).toBe('done')
   expect(Object.fromEntries(disk)).toEqual(original)
@@ -90,7 +93,8 @@ it('canonicalizes equivalent saved CIDs without merging sources or storing sensi
   expect(saved.previous).toEqual([{ ...entry(other), custom: true, edition }])
   expect(Object.keys(saved).sort()).toEqual(['edition', 'path', 'previous', 'title'])
   expect(records.lastReadForAlbum('a', { sourceName: source, ipfsHash: cid.toV1().toString(), ...edition })?.title).toBe('latest')
-  expect(records.lastReadFor('b')).toEqual(current)
+  expect(records.lastReadFor('b')).toBeUndefined()
+  expect(JSON.parse(disk.get(otherKey)!)).toEqual({ ...current, edition })
 })
 
 it('never replaces an unreadable history or position with an in-memory subset', async () => {
@@ -125,4 +129,26 @@ it.each([historyKey, progressKey])('blocks a clear if an undelivered tab write a
   const action = records.prepareRemoval('a', allowed)
   expect(await action(() => true)).toBe('changed')
   expect(setItem).not.toHaveBeenCalled()
+})
+
+it('rejects an old removal undo after returning to the same account', async () => {
+  const { records, disk, original, hidden, current, setItem } = await setup()
+  const personal = await import('../../src/account/personalScope')
+  const apply = records.prepareRemoval('a', allowed)
+  expect(await apply(() => true)).toBe('done')
+  const retained = Object.fromEntries(disk)
+  personal.retirePersonalScope()
+  expect(records.history.value).toEqual([])
+  personal.setPersonalScope('account', 'b')
+  expect(records.history.value).toEqual([])
+  expect(records.lastReadFor('a')).toBeUndefined()
+  expect(records.lastReadFor('b')).toEqual(current)
+  personal.retirePersonalScope()
+  personal.setPersonalScope('account', 'a')
+  expect(records.history.value).toEqual([hidden])
+  setItem.mockClear()
+  expect(await apply(() => true)).toBe('changed')
+  expect(setItem).not.toHaveBeenCalled()
+  expect(Object.fromEntries(disk)).toEqual(retained)
+  expect(disk.get(otherKey)).toBe(original[otherKey])
 })

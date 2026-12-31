@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { accountStorageKey } from '../../src/account/storage'
 import { prepareCatalog } from './app-catalog'
 import { sourceName as outsideSource } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 // Observe only synthetic method names. The fixture has already debited the
 // wallet when the test withholds a receipt from the real account client.
@@ -210,7 +211,7 @@ test('removing a custom source in another tab narrows the open wallet without a 
   // These two synthetic publishers are available only through explicit subscriptions.
   const [removed, retained] = catalog.names.slice(4, 6)
   await manager.goto('/tests/media/fixtures/red.png')
-  await manager.evaluate(() => localStorage.removeItem('otakuroom-custom-sources-v1'))
+  await manager.evaluate(key => localStorage.removeItem(key), fixtureAccountKey('otakuroom-custom-sources-v1'))
   await manager.goto('/')
   await expect(manager.locator('.source-grid .source-name')).toHaveCount(1)
   for (const source of [removed, retained]) {

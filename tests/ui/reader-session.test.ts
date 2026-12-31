@@ -1,6 +1,7 @@
 import { effectScope, nextTick, type EffectScope } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { accountRevision, accountSession, accountState } from '../../src/account/browser'
+import { retirePersonalScope, setPersonalScope } from '../../src/account/personalScope'
 import { MissingAuthorization } from '../../src/account/session'
 import { loadSceneContent, pendingPolicy, type AlbumView, type SceneContent } from '../../src/app/runtime'
 import { forgetPublication, readPublication, resetPublications } from '../../src/catalog/snapshots'
@@ -56,6 +57,7 @@ let available = true
 
 beforeEach(async () => {
   vi.resetAllMocks()
+  setPersonalScope('account', 'reader')
   const disk = new Map<string, string>()
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => disk.get(key) ?? null,
@@ -77,7 +79,7 @@ beforeEach(async () => {
     },
   } })
 })
-afterEach(() => { active.stop(); vi.unstubAllGlobals() })
+afterEach(() => { active.stop(); retirePersonalScope(); vi.unstubAllGlobals() })
 
 async function mount(publication = view) {
   const session = active.run(() => useReaderSession({ view: publication, scene }, () => false))!
@@ -214,6 +216,7 @@ it('invalidates consent at policy suspension and aborts the old account before a
   expect(beforeSend).toThrow()
   pendingPolicy.value = false
   expect(beforeSend).toThrow()
+  retirePersonalScope()
   accountRevision.value++
   expect(signal.aborted).toBe(true)
   release(content)

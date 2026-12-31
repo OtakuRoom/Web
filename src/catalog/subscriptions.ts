@@ -1,4 +1,5 @@
-import { readonly, shallowRef, unref, type MaybeRef } from 'vue'
+import { readonly, shallowRef, unref, watch, type MaybeRef } from 'vue'
+import { personalScope, personalStorageKey } from '../account/personalScope'
 import { editStorage } from '../app/storageLock'
 import { abortScope } from '../network/abort-scope'
 import { parseSourceList, type SiteConfig } from './config'
@@ -14,8 +15,8 @@ type Policy = MaybeRef<SourcePolicy | undefined>
 type Outcome = 'saved' | 'duplicate' | 'invalid' | 'storage' | 'blocked'
 type Edit = (names: readonly string[]) => readonly string[] | 'duplicate' | 'blocked'
 
-function snapshot(): readonly string[] {
-  const raw = localStorage.getItem(storageKey)
+function snapshot(key: string): readonly string[] {
+  const raw = localStorage.getItem(key)
   if (raw === null) return []
   if (raw.length > 65_536) throw Error('Stored source preferences are too large.')
   return parseSourceList(JSON.parse(raw))
@@ -28,11 +29,16 @@ function show(names: readonly string[]) {
 }
 
 function synchronize(event?: StorageEvent) {
-  if (site.value || (event && event.key !== null && event.key !== storageKey)) return
+  if (site.value) return
+  const owner = personalScope.value
+  if (!owner) return show([])
+  const key = personalStorageKey(storageKey, owner)
+  if (event && event.key !== null && event.key !== key) return
   try {
-    if (!event?.storageArea || event.storageArea === localStorage) show(snapshot())
+    if (!event?.storageArea || event.storageArea === localStorage) show(snapshot(key))
   } catch { show([]) }
 }
+watch(personalScope, () => synchronize(), { flush: 'sync' })
 
 // A queued import may run before the browser delivers another tab's storage
 // event. Refresh both the commit check and the offers in the open editor.
@@ -56,36 +62,39 @@ export function buildCatalog(policy: SourcePolicy, country: string) {
 }
 
 export function orderableSources(names: readonly string[], policy?: SourcePolicy) {
-  if (site.value || !policy) return []
+  if (site.value || !personalScope.value || !policy) return []
   return names.filter(name => !policy.official.includes(name) && canListSource(policy, name, 'Unknown'))
 }
 
 export function canSubscribe(name: string, policy?: SourcePolicy, country = 'Unknown') {
-  return !!policy && !site.value && policy.great.includes(name) && !policy.official.includes(name) &&
+  return !!policy && !!personalScope.value && !site.value && policy.great.includes(name) && !policy.official.includes(name) &&
     canListSource(policy, name, country)
 }
 
 /** Validate both the latest policy and the intended change inside the cross-tab lock. */
 async function update(edit: Edit, parent?: AbortSignal): Promise<Outcome> {
-  if (site.value) return 'blocked'
+  const owner = personalScope.value
+  if (site.value || !owner) return 'blocked'
+  const key = personalStorageKey(storageKey, owner)
   const { signal, dispose } = abortScope(5_000, parent)
   try {
-    return await editStorage(navigator.locks, storageKey, signal, (): Outcome => {
-      if (site.value) return 'blocked'
-      const existing = snapshot()
+    const outcome = await editStorage(navigator.locks, key, signal, (): Outcome => {
+      if (site.value || personalScope.value !== owner) return 'blocked'
+      const existing = snapshot(key)
       const next = edit(existing)
       if (typeof next === 'string') {
         show(existing)
         return next
       }
       if (next.length > 128) return 'storage'
-      if (next.length) localStorage.setItem(storageKey, JSON.stringify(next))
-      else localStorage.removeItem(storageKey)
+      if (next.length) localStorage.setItem(key, JSON.stringify(next))
+      else localStorage.removeItem(key)
       show(next)
       return 'saved'
     })
+    return personalScope.value === owner ? outcome : 'blocked'
   } catch {
-    return parent?.aborted ? 'blocked' : 'storage'
+    return parent?.aborted || personalScope.value !== owner ? 'blocked' : 'storage'
   } finally {
     dispose()
   }
@@ -107,7 +116,8 @@ function change(input: string, enabled: boolean, check: (name: string) => 'block
 export type SourceAddition = { input: string; outcome: Exclude<Outcome, 'saved'> | 'added' }
 
 export async function addSources(inputs: readonly string[], current: Policy, country: string, signal?: AbortSignal): Promise<SourceAddition[]> {
-  if (site.value) return inputs.map(input => ({ input, outcome: 'blocked' }))
+  const owner = personalScope.value
+  if (site.value || !owner) return inputs.map(input => ({ input, outcome: 'blocked' }))
   const entries = inputs.map(input => {
     try { return { input, name: parseSourceList([input])[0] } }
     catch { return { input, name: undefined } }
@@ -127,6 +137,7 @@ export async function addSources(inputs: readonly string[], current: Policy, cou
     })
     return proposed.size ? [...names, ...proposed] : 'duplicate'
   }, signal)
+  if (personalScope.value !== owner) return entries.map(({ input, name }) => ({ input, outcome: name ? 'blocked' : 'invalid' }))
   if (outcome === 'saved' || outcome === 'duplicate') return results
   // An alias of an unsaved addition also needs retry. Keep independent
   // decisions only when the lock supplied a readable snapshot.

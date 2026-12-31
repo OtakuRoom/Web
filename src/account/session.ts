@@ -73,6 +73,8 @@ interface Options {
   // Invalidate at intent and again after a new identity or sign-out is saved.
   // Another tab can still record private views under the old login while we wait.
   onAccountChange?: () => void
+  // String: verified owner; null: confirmed sign-out; undefined: unresolved or pending.
+  onPersonalOwner?: (owner: string | null | undefined) => void
   onWalletChange?: () => void
   onDisplayChange?: () => void
 }
@@ -114,6 +116,7 @@ export class AccountSession {
   private login?: Login
   private previous?: Previous
   private generation = 0
+  private personalIntent = 0
   private readonly ledger: ReadingLedger
   private readonly invitations: InvitationLedger
 
@@ -129,6 +132,7 @@ export class AccountSession {
     // in the ledger, but only a coordinated login can reopen a suspended UI.
     if (state.status === 'signed-in' && this.state.status !== 'signed-in' && this.state.status !== 'connecting') return
     this.state = state
+    if (state.status !== 'signed-in') this.options.onPersonalOwner?.(undefined)
     this.options.onState(state)
   }
 
@@ -154,10 +158,18 @@ export class AccountSession {
     }
   }
 
-  private async change(run: () => Promise<void>, failure: 'error' | 'sign-in-failed' = 'error') {
+  // Only an identity command may settle personal storage; a late wallet state cannot reopen it.
+  private confirmedPersonalOwner() {
+    if (this.state.status === 'signed-in' && this.login?.userId === this.state.userId) return this.state.userId
+  }
+
+  private async change(run: () => Promise<string | null | undefined>, failure: 'error' | 'sign-in-failed' = 'error') {
+    const intent = ++this.personalIntent
+    this.options.onPersonalOwner?.(undefined)
+    let owner: string | null | undefined
     try {
       await this.options.exclusive(async () => {
-        try { await run() }
+        try { owner = await run() }
         catch {
           // An unreadable record or failed commit invalidates this session.
           this.publish({ status: failure })
@@ -165,6 +177,7 @@ export class AccountSession {
         }
       })
     } catch {
+      owner = undefined
       // No lock means no sign-out or disconnect RPC, even during recovery.
       // Keep the channel for cleanup under the next lock and let any already
       // dispatched transaction finish without restoring its grant.
@@ -175,6 +188,7 @@ export class AccountSession {
         this.publish({ status: failure, previousUserId: saved.userId })
       } else this.publish({ status: failure })
     }
+    if (intent === this.personalIntent) this.options.onPersonalOwner?.(owner)
   }
 
   // Tabs in one browser profile share this site's saved login. Recheck it
@@ -183,14 +197,27 @@ export class AccountSession {
     return this.change(async () => {
       if (this.state.status === 'sign-in-failed') return
       const record = await readAccount(this.options.storage)
-      if (this.state.status === 'signed-in' && this.login && matches(this.login, record)) return this.refresh()
-      if (record?.phase === 'signed-out') return this.stop(record)
-      if (record?.phase === 'saved') return this.connect(record, record.account.signInId)
-      if (record) return this.connect(record)
+      if (this.state.status === 'signed-in' && this.login && matches(this.login, record)) {
+        await this.refresh()
+        return this.confirmedPersonalOwner()
+      }
+      if (record?.phase === 'signed-out') {
+        await this.stop(record)
+        return null
+      }
+      if (record?.phase === 'saved') {
+        await this.connect(record, record.account.signInId)
+        return this.confirmedPersonalOwner()
+      }
+      if (record) {
+        await this.connect(record)
+        return this.confirmedPersonalOwner()
+      }
       if (!this.canSignIn || this.login) throw Error('Account unavailable.')
       const fresh = { phase: 'new' as const, installationId: this.options.newInstallationId() }
       await this.save(fresh)
       await this.connect(fresh)
+      return this.confirmedPersonalOwner()
     })
   }
 
@@ -206,6 +233,7 @@ export class AccountSession {
         await this.save(record)
       }
       await this.connect(record, id, true)
+      return this.confirmedPersonalOwner()
     }, 'sign-in-failed').then(() => this.state.status === 'signed-in')
   }
 
@@ -214,8 +242,12 @@ export class AccountSession {
       if (this.state.status !== 'sign-in-failed' || !this.previous) return
       const record = await readAccount(this.options.storage)
       if (record?.phase !== 'saved' || this.previous.installationId !== record.installationId ||
-          this.previous.userId !== record.account.userId) return this.stop(record)
+          this.previous.userId !== record.account.userId) {
+        await this.stop(record)
+        return record?.phase === 'signed-out' ? null : undefined
+      }
       await this.connect(record, record.account.signInId, true)
+      return this.confirmedPersonalOwner()
     }, 'sign-in-failed')
   }
 
@@ -230,13 +262,16 @@ export class AccountSession {
         this.options.onAccountChange?.()
       }
       await this.stop(record)
+      return record?.phase === 'creating' ? undefined : null
     })
   }
 
   storageChanged() {
     return this.change(async () => {
       const record = await readAccount(this.options.storage)
-      if (!this.login || !matches(this.login, record)) await this.stop(record)
+      if (this.login && matches(this.login, record)) return this.confirmedPersonalOwner()
+      await this.stop(record)
+      return record?.phase === 'signed-out' ? null : undefined
     })
   }
 

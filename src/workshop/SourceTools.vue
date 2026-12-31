@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
+import { personalScope } from '../account/personalScope'
 import { sharedSource, parseShare } from '../app/links'
 import { currentPolicy, loadSourceNames, type PublicationSource } from '../app/runtime'
 import {
@@ -89,6 +90,7 @@ function cancelEdit() {
 }
 
 function open(panel: 'add' | 'manage') {
+  if (!personalScope.value) return
   clearTimeout(timer)
   result.value = undefined
   batch.value = undefined
@@ -101,9 +103,10 @@ function close() {
   address.value = ''
   selected.value = []
 }
+watch(personalScope, () => { close(); clearTimeout(timer) }, { flush: 'sync' })
 
 async function edit(write: (signal: AbortSignal) => Promise<EditResult | { rows: SourceAddition[]; lines: string[] }>) {
-  if (pending.value || fixedSources.value) return
+  if (!personalScope.value || pending.value || fixedSources.value) return
   clearTimeout(timer)
   const run = new AbortController()
   active.value = run
@@ -163,7 +166,7 @@ async function edit(write: (signal: AbortSignal) => Promise<EditResult | { rows:
   }
 }
 function submit() {
-  if (pending.value || fixedSources.value) return
+  if (!personalScope.value || pending.value || fixedSources.value) return
   if (address.value.length > 65536) {
     result.value = 'tooLong'
     batch.value = undefined

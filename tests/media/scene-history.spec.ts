@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 async function prepare(page: Page, width: 390 | 1440) {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
@@ -14,7 +15,8 @@ async function prepare(page: Page, width: 390 | 1440) {
 }
 
 async function sceneHistory(page: Page, entries?: { path: string; title: string }[]) {
-  if (entries) await page.addInitScript(rows => localStorage.setItem('otakuroom-history', JSON.stringify(rows)), entries)
+  if (entries) await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)),
+    { key: fixtureAccountKey('otakuroom-history'), rows: entries })
   await page.goto('/history')
   await expect(page.locator('.account-enter')).toHaveAttribute('title', 'test-user')
   await page.getByRole('button', { name: '场景历史记录' }).click()
@@ -251,7 +253,7 @@ for (const nested of [false, true]) {
     await consent.click()
     await expect.poll(progress).toBe(a(10))
     const rows = await sceneHistory(page)
-    const saved = () => page.evaluate(() => localStorage.getItem('otakuroom-history'))
+    const saved = () => page.evaluate(key => localStorage.getItem(key), fixtureAccountKey('otakuroom-history'))
     await rows.nth(1).click()
     await expect(page).toHaveURL(a(7))
     await ordinaryScene(page, 1)

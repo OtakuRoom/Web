@@ -4,10 +4,11 @@ import { CID } from 'multiformats/cid'
 import { prepareCatalog } from './app-catalog'
 import { catalogModule, serveCatalog } from './catalog-fixture'
 import { fixtureCid, purchases, sourceName } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
-const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('otakuroom-favorites') ?? '[]'))
+const saved = (page: Page) => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]'), fixtureAccountKey('otakuroom-favorites'))
 
 async function changeAlbum(page: Page, title: string, action: string) {
   await page.locator('.album-grid').getByRole('button', { name: '更多 · ' + title, exact: true }).tap()
@@ -43,38 +44,38 @@ for (const change of ['verification failure', 'new signed path', 'search filter'
     // Exercise the retried edit as well as initial writes. Only the source
     // publication changes here. The visible album keeps its exact CID.
     if (change === 'new signed path') {
-      await page.evaluate(() => {
+      await page.evaluate(favoriteKey => {
         const write = Storage.prototype.setItem
         Storage.prototype.setItem = function (key, value) {
-          if (key === 'otakuroom-favorites') {
+          if (key === favoriteKey) {
             Storage.prototype.setItem = write
             throw new DOMException('Full', 'QuotaExceededError')
           }
           write.call(this, key, value)
         }
-      })
+      }, fixtureAccountKey('otakuroom-favorites'))
       await changeAlbum(page, '雨夜', '添加到关注列表')
       await expect(page.locator('.favorite-notice')).toContainText('未能保存关注更改')
     }
-    await page.evaluate(() => new Promise<void>(held => {
-      void navigator.locks.request('otakuroom-favorites', () => new Promise<void>(release => {
+    await page.evaluate(key => new Promise<void>(held => {
+      void navigator.locks.request(key, () => new Promise<void>(release => {
         addEventListener('release-edit', () => release(), { once: true })
         held()
       }))
-    }))
+    }), fixtureAccountKey('otakuroom-favorites'))
     if (change === 'new signed path') await page.locator('.favorite-notice').getByRole('button', { name: '重试' }).tap()
     else await changeAlbum(page, '雨夜', '添加到关注列表')
-    await expect.poll(() => page.evaluate(async () =>
-      (await navigator.locks.query()).pending?.some(lock => lock.name === 'otakuroom-favorites'))).toBe(true)
+    await expect.poll(() => page.evaluate(async key =>
+      (await navigator.locks.query()).pending?.some(lock => lock.name === key), fixtureAccountKey('otakuroom-favorites'))).toBe(true)
     if (change === 'search filter') await page.getByRole('searchbox').fill('晴岛')
     await page.evaluate(() => dispatchEvent(new Event('finish-manifest')))
     await expect(gallery).toHaveAttribute('aria-busy', 'false')
     await expect(links).toHaveText(change === 'new signed path' ? ['雨夜', '次日', '晴岛'] : ['晴岛'])
     // Queue behind the original edit so an empty list cannot pass before it writes.
-    await page.evaluate(async () => {
+    await page.evaluate(async key => {
       dispatchEvent(new Event('release-edit'))
-      await navigator.locks.request('otakuroom-favorites', () => {})
-    })
+      await navigator.locks.request(key, () => {})
+    }, fixtureAccountKey('otakuroom-favorites'))
     const expected = change === 'search filter'
       ? [{ path, title: '雨夜', album: { signer, identity: 'album-0', version: 1 } }] : []
     expect(await saved(page)).toEqual(expected)
@@ -89,7 +90,8 @@ test('source and album removals offer one undo for the latest edit', async ({ pa
   const source = { path: catalog.source, title: catalog.sourceTitle }
   const album = { path: catalog.album, title: catalog.albumTitle,
     album: { signer: CID.parse(catalog.sourceName, base36).toString(), identity: 'edition-0', version: 1 } }
-  await page.addInitScript(rows => localStorage.setItem('otakuroom-favorites', JSON.stringify(rows)), [source, album])
+  await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)),
+    { key: fixtureAccountKey('otakuroom-favorites'), rows: [source, album] })
   await page.goto(catalog.source)
   await page.locator('.source-heading').getByRole('button', { name: '取消关注' }).tap()
   const notice = page.locator('.favorite-notice')
@@ -97,7 +99,7 @@ test('source and album removals offer one undo for the latest edit', async ({ pa
   expect(await saved(page)).toEqual([album])
   await changeAlbum(page, catalog.albumTitle, '从关注列表移除')
   await expect.poll(() => saved(page)).toEqual([])
-  await page.evaluate(() => navigator.locks.request('otakuroom-favorites', () => {}))
+  await page.evaluate(key => navigator.locks.request(key, () => {}), fixtureAccountKey('otakuroom-favorites'))
   await expect(notice).toHaveCount(1)
   await notice.getByRole('button', { name: '撤销' }).tap()
   await expect.poll(() => saved(page)).toEqual([album])
@@ -124,7 +126,8 @@ for (const stage of ['changed path on confirmation', 'changed path on retry', 'u
       return { ...view, source: { ...view.source, signedPath } }
     `)
     await serveCatalog(page, body, 'cn')
-    await page.addInitScript(row => localStorage.setItem('otakuroom-favorites', JSON.stringify([row])), old)
+    await page.addInitScript(({ key, row }) => localStorage.setItem(key, JSON.stringify([row])),
+      { key: fixtureAccountKey('otakuroom-favorites'), row: old })
     await page.goto('/search')
     await changeAlbum(page, '雨夜', '更新关注')
     const path = await page.locator('.album-grid a').getAttribute('href')

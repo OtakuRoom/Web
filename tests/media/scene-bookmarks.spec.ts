@@ -3,6 +3,7 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { serveCatalog } from './catalog-fixture'
 import { albumPath, fixtureCid, fixtureModule, holdAccount, purchases, scenePath, sourceName } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 const progressKey = 'otakuroom-last-read-v1:"test-user"'
 const edition = { identity: 'fixture', version: 1, signer: CID.parse(sourceName, base36).toString() }
@@ -10,8 +11,8 @@ const saved = JSON.stringify({ path: scenePath('frame-97'), title: '海风', edi
 const finale = '归航之前的最后一封信'.repeat(8)
 const titles: Record<number, string> = { 2: '', 96: '海风', 97: '海风', 501: '501', 611: finale }
 const card = (page: Page, n: number) => page.locator('li[data-place="scene-frame-' + n + '"]')
-const visits = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('otakuroom-history') ?? '[]')
-  .map((item: { path: string }) => item.path))
+const visits = (page: Page) => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]')
+  .map((item: { path: string }) => item.path), fixtureAccountKey('otakuroom-history'))
 
 async function directory(page: Page, empty = false) {
   const frames = Array.from({ length: 611 }, (_, i) => {

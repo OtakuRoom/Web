@@ -3,6 +3,7 @@ import { prepareCatalog } from './app-catalog'
 import { holdVisit } from './visit-lock'
 import { fixtureSigner } from './reader-fixture'
 import { albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, ordinaryScene, purchases, scenePath } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 const second = fixtureCid('second-album')
 const scenes = Array.from({ length: 42 }, (_, i) => ({
@@ -131,9 +132,9 @@ test('filter, focus and scroll survive an account visit in ' + section + (moveFo
     }
     return section === 'favorites' ? { ...entry, album: { signer: fixtureSigner, identity, version: 1 } } : entry
   })
-  await page.addInitScript(({ section, entries }) => {
-    localStorage.setItem('otakuroom-' + section, JSON.stringify(entries))
-  }, { section, entries })
+  await page.addInitScript(({ key, entries }) => {
+    localStorage.setItem(key, JSON.stringify(entries))
+  }, { key: fixtureAccountKey('otakuroom-' + section), entries })
   await page.goto('/' + section)
   const filter = page.locator('main .list-filter')
   const account = page.locator('.account-enter')
@@ -198,7 +199,7 @@ test('an unknown scene cannot enter history, open the App, or spend', async ({ p
   await page.goto(catalog.scene.replace(catalog.sceneId, 'absent'))
   await expect(page.getByRole('alert')).toHaveText('This scene could not be found in the album.')
   await expect(page.locator('.open-client, .scene-reader, .publication-share')).toHaveCount(0)
-  expect(await page.evaluate(() => [localStorage.getItem('otakuroom-history'), localStorage.getItem('test-purchases')])).toEqual([null, null])
+  expect(await page.evaluate(key => [localStorage.getItem(key), localStorage.getItem('test-purchases')], fixtureAccountKey('otakuroom-history'))).toEqual([null, null])
   expect(catalog.outside).toEqual([])
 })
 
@@ -268,9 +269,9 @@ test.describe('quick taps across routes', () => {
     (saved ? 'remove a favorite' : 'purchase the scene under the gift panel'), async ({ page }) => {
     await installReader(page)
     if (!saved) await page.setViewportSize({ width: 768, height: 1024 })
-    if (saved) await page.addInitScript(({ path, signer }) => localStorage.setItem('otakuroom-favorites',
+    if (saved) await page.addInitScript(({ path, signer, key }) => localStorage.setItem(key,
       JSON.stringify([{ path, title: '春日', album: { signer, identity: 'fixture', version: 1 } }])),
-    { path: albumPath, signer: fixtureSigner })
+    { path: albumPath, signer: fixtureSigner, key: fixtureAccountKey('otakuroom-favorites') })
     await page.goto(saved ? '/favorites' : scenePath('item0'))
     // Gifts have a distinct top-level route. The in-reader gift panel and the
     // watchlist's link dialog both leave active controls beneath their backdrops.

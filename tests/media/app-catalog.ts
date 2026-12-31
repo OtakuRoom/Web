@@ -4,6 +4,7 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { album } from '../../src/content/schema/publication.static.js'
+import { fixtureAccountKey } from './personal-fixture'
 
 const collections = [
   ['晴岛画报', '南风出版部', '沿着海岸慢慢走。收录短篇漫画、旅行速写与四季的海岛风景。\n横跨两年的环岛采风计划，每月中旬整理新作。', [
@@ -114,12 +115,12 @@ export async function prepareCatalog(page: Page, { locale = 'cn', fixed }: Optio
     `)
     return route.continue()
   })
-  await page.addInitScript(({ locale, subscriptions }) => {
+  await page.addInitScript(({ locale, subscriptions, key }) => {
     if (localStorage.getItem('catalog-seeded')) return
     localStorage.setItem('otakuroom-language', locale)
-    localStorage.setItem('otakuroom-custom-sources-v1', JSON.stringify(subscriptions))
+    localStorage.setItem(key, JSON.stringify(subscriptions))
     localStorage.setItem('catalog-seeded', '1')
-  }, { locale, subscriptions: names.slice(1, 6) })
+  }, { locale, subscriptions: names.slice(1, 6), key: fixtureAccountKey('otakuroom-custom-sources-v1') })
   return {
     home: '/', source: '/source/view/' + sourceName, album: '/album/view/' + root + '?source=' + sourceName,
     scene: '/album/view/' + root + '/scene/' + sceneId + '?source=' + sourceName,

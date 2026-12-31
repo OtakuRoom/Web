@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { CID } from 'multiformats/cid'
 import { base36 } from 'multiformats/bases/base36'
 import { expectAccountWithoutResume, albumCid, albumPath, confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, readerLanguage, scenePath, sourceName, startSlides } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 // The checked-in two-second VP9 clip was generated with ffmpeg and has no audio.
 const sample = "await (await fetch('/tests/media/fixtures/colors-vp9.mp4')).blob()"
@@ -1310,7 +1311,7 @@ for (const advanceWhileConfirming of [true, false]) test(
     await seek(.25)
     const before = await videoBookmark(history)
     expect(before.previous).toEqual([other])
-    const visits = () => history.evaluate(() => JSON.parse(localStorage.getItem('otakuroom-history') ?? '[]'))
+    const visits = () => history.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]'), fixtureAccountKey('otakuroom-history'))
     const original = await visits()
     const remove = (cid: string) => history.locator('[data-intent="forget:/album/view/' + cid + '?source=' + sourceName + '"]')
     const confirm = history.locator('[data-intent=confirm-history]')

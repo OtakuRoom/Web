@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { catalogModule, serveCatalog, sourcePath } from './catalog-fixture'
 import { albumPath, confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath, sourceName } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 const phone = { width: 390, height: 844 }
 const cards = (page: Page) => page.locator('.album-grid .gallery-link')
@@ -170,7 +171,8 @@ test('a saved subscription survives a cold failure without restoring old source 
   await serveCatalog(page, body)
   await page.setViewportSize({ width: 320, height: 568 })
   await page.goto('/')
-  await page.evaluate(id => localStorage.setItem('otakuroom-custom-sources-v1', JSON.stringify([id])), sourceName)
+  await page.evaluate(({ key, id }) => localStorage.setItem(key, JSON.stringify([id])),
+    { key: fixtureAccountKey('otakuroom-custom-sources-v1'), id: sourceName })
   await page.reload()
   const row = page.locator('.source-grid li')
   await expect(row.getByRole('link')).toHaveText('Test source')
@@ -204,7 +206,7 @@ test('a saved subscription survives a cold failure without restoring old source 
   await expect(page.getByText('No subscriptions yet')).toBeVisible()
   await expect(row).toHaveCount(0)
   await expect(page.locator('main')).not.toContainText(sourceName)
-  expect(await page.evaluate(() => localStorage.getItem('otakuroom-custom-sources-v1'))).toBe(JSON.stringify([sourceName]))
+  expect(await page.evaluate(key => localStorage.getItem(key), fixtureAccountKey('otakuroom-custom-sources-v1'))).toBe(JSON.stringify([sourceName]))
   expect(await purchases(page)).toBe(0)
 })
 

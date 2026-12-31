@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { p2p } from '../../src/content/schema/publication.static.js'
 import { prepareCatalog } from './app-catalog'
 import { fixtureCid, holdAccount, purchases } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 for (const verdict of ['restricted', 'replaced', 'changed then timed out', 'timeout']) {
   test('the reader and saved covers follow a Gift publication lookup with outcome ' + verdict, async ({ page }) => {
@@ -45,8 +46,8 @@ for (const verdict of ['restricted', 'replaced', 'changed then timed out', 'time
         }
       `,
     }))
-    await page.addInitScript(entry => localStorage.setItem('otakuroom-history', JSON.stringify([entry])),
-      { path: catalog.album, title: catalog.albumTitle })
+    await page.addInitScript(({ key, entry }) => localStorage.setItem(key, JSON.stringify([entry])),
+      { key: fixtureAccountKey('otakuroom-history'), entry: { path: catalog.album, title: catalog.albumTitle } })
     await page.goto('/history')
     const saved = page.locator('.saved-list .record').filter({ has: page.locator('a[href="' + catalog.album + '"]') })
     await saved.locator('a').click()

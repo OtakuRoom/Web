@@ -4,10 +4,12 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { fixtureModule } from './reader-fixture'
+import { fixtureAccountKey, fixtureAnonymousKey } from './personal-fixture'
 
 async function sourceName() { return (await generateKeyPair('Ed25519')).publicKey.toCID().toString(base36) }
 const [official, own, blocked] = await Promise.all([sourceName(), sourceName(), sourceName()])
-const savedKey = 'otakuroom-custom-sources-v1'
+const savedKey = fixtureAnonymousKey('otakuroom-custom-sources-v1')
+const accountSavedKey = fixtureAccountKey('otakuroom-custom-sources-v1')
 async function contentId(text:string) {
   return CID.createV1(0x55, await sha256.digest(new TextEncoder().encode(text))).toString()
 }
@@ -41,7 +43,7 @@ async function prepare(context: BrowserContext, settings: object, featured:strin
       sessionStorage.setItem('catalog','yes')
       return previewSourceNames()
     }
-    ${signedIn ? "export { initializeConfiguredAccount } from '/fixture-account.js'" : 'export const initializeConfiguredAccount=async()=>{}'}
+    ${signedIn ? "export { initializeConfiguredAccount } from '/fixture-account.js'" : "import { configurePersonalAccount } from '/src/account/browser.ts'; export const initializeConfiguredAccount=async()=>{configurePersonalAccount(false)}"}
     export const loadSourceIcon=async source=>window.readIcon?.(source.sourceName)
     export const loadAlbumCover=async()=>undefined,loadSceneThumbnail=loadAlbumCover
     export const loadSourceSummary=async(sourceName,signal,previous,admission)=>{
@@ -835,11 +837,11 @@ test('concurrent removal and addition in two tabs cannot restore the removed sou
 
 test('one fixed source lands on albums and ignores stale custom sources, history and outside hints',async({context,page})=>{
   await prepare(context,{sources:[own]})
-  await page.addInitScript(({savedKey,official})=>{
+  await page.addInitScript(({savedKey,official,recordKeys})=>{
     localStorage.setItem(savedKey,JSON.stringify([official]))
     const stale=[{path:'/source/view/'+official,title:'Old private title'}]
-    for (const key of ['otakuroom-history','otakuroom-favorites']) localStorage.setItem(key,JSON.stringify(stale))
-  },{savedKey,official})
+    for (const key of recordKeys) localStorage.setItem(key,JSON.stringify(stale))
+  },{savedKey,official,recordKeys:[fixtureAnonymousKey('otakuroom-history'),fixtureAnonymousKey('otakuroom-favorites')]})
   await page.goto('/')
   await expect(page.locator('.album-grid .album-tile')).toHaveText(/Our library album/)
   await expect(page.locator('.album-grid .count')).toHaveAttribute('title','Scene 1')
@@ -987,22 +989,22 @@ for (const [kind,link,selector] of [
       expect((await localized.boundingBox())!.height).toBeGreaterThanOrEqual(44)
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
     }
-    await page.evaluate(()=>{
+    await page.evaluate(savedKey=>{
       const write=Storage.prototype.setItem
       Storage.prototype.setItem=function(key,value) {
-        if (key==='otakuroom-custom-sources-v1') {
+        if (key===savedKey) {
           Storage.prototype.setItem=write
           throw new DOMException('Full','QuotaExceededError')
         }
         return write.call(this,key,value)
       }
-    })
+    },accountSavedKey)
     await button.press('Enter')
     await expect(consent.getByText('Could not add source')).toBeVisible()
     await expect(button).toBeFocused()
   }
   const state=()=>page.evaluate(({key,name})=>[localStorage.getItem(key),Reflect.get(window,'sourceCalls')?.[name]??0,
-    !!Reflect.get(window,'readAttempt'),localStorage.getItem('test-purchases')],{key:savedKey,name:own})
+    !!Reflect.get(window,'readAttempt'),localStorage.getItem('test-purchases')],{key:accountSavedKey,name:own})
   expect(await state()).toEqual([null,0,false,null])
   await button.dblclick()
   await expect(page.locator(selector).first()).toBeVisible()
@@ -1072,7 +1074,7 @@ test.describe('overlapping touch controls',()=>{
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
     await expect(add).toBeVisible()
     const sourceState=()=>page.evaluate(({key,name})=>[localStorage.getItem(key),Reflect.get(window,'sourceCalls')?.[name]??0],
-      {key:savedKey,name:own})
+      {key:accountSavedKey,name:own})
     const accessState=()=>page.evaluate(()=>[!!Reflect.get(window,'readAttempt'),localStorage.getItem('test-purchases')])
     expect(await sourceState()).toEqual([null,0])
     expect(await accessState()).toEqual([false,null])
@@ -1100,21 +1102,26 @@ test('album history waits for the right account before showing progress or enabl
     `),
   }))
   const other=sceneLink.replace(own,official)
-  await page.addInitScript(({ sceneLink, first, second }) => {
-    localStorage.setItem('otakuroom-history', JSON.stringify([{ title: '风铃 · 场景', path: sceneLink }]))
+  await page.addInitScript(({ first, second, firstHistory, secondHistory }) => {
+    localStorage.setItem(firstHistory, JSON.stringify([{ title: first.title, path: first.path }]))
+    localStorage.setItem(secondHistory, JSON.stringify([{ title: second.title, path: second.path }]))
     localStorage.setItem('otakuroom-last-read-v1:"test-user"', JSON.stringify(first))
     localStorage.setItem('otakuroom-last-read-v1:"test-second-user"', JSON.stringify(second))
-  }, { sceneLink, first: { title: '首个账号', path: sceneLink, edition: editionOf(own) },
-    second: { title: '另一个账号', path: other, edition: editionOf(official) } })
+  }, { first: { title: '首个账号', path: sceneLink, edition: editionOf(own) },
+    second: { title: '另一个账号', path: other, edition: editionOf(official) },
+    firstHistory: fixtureAccountKey('otakuroom-history'), secondHistory: fixtureAccountKey('otakuroom-history','test-second-user') })
   await page.goto('/history')
+  await page.waitForFunction(() => Reflect.has(window,'finishLogin'))
   const card=page.locator('.saved-list .record a')
   const resume=page.locator('.resume-link a')
   const remove=page.getByRole('button',{name:/移除本相册记录/})
-  await expect(card).toHaveAttribute('href',albumLink)
-  await expect(remove).toBeDisabled()
-  await expect(page.getByRole('button',{name:'清除历史'})).toBeDisabled()
+  await expect(card).toHaveCount(0)
+  await expect(page.locator('main')).not.toContainText(/首个账号|另一个账号/)
+  await expect(remove).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'清除历史'})).toHaveCount(0)
   await expect(resume).toHaveCount(0)
   await page.evaluate(()=>Reflect.get(window,'finishLogin')())
+  await expect(card).toHaveAttribute('href',albumLink)
   await expect(resume).toHaveAttribute('href',sceneLink)
   await expect(remove).toBeEnabled()
   await remove.click()
@@ -1126,9 +1133,10 @@ test('album history waits for the right account before showing progress or enabl
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(resume).toHaveAttribute('href',other)
   await expect(page.locator('main')).not.toContainText('首个账号')
-  await expect(card).toHaveAttribute('href',albumLink)
+  const otherAlbum=albumLink.replace(own,official)
+  await expect(card).toHaveAttribute('href',otherAlbum)
   await card.press('Enter')
-  await expect(page).toHaveURL(albumLink)
+  await expect(page).toHaveURL(otherAlbum)
   await expect(page.locator('.scene-grid .gallery-link')).toHaveCount(1)
   await expect(page.locator('.reader-access')).toHaveCount(0)
   expect(await page.evaluate(()=>[!!Reflect.get(window,'readAttempt'),localStorage.getItem('test-purchases')])).toEqual([false,null])
@@ -1139,7 +1147,7 @@ for (const mode of ['ordinary','fixed','changed']) for (const failure of ['histo
     const fixed=mode==='fixed'
     await prepare(context,fixed?{sources:[own]}:{},[own],true,'cn')
     await page.setViewportSize(fixed?{width:1440,height:900}:{width:390,height:844})
-    const keys={history:'otakuroom-history',progress:'otakuroom-last-read-v1:"test-user"',other:'otakuroom-last-read-v1:"other"'}
+    const keys={history:fixtureAccountKey('otakuroom-history'),progress:'otakuroom-last-read-v1:"test-user"',other:'otakuroom-last-read-v1:"other"'}
     const hidden = { title: '其他源', path: sceneLink.replace(own, official) }
     const hiddenPosition = { ...hidden, edition: editionOf(official) }
     const saved = { title: '阅读位置', path: sceneLink, edition: editionOf(own), previous: fixed ? [hiddenPosition] : [] }
@@ -1218,7 +1226,7 @@ for (const mode of ['remove','retry','changed']) {
     const first={title:'秋天 · 一',path:sceneLink}
     const latest={title:'秋天 · 二',path:sceneLink.replace('/one?','/two?')}
     const sameTitle={...latest,path:latest.path.replace(own,official)}
-    const keys=['otakuroom-history','otakuroom-last-read-v1:"test-user"','otakuroom-last-read-v1:"other"','otakuroom-favorites']
+    const keys=[fixtureAccountKey('otakuroom-history'),'otakuroom-last-read-v1:"test-user"','otakuroom-last-read-v1:"other"',fixtureAccountKey('otakuroom-favorites')]
     const history = [latest, first, album, sameTitle]
     const lastPosition = { ...latest, edition: editionOf(own) }
     const otherPosition = { ...sameTitle, edition: editionOf(official) }
@@ -1291,13 +1299,13 @@ test('Back in history reveals the selected visit even when it moved within a lon
   await prepare(context,{},[own],true,'cn')
   await page.setViewportSize({width:390,height:844})
   await page.goto('/history')
-  await page.evaluate(({ path, edition }) => {
+  await page.evaluate(({ path, edition, key }) => {
     const entries=Array.from({length:41},(_,i)=>({
       path:i===32?path:path.replace('/one?','/item'+i+'?'),title:'秋天 · 场景 '+i,
     }))
-    localStorage.setItem('otakuroom-history',JSON.stringify(entries))
+    localStorage.setItem(key,JSON.stringify(entries))
     localStorage.setItem('otakuroom-last-read-v1:"test-user"', JSON.stringify({ ...entries[0], edition }))
-  }, { path: sceneLink, edition: editionOf(own) })
+  }, { path: sceneLink, edition: editionOf(own), key: fixtureAccountKey('otakuroom-history') })
   await page.reload()
   await page.locator('.saved-list summary').click()
   const link=page.locator('.saved-list a[href="'+sceneLink+'"]')
@@ -1491,7 +1499,7 @@ test('ordering subscriptions keeps the official shelf, hidden entries and curren
 test('clearing a filtered history shelf requires consent and never clears changes from another tab', async({page,context})=>{
   await prepare(context,{},[own],true,'cn')
   await page.setViewportSize({width:390,height:844})
-  const key = 'otakuroom-history'
+  const key = fixtureAccountKey('otakuroom-history')
   const entries = [{path:albumLink,title:'春日'},{path:albumLink.replace(own,official),title:'夏夜'}]
   await page.goto('/history')
   await page.evaluate(({key,entries})=>localStorage.setItem(key,JSON.stringify(entries)),{key,entries})
@@ -1514,4 +1522,41 @@ test('clearing a filtered history shelf requires consent and never clears change
   await dialog.getByRole('button',{name:'全部清除'}).click()
   await expect(page.getByText('记录已变化，请核对后再清除。')).toBeVisible()
   expect(await stored()).toEqual(next)
+})
+
+test('a shared source choice is retired when personal records change', async ({ context, page }) => {
+  await prepare(context, {}, [], true)
+  await page.goto('/source/view/' + own)
+  const button = page.locator('[data-intent="add-source"]')
+  await expect(button).toBeVisible()
+  await page.evaluate(() => {
+    Reflect.set(window, 'beforeRefresh', (signal: AbortSignal) => new Promise<void>(resolve => {
+      Reflect.set(window, 'policySignal', signal)
+      window.addEventListener('release-policy', () => resolve(), { once: true })
+    }))
+  })
+  await button.click()
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, 'policySignal')?.aborted)).toBe(false)
+  await page.evaluate(async () => {
+    const { retirePersonalScope } = await import('/src/account/personalScope.ts' as string) as typeof import('../../src/account/personalScope')
+    retirePersonalScope()
+  })
+  await expect(button).toHaveCount(0)
+  await page.evaluate(async () => {
+    const { setPersonalScope } = await import('/src/account/personalScope.ts' as string) as typeof import('../../src/account/personalScope')
+    setPersonalScope('account', 'b')
+  })
+  await expect(button).toHaveAttribute('aria-disabled', 'false')
+  const aborted = await page.evaluate(() => {
+    Reflect.deleteProperty(window, 'beforeRefresh')
+    window.dispatchEvent(new Event('release-policy'))
+    return Reflect.get(window, 'policySignal').aborted
+  })
+  expect(aborted).toBe(true)
+  const nextKey = fixtureAccountKey('otakuroom-custom-sources-v1', 'b')
+  expect(await page.evaluate(key => navigator.locks.request(key, () => localStorage.getItem(key)), nextKey)).toBeNull()
+  expect(await page.evaluate(key => localStorage.getItem(key), accountSavedKey)).toBeNull()
+  await button.click()
+  await expect(page.locator('.album-grid .gallery-link').first()).toBeVisible()
+  expect(await page.evaluate(key => localStorage.getItem(key), nextKey)).toBe(JSON.stringify([own]))
 })

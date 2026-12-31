@@ -1,3 +1,4 @@
+import { personalScope, personalViewMatches } from '../account/personalScope'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 import type { LocationQuery } from 'vue-router'
 import { viewState } from '../app/navigation'
@@ -27,16 +28,19 @@ export function activeFilters(query: GalleryQuery, categoryPage = false) {
     Number(query.minRating > 1) + Number(!!query.minScenes || !!query.maxScenes)
 }
 
-export function initialQuery(route: LocationQuery, category?: Category | null, search = false, key?: CategoryKey, scoped?: string): GalleryQuery {
+export function initialQuery(route: LocationQuery, category?: Category | null, search = false, key?: CategoryKey, scoped?: string, restorePrivate = true): GalleryQuery {
   const model: GalleryQuery = emptyAlbumQuery()
-  const state = viewState()
+  const privateHints = restorePrivate && !!personalScope.value
+  const state = privateHints ? viewState() : undefined
   // A reload may keep the same history entry while a deployment changes sources.
-  const entry = (state?.galleryScope ?? '') === galleryScope.value ? state?.gallery : undefined
+  const entry = (state?.galleryScope ?? '') === galleryScope.value && personalViewMatches(state?.gallery?.viewOwner)
+    ? state?.gallery : undefined
   // A shared tag takes precedence over an unrelated history entry. Only
   // filters saved on this particular link may further narrow it on Back.
   const linked = Object.hasOwn(route, 'tag')
   const tag = route.tag
-  const saved = linked ? (typeof tag === 'string' && entry?.linkedTag === tag ? entry : undefined)
+  const saved = !privateHints ? undefined : linked
+    ? (typeof tag === 'string' && entry?.linkedTag === tag ? entry : undefined)
     : entry ?? (key && !route.q ? categoryState(key) : undefined)
   if (saved && typeof saved === 'object') {
     const valid = (n: number) => Number.isSafeInteger(n) && n >= 0

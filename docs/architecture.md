@@ -104,9 +104,17 @@ an interrupted, rejected or changed selection requires new user action.
    album identity, CID, signed version, scene version, type and packet.
    A retry of a failed local acknowledgement uses the exact original grants.
    It cannot request another purchase or acknowledge a replacement grant.
-6. Public visits and watchlist entries belong to this browser origin. Reading
-   positions are scoped to the account. Revalidate saved paths against the
-   active catalog before display, removal or restoration. A gallery action also
+6. Visits, watchlist entries, user-added subscriptions and saved filter
+   copies belong to the current confirmed account or a separate settled
+   anonymous scope within this browser origin. An unresolved identity has no
+   active personal records. Retire the outgoing scope before displaying the
+   next one; returning to a prior scope restores its saved records. Old
+   unowned records are not loaded, migrated, claimed or deleted. Existing
+   reading positions remain account-scoped. Device display preferences, public
+   catalog definitions and public preset definitions remain shared. This is
+   client-side record separation, not cross-device synchronization or a new
+   access-control boundary. Revalidate saved paths against the active catalog
+   before display, removal or restoration. A gallery action also
    checks the original signed source path and album identity, signer, CID and
    version inside the write lock. Search filters cannot revoke a verified row.
    The server protocol has no purchase lookup, advance quote or idempotency
@@ -144,8 +152,9 @@ an interrupted, rejected or changed selection requires new user action.
   known publisher or page must not select another edition with that CID.
 - A category keeps its search and selection in the current history entry
   and per-tab memory. Shared links omit both. A fixed deployment scopes
-  the filter library by the sorted source list. Compare and replace the
-  library and enabled order together under a Web Lock. Keep the draft on
+  the personal saved filter library by both the current personal scope and
+  the sorted source list. Published preset definitions stay public. Compare and
+  replace the current scope's library and enabled order together under a Web Lock. Keep the draft on
   a conflict or storage error. Validate exclusions as strictly as requirements.
 - Above 512 albums the search yields between batches and cancels superseded
   work. Publish results and their criteria together. Withdraw invalid rows

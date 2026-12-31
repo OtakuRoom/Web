@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { accountRevision, accountState } from '../account/browser'
+import { personalScope } from '../account/personalScope'
 import { albumPath, nativeShare } from '../app/links'
 import { activeTab, browseControlsReady, goBack, previousPath, viewRevision } from '../app/navigation'
 import { canReadScenes, currentPolicy, pendingPolicy, previewSourceNames, type PublicScene } from '../app/runtime'
@@ -209,8 +210,8 @@ const ratingCount = computed(() => {
 // Navigation history describes a verified destination only. The reader records
 // last-read separately after a genuine, visible frame for the current account.
 let recorded: string | undefined
-watch([view, location, pendingPolicy], () => {
-  if (visits.value || !view.value || !location.value || missing.value || pendingPolicy.value) return
+watch([view, location, pendingPolicy, personalScope], () => {
+  if (!personalScope.value || visits.value || !view.value || !location.value || missing.value || pendingPolicy.value) return
   const item = albumEntry(view.value.album, scene.value, view.value.source.signedPath)
   if (item.path !== recorded) remember(item)
   recorded = item.path

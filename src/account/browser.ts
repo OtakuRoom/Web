@@ -4,6 +4,8 @@ import { decodeInvitationRules, type InvitationRules } from './invitation'
 import { AccountSession, type AccountAdapter, type AccountState } from './session'
 import { accountStorage, accountStorageKey } from './storage'
 
+import { retirePersonalScope, setPersonalScope } from './personalScope'
+
 export const accountState = shallowRef<AccountState>({ status: 'idle' })
 export const accountRevision = shallowRef(0)
 export const receiptRevision = shallowRef(0)
@@ -67,9 +69,17 @@ function notify(event: 'changed' | 'wallet' | 'displayed') {
   }
 }
 
+let personalAccountEnabled = true
+
+export function configurePersonalAccount(enabled: boolean) {
+  personalAccountEnabled = enabled
+  if (!enabled) setPersonalScope('anonymous')
+}
+
 function render(next: AccountState) {
   const old = accountState.value
   if (old.status === 'signed-in' && (next.status !== 'signed-in' || next.userId !== old.userId)) {
+    if (personalAccountEnabled) retirePersonalScope()
     accountRevision.value++
   }
   accountState.value = next
@@ -86,7 +96,15 @@ export const accountSession = new AccountSession({
       if (key === accountStorageKey) notify('changed')
     },
   },
-  onAccountChange: () => { accountRevision.value++ },
+  onAccountChange: () => {
+    if (personalAccountEnabled) retirePersonalScope()
+    accountRevision.value++
+  },
+  onPersonalOwner: owner => {
+    if (!personalAccountEnabled || owner === null) setPersonalScope('anonymous')
+    else if (owner !== undefined) setPersonalScope('account', owner)
+    else retirePersonalScope()
+  },
   onWalletChange: () => notify('wallet'),
   onDisplayChange() {
     receiptRevision.value++
@@ -117,9 +135,11 @@ if (channel) {
   document.addEventListener('visibilitychange', refreshVisibleWallet)
   window.addEventListener('pageshow', event => {
     // A restored document may have missed both identity and wallet notifications.
-    if (!event.persisted || accountState.value.status !== 'signed-in') return
-    accountSession.invalidateWallet()
-    stale = true
+    if (!event.persisted) return
+    if (accountState.value.status === 'signed-in') {
+      accountSession.invalidateWallet()
+      stale = true
+    } else if (!personalAccountEnabled || accountState.value.status === 'idle') return
     void accountSession.storageChanged().then(refreshVisibleWallet)
   })
 }

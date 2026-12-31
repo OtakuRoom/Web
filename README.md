@@ -29,8 +29,15 @@ stay in this tab. From the reader, use **More → Settings**. Select
 buttons follow the active section's own navigation history. At its start
 page, browser Back may leave the app rather than return to another section.
 Selecting the current section again opens its start page. Signing out or
-switching accounts clears the parked pages and their filters. Public visit
-history and the watchlist belong to this browser profile.
+switching accounts clears the parked pages and their filters. Visit history,
+watchlists, user-added subscriptions and saved filters belong to the current
+confirmed account within this browser profile. A confirmed anonymous session
+uses its own records. While identity is unresolved, personal records are not
+shown. Switching back restores that account's records. Old unowned records
+are not automatically loaded, migrated, claimed or deleted. Language, theme
+and other device preferences stay shared; public catalog and published
+preset definitions remain public. Records do not automatically sync across
+devices, and reading permissions and purchase behavior are unchanged.
 
 The standard build previews configured public catalogs. The production reader
 includes the native decoder and uses the fixed signed Operation. It requires
@@ -67,7 +74,9 @@ before leaving a tab with an unresolved purchase.
 再点“创意工坊”可回到原场景。页面内返回与浏览器后退均沿当前栏目的路径逐级返回，
 在该栏首页使用浏览器后退可能离开应用，而不会返回另一栏的旧页面。
 再次点选已选中的栏目可回到该栏首页。换号或退出登录会清除暂存的页面和筛选。
-公开访问记录和关注列表由本浏览器配置文件共享。
+历史、关注、自加订阅和自己保存的筛选按本浏览器中当前已确认账号分别保留；明确未登录时使用独立匿名记录。
+身份尚未确认时不显示个人记录，切回原账号会恢复其已有记录。无归属的旧记录不自动加载、迁移、认领或删除。
+语言、主题等设备偏好仍共用，公开目录和发布的预设定义仍是公用内容。记录不自动跨设备同步，原阅读权限和费用规则不变。
 
 首次成功登录可能创建真实临时账号。也可用 App 的私密登录 ID 恢复原账号和钱包，
 请妥善保管。首次登录中断时，网页会核对创建记录和已认证的节点身份，不会擅自新建钱包。
@@ -100,7 +109,8 @@ The file is public. Never put login IDs, private keys, certificates, API
 credentials or server endpoints in it.
 
 With the default [public/config.json](public/config.json), **Subscribed**
-shows sources included by the signed catalog and those saved in this browser.
+shows sources included by the signed catalog and those saved in the current
+personal scope in this browser.
 **Explore** lists sources from the signed recommendations. Select one to
 see its publisher, preview up to eight albums and subscribe. The Web client
 does not connect to the native World Store. **Global Search** returns albums.
@@ -115,13 +125,14 @@ remember separate selections in this tab. A search within a category narrows
 the selected filter. **All** clears that selection without clearing your
 search. If a source or tag is unavailable, choose another filter or **All**.
 
-The library is shared across tabs on this site. A dedicated deployment uses
-a separate library for each configured set of sources. Changing their order
-preserves that library.
+The saved filter library belongs to the current personal scope and is shared
+across tabs using that scope. A dedicated deployment uses a separate library
+for each configured set of sources. Changing their order preserves that library.
 
 Choose **Add source** to paste an IPNS name or a source, album or scene link
 that includes a source address. **Manage subscriptions** lets you reorder and
-remove saved sources. The order is shared across tabs on this site. Reordering
+remove saved sources. The order is shared across tabs using the same personal
+scope on this site. Reordering
 does not restart an active reader. When a link omits its source, lookup tries
 the signed official and featured lists, then custom sources in canonical order.
 If a previously located publisher times out, retry the link. A timeout alone
@@ -174,11 +185,11 @@ you publish. It does not have to be on the official list.
 **中文说明**　按[正式阅读构建说明](native-scene-codec/README.md)生成一次
 `dist/`，将整个目录部署到独立 HTTPS 站点根目录。直接替换站点
 `/config.json`，刷新网页即可生效。默认配置 `{}` 下，“订阅”列出签名目录内置的来源和
-浏览器保存的订阅。“探索”只列来源，点选后可看发布者、预览至多八本相册并订阅。
+当前个人身份保存的订阅。“探索”只列来源，点选后可看发布者、预览至多八本相册并订阅。
 网页未接入原生 World Store。“全局搜索”只列相册，可按来源筛选。搜索和打开链接不会自动订阅。
 
 在“添加来源”中粘贴 IPNS 地址或含来源地址的分享链接。在“管理订阅”中调整顺序或取消订阅。
-同站点的标签页会同步订阅，调整顺序不影响正在进行的阅读。
+同站点使用同一身份的标签页会同步订阅，调整顺序不影响正在进行的阅读。
 未指定来源的链接先按签名名单查找官方源和精选源，再按规范地址顺序查找自定义源。
 收到允许访问但尚未添加的来源链接时，核对地址后选择“添加来源并打开”。
 网页会再次核对签名策略，保存后回到原链接。确认前不会读取该来源。
@@ -225,7 +236,8 @@ source, without private search, account or invitation data. Use **View**
 to change **Grid Size** and cover blur. Blurring covers leaves scene
 thumbnails and reader pages unchanged.
 
-Your **Watchlist** stays in this browser on this site. Adding an item keeps
+Your **Watchlist** stays in the current personal scope in this browser.
+Adding an item keeps
 all earlier entries. A failed save leaves the last saved value in place. You can
 remove a broken link in **Watchlist** and undo the removal. Choose **Check for
 updates** to check saved albums by source. You can stop the check or retry
@@ -264,12 +276,12 @@ remember earlier scenes until the album’s reading record changes elsewhere.
 The saved position contains no media, authorization keys or volume settings.
 
 **History** separates albums and scenes. Until source permissions are
-verified, saved titles and links stay hidden. The browser keeps up to
-100 links, favoring the latest visit to each album. Confirm removal of one album
+verified, saved titles and links stay hidden. Each confirmed account or
+anonymous scope keeps up to 100 links, favoring the latest visit to each album. Confirm removal of one album
 or clear history for the site's permitted sources, including entries hidden
-by the search filter. This also clears the corresponding reading positions
-for the current account. Other accounts' positions, out-of-scope records and
-the watchlist are kept.
+by the search filter. This only affects the current personal history and, if
+present, corresponding reading positions for the current account. Other
+scopes' records and positions, out-of-scope records and the watchlist are kept.
 
 Open a scene from **Scene History** to step through the filtered visits, even
 across albums. Next goes to an older visit. Previous goes to a newer one.
@@ -376,7 +388,7 @@ live advertisements.
 相册卡片的“更多”可生成分享链接或更改关注，无需先打开相册。桌面上可悬停或从相册链接
 按 Tab 到达。分享链接只带相册和来源信息。可在设置中打开“封面毛玻璃”，场景缩略图和正文保持清晰。
 
-关注列表保存在当前浏览器，新增关注不会挤掉早期条目。保存失败会保留原记录。
+关注列表按当前个人身份保存在本浏览器，新增关注不会挤掉早期条目。保存失败会保留原记录。
 失效链接可在关注列表移除或撤销移除。“检查新版”按源核对相册，可随时停止或只重试未完成项。
 选择“更新关注”时会再次核对完整来源目录、发布者签名、相册身份和指定版本，仅替换已确认的条目。
 来源和场景书签各自保存。更新后，阅读授权和进度留在原版本。
@@ -395,9 +407,9 @@ live advertisements.
 阅读位置中不保存媒体、密钥或音量。
 
 “历史记录”分开显示相册和场景。
-未能核对来源权限时会隐藏相应标题和链接。浏览器最多保存 100 条访问记录，优先保留各相册最近一次访问。
+未能核对来源权限时会隐藏相应标题和链接。每个已确认账号或独立匿名身份最多保存 100 条访问记录，优先保留各相册最近一次访问。
 可移除单本相册，或在确认后清除本站允许访问的来源下的历史，包括筛选外的记录。
-这也会清除当前账号在相应范围内的阅读进度。其他账号的进度、范围外的记录和关注列表会保留。
+此操作仅清除当前个人历史及当前账号在相应范围内的阅读进度（如有）。其他身份的记录和进度、范围外的记录及关注列表会保留。
 长文使用 Page Up 和 Page Down 在正文内滚动。当前标签页内，同一账户打开同一相册
 的后续兼容场景时会沿用手动选择的阅读布局。
 

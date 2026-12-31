@@ -2,6 +2,7 @@
 import { returnOrigin, saveView, browseControlsReady, viewRevision, viewState } from '../app/navigation'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { personalScope, personalViewMarker, personalViewMatches } from '../account/personalScope'
 import { beginBrowse, isOrdinaryScene } from '../reader/browseIntent'
 import { sceneGridDensity, sceneGridUnsaved } from '../app/preferences'
 import { albumPath, historyAlbumKey } from '../app/links'
@@ -40,8 +41,9 @@ const path = (scene?: PublicScene) => albumPath(album.value.ipfsHash, album.valu
 const grid = ref<HTMLUListElement>()
 const tools = ref<HTMLElement>()
 const history = window.history
+const initialScope = personalScope.value
 const saved = viewState().sceneList
-const previous = saved?.album === path() && saved.route === history.state?.current ? saved : undefined
+const previous = personalViewMatches(saved?.viewOwner) && saved?.album === path() && saved.route === history.state?.current ? saved : undefined
 const router = useRouter()
 const browser = router.options.history
 const entry = history.state
@@ -92,7 +94,9 @@ function aspect(scene: PublicScene) {
 }
 
 function save(anchor?: string) {
-  const sceneList = { album: path(), route: history.state?.current, query: query.value, kind: kind.value, page: page.value, anchor }
+  const viewOwner = personalViewMarker()
+  if (!viewOwner) return
+  const sceneList = { viewOwner, album: path(), route: history.state?.current, query: query.value, kind: kind.value, page: page.value, anchor }
   saveView({ sceneList })
 }
 
@@ -168,6 +172,13 @@ async function locate(index?: number) {
 }
 
 // Reset before a bookmark chooses its page, without rendering an interim first page.
+watch(personalScope, (_, previous) => {
+  if (!previous) return
+  interacted = true
+  query.value = ''
+  kind.value = null
+  page.value = 0
+}, { flush: 'sync' })
 watch([query, kind], () => { page.value = 0 }, { flush: 'sync' })
 watch([query, kind, page], () => save())
 watch(() => props.selected, locate)
@@ -175,7 +186,7 @@ onMounted(() => {
   browseControlsReady()
   // A restored reader can land on a different page before the watchers
   // start. Park the displayed card, never a pending purchase.
-  if (destination || (!previous && page.value)) save(destination?.identity)
+  if (personalScope.value === initialScope && (destination || (!previous && page.value))) save(destination?.identity)
   for (const event of ['pointerdown', 'touchstart', 'wheel', 'keydown']) {
     window.addEventListener(event, () => { interacted = true }, { once: true, passive: true, signal: life.signal })
   }

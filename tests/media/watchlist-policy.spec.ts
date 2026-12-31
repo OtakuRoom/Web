@@ -3,6 +3,7 @@ import { base36 } from 'multiformats/bases/base36'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import { prepareCatalog } from './app-catalog'
+import { fixtureAccountKey } from './personal-fixture'
 
 for (const stage of ['lookup', 'confirmation', 'replacement']) {
   test('a newer policy suspends watchlist ' + stage + ' even when the allowed sources stay the same', async ({ page }) => {
@@ -14,7 +15,8 @@ for (const stage of ['lookup', 'confirmation', 'replacement']) {
       path: '/album/view/' + cid + '?source=' + catalog.sourceName, title: '列车初版',
       album: { signer, identity: 'edition-1', version: 1 },
     }
-    await page.addInitScript(entry => localStorage.setItem('otakuroom-favorites', JSON.stringify([entry])), saved)
+    await page.addInitScript(({ key, entry }) => localStorage.setItem(key, JSON.stringify([entry])),
+      { key: fixtureAccountKey('otakuroom-favorites'), entry: saved })
     // Announce a signed head before its body arrives. Keep an obsolete read
     // alive past revalidation so that a late reply cannot quietly replace a link.
     await page.route('**/tests/media/app-art/network.ts', route => route.fulfill({
@@ -70,7 +72,7 @@ for (const stage of ['lookup', 'confirmation', 'replacement']) {
     await expect(offer).toHaveCount(0)
     await check.click()
     await expect(offer).toBeVisible()
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('otakuroom-favorites')!))).toEqual([saved])
+    expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), fixtureAccountKey('otakuroom-favorites'))).toEqual([saved])
     expect(await page.evaluate(() => localStorage.getItem('test-purchases'))).toBeNull()
     expect(catalog.outside).toEqual([])
   })

@@ -6,11 +6,12 @@ import { album, p2p } from '../../src/content/schema/publication.static.js'
 import { prepareCatalog } from './app-catalog'
 import { catalogModule, serveCatalog, sourcePath } from './catalog-fixture'
 import { fixtureCid, purchases, sourceName } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 const phone = { width: 390, height: 844 }
 const positionKey = 'otakuroom-last-read-v1:"test-user"'
 const pathFor = (name: string, data: string) => '/album/view/' + fixtureCid(data) + '?source=' + name
-const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('otakuroom-favorites')!))
+const saved = (page: Page) => page.evaluate(key => JSON.parse(localStorage.getItem(key)!), fixtureAccountKey('otakuroom-favorites'))
 
 function firstEdition(name: string, identity: string) {
   return {
@@ -31,11 +32,11 @@ async function signedGallery(page: Page) {
     { ...firstEdition(catalog.sourceName, 'edition-0'), title: catalog.albumTitle },
     old,
   ]
-  await page.addInitScript(({ entries, positionKey, position }) => {
-    localStorage.setItem('otakuroom-favorites', JSON.stringify(entries))
+  await page.addInitScript(({ entries, positionKey, position, favoriteKey, historyKey }) => {
+    localStorage.setItem(favoriteKey, JSON.stringify(entries))
     localStorage.setItem(positionKey, JSON.stringify(position))
-    localStorage.setItem('otakuroom-history', JSON.stringify([{ path: position.path, title: position.title }]))
-  }, { entries, positionKey, position })
+    localStorage.setItem(historyKey, JSON.stringify([{ path: position.path, title: position.title }]))
+  }, { entries, positionKey, position, favoriteKey: fixtureAccountKey('otakuroom-favorites'), historyKey: fixtureAccountKey('otakuroom-history') })
 
   // Count actual name lookups and signed manifests separately from lazy cover reads.
   await page.route('**/tests/media/app-art/network.ts', route => route.fulfill({
@@ -57,8 +58,8 @@ async function signedGallery(page: Page) {
     `,
   }))
   const reads = () => page.evaluate(() => Reflect.get(window, 'reads'))
-  const visits = () => page.evaluate(() => JSON.parse(localStorage.getItem('otakuroom-history')!)
-    .map((entry: { path: string }) => entry.path).filter((path: string) => path.startsWith('/album/')))
+  const visits = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)!)
+    .map((entry: { path: string }) => entry.path).filter((path: string) => path.startsWith('/album/')), fixtureAccountKey('otakuroom-history'))
   return { catalog, path, title, position, entries, reads, visits }
 }
 
@@ -159,7 +160,8 @@ test('a small catalog keeps the offer until confirmation finishes a fresh source
     return view
   `)
   await serveCatalog(page, body, 'cn')
-  await page.addInitScript(row => localStorage.setItem('otakuroom-favorites', JSON.stringify([row])), old)
+  await page.addInitScript(({ key, row }) => localStorage.setItem(key, JSON.stringify([row])),
+    { key: fixtureAccountKey('otakuroom-favorites'), row: old })
   await page.goto(sourcePath)
   const grid = page.locator('.album-grid')
   await expect(grid.locator('strong')).toHaveText(['雨夜', '小镇'])
@@ -206,7 +208,8 @@ test('a partial or failed catalog and a duplicate hidden by search cannot produc
     throw new DOMException('Slow manifest', 'TimeoutError')
   `)
   await serveCatalog(page, body, 'cn')
-  await page.addInitScript(row => localStorage.setItem('otakuroom-favorites', JSON.stringify([row])), old)
+  await page.addInitScript(({ key, row }) => localStorage.setItem(key, JSON.stringify([row])),
+    { key: fixtureAccountKey('otakuroom-favorites'), row: old })
   await page.goto('/categories/all?q=雨夜')
   const titles = page.locator('.album-grid .gallery-link strong')
   const note = page.locator('.edition-note')
@@ -253,7 +256,8 @@ for (const rejection of ['a changed signed path', 'a rejected album signature', 
       return { ...view, source: { ...view.source, signedPath: '/ipfs/${fixtureCid('changed publication')}' } }
     `)
     await serveCatalog(page, body, 'cn')
-    await page.addInitScript(rows => localStorage.setItem('otakuroom-favorites', JSON.stringify(rows)), entries)
+    await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)),
+    { key: fixtureAccountKey('otakuroom-favorites'), rows: entries })
     await page.goto('/categories/manga')
     const offers = page.locator('.gallery-link').filter({ has: page.locator('.edition-note') }).locator('strong')
     const dialog = page.getByRole('dialog')
@@ -301,7 +305,8 @@ test('same-CID conflicts stay out of watchlist search offline and during a parti
     throw new DOMException('Slow manifest', 'TimeoutError')
   `)
   await serveCatalog(page, body, 'cn')
-  await page.addInitScript(rows => localStorage.setItem('otakuroom-favorites', JSON.stringify(rows)), entries)
+  await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)),
+    { key: fixtureAccountKey('otakuroom-favorites'), rows: entries })
   await page.goto('/search')
   const links = page.locator('.album-grid .gallery-link')
   await expect(links).toHaveCount(3)
@@ -382,7 +387,8 @@ test('a late conflict stays out of the watchlist through offline Back and a part
       }
     `,
   }))
-  await page.addInitScript(rows => localStorage.setItem('otakuroom-favorites', JSON.stringify(rows)), entries)
+  await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)),
+    { key: fixtureAccountKey('otakuroom-favorites'), rows: entries })
   await page.goto('/categories/all?section=watchlist')
   const links = page.locator('.album-grid .gallery-link')
   const titles = links.locator('strong')
@@ -441,7 +447,8 @@ for (const stage of ['menu', 'confirmation', 'queued write']) {
       return { ...view, conflictingIdentities: new Set(['rain', 'another-album']) }
     `)
     await serveCatalog(page, body, 'cn')
-    await page.addInitScript(rows => localStorage.setItem('otakuroom-favorites', JSON.stringify(rows)), [old, other])
+    await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)),
+      { key: fixtureAccountKey('otakuroom-favorites'), rows: [old, other] })
     await page.goto('/search')
     const grid = page.locator('.album-grid')
     const titles = grid.locator('.gallery-link strong')
@@ -455,15 +462,15 @@ for (const stage of ['menu', 'confirmation', 'queued write']) {
       await update.click()
       await expect(dialog.locator('.edition span')).toHaveText(['v1', 'v2'])
     }
-    const pending = () => page.evaluate(async () =>
-      (await navigator.locks.query()).pending?.some(lock => lock.name === 'otakuroom-favorites'))
+    const pending = () => page.evaluate(async key =>
+      (await navigator.locks.query()).pending?.some(lock => lock.name === key), fixtureAccountKey('otakuroom-favorites'))
     if (stage === 'queued write') {
-      await page.evaluate(() => new Promise<void>(held => {
-        void navigator.locks.request('otakuroom-favorites', () => new Promise<void>(release => {
+      await page.evaluate(key => new Promise<void>(held => {
+        void navigator.locks.request(key, () => new Promise<void>(release => {
           addEventListener('release-edit', () => release(), { once: true })
           held()
         }))
-      }))
+      }), fixtureAccountKey('otakuroom-favorites'))
       await update.click()
       await expect.poll(pending).toBe(true)
     }
@@ -472,10 +479,10 @@ for (const stage of ['menu', 'confirmation', 'queued write']) {
     await expect(page.locator('.search-view')).toHaveAttribute('aria-busy', 'false')
     if (stage === 'queued write') {
       await expect.configure({ soft: true }).poll(pending, { timeout: 1_500 }).toBe(false)
-      await page.evaluate(async () => {
+      await page.evaluate(async key => {
         dispatchEvent(new Event('release-edit'))
-        await navigator.locks.request('otakuroom-favorites', () => {})
-      })
+        await navigator.locks.request(key, () => {})
+      }, fixtureAccountKey('otakuroom-favorites'))
     }
     expect(await saved(page)).toEqual([old, other])
     await expect(dialog).toHaveCount(0)
@@ -511,7 +518,8 @@ for (const control of ['link', 'More']) {
       return { ...view, conflictingIdentities: new Set(['选集 1', 'another-album']) }
     `)
     await serveCatalog(page, body, 'cn')
-    await page.addInitScript(rows => localStorage.setItem('otakuroom-favorites', JSON.stringify(rows)), entries)
+    await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)),
+    { key: fixtureAccountKey('otakuroom-favorites'), rows: entries })
     await page.goto('/categories/all?section=watchlist&page=2#results')
     const titles = page.locator('.album-grid .gallery-link strong')
     await expect(titles).toHaveText(['选集 61', '选集 62'])
@@ -545,7 +553,8 @@ for (const at of ['album', 'watchlist', 'check', 'timeout']) {
       throw Error('Source is restricted.')
     `)
     await serveCatalog(page, body, 'cn')
-    await page.addInitScript(rows => localStorage.setItem('otakuroom-favorites', JSON.stringify(rows)), entries)
+    await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)),
+    { key: fixtureAccountKey('otakuroom-favorites'), rows: entries })
     await page.goto('/categories/manga')
     const titles = page.locator('.album-grid .gallery-link strong')
     await expect(titles).toHaveText(['夜雨', '初雪'])
@@ -629,7 +638,8 @@ test('a same-path manifest timeout keeps the gallery and retries only the confir
     return { ...view, source, partial: false }
   `)
   await serveCatalog(page, body, 'cn')
-  await page.addInitScript(rows => localStorage.setItem('otakuroom-favorites', JSON.stringify(rows)), [snow, rain])
+  await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)),
+    { key: fixtureAccountKey('otakuroom-favorites'), rows: [snow, rain] })
   await page.goto(sourcePath)
   const links = page.locator('.album-grid .gallery-link')
   const offers = links.filter({ has: page.locator('.edition-note') }).locator('strong')

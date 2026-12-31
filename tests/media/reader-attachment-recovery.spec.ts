@@ -4,6 +4,7 @@ import { CID } from 'multiformats/cid'
 import { album } from '../../src/content/schema/scene-access.static.js'
 import { prepareCatalog } from './app-catalog'
 import { expectAccountWithoutResume, fixtureCid, ordinaryScene, purchases } from './reader-actions'
+import { fixtureAccountKey } from './personal-fixture'
 
 async function prepareAttachments(page: Page, video?: Buffer, names = ['first.txt', video ? 'second.mp4' : 'second.txt']) {
   const book = await prepareCatalog(page, { fixed: 'single' })
@@ -68,8 +69,8 @@ async function openAttachments(page: Page, video?: Buffer) {
   return catalog
 }
 
-const progress = (page: Page) => page.evaluate(() => navigator.locks.request('otakuroom-history', () =>
-  JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"test-user"') ?? 'null')))
+const progress = (page: Page) => page.evaluate(key => navigator.locks.request(key, () =>
+  JSON.parse(localStorage.getItem('otakuroom-last-read-v1:"test-user"') ?? 'null')), fixtureAccountKey('otakuroom-history'))
 const reads = (page: Page) => page.evaluate(() => Reflect.get(window, 'reads') as string[])
 const offline = (page: Page, value: boolean) => page.evaluate(flag => Reflect.set(window, 'offlineFile', flag), value)
 
