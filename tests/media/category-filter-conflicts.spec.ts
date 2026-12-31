@@ -274,6 +274,55 @@ test('dedicated deployments redirect exploration and reject foreign source links
   expect(outside).toEqual([])
 })
 
+test('personal filter ordering keeps its boundaries and retries an unsaved order explicitly', async ({ page }) => {
+  await openManga(page)
+  await createAndEnable(await openPanel(page), '短篇', 2)
+  await createAndEnable(await openPanel(page), '长篇', 8)
+  const chips = page.getByRole('group', { name: '过滤项', exact: true }).getByRole('button')
+  await expect(chips).toHaveText(['全部', '短篇', '长篇'])
+  const panel = await openPanel(page)
+  const rows = panel.getByRole('listitem')
+  const first = button(panel, '上移 · 短篇')
+  const last = button(panel, '下移 · 长篇')
+  const done = button(panel, '完成')
+  await expect(rows).toHaveText(['短篇', '长篇'])
+  await expect(first).toHaveAttribute('aria-disabled', 'true')
+  await expect(last).toHaveAttribute('aria-disabled', 'true')
+  await first.press('Enter')
+  await last.press('Enter')
+  await expect(rows).toHaveText(['短篇', '长篇'])
+  const before = await saved(page)
+  expect(before).not.toBeNull()
+
+  await button(panel, '上移 · 长篇').press('Enter')
+  await expect(rows).toHaveText(['长篇', '短篇'])
+  expect(await saved(page)).toBe(before)
+  await page.evaluate(key => {
+    const original = Storage.prototype.setItem
+    Storage.prototype.setItem = function (name, value) {
+      if (this === localStorage && name === key) throw new DOMException('Full', 'QuotaExceededError')
+      original.call(this, name, value)
+    }
+    window.addEventListener('space-freed', () => { Storage.prototype.setItem = original }, { once: true })
+  }, normalKey)
+  try {
+    await done.press('Enter')
+    await expect(panel.getByRole('alert')).toContainText('存储权限和可用空间')
+    await expect(done).toBeFocused()
+    await expect(rows).toHaveText(['长篇', '短篇'])
+    expect(await saved(page)).toBe(before)
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event('space-freed')))
+  }
+
+  await done.press('Enter')
+  await expect(panel).toHaveCount(0)
+  await expect(button(page, '编辑过滤项')).toBeFocused()
+  await expect(chips).toHaveText(['全部', '长篇', '短篇'])
+  await page.reload()
+  await expect(chips).toHaveText(['全部', '长篇', '短篇'])
+})
+
 test('identical published titles remain distinguishable after moving, saving and removing a filter', async ({ page }) => {
   const { titles, outside } = await prepareCatalog(page)
   await page.goto('/categories/all')
