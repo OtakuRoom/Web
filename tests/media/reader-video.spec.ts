@@ -1441,6 +1441,38 @@ for (const paid of [false, true]) test.describe('reader tab return with ' + (pai
     await filter.fill('Video')
     const card = page.locator('.scene-grid a')
     await expect(card).toHaveAttribute('href', scenePath())
+    const original = await page.evaluate(async album => {
+      const { viewState, viewRevision } = await import('/src/app/navigation.ts' as string)
+      const { personalViewMatches } = await import('/src/account/personalScope.ts' as string)
+      const raw = history.state
+      const hint = viewState().sceneList
+      return { revision: viewRevision.value, facts: {
+        rawHint: !!raw?.sceneList, admittedHint: !!hint,
+        revisionMatches: raw?.viewRevision === viewRevision.value,
+        routeMatches: raw?.current === album,
+        rawOwnerMatches: personalViewMatches(raw?.sceneList?.viewOwner),
+        admittedOwnerMatches: personalViewMatches(hint?.viewOwner),
+        rawQueryMatches: raw?.sceneList?.query === 'Video',
+        admittedQueryMatches: hint?.query === 'Video',
+        rawAlbumMatches: raw?.sceneList?.album === album,
+        admittedAlbumMatches: hint?.album === album,
+        rawHintRouteMatches: raw?.sceneList?.route === album,
+        admittedHintRouteMatches: hint?.route === album,
+      } }
+    }, albumPath).catch(() => undefined)
+    const observeBranch = () => page.evaluate(async ({ revision, album, scene }) => {
+      const { viewRevision } = await import('/src/app/navigation.ts' as string)
+      const { personalScope } = await import('/src/account/personalScope.ts' as string)
+      const raw = history.state
+      const here = location.pathname + location.search + location.hash
+      return {
+        fixtureOwner: personalScope.value?.kind === 'account' && personalScope.value.key === 'test-user',
+        sameRevision: revision !== undefined && viewRevision.value === revision,
+        revisionMatches: raw?.viewRevision === viewRevision.value,
+        actualScene: here === scene && raw?.current === scene,
+        expectedParent: raw?.back === album,
+      }
+    }, { revision: original?.revision, album: albumPath, scene: scenePath() }).catch(() => undefined)
     await activate(card)
     await expect(page).toHaveURL(scenePath())
     await activate(page.getByRole('button', { name: '使用金币阅读' }))
@@ -1481,6 +1513,7 @@ for (const paid of [false, true]) test.describe('reader tab return with ' + (pai
     await expect(sheet).toBeVisible()
     expect(outside).toEqual([])
     await expect(settings).toBeInViewport()
+    const beforeSettings = await observeBranch()
     await activate(settings)
     await expect(page).toHaveURL('/settings')
     await expect(page.locator('.scene-reader, dialog[open]')).toHaveCount(0)
@@ -1489,6 +1522,7 @@ for (const paid of [false, true]) test.describe('reader tab return with ' + (pai
     await expect(page).toHaveURL(scenePath())
     await expect(page.locator('.scene-reader')).toBeFocused()
     await expect(sheet).toHaveCount(0)
+    const afterWorkshop = await observeBranch()
     if (paid) {
       await expect.poll(() => videoSnapshot(video)).toMatchObject(frame)
       await expect(page.locator('.video-extra select')).toHaveValue('1.5')
@@ -1501,7 +1535,7 @@ for (const paid of [false, true]) test.describe('reader tab return with ' + (pai
     try {
       await expect(filter).toHaveValue('Video')
     } catch (error) {
-      const state = await page.evaluate(async () => {
+      const state = await page.evaluate(async revision => {
         const { viewState, viewRevision } = await import('/src/app/navigation.ts' as string)
         const { personalScope, personalViewMatches } = await import('/src/account/personalScope.ts' as string)
         const raw = history.state
@@ -1510,6 +1544,7 @@ for (const paid of [false, true]) test.describe('reader tab return with ' + (pai
         return {
           ownerReady: !!personalScope.value,
           fixtureOwner: personalScope.value?.kind === 'account' && personalScope.value.key === 'test-user',
+          originalRevisionMatches: revision !== undefined && revision === viewRevision.value,
           revisionMatches: raw?.viewRevision === viewRevision.value,
           actualRouteMatches: raw?.current === here,
           rawHint: !!raw?.sceneList,
@@ -1523,8 +1558,10 @@ for (const paid of [false, true]) test.describe('reader tab return with ' + (pai
           rawRouteMatches: raw?.sceneList?.route === here,
           admittedRouteMatches: hint?.route === here,
         }
-      }).catch(() => undefined)
-      console.info('Scene list return diagnostics:', JSON.stringify(state ?? { unavailable: true }))
+      }, original?.revision).catch(() => undefined)
+      console.info('Scene list return diagnostics:', JSON.stringify({ original: original?.facts ?? { unavailable: true },
+        beforeSettings: beforeSettings ?? { unavailable: true }, afterWorkshop: afterWorkshop ?? { unavailable: true },
+        returned: state ?? { unavailable: true } }))
       throw error
     }
     await expect(card).toHaveAttribute('href', scenePath())
