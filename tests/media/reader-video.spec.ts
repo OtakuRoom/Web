@@ -416,7 +416,7 @@ test('inline video keeps its native controls, seek bounds, rate and pause on lea
   await expect(video).toHaveJSProperty('videoWidth', 32)
   await expect(page.locator('.video-feedback')).toHaveCount(0)
   const speed = page.getByRole('combobox', { name: 'Playback speed' })
-  for (const rate of [.25, .5, .75, 1, 1.25, 1.5, 1.75, 2]) {
+  for (const rate of [.25, .5, .75, .8, 1, 1.2, 1.25, 1.5, 1.75, 2]) {
     await speed.selectOption(String(rate))
     await expect(video).toHaveJSProperty('playbackRate', rate)
   }
