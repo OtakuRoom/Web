@@ -28,7 +28,7 @@ const words = useLabels({
   remove: ['从关注列表移除', '從關注清單移除', 'Remove from watchlist', 'ウォッチリストから削除'],
 })
 const actions = ref<InstanceType<typeof WatchlistActions>>()
-const menu = shallowRef<{ item: AlbumEntry; entry: FavoriteEntry; anchor: HTMLButtonElement }>()
+const menu = shallowRef<{ item: AlbumEntry; entry: FavoriteEntry; anchor: HTMLButtonElement; owner: typeof personalScope.value }>()
 const sharing = ref(false)
 // The menu can close or another card can be inspected while a previous edit
 // is pending. Keep its original publication through confirmation, retry and undo.
@@ -51,18 +51,25 @@ const links = computed(() => {
     row.album === album && row.source === source)) return
   return socialShareLinks({ kind: 'album', sourceName: source.sourceName, albumCid: album.ipfsHash }, previewSourceNames())
 })
-const choice = computed(() => menu.value && followChoice(menu.value.entry))
+const choice = computed(() => {
+  const selected = menu.value
+  return selected?.owner && selected.owner === personalScope.value ? followChoice(selected.entry) : undefined
+})
 function close() {
   menu.value = undefined
   sharing.value = false
 }
 watch([accountRevision, sourceCatalogRevision], close, { flush: 'sync' })
-watch(personalScope, () => { close(); target.value = undefined }, { flush: 'sync' })
+watch(personalScope, (next, previous) => {
+  // An ownerless menu is public-only. A real retirement still closes it.
+  if (previous || !next) close()
+  target.value = undefined
+}, { flush: 'sync' })
 watch(links, value => { if (!value) close() })
 
 function open(item: AlbumEntry, anchor: HTMLButtonElement) {
   if (!anchor.isConnected || menu.value) return
-  menu.value = { item, anchor, entry: favoriteEntry(pathFor(item), item.album) }
+  menu.value = { item, anchor, entry: favoriteEntry(pathFor(item), item.album), owner: personalScope.value }
   if (!links.value) close()
 }
 defineExpose({ open, watchlist: actions, selectSource })
@@ -83,7 +90,7 @@ watch(favorites, async () => {
   const anchor = menu.value?.anchor ?? document.activeElement
   // Do not change the action under the user's pointer. Sharing the same
   // signed album, however, is independent of its watchlist state.
-  if (!sharing.value) close()
+  if (!sharing.value && menu.value?.owner) close()
   if (!(anchor instanceof HTMLButtonElement) || !anchor.matches('.album-more')) return
   const page = anchor.closest<HTMLElement>('.search-view')
   if (!page) return
@@ -122,15 +129,15 @@ async function afterEdit(edit: FavoriteEdit) {
 </script>
 
 <template>
-  <Sheet v-if="menu && links && choice" class="album-actions" :class="{ 'share-dialog': sharing }"
+  <Sheet v-if="menu && links" class="album-actions" :class="{ 'share-dialog': sharing }"
          :title="sharing ? t.share : menu.entry.title" :anchor="menu.anchor" @close="close">
     <ShareMethods v-if="sharing" :key="links.url" :links="links" />
     <div v-else class="menu-items">
       <button type="button" class="button" autofocus @click="sharing = true">
         <Icon name="share" :size="21" />{{ words.share }}
       </button>
-      <p v-if="choice.action === 'conflict'" role="status">{{ labels.conflict }}</p>
-      <button v-else type="button" class="button" :aria-disabled="!personalScope || !!actions?.busy"
+      <p v-if="choice?.action === 'conflict'" role="status">{{ labels.conflict }}</p>
+      <button v-else-if="choice" type="button" class="button" :aria-disabled="!!actions?.busy"
               :aria-haspopup="choice.action === 'update' ? 'dialog' : undefined"
               :data-intent="'follow:' + choice.action + ':' + menu.entry.path" @click="change">
         <Icon :name="choice.action === 'remove' ? 'starFill' : 'star'" :size="21" />

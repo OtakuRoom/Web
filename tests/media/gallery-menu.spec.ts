@@ -5,7 +5,7 @@ import { sha256 } from 'multiformats/hashes/sha2'
 import { prepareCatalog } from './app-catalog'
 import { fixtureAccountKey, waitForFixtureOwner } from './personal-fixture'
 
-async function prepare(page: Page, fixed?: 'single') {
+async function prepare(page: Page, fixed?: 'single', holdOwner = false) {
   const catalog = await prepareCatalog(page, { fixed })
   // Lazy cover reads are expected while scrolling. Opening a menu must not
   // resolve another manifest, read a scene directory or load scene content.
@@ -22,6 +22,13 @@ async function prepare(page: Page, fixed?: 'single') {
           paths.set(manifest.extendIpfsHash, [index, 2])
         })
         return class extends fixture(issues) {
+          ${holdOwner ? `async openUserChannel() {
+            const channel = await super.openUserChannel()
+            return { ...channel, request: async (...args) => {
+              if (args[0] === 'sign_in') await new Promise(resolve => window.releaseGalleryOwner = resolve)
+              return channel.request(...args)
+            } }
+          }` : ''}
           observeOperation(listener) {
             super.observeOperation(listener)
             addEventListener('signed-head', () => listener('pending'))
@@ -269,6 +276,26 @@ test('a newly announced policy takes an open album share out of circulation', as
   await page.goto('/')
   await page.locator('.album-grid .album-more').first().click()
   const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '生成分享链接' }).click()
+  await expect(dialog.getByRole('button', { name: '复制链接' })).toBeFocused()
+  await page.evaluate(() => dispatchEvent(new Event('signed-head')))
+  await expect(dialog).toHaveCount(0)
+  expect(await page.evaluate(() => Reflect.get(window, 'sends'))).toEqual([])
+  expect(await activity(page)).toMatchObject({ history: null, purchases: 0 })
+  expect(catalog.outside).toEqual([])
+})
+
+test('a public album menu stays public through first account confirmation', async ({ page }) => {
+  const catalog = await prepare(page, 'single', true)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await page.waitForFunction(() => Reflect.has(window, 'releaseGalleryOwner'))
+  await page.locator('.album-grid .album-more').first().click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('.menu-items button')).toHaveText(['生成分享链接'])
+  await page.evaluate(() => Reflect.get(window, 'releaseGalleryOwner')())
+  await waitForFixtureOwner(page)
+  await expect(dialog.locator('.menu-items button')).toHaveText(['生成分享链接'])
   await dialog.getByRole('button', { name: '生成分享链接' }).click()
   await expect(dialog.getByRole('button', { name: '复制链接' })).toBeFocused()
   await page.evaluate(() => dispatchEvent(new Event('signed-head')))
