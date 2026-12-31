@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { serveCatalog } from './catalog-fixture'
 import { albumPath, fixtureCid, fixtureModule, purchases, scenePath } from './reader-actions'
-import { fixtureAccountKey } from './personal-fixture'
+import { fixtureAccountKey, waitForFixtureOwner } from './personal-fixture'
 
 async function prepare(page: Page) {
   const catalog = await prepareCatalog(page, { locale: 'en' })
@@ -430,6 +430,8 @@ test.describe('touch sharing', () => {
     const catalog = await prepare(page)
     await page.setViewportSize({ width: 320, height: 568 })
     await page.goto(catalog.scene)
+    await waitForFixtureOwner(page)
+    await expect(page.getByTestId('confirm-scene')).toBeEnabled()
     await page.locator('.reader-options').tap()
     const trigger = page.locator('.reader-compact-menu button.publication-share')
     const dialog = page.locator('.share-dialog')
