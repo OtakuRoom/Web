@@ -174,8 +174,90 @@ test('undo keeps the full album in view after a shelf reappears above it', async
   await card.evaluate(el => scrollBy(0, el.getBoundingClientRect().top - 605))
   const dialog = page.getByRole('dialog')
   const shelf = page.locator('[data-shelf=watchlist]')
-  await trigger.click()
-  await dialog.getByRole('button', { name: '添加到关注列表' }).click()
+  await page.evaluate(async () => {
+    const { personalScope } = await import('/src/account/personalScope.ts' as string) as typeof import('../../src/account/personalScope')
+    let observed = false
+    let clickedScope: typeof personalScope.value
+    function capture(event: MouseEvent) {
+      const more = document.querySelectorAll('.album-grid .album-tile')[6]?.querySelector('.album-more')
+      if (!more || !(event.target instanceof Node) || !more.contains(event.target)) return
+      observed = true
+      clickedScope = personalScope.value
+      document.removeEventListener('click', capture, true)
+    }
+    document.addEventListener('click', capture, true)
+    Reflect.set(window, 'galleryUndoMenuScope', {
+      read: () => ({
+        moreClickObserved: observed,
+        scopePresentAtClick: !!clickedScope,
+        fixtureOwnerAtClick: clickedScope?.kind === 'account' && clickedScope.key === 'test-user',
+        sameScopeAsClick: !!clickedScope && personalScope.value === clickedScope,
+      }),
+      dispose() {
+        document.removeEventListener('click', capture, true)
+        clickedScope = undefined
+        Reflect.deleteProperty(window, 'galleryUndoMenuScope')
+      },
+    })
+  }).catch(() => {})
+  async function observeMenu(details = false) {
+    let clearObservationTimeout = () => {}
+    try {
+      return await Promise.race([page.evaluate(async ({ source, details }) => {
+        const { personalScope } = await import('/src/account/personalScope.ts' as string) as typeof import('../../src/account/personalScope')
+        const menu = document.querySelector<HTMLDialogElement>('dialog.album-actions')
+        const tile = document.querySelectorAll('.album-grid .album-tile')[6]
+        const more = tile?.querySelector<HTMLButtonElement>('.album-more')
+        const action = menu?.querySelector<HTMLElement>('.menu-items [data-intent^="follow:"]')
+        const active = document.activeElement
+        const observation = Reflect.get(window, 'galleryUndoMenuScope')
+        const status = {
+          ...(typeof observation?.read === 'function' ? observation.read() : { moreClickObserved: false }),
+          fixtureOwner: personalScope.value?.kind === 'account' && personalScope.value.key === 'test-user',
+          targetPresent: !!more?.isConnected,
+          targetFocused: active === more,
+          menuMounted: !!menu,
+          menuOpen: menu?.open === true,
+          menuFocused: !!active && !!menu?.contains(active),
+          shareChoice: !!menu?.querySelector('.menu-items button:not([data-intent])'),
+          addChoice: !!action?.dataset.intent?.startsWith('follow:add:'),
+          otherChoice: !!action && !action.dataset.intent?.startsWith('follow:add:'),
+          conflictChoice: !!menu?.querySelector('.menu-items [role="status"]'),
+        }
+        if (!details) return status
+        const { currentPolicy, pendingPolicy, previewSourceNames } = await import('/src/app/runtime.ts' as string) as typeof import('../../src/app/runtime')
+        const { favorites, favoritesUnavailable } = await import('/src/records/storage.ts' as string) as typeof import('../../src/records/storage')
+        const link = tile?.querySelector<HTMLAnchorElement>('a.gallery-link')
+        return { ...status,
+          expectedRoute: location.pathname === '/' && !location.search && !location.hash,
+          policyReady: !!currentPolicy.value && !pendingPolicy.value,
+          sourceAllowed: previewSourceNames().includes(source),
+          targetSourceMatches: !!link && new URL(link.href).searchParams.get('source') === source,
+          languageMatches: document.documentElement.lang === 'zh-Hans',
+          emptyFavorites: favorites.value.length === 0,
+          favoritesUnavailable: favoritesUnavailable.value,
+        }
+      }, { source: catalog.sourceName, details }), new Promise<undefined>(resolve => {
+        const timeout = setTimeout(() => resolve(undefined), 1000)
+        clearObservationTimeout = () => clearTimeout(timeout)
+      })])
+    } catch { /* A closed or unresponsive synthetic page has no diagnostic. */ }
+    finally { clearObservationTimeout() }
+  }
+  try {
+    await trigger.click()
+    const opened = await observeMenu()
+    try {
+      await dialog.getByRole('button', { name: '添加到关注列表' }).click()
+    } catch (error) {
+      console.info('Gallery undo menu failure after More', opened ?? { unavailable: true })
+      const returned = await observeMenu(true)
+      console.info('Gallery undo menu failure after Add', returned ?? { unavailable: true })
+      throw error
+    }
+  } finally {
+    await page.evaluate(() => Reflect.get(window, 'galleryUndoMenuScope')?.dispose()).catch(() => {})
+  }
   await expect(shelf).toBeVisible()
   await trigger.click()
   await dialog.getByRole('button', { name: '从关注列表移除' }).click()

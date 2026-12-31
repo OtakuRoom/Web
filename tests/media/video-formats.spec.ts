@@ -177,10 +177,70 @@ test.describe('video seek controls', () => {
     const hint = page.locator('.video-seek')
     await video.evaluate((v: HTMLVideoElement) => { v.currentTime = 2 })
     await expect.poll(time).toBeCloseTo(2, 1)
+    const trace = await video.evaluateHandle((element: HTMLVideoElement) => {
+      const host = element.closest<HTMLElement>('.reader-video')!
+      const reader = element.closest<HTMLElement>('.scene-reader')!
+      const forward = host.querySelector<HTMLButtonElement>('button[aria-keyshortcuts=". Control+."]')
+      const life = new AbortController()
+      const seen = { key: false, forwardKey: false, acceptedKey: false, target7: false, target12: false,
+        plus5: false, plus10: false, statusAfterKey: false, resetAfterKey: false }
+      const at = (seconds: number) => Math.abs(element.currentTime - seconds) < .1
+      function observe() {
+        const delta = host.querySelector('.video-seek strong')?.textContent?.trim()
+        seen.plus5 ||= delta === '+5 s'
+        seen.plus10 ||= delta === '+10 s'
+        seen.statusAfterKey ||= seen.key && !!host.querySelector('.video-feedback [role="status"]')
+        seen.target7 ||= at(7)
+        seen.target12 ||= at(12)
+      }
+      const observer = new MutationObserver(observe)
+      observer.observe(host, { childList: true, subtree: true, characterData: true })
+      const options = { signal: life.signal }
+      reader.addEventListener('keydown', event => {
+        if (event.key === ',' && seen.key) {
+          observer.disconnect()
+          life.abort()
+          return
+        }
+        if (event.key !== '.') return
+        seen.key = true
+        seen.forwardKey ||= event.target === forward
+        queueMicrotask(() => {
+          seen.acceptedKey ||= event.defaultPrevented
+          observe()
+        })
+      }, options)
+      for (const name of ['seeking', 'seeked']) element.addEventListener(name, observe, options)
+      for (const name of ['blur', 'resize']) window.addEventListener(name, () => {
+        seen.resetAfterKey ||= seen.key
+      }, options)
+      return {
+        report() {
+          observer.disconnect()
+          life.abort()
+          observe()
+          return { ...seen, final12: at(12), finalSeeking: element.seeking, finalReady: element.readyState >= 2,
+            finalError: !!element.error, finalConnected: element.isConnected, finalForwardFocused: document.activeElement === forward }
+        },
+      }
+    })
     await forward.click()
     await expect(forward).toBeFocused()
     await page.keyboard.press('.')
-    await expect(hint).toContainText('+10 s')
+    try {
+      await expect(hint).toContainText('+10 s')
+    } catch (error) {
+      let clearDiagnosticTimeout = () => {}
+      try {
+        const state = await Promise.race([trace.evaluate(value => value.report()), new Promise<undefined>(resolve => {
+          const timeout = setTimeout(() => resolve(undefined), 1000)
+          clearDiagnosticTimeout = () => clearTimeout(timeout)
+        })])
+        console.info('Video step feedback failure', state ?? { unavailable: true })
+      } catch { /* Preserve the original assertion if the synthetic page is gone. */ }
+      finally { clearDiagnosticTimeout() }
+      throw error
+    }
     await expect.poll(time).toBeCloseTo(12, 1)
 
     // A native seek ends the previous run of button/keyboard steps.
