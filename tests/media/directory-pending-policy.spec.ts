@@ -3,7 +3,7 @@ import { prepareCatalog } from './app-catalog'
 import { purchases } from './reader-actions'
 
 test('a cancelled directory read stays pending until the next verified policy arrives', async ({ page }) => {
-  const catalog = await prepareCatalog(page, { fixed: 'single' })
+  const catalog = await prepareCatalog(page, { fixed: 'multiple' })
   await page.route('**/tests/media/app-art/network.ts', route => route.fulfill({
     contentType: 'text/javascript',
     body: `
@@ -16,7 +16,8 @@ test('a cancelled directory read stays pending until the next verified policy ar
           addEventListener('directory-policy-ready', () => { void this.readOperation() })
         }
         async resolveName(name, options) {
-          const count = ++window.directoryLookups
+          // Track the first fixed source only; the other two can complete normally.
+          const count = name === issues[2].manifest.sourceAddress ? ++window.directoryLookups : 0
           const path = await super.resolveName(name, options)
           if (count === 1) {
             if (!options?.signal) throw Error('Missing directory signal')
@@ -35,6 +36,7 @@ test('a cancelled directory read stays pending until the next verified policy ar
   const directory = page.locator('.subscriptions')
   const links = directory.locator('.source-grid a')
   await expect(directory).toHaveAttribute('data-loading', 'true')
+  await expect(links).toHaveText([catalog.titles[0], catalog.titles[1]])
 
   await page.evaluate(() => dispatchEvent(new Event('directory-policy-pending')))
   await page.waitForFunction(() => Reflect.get(window, 'directoryLookupCancelled') === true)
@@ -53,7 +55,7 @@ test('a cancelled directory read stays pending until the next verified policy ar
   await expect(links).toHaveCount(0)
 
   await page.evaluate(() => dispatchEvent(new Event('directory-policy-ready')))
-  await expect(links).toHaveText([catalog.sourceTitle])
+  await expect(links).toHaveText([catalog.titles[2], catalog.titles[0], catalog.titles[1]])
   await expect(directory).toHaveAttribute('data-loading', 'false')
   expect(await page.evaluate(() => Reflect.get(window, 'directoryLookups'))).toBe(2)
   expect(await purchases(page)).toBe(0)
