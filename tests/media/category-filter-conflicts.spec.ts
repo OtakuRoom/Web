@@ -52,6 +52,63 @@ test.afterEach(async ({ page }) => {
   expect(await purchases(page)).toBe(0)
 })
 
+test('an unreadable personal filter list reports the error and can recover without editing', async ({ page }) => {
+  await openManga(page)
+  const problem = page.locator('.preset-bar + [role="alert"]')
+  await expect(problem).toHaveCount(0)
+  await expect(button(page, '全部')).toHaveAttribute('aria-pressed', 'true')
+  expect(await saved(page)).toBeNull()
+
+  await createAndEnable(await openPanel(page), '选集', 6)
+  await button(page, '选集').click()
+  await expect(albums(page)).toHaveText(['林间', '谷底'])
+  const before = await saved(page)
+  expect(before).toContain('选集')
+
+  await page.evaluate(key => {
+    const original = Storage.prototype.getItem
+    let mode = 'blocked'
+    Storage.prototype.getItem = function (name) {
+      if (this === localStorage && name === key) {
+        if (mode === 'blocked') throw new DOMException('Blocked', 'SecurityError')
+        if (mode === 'invalid') return '{'
+      }
+      return original.call(this, name)
+    }
+    window.addEventListener('invalid-filter-read', () => { mode = 'invalid' }, { once: true })
+    window.addEventListener('restore-filter-read', () => { Storage.prototype.getItem = original }, { once: true })
+    window.dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }))
+  }, normalKey)
+
+  await expect(problem).toContainText('无法在此浏览器中读写过滤项')
+  await expect(button(page, '选集')).toHaveCount(0)
+  await expect(button(page, '全部')).toHaveAttribute('aria-pressed', 'false')
+  await expect(albums(page)).toHaveCount(0)
+
+  const retry = button(problem, '重试')
+  await retry.focus()
+  await retry.press('Enter')
+  await expect(problem).toContainText('无法在此浏览器中读写过滤项')
+  await expect(retry).toBeFocused()
+  await page.evaluate(() => window.dispatchEvent(new Event('invalid-filter-read')))
+  await retry.click()
+  await expect(problem).toContainText('无法确认过滤条件，已保留原设置')
+  await expect(albums(page)).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  await page.evaluate(() => window.dispatchEvent(new Event('restore-filter-read')))
+  await retry.press('Enter')
+  await expect(problem).toHaveCount(0)
+  await expect(button(page, '选集')).toBeFocused()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(button(page, '选集')).toHaveAttribute('aria-pressed', 'true')
+  await expect(albums(page)).toHaveText(['林间', '谷底'])
+  expect(await saved(page)).toBe(before)
+
+  await button(page, '全部').click()
+  await expect(albums(page)).toHaveText(['窗前', '林间', '谷底'])
+})
+
 test('a stale editor keeps both draft fields and cannot overwrite a newer save in another tab', async ({ page, context }) => {
   await openManga(page)
   await createAndEnable(await openPanel(page), '选集', 6)
