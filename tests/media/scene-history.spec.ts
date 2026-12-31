@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { confirmScene, fixtureCid, fixtureModule, holdAccount, ordinaryScene, purchases, scenePath } from './reader-actions'
-import { fixtureAccountKey } from './personal-fixture'
+import { fixtureAccountKey, waitForFixtureOwner } from './personal-fixture'
 
 async function prepare(page: Page, width: 390 | 1440) {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
@@ -111,6 +111,66 @@ for (const width of [390, 1440] as const) {
     expect(outside).toEqual([])
   })
 }
+
+test('choosing Scene History while the current owner is being verified survives rebuilding the same visit', async ({ page }) => {
+  const { a, b, outside } = await prepare(page, 390)
+  const entries = [{ path: a(36), title: '第 36 话' }, { path: b(3), title: '等待风来' }]
+  await page.addInitScript(({ key, rows }) => localStorage.setItem(key, JSON.stringify(rows)),
+    { key: fixtureAccountKey('otakuroom-history'), rows: entries })
+  await page.goto('/history')
+  await waitForFixtureOwner(page)
+  const mode = page.getByRole('button', { name: '场景历史记录' })
+  const rows = page.locator('.saved-list .record a')
+  const filter = page.getByRole('searchbox')
+  await expect(rows).toHaveCount(2)
+  await page.locator('.saved-list summary').first().click()
+  await filter.fill('第 36 话')
+  expect(await page.evaluate(async () => {
+    const { personalViewMatches } = await import('/src/account/personalScope.ts' as string) as typeof import('../../src/account/personalScope')
+    const hints = history.state.records
+    return personalViewMatches(hints?.viewOwner) && hints?.query === '第 36 话' && hints?.expanded?.length === 1
+  })).toBe(true)
+
+  const release = await holdAccount(page)
+  try {
+    await page.evaluate(async () => {
+      const { accountSession } = await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+      Reflect.set(window, 'historyModeRecheck', accountSession.storageChanged())
+    })
+    await page.waitForFunction(async () => {
+      const { personalScope } = await import('/src/account/personalScope.ts' as string) as typeof import('../../src/account/personalScope')
+      return personalScope.value === undefined
+    }, undefined, { timeout: 2000 })
+    await expect(rows).toHaveCount(0)
+    await expect(filter).toHaveValue('')
+    await mode.click()
+    await expect(mode).toHaveAttribute('aria-pressed', 'true')
+    await expect(rows).toHaveCount(0)
+  } finally {
+    await release()
+  }
+  await page.evaluate(() => Reflect.get(window, 'historyModeRecheck'))
+  await waitForFixtureOwner(page)
+  await expect(mode).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows).toHaveText(entries.map(row => row.title))
+  expect(await page.evaluate(async () => {
+    const { personalViewMatches } = await import('/src/account/personalScope.ts' as string) as typeof import('../../src/account/personalScope')
+    const hints = history.state.records
+    return {
+      currentOwner: personalViewMatches(hints?.viewOwner), sceneMode: hints?.scenes,
+      noOldQuery: hints?.query === undefined, noOldExpansion: hints?.expanded === undefined,
+    }
+  })).toEqual({ currentOwner: true, sceneMode: true, noOldQuery: true, noOldExpansion: true })
+
+  await Promise.all([page.waitForEvent('load'), page.evaluate(() => location.reload())])
+  await waitForFixtureOwner(page)
+  await expect(mode).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows).toHaveText(entries.map(row => row.title))
+  expect(await rows.evaluateAll(links => links.map(link => link.getAttribute('href')))).toEqual(entries.map(row => row.path))
+  await expect(filter).toHaveValue('')
+  expect(await purchases(page)).toBe(0)
+  expect(outside).toEqual([])
+})
 
 test('only matching visits take part, and Back restores the selected row and filter', async ({ page }) => {
   const { a, b, consent, next, outside } = await prepare(page, 390)

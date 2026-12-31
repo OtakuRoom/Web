@@ -44,6 +44,8 @@ export function useRecordView() {
   const list = ref(saved?.list === true)
   const expanded = ref<string[]>(admitted && Array.isArray(saved?.expanded) ? saved.expanded.filter((x: unknown) => typeof x === 'string') : [])
   let pendingVisit = personalScope.value ? undefined : privateVisitKey()
+  let pendingMode: { visit: string; previous: typeof personalScope.value; changed: boolean } | undefined =
+    pendingVisit === undefined ? undefined : { visit: pendingVisit, previous: undefined, changed: false }
   let hydrating = false
   function restore() {
     const saved = viewState().records
@@ -64,20 +66,32 @@ export function useRecordView() {
     window.removeEventListener('online', connect)
     window.removeEventListener('offline', connect)
   })
-  watch([query, scenes, list, expanded], ([query, scenes, list, expanded]) => {
+  watch([query, scenes, list, expanded], ([query, scenes, list, expanded], [, wasScenes]) => {
     if (hydrating) return
     const viewOwner = personalViewMarker()
-    if (!viewOwner) pendingVisit = undefined
+    if (!viewOwner) {
+      pendingVisit = undefined
+      if (pendingMode && scenes !== wasScenes) pendingMode = { ...pendingMode, visit: privateVisitKey(), changed: true }
+    }
     const records = viewOwner ? { viewOwner, query, scenes, list, expanded: [...expanded] } : { list }
     saveView({ records })
   }, { flush: 'sync' })
   watch(personalScope, (next, previous) => {
     if (!next) {
       pendingVisit = privateVisitKey()
+      pendingMode = { visit: pendingVisit, previous, changed: false }
       restore()
       return
     }
     if (previous || pendingVisit === privateVisitKey()) restore()
+    else if (pendingMode?.changed) {
+      if (pendingMode.visit === privateVisitKey() &&
+          (!pendingMode.previous || (pendingMode.previous.kind === next.kind && pendingMode.previous.key === next.key))) {
+        // Keep only the mode selected while waiting, not any previous private filters.
+        saveView({ records: { viewOwner: personalViewMarker(), scenes: scenes.value, list: list.value } })
+      } else restore()
+    }
+    pendingMode = undefined
     pendingVisit = undefined
   }, { flush: 'sync' })
   const needle = computed(() => query.value.trim().toLocaleLowerCase())
