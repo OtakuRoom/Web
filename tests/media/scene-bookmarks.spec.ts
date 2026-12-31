@@ -141,7 +141,7 @@ test('keyboard jumps leave the explicit scene and the separate last-read action 
   try {
     await expect(last).toBeVisible()
   } catch (error) {
-    let timeout: ReturnType<typeof setTimeout> | undefined
+    let timeout: number | undefined
     try {
       const diagnostic = page.evaluate(async ({ key, expected, route, scene, source, book, edition }) => {
         const dialog = document.querySelector('dialog[open]')
