@@ -265,6 +265,7 @@ test.describe('long reader navigation', () => {
     const sidebar = page.locator('.reader-aside')
     await expect(sidebar.locator('.reader-thumb')).toHaveCount(128)
     await expect(page.locator('.scene-reader')).toBeFocused()
+    await expect(page.locator('.skip')).toBeHidden()
 
     async function tabTo(target: Locator, key = 'Tab') {
       for (let i = 0; i < 16; i++) {
