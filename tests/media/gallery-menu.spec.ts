@@ -229,7 +229,7 @@ test('undo keeps the full album in view after a shelf reappears above it', async
           shareChoice: !!menu?.querySelector('.menu-items button:not([data-intent])'),
           addChoice: !!action?.dataset.intent?.startsWith('follow:add:'),
           otherChoice: !!action && !action.dataset.intent?.startsWith('follow:add:'),
-          conflictChoice: !!menu?.querySelector('.menu-items [role="status"]'),
+          conflictChoice: !!menu?.querySelector('.menu-items [role="status"]:not(.owner-reopen-hint)'),
         }
         if (!details) return status
         const { currentPolicy, pendingPolicy, previewSourceNames } = await import('/src/app/runtime.ts' as string) as typeof import('../../src/app/runtime')
