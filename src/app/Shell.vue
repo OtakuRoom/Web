@@ -8,7 +8,7 @@ import { clearMatches, clearSnapshots, resetPublications } from '../catalog/snap
 import { configureSite, fixedSources } from '../catalog/subscriptions'
 import { ChatAction, currentChatCapability, type ChatCapability } from '../chat/entry'
 import type { ChatMessage } from '../chat/history'
-import { locale, localeOptions, t, useLabels } from '../locales'
+import { locale, localeOptions, languageUnsaved, t, useLabels } from '../locales'
 import { retryRead } from '../network/read-retry'
 import { restoreLibrary } from '../records/storage'
 import Icon from '../ui/Icon.vue'
@@ -200,6 +200,7 @@ onBeforeUnmount(() => {
                       :title="t.gifts" :to="accountLink(route, '/gifts')"><Icon name="gift" /></RouterLink>
         </div>
       </div>
+      <p v-if="!settingsRoot && languageUnsaved" class="danger language-status" role="status">{{ t.languageUnsaved }}</p>
       <WorkshopTabs v-if="inWorkshop" />
     </header>
     <main id="main" tabindex="-1">
@@ -287,6 +288,7 @@ html[data-theme=dark] .coin { color: #ffcc6b }
 .language:hover { background: var(--pressed) }
 .language select { position: absolute; inset: 0; width: 44px; opacity: 0 }
 .language:focus-within { outline: 3px solid var(--primary) }
+.language-status { padding: 0 var(--gutter) 8px; flex-basis: 100% }
 .gift-enter { color: var(--primary) }
 @media (min-width: 1080px) {
   .rail-toggle { display: inline-flex; margin: 0 0 16px }
