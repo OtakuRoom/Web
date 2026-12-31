@@ -15,6 +15,8 @@ export const gallery = useLabels({
   popular: ['热门', '熱門', 'Popular', '人気'],
   relevance: ['搜索相关性', '搜尋相關性', 'Search Relevance', '検索関連性'],
   published: ['新发布', '新發布', 'New releases', '新着'],
+  sceneCountAsc: ['场景数·从少到多', '場景數·從少到多', 'Scene count · low to high', 'シーン数・少ない順'],
+  sceneCountDesc: ['场景数·从多到少', '場景數·從多到少', 'Scene count · high to low', 'シーン数・多い順'],
   all: ['全部相册', '全部相簿', 'All albums', 'すべてのアルバム'],
   seeAll: ['查看全部', '檢視全部', 'See all', 'すべて見る'],
   sort: ['排序', '排序', 'Sort by', '並べ替え'],

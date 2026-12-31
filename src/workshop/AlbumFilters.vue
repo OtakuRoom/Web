@@ -10,7 +10,7 @@ import { sourceFilters } from './categoryFilters'
 import { activeFilters, type GalleryQuery } from './gallery'
 import { gallery } from './galleryLabels'
 import { categoryOptions } from './labels'
-import { albumRank, emptyAlbumQuery, type AlbumEntry, type AlbumQuery } from './query'
+import { albumRank, albumSorts, emptyAlbumQuery, knownSceneCount, type AlbumEntry, type AlbumQuery } from './query'
 import AlbumCriteria, { validRange } from './AlbumCriteria.vue'
 
 const props = defineProps<{
@@ -34,14 +34,16 @@ watch(personalScope, (_, previous) => {
   open.value = false
   draft.value = emptyAlbumQuery()
 }, { flush: 'sync' })
-const sorts = ['relevance', 'published', 'rating', 'popular'] as const
 const canSort = computed(() => {
   const now = Date.now() / 1000
+  const sceneCount = props.entries.some(({ album }) => knownSceneCount(album) !== undefined)
   return {
     published: props.entries.some(({ album }) => album.publishedTimestamp !== undefined),
     popular: props.entries.some(({ album }) => albumRank(album, 'popular', 0, now) !== undefined),
     rating: props.entries.some(({ album }) => albumRank(album, 'rating', 0, now) !== undefined),
     relevance: true,
+    sceneCountAsc: sceneCount,
+    sceneCountDesc: sceneCount,
   }
 })
 const valid = computed(() => validRange(draft.value))
@@ -141,7 +143,7 @@ function apply() {
       <Icon name="sort" :size="21" />
       <select :value="model.sort" :aria-label="gallery.sort"
               @change="model = { ...model, sort: ($event.target as HTMLSelectElement).value as AlbumQuery['sort'] }; emit('commit')">
-        <option v-for="key of sorts" :key="key" :value="key" :disabled="!canSort[key]">{{ gallery[key] }}</option>
+        <option v-for="key of albumSorts" :key="key" :value="key" :disabled="!canSort[key]">{{ gallery[key] }}</option>
       </select>
     </label>
     <button v-if="results && results.length > 1" class="icon-button shuffle" type="button"

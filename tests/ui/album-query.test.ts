@@ -54,6 +54,33 @@ describe('public catalog filtering', () => {
     expect(names(filterAlbums(entries,{...emptyAlbumQuery(),sort:'rating'}))).toEqual(['Wallpaper','Manga','Video & Attachment'])
     expect(names(filterAlbums(entries,{...emptyAlbumQuery(),sort:'published'}))).toEqual(['Wallpaper','Manga','Video & Attachment'])
   })
+  it('sorts known scene counts in either direction, with unknowns last and stable ties', () => {
+    const rows = [
+      entry('Atlas missing', { sceneNum: 0 }),
+      entry('Atlas small', { sceneNum: 3 }),
+      entry('Atlas large', { sceneNum: 20 }),
+      entry('Atlas equal', { sceneNum: 3 }),
+      entry('Atlas unknown', { sceneNum: 0 }),
+      entry('Atlas restricted', { sceneNum: 1, systemTagIds: [100] }),
+      entry('Atlas other source', { sceneNum: 2 }, { ...source, sourceName: 'second' }),
+    ]
+    const query = { ...emptyAlbumQuery(), sources: [source.sourceName] }
+    expect(names(filterAlbums(rows, { ...query, sort: 'sceneCountAsc' })))
+      .toEqual(['Atlas small', 'Atlas equal', 'Atlas large', 'Atlas missing', 'Atlas unknown'])
+    expect(names(filterAlbums(rows, { ...query, sort: 'sceneCountDesc' })))
+      .toEqual(['Atlas large', 'Atlas small', 'Atlas equal', 'Atlas missing', 'Atlas unknown'])
+    expect(names(filterAlbums(rows, { ...query, sort: 'sceneCountAsc', minScenes: 4 })))
+      .toEqual(['Atlas large'])
+    const preset = { ...emptyAlbumQuery(), maxScenes: 10 }
+    expect(names(filterAlbums(rows, { ...query, sort: 'sceneCountDesc', minScenes: 1 }, preset)))
+      .toEqual(['Atlas small', 'Atlas equal'])
+    const invalid = [entry('Invalid', { sceneNum: Number.NaN }), entry('Known', { sceneNum: 1 })]
+    for (const sort of ['sceneCountAsc', 'sceneCountDesc'] as const)
+      expect(names(filterAlbums(invalid, { ...emptyAlbumQuery(), sort }))).toEqual(['Known', 'Invalid'])
+    const tied = [entry('Atlsa', { sceneNum: 12 }), entry('Atlas', { sceneNum: 12 })]
+    expect(names(filterAlbums(tied, { ...query, name: 'Atlas', sort: 'sceneCountAsc' }))).toEqual(['Atlas', 'Atlsa'])
+    expect(names(filterAlbums(tied, { ...query, name: 'Atlas', sort: 'sceneCountDesc' }))).toEqual(['Atlas', 'Atlsa'])
+  })
   it('parses whole native filter presets (and rejects malformed tokens)', () => {
     const result = parseSourceFilter('#art/Artist, +#l/chinese, +#l/english, -#i/video, @scene(10-0), @star(3), Wall',source)!
     expect(result.required).toEqual([sourceTag(source.sourceName,'/g/Artist')])
@@ -106,11 +133,11 @@ describe('category, preset and manual album filters', () => {
 
   it('keeps stable ties and identical results across slices with every toolbar sort', async () => {
     const rows = Array.from({ length: 5000 }, (_, i) => entry('Atlas ' + i, {
-      systemTagIds: [0, i % 2 ? 201 : 200], rating: 3 + i % 3, ratingNum: 22, weight: i % 7,
+      systemTagIds: [0, i % 2 ? 201 : 200], rating: 3 + i % 3, ratingNum: 22, weight: i % 7, sceneNum: i % 11,
       publishedTimestamp: 1 + i % 9, firstPublishedTimestamp: 1, sizeBytes: 1024,
     }))
     const preset = { ...emptyAlbumQuery(), name: 'Atlas', required: [systemTag(201)] }
-    for (const sort of ['relevance', 'published', 'rating', 'popular'] as const) {
+    for (const sort of ['relevance', 'published', 'rating', 'popular', 'sceneCountAsc', 'sceneCountDesc'] as const) {
       const query = { ...emptyAlbumQuery(), name: 'ATLAS', sort }
       const expected = filterAlbums(rows, query, preset)
       const actual = await filterAlbumsAsync(rows, query, new AbortController().signal, preset)

@@ -11,21 +11,26 @@ const props = defineProps<{
   target: PublicShareTarget
   compact?: boolean
   title?: string
+  available?: () => boolean
   scenes?: readonly { scene: { identity: string }; index: number; title: string }[]
 }>()
 const labels = useLabels({
   target: ['分享相册或本页场景', '分享相簿或本頁場景', 'Share album or scene on this page', 'アルバムまたはこのページのシーンを共有'],
 })
-const links = computed(() => socialShareLinks(props.target, previewSourceNames()))
+const links = computed(() => props.available && !props.available() ? undefined : socialShareLinks(props.target, previewSourceNames()))
 const trigger = ref<HTMLButtonElement>()
 const opened = ref(false)
 const choice = ref<string>()
 const selected = computed(() => {
-  if (!choice.value) return links.value
+  if (!links.value || !choice.value) return links.value
   const row = props.scenes?.find(row => row.scene.identity === choice.value)
   if (props.target.kind !== 'album' || !row) return
   return socialShareLinks({ ...props.target, kind: 'scene', sceneIdentity: row.scene.identity }, previewSourceNames())
 })
+
+function open() {
+  if (links.value) opened.value = true
+}
 
 function close() {
   opened.value = false
@@ -44,8 +49,8 @@ watch(() => links.value?.url, close, { flush: 'sync' })
 
 <template>
   <button v-if="links" ref="trigger" type="button" class="publication-share"
-          :class="compact ? 'icon-button' : 'button'" :title="title ?? t.share" :aria-label="t.share"
-          aria-haspopup="dialog" :aria-expanded="opened" @click="opened = true">
+          :class="compact ? 'icon-button' : 'button'" :title="title ?? t.share" :aria-label="title ?? t.share"
+          aria-haspopup="dialog" :aria-expanded="opened" @click="open">
     <Icon name="share" :size="21" /><span v-if="!compact">{{ t.share }}</span>
   </button>
   <Sheet v-if="opened && selected" class="share-dialog" :title="t.share" :anchor="trigger"
