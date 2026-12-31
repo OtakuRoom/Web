@@ -4,7 +4,7 @@ import { personalScope } from '../account/personalScope'
 import { sharedSource, parseShare } from '../app/links'
 import { currentPolicy, loadSourceNames, type PublicationSource } from '../app/runtime'
 import {
-  addSources, customSources, fixedSources, moveSource, orderableSources, removeSources, type SourceAddition,
+  addSources, customSources, fixedSources, moveSource, orderableSources, removeSources, subscriptionsUnavailable, type SourceAddition,
 } from '../catalog/subscriptions'
 import { t } from '../locales'
 import Icon from '../ui/Icon.vue'
@@ -14,9 +14,9 @@ import { sourceLabels as labels } from './sourceLabels'
 
 const props = defineProps<{ sources: readonly PublicationSource[] }>()
 const opened = ref<'add' | 'manage'>()
-defineExpose({ opened })
 const address = ref('')
 const addButton = ref<HTMLButtonElement>()
+defineExpose({ opened, focusAdd: () => addButton.value?.focus({ preventScroll: true }) })
 const doneButton = ref<HTMLButtonElement>()
 const active = shallowRef<AbortController>()
 const pending = computed(() => !!active.value)
@@ -90,7 +90,7 @@ function cancelEdit() {
 }
 
 function open(panel: 'add' | 'manage') {
-  if (!personalScope.value) return
+  if (!personalScope.value || subscriptionsUnavailable.value) return
   clearTimeout(timer)
   result.value = undefined
   batch.value = undefined
@@ -293,7 +293,7 @@ onBeforeUnmount(() => { clearTimeout(timer); active.value?.abort() })
 <template>
   <button v-if="saved.length" type="button" class="icon-button" :title="labels.manage" :aria-label="labels.manage"
           aria-haspopup="dialog" @click="open('manage')"><Icon name="sort" :size="21" /></button>
-  <button ref="addButton" type="button" class="button tonal" aria-haspopup="dialog" @click="open('add')">
+  <button ref="addButton" type="button" class="button tonal" aria-haspopup="dialog" :disabled="!personalScope || subscriptionsUnavailable" @click="open('add')">
     <Icon name="add" :size="20" />{{ labels.add }}
   </button>
   <span v-if="!opened && (result || batchSummary)" role="status" class="saved-notice">{{ result ? labels[result] : batchSummary }}</span>

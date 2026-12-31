@@ -168,6 +168,7 @@ test('undo keeps the full album in view after a shelf reappears above it', async
   const catalog = await prepare(page, 'single')
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
+  await waitForFixtureOwner(page)
   const card = page.locator('.album-grid .album-tile').nth(6)
   const trigger = card.locator('.album-more')
   await card.evaluate(el => scrollBy(0, el.getBoundingClientRect().top - 605))
