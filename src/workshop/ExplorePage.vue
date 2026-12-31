@@ -92,6 +92,7 @@ watch(loading, active => {
                     :aria-haspopup="split ? undefined : 'dialog'" @click="select(row.name)">
               <strong class="ellipsis">{{ row.data.name || row.name }}</strong>
               <small class="muted ellipsis">{{ row.data.publisherName || row.name }}</small>
+              <small v-if="row.failed" class="muted">{{ labels.stale }}</small>
             </button>
             <span v-if="subscribed.has(row.name)" class="subscribed" role="img" :aria-label="t.subscriptionSaved" :title="t.subscriptionSaved">
               <Icon name="check" :size="20" />
