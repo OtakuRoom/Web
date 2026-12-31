@@ -174,6 +174,32 @@ test('undo keeps the full album in view after a shelf reappears above it', async
   await card.evaluate(el => scrollBy(0, el.getBoundingClientRect().top - 605))
   const dialog = page.getByRole('dialog')
   const shelf = page.locator('[data-shelf=watchlist]')
+  await page.evaluate(async () => {
+    const { personalScope } = await import('/src/account/personalScope.ts' as string) as typeof import('../../src/account/personalScope')
+    let observed = false
+    let clickedScope: typeof personalScope.value
+    function capture(event: MouseEvent) {
+      const more = document.querySelectorAll('.album-grid .album-tile')[6]?.querySelector('.album-more')
+      if (!more || !(event.target instanceof Node) || !more.contains(event.target)) return
+      observed = true
+      clickedScope = personalScope.value
+      document.removeEventListener('click', capture, true)
+    }
+    document.addEventListener('click', capture, true)
+    Reflect.set(window, 'galleryUndoMenuScope', {
+      read: () => ({
+        moreClickObserved: observed,
+        scopePresentAtClick: !!clickedScope,
+        fixtureOwnerAtClick: clickedScope?.kind === 'account' && clickedScope.key === 'test-user',
+        sameScopeAsClick: !!clickedScope && personalScope.value === clickedScope,
+      }),
+      dispose() {
+        document.removeEventListener('click', capture, true)
+        clickedScope = undefined
+        Reflect.deleteProperty(window, 'galleryUndoMenuScope')
+      },
+    })
+  }).catch(() => {})
   async function observeMenu(details = false) {
     let clearObservationTimeout = () => {}
     try {
@@ -184,7 +210,9 @@ test('undo keeps the full album in view after a shelf reappears above it', async
         const more = tile?.querySelector<HTMLButtonElement>('.album-more')
         const action = menu?.querySelector<HTMLElement>('.menu-items [data-intent^="follow:"]')
         const active = document.activeElement
+        const observation = Reflect.get(window, 'galleryUndoMenuScope')
         const status = {
+          ...(typeof observation?.read === 'function' ? observation.read() : { moreClickObserved: false }),
           fixtureOwner: personalScope.value?.kind === 'account' && personalScope.value.key === 'test-user',
           targetPresent: !!more?.isConnected,
           targetFocused: active === more,
@@ -216,15 +244,19 @@ test('undo keeps the full album in view after a shelf reappears above it', async
     } catch { /* A closed or unresponsive synthetic page has no diagnostic. */ }
     finally { clearObservationTimeout() }
   }
-  await trigger.click()
-  const opened = await observeMenu()
   try {
-    await dialog.getByRole('button', { name: '添加到关注列表' }).click()
-  } catch (error) {
-    console.info('Gallery undo menu failure after More', opened ?? { unavailable: true })
-    const returned = await observeMenu(true)
-    console.info('Gallery undo menu failure after Add', returned ?? { unavailable: true })
-    throw error
+    await trigger.click()
+    const opened = await observeMenu()
+    try {
+      await dialog.getByRole('button', { name: '添加到关注列表' }).click()
+    } catch (error) {
+      console.info('Gallery undo menu failure after More', opened ?? { unavailable: true })
+      const returned = await observeMenu(true)
+      console.info('Gallery undo menu failure after Add', returned ?? { unavailable: true })
+      throw error
+    }
+  } finally {
+    await page.evaluate(() => Reflect.get(window, 'galleryUndoMenuScope')?.dispose()).catch(() => {})
   }
   await expect(shelf).toBeVisible()
   await trigger.click()
