@@ -36,6 +36,8 @@ const route = useRoute()
 const router = useRouter()
 const root = ref<HTMLElement>()
 const listButton = ref<HTMLButtonElement>()
+const listCounter = ref<HTMLButtonElement>()
+const listAside = ref<HTMLElement>()
 const stage = ref<InstanceType<typeof ReaderStage>>()
 const index = ref(0)
 const zoom = ref(1)
@@ -465,7 +467,16 @@ onMounted(() => {
   }, { signal })
   window.addEventListener('online', () => { online.value = true }, { signal })
   window.addEventListener('offline', () => { online.value = false; cancelAdvance() }, { signal })
-  wide.addEventListener('change', () => { desktop.value = wide.matches }, { signal })
+  wide.addEventListener('change', () => {
+    const focused = document.activeElement
+    const restoreListFocus = !wide.matches && listAside.value?.contains(focused)
+    desktop.value = wide.matches
+    if (restoreListFocus) void nextTick(() => {
+      const active = document.activeElement
+      if (!desktop.value && !hideTools.value && !focused?.isConnected && (!active || active === document.body))
+        listCounter.value?.focus({ preventScroll: true })
+    })
+  }, { signal })
   focus()
 })
 onBeforeUnmount(() => {
@@ -544,7 +555,7 @@ onBeforeUnmount(() => {
                 data-intent="previous-page" @click="choose(index - 1)"><Icon name="left" /></button>
         <PageSlider v-if="desktop && navigation" :key="position + navigation.kind" v-bind="navigation"
                     :compact="false" @navigate="cancelAdvance" @preview="preview" @commit="jump" />
-        <button class="reader-counter" :aria-label="counterLabel" :title="detailTitle"
+        <button ref="listCounter" class="reader-counter" :aria-label="counterLabel" :title="detailTitle"
                 :aria-haspopup="!desktop || full ? 'dialog' : undefined" @click="toggleList">
           <span v-if="compactNavigation?.kind === 'percent'">{{ compactNavigation.value }}%</span>
           <span v-else-if="pages.length > 1" class="reader-progress" :aria-live="previewPage === undefined ? 'polite' : 'off'">{{
@@ -567,7 +578,7 @@ onBeforeUnmount(() => {
       </div>
     </footer>
 
-    <aside v-if="showList && allowed" class="reader-aside">
+    <aside v-if="showList && allowed" ref="listAside" class="reader-aside">
       <div class="spread">
         <h2>{{ detailTitle }}</h2>
         <button class="icon-button" :aria-label="t.close" @click="toggleList"><Icon name="close" :size="20" /></button>

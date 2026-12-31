@@ -150,6 +150,63 @@ test('shows a localized language save failure beside either selector without los
   }
 })
 
+test('reports appearance and desktop navigation save failures independently and clears each after recovery', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('otakuroom-language', 'en')
+    const blocked = new Set(['otakuroom-theme', 'otakuroom-navigation'])
+    const setItem = Storage.prototype.setItem
+    window.addEventListener('allow-device-preference-save', event => {
+      blocked.delete((event as CustomEvent<string>).detail)
+    })
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && blocked.has(key)) throw Error('storage unavailable')
+      setItem.call(this, key, value)
+    }
+  })
+  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1'
+    ? route.continue() : route.abort('blockedbyclient'))
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/settings')
+  const theme = page.getByRole('combobox', { name: 'Appearance', exact: true })
+  const rail = page.locator('.rail-toggle')
+  const themeNotice = page.getByText('Appearance settings could not be saved and may reset on reload.', { exact: true })
+  const railNotice = page.getByText('Navigation layout could not be saved and may reset on reload.', { exact: true })
+  const html = page.locator('html')
+  await expect(theme).toHaveValue('system')
+  await expect(rail).toBeVisible()
+  await expect(themeNotice).toHaveCount(0)
+  await expect(railNotice).toHaveCount(0)
+
+  await theme.selectOption('dark')
+  await expect(html).toHaveAttribute('data-theme', 'dark')
+  await expect(themeNotice).toBeVisible()
+  await expect(themeNotice).toHaveAttribute('role', 'status')
+  await expect(railNotice).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('otakuroom-theme'))).toBeNull()
+  await rail.click()
+  await expect(html).toHaveAttribute('data-rail', 'collapsed')
+  await expect(railNotice).toBeVisible()
+  await expect(railNotice).toHaveAttribute('role', 'status')
+  await expect(themeNotice).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('otakuroom-navigation'))).toBeNull()
+
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('allow-device-preference-save', { detail: 'otakuroom-theme' })))
+  await theme.selectOption('light')
+  await expect(themeNotice).toHaveCount(0)
+  await expect(railNotice).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('otakuroom-theme'))).toBe('light')
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('allow-device-preference-save', { detail: 'otakuroom-navigation' })))
+  await rail.click()
+  await expect(html).toHaveAttribute('data-rail', 'expanded')
+  await expect(railNotice).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('otakuroom-navigation'))).toBe('expanded')
+  await page.reload()
+  await expect(theme).toHaveValue('light')
+  await expect(html).toHaveAttribute('data-rail', 'expanded')
+  await expect(themeNotice).toHaveCount(0)
+  await expect(railNotice).toHaveCount(0)
+})
+
 test('settings help works locally without an account in all four languages', async ({ page, isMobile }) => {
   await page.goto('/settings')
   const panel = page.locator('main details')

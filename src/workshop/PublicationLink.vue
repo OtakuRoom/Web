@@ -150,7 +150,7 @@ onBeforeUnmount(close)
   overflow-wrap: anywhere;
 }
 strong, p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
-strong { font-size: 15px; -webkit-line-clamp: 4 }
+strong { font-size: 15px; -webkit-line-clamp: unset }
 p { margin-top: 3px }
 .description { white-space: pre-line; -webkit-line-clamp: 4 }
 </style>

@@ -39,7 +39,7 @@ onBeforeUnmount(() => lifetime.abort())
   <article class="source-preview stack" :data-panel="source.sourceName" :data-loading="state === 'loading'">
     <div class="source-heading">
       <div class="icon"><Artwork :source="source" /></div>
-      <h2>{{ source.name }}</h2>
+      <h2>{{ source.name || source.sourceName }}</h2>
       <p v-if="source.publisherName" class="muted">{{ labels.publisher }} · {{ source.publisherName }}</p>
       <SourceFacts :source="source" show-tags />
     </div>
