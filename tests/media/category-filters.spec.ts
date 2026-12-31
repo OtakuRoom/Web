@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { catalogModule, serveCatalog } from './catalog-fixture'
-import { purchases } from './reader-actions'
+import { holdAccount, purchases } from './reader-actions'
+import { waitForFixtureOwner } from './personal-fixture'
 
 const harbor = {
   name: '海港',
@@ -250,6 +251,52 @@ test.describe('desktop category filters', () => {
     await expect(albums(page)).toHaveText(manga)
     await reload(page)
     await expect(albums(page)).toHaveText(manga)
+  })
+
+  test('retiring the current owner discards an uncommitted advanced filter without claiming it', async ({ page }) => {
+    await openManga(page)
+    await waitForFixtureOwner(page)
+    const advanced = button(page, '进阶搜索')
+    const panel = page.getByRole('dialog')
+    const minimum = panel.getByRole('spinbutton', { name: '最少场景数' })
+    await advanced.click()
+    await minimum.fill('8')
+    await expect(minimum).toHaveValue('8')
+
+    // Identity revalidation retires the personal scope even if the same
+    // account is ultimately confirmed and the browser visit stays mounted.
+    const release = await holdAccount(page)
+    try {
+      const revision = await page.evaluate(async () => {
+        const { accountRevision, accountSession } = await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+        const before = accountRevision.value
+        void accountSession.storageChanged()
+        return before
+      })
+      await expect(panel).toHaveCount(0, { timeout: 2000 })
+      expect(await page.evaluate(async before => {
+        const { accountRevision } = await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+        const { personalScope } = await import('/src/account/personalScope.ts' as string) as typeof import('../../src/account/personalScope')
+        return !personalScope.value && accountRevision.value === before
+      }, revision)).toBe(true)
+    } finally { await release() }
+    await waitForFixtureOwner(page)
+    await advanced.click()
+    await expect(minimum).toHaveValue('')
+    await minimum.fill('9')
+
+    await page.evaluate(async () => {
+      const { accountSession } = await import('/src/account/browser.ts' as string) as typeof import('../../src/account/browser')
+      await accountSession.signIn('z'.repeat(32))
+    })
+    await waitForFixtureOwner(page, 'test-second-user')
+    await expect(panel).toHaveCount(0)
+    await advanced.click()
+    await expect(minimum).toHaveValue('')
+    await minimum.fill('8')
+    await button(panel, '应用').click()
+    await expect(panel).toHaveCount(0)
+    await expect(albums(page)).toHaveText(['雨港长卷', '雪山日记'])
   })
 
   test('a sorted empty preset offers just one clear action', async ({ page }) => {
