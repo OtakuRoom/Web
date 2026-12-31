@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Request } from '@playwright/test'
+import { expect, test, type Page, type Request, type Route } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
 import { catalogModule } from './catalog-fixture'
 import { holdAccount, purchases } from './reader-actions'
@@ -32,12 +32,14 @@ async function filtered(page: Page) {
   return checkSearch
 }
 
-async function delayedSwitch(page: Page, interrupt: () => Promise<void>, activate = () => settings(page).tap()) {
+async function delayedSwitch(page: Page, interrupt: () => Promise<void>, activate = () => settings(page).tap(),
+  respond?: (route: Route) => Promise<void>) {
   let release!: () => void
   const gate = new Promise<void>(resume => { release = resume })
   await page.route(settingsModule, async route => {
     await gate
-    await route.continue()
+    if (respond) await respond(route)
+    else await route.continue()
   }, { times: 1 })
   const finished = page.waitForEvent('requestfinished', r => r.url().includes('/src/app/SettingsPage.vue'))
   try {
@@ -83,6 +85,9 @@ test.describe('slow Settings import', () => {
     let requests = 0
     let phase = 'activation'
     const observed: { request: Request; phase: string }[] = []
+    let loaded = ''
+    const declaredDependencies = new Set<string>()
+    expect(await page.evaluate(() => Reflect.has(window, 'settingsCancelModuleEvaluated'))).toBe(false)
     const record = (request: Request) => {
       if (new URL(request.url()).pathname === '/src/app/SettingsPage.vue') {
         requests++
@@ -91,7 +96,7 @@ test.describe('slow Settings import', () => {
     }
     page.on('request', record)
     try {
-      const loaded = await delayedSwitch(page, async () => {
+      await delayedSwitch(page, async () => {
         phase = 'notice'
         await expect(settings(page)).toBeFocused()
         const cancel = page.locator('.route-note').getByRole('button', { name: '取消' })
@@ -104,22 +109,43 @@ test.describe('slow Settings import', () => {
         phase = 'cancelled'
         await checkSearch()
         await expect(settings(page)).toBeFocused()
-      }, () => page.keyboard.press('Enter'))
+      }, () => page.keyboard.press('Enter'), async route => {
+        // Observe the original module's evaluation, not a second dynamic import.
+        loaded = route.request().url()
+        const original = new URL(loaded)
+        const response = await route.fetch({ maxRedirects: 0 })
+        const source = await response.text()
+        // Vite can emit separate same-path SFC modules. Admit only static imports
+        // actually declared by this exact response, never arbitrary query variants.
+        for (const match of source.matchAll(/^[ \t]*import(?:[ \t]+[^'"\r\n;]+?[ \t]+from)?[ \t]*(['"])([^'"\r\n]+)\1/gm)) {
+          const dependency = new URL(match[2], original)
+          if (dependency.origin === original.origin && dependency.pathname === original.pathname &&
+              dependency.href !== original.href) declaredDependencies.add(dependency.href)
+        }
+        const headers = response.headers()
+        delete headers['content-length']
+        await route.fulfill({ response, headers,
+          body: source + '\n;Reflect.set(globalThis, "settingsCancelModuleEvaluated", (Reflect.get(globalThis, "settingsCancelModuleEvaluated") ?? 0) + 1);\n',
+        })
+      })
       expect(new URL(loaded).origin).toBe(new URL(page.url()).origin)
       expect(new URL(loaded).pathname).toBe('/src/app/SettingsPage.vue')
-      const beforeImport = requests
-      phase = 'explicit-test-import'
-      await page.evaluate(async url => {
-        await import(url)
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-      }, loaded)
+      phase = 'await-original-module'
+      await page.waitForFunction(() => Reflect.get(window, 'settingsCancelModuleEvaluated') === 1)
       phase = 'settled'
-      try { expect(requests).toBe(1) }
-      catch (error) {
+      try {
+        expect(await page.evaluate(() => Reflect.get(window, 'settingsCancelModuleEvaluated'))).toBe(1)
+        expect(observed.filter(({ request }) => request.url() === loaded)).toHaveLength(1)
+        expect(observed.map(({ request }) => request.url()).filter(url => url !== loaded).sort())
+          .toEqual([...declaredDependencies].sort())
+        expect(requests).toBe(1 + declaredDependencies.size)
+      } catch (error) {
         try {
-          console.log('Settings import request evidence', JSON.stringify({ beforeImport, requests,
+          console.log('Settings import request evidence', JSON.stringify({ requests, declared: declaredDependencies.size,
             observed: observed.map(({ request, phase }) => ({ phase, sameAsLoaded: request.url() === loaded,
-              resourceType: request.resourceType(), failed: !!request.failure(), redirected: !!request.redirectedFrom() })),
+              declaredDependency: declaredDependencies.has(request.url()), resourceType: request.resourceType(),
+              failed: !!request.failure(), redirected: !!request.redirectedFrom(),
+            })),
           }))
         } catch { /* Preserve the original assertion failure. */ }
         throw error

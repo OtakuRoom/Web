@@ -790,6 +790,25 @@ describe('explicit native fixture authorization',()=>{
       vi.unstubAllGlobals();
     }
   });
+  it('counts mixed files at the bulk size and file-count boundaries without loading their contents', () => {
+    const entries = Array.from({ length: 128 }, (_, index) => ({
+      type: 2, name: `file-${index}.${index === 0 ? 'mp4' : 'txt'}`, size: 256 * 1024,
+    }))
+    const directory = (children: typeof entries, streaming: boolean) => {
+      const bytes = proto.lookupType('album.FileTree').encode({ root: { type: 0, name: 'attachment', children } }).finish()
+      return attachmentDirectory(btoa(String.fromCharCode(...bytes)), streaming)
+    }
+    const bulk = directory(entries, false)
+    expect(bulk.files).toHaveLength(128)
+    expect(bulk.files[0]).toMatchObject({ format: 'video/mp4', size: 256 * 1024 })
+    const oversized = entries.map((file, index) => index === 0 ? { ...file, size: file.size + 1 } : file)
+    expect(() => directory(oversized, false)).toThrow('Attachment files exceed limit')
+    expect(directory(oversized, true).files).toHaveLength(128)
+    const tooMany = [...entries.map(file => ({ ...file, size: 1024 })), { type: 2, name: 'extra.txt', size: 1024 }]
+    expect(() => directory(tooMany, false)).toThrow('Attachment files exceed limit')
+    expect(() => directory(tooMany, true)).toThrow('Attachment files exceed limit')
+  })
+
   it('keeps compact standalone files eligible for their separate attachment check', () => {
     const entries = [
       ['gray.jpg', 96, 'image'], ['tile.png', 67, 'image'], ['pixel.gif', 28, 'image'], ['alpha.webp', 28, 'image'],
