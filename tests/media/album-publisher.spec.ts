@@ -68,6 +68,17 @@ async function sharedAlbum(page: Page) {
 
 test('Back to a source-less album keeps its first publisher when a second source serves the same CID', async ({ page }) => {
   const { catalog, a, b, path, reads, attempts, check, open, scene, firstScene } = await sharedAlbum(page)
+  // This fixture has two public publishers. Neither account has a private subscription.
+  // Override the generic catalog seed whichever init script runs first.
+  await page.addInitScript(({ accountKey, anonymousKey }) => {
+    localStorage.setItem('otakuroom-language', 'cn')
+    localStorage.setItem(accountKey, '[]')
+    localStorage.setItem(anonymousKey, '[]')
+    localStorage.setItem('catalog-seeded', '1')
+  }, {
+    accountKey: fixtureAccountKey('otakuroom-custom-sources-v1'),
+    anonymousKey: fixtureAnonymousKey('otakuroom-custom-sources-v1'),
+  })
   const explicit = (name: string) => path + '?source=' + name
   await page.goto(path)
   await check(b)
