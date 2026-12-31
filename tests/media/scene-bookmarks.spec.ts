@@ -14,13 +14,17 @@ const card = (page: Page, n: number) => page.locator('li[data-place="scene-frame
 const visits = (page: Page) => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]')
   .map((item: { path: string }) => item.path), fixtureAccountKey('otakuroom-history'))
 
-async function directory(page: Page, empty = false) {
+async function directory(page: Page, empty = false, holdOwner = false) {
   const frames = Array.from({ length: 611 }, (_, i) => {
     const n = i + 1, identity = 'frame-' + n
     return { identity, ipfsHash: fixtureCid(identity), version: 1, actionNum: 1, kind: n === 501 ? 3 : 0,
       bookmark: empty ? '' : titles[n] ?? '第 ' + n + ' 话' }
   })
-  await serveCatalog(page, fixtureModule + `
+  const fixture = holdOwner ? fixtureModule.replace('await accountSession.start()', `
+    await new Promise(done => window.finishBookmarkLogin = done)
+    await accountSession.start()
+  `) : fixtureModule
+  await serveCatalog(page, fixture + `
     Object.assign(album, ${JSON.stringify(edition)}, { sceneNum: 611 })
     scenes.splice(0, scenes.length, ...${JSON.stringify(frames)})
     const read = loadSceneContent
@@ -244,4 +248,26 @@ test('Undo in another tab restores the last-read shortcut without reopening the 
   await expect(panel.getByRole('button', { name: '最近阅读：97/611' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(trigger).toBeFocused()
+})
+
+test('a late initial account confirmation does not reclaim bookmark focus', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { trigger, panel, primary } = await directory(page, false, true)
+  await page.addInitScript(({ key, saved }) => localStorage.setItem(key, saved), { key: progressKey, saved })
+  const url = albumPath + '&scene=frame-611'
+  await page.goto(url)
+  await page.waitForFunction(() => Reflect.has(window, 'finishBookmarkLogin'))
+  await expect(card(page, 611)).toBeFocused()
+  await trigger.focus()
+  await expect(trigger).toBeFocused()
+  await page.evaluate(() => Reflect.get(window, 'finishBookmarkLogin')())
+  await waitForFixtureOwner(page)
+  // Observe the actual scheduled selection work after confirmation.
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => done())))
+  await expect(trigger).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(panel.getByRole('button', { name: '最近阅读：97/611', exact: true })).toBeVisible()
+  await expect(primary).toHaveAccessibleName(/打开\s*611/)
+  await expect(page).toHaveURL(url)
+  expect(await page.evaluate(key => localStorage.getItem(key), progressKey)).toBe(saved)
 })
