@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import type { SourceView } from '../app/runtime'
 import type { PublicationSource } from '../catalog/publications'
+import { personalScope } from '../account/personalScope'
 import { t } from '../locales'
 import Icon from '../ui/Icon.vue'
 import Sheet from '../ui/Sheet.vue'
@@ -28,6 +29,11 @@ const trigger = ref<HTMLButtonElement>()
 const search = ref<HTMLInputElement>()
 const draft = ref<GalleryQuery>(emptyAlbumQuery())
 const criteriaKey = ref(0)
+watch(personalScope, (_, previous) => {
+  if (!previous) return
+  open.value = false
+  draft.value = emptyAlbumQuery()
+}, { flush: 'sync' })
 const sorts = ['relevance', 'published', 'rating', 'popular'] as const
 const canSort = computed(() => {
   const now = Date.now() / 1000
@@ -109,7 +115,7 @@ function edit(query: GalleryQuery) {
   criteriaKey.value++
 }
 function apply() {
-  if (!valid.value) return
+  if (!open.value || !valid.value) return
   model.value = { ...draft.value, preset: model.value.preset, minScenes: draft.value.minScenes || 0, maxScenes: draft.value.maxScenes || 0 }
   open.value = false
   emit('commit')

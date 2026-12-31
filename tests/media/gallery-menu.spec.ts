@@ -185,8 +185,15 @@ test('undo keeps the full album in view after a shelf reappears above it', async
       clickedScope = personalScope.value
       document.removeEventListener('click', capture, true)
     }
-    document.addEventListener('click', capture, true)
+    function arm() {
+      document.removeEventListener('click', capture, true)
+      observed = false
+      clickedScope = undefined
+      document.addEventListener('click', capture, true)
+    }
+    arm()
     Reflect.set(window, 'galleryUndoMenuScope', {
+      arm,
       read: () => ({
         moreClickObserved: observed,
         scopePresentAtClick: !!clickedScope,
@@ -222,7 +229,7 @@ test('undo keeps the full album in view after a shelf reappears above it', async
           shareChoice: !!menu?.querySelector('.menu-items button:not([data-intent])'),
           addChoice: !!action?.dataset.intent?.startsWith('follow:add:'),
           otherChoice: !!action && !action.dataset.intent?.startsWith('follow:add:'),
-          conflictChoice: !!menu?.querySelector('.menu-items [role="status"]'),
+          conflictChoice: !!menu?.querySelector('.menu-items [role="status"]:not(.owner-reopen-hint)'),
         }
         if (!details) return status
         const { currentPolicy, pendingPolicy, previewSourceNames } = await import('/src/app/runtime.ts' as string) as typeof import('../../src/app/runtime')
@@ -248,6 +255,23 @@ test('undo keeps the full album in view after a shelf reappears above it', async
     await trigger.click()
     const opened = await observeMenu()
     try {
+      // An open menu never inherits a later personal owner. If the actual
+      // click opened it before verification, follow the normal public-only
+      // path once: let the owner settle, close it and open it explicitly.
+      if (opened?.moreClickObserved === true && opened.scopePresentAtClick === false &&
+          opened.menuOpen && opened.shareChoice && !opened.addChoice && !opened.otherChoice && !opened.conflictChoice) {
+        await waitForFixtureOwner(page)
+        await expect(dialog.locator('.menu-items button')).toHaveText(['生成分享链接'])
+        await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+        await expect(dialog).toHaveCount(0)
+        await expect(trigger).toBeFocused()
+        await page.evaluate(() => Reflect.get(window, 'galleryUndoMenuScope')?.arm())
+        await trigger.click()
+        expect(await observeMenu()).toMatchObject({
+          moreClickObserved: true, scopePresentAtClick: true, fixtureOwnerAtClick: true,
+          sameScopeAsClick: true, menuOpen: true, addChoice: true,
+        })
+      }
       await dialog.getByRole('button', { name: '添加到关注列表' }).click()
     } catch (error) {
       console.info('Gallery undo menu failure after More', opened ?? { unavailable: true })

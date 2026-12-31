@@ -144,7 +144,7 @@ async function afterEdit(edit: FavoriteEdit) {
         <Icon :name="choice.action === 'remove' ? 'starFill' : 'star'" :size="21" />
         {{ choice.action === 'update' ? labels.update : words[choice.action] }}
       </button>
-      <p v-else-if="personalScope && !menu.owner" role="status">{{ words.reopen }}</p>
+      <p v-else-if="personalScope && !menu.owner" class="owner-reopen-hint" role="status">{{ words.reopen }}</p>
     </div>
   </Sheet>
   <WatchlistActions ref="actions" :current="current" announce-add

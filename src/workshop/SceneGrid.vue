@@ -181,6 +181,12 @@ async function jump(identity: string) {
   center(sceneCard(identity))
 }
 
+function random() {
+  const candidates = matches.value
+  if (candidates.length < 2) return
+  void jump(candidates[Math.floor(Math.random() * candidates.length)].scene.identity)
+}
+
 async function locate(index?: number) {
   if (interacted) return
   if (!restoring && !query.value && kind.value === null && index !== undefined) page.value = Math.floor(index / pageSize)
@@ -247,7 +253,7 @@ onBeforeUnmount(() => life.abort())
         <input v-model="query" class="list-filter" type="search" autocomplete="off" maxlength="160"
                :aria-label="labels.search" :placeholder="labels.search" data-place="scene-search">
       </label>
-      <SceneBookmarks :scenes="view.scenes" :matches="matches" :last="last" @jump="jump" />
+      <SceneBookmarks :scenes="view.scenes" :matches="matches" :last="last" @jump="jump" @random="random" />
       <label class="scene-density" :title="labels.density">
         <Icon name="grid" :size="21" />
         <select v-model="sceneGridDensity" :aria-label="labels.density">

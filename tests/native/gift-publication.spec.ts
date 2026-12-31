@@ -148,11 +148,18 @@ test('signed isolated publications control gifts, subscriptions and partial albu
         import {NetworkClient as Client} from '/src/network/client.ts?local'
         const counts=window.manifestReads=[0,0]
         window.coverReads=0
+        const coverPhase=()=>location.pathname==='/explore'?'preview':location.pathname.startsWith('/source/view/')?'directory':'other'
+        const coverCounters=()=>({started:0,resolved:0,resolvedAborted:0,rejectedAborted:0,rejectedOther:0,clears:0})
+        const coverTrace=window.coverTrace={preview:coverCounters(),directory:coverCounters(),other:coverCounters()}
         window.offlineReads=0
         window.operationReads=0
         window.sourceReads=0
         export class NetworkClient extends Client {
           constructor(){super(${JSON.stringify(loopback)})}
+          clearMediaCache() {
+            coverTrace[coverPhase()].clears++
+            return super.clearMediaCache()
+          }
           async readOperation(...args) {
             if (!navigator.onLine) { window.offlineReads++; throw Error('Operation offline') }
             window.operationReads++
@@ -165,7 +172,15 @@ test('signed isolated publications control gifts, subscriptions and partial albu
           }
           async readFile(path,options){
             if (!navigator.onLine) { window.offlineReads++; throw Error('Publication offline') }
-            if(path.endsWith('/crop_thumbnail'))window.coverReads++
+            if(path.endsWith('/crop_thumbnail')) {
+              window.coverReads++
+              const trace=coverTrace[coverPhase()]
+              trace.started++
+              const work=super.readFile(path,options)
+              void work.then(()=>options?.signal?.aborted?trace.resolvedAborted++:trace.resolved++,
+                ()=>options?.signal?.aborted?trace.rejectedAborted++:trace.rejectedOther++)
+              return work
+            }
             const page=${JSON.stringify(manifests.map(m=>m.metaIpfsHash))}.indexOf(path)
             // The App shows a bounded preview when choosing a publisher.
             // Delay only the second manifest in the full catalog journey.
@@ -223,7 +238,21 @@ test('signed isolated publications control gifts, subscriptions and partial albu
     expect(await reads()).toEqual([1,3])
     const covers = page.locator('.album-grid .card-artwork[aria-busy="false"] img')
     await expect(covers).toHaveCount(2)
-    expect(await page.evaluate(()=>Reflect.get(window,'coverReads'))).toBe(2)
+    try {
+      expect(await page.evaluate(()=>Reflect.get(window,'coverReads'))).toBe(2)
+    } catch (error) {
+      let clearDiagnosticTimeout = () => {}
+      try {
+        const trace = await Promise.race([page.evaluate(()=>Reflect.get(window,'coverTrace')),
+          new Promise<undefined>(resolve=>{
+            const timeout=setTimeout(()=>resolve(undefined),1000)
+            clearDiagnosticTimeout=()=>clearTimeout(timeout)
+          })])
+        console.info('Synthetic cover read diagnostics:', JSON.stringify(trace ?? { unavailable: true }))
+      } catch { /* Preserve the original count assertion. */ }
+      finally { clearDiagnosticTimeout() }
+      throw error
+    }
     await titles.first().click()
     await expect(page.locator('.scene-grid .gallery-link')).toHaveCount(1)
     expect(await reads()).toEqual([2,3])
