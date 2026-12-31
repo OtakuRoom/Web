@@ -76,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - *web-checkout
       - *web-node
@@ -84,7 +84,7 @@ jobs:
       - *web-dependencies
       - *web-chromium
       - *web-ffmpeg
-      - run: corepack pnpm exec playwright test --config tests/media/playwright.config.ts --shard=${{ matrix.shard }}/3
+      - run: corepack pnpm exec playwright test --config tests/media/playwright.config.ts --shard=${{ matrix.shard }}/5
 
   web:
     needs: [web-core, media]
