@@ -40,6 +40,7 @@ function cancelAdd() {
 }
 watch([personalScope, () => route.fullPath], cancelAdd, { flush: 'sync' })
 const labels = useLabels({
+  notFound: ['找不到此页面。', '找不到此頁面。', 'This page could not be found.', 'このページは見つかりません。'],
   add: ['添加来源并打开', '新增來源並開啟', 'Add source and open', 'ソースを追加して開く'],
   notAdded: ['此链接来自未订阅的来源', '此連結來自尚未訂閱的來源', 'This link is from a source you haven’t added.', 'このリンクは未登録のソースです'],
   failed: ['无法添加来源', '無法新增來源', 'Could not add source', 'ソースを追加できませんでした'],
@@ -78,7 +79,7 @@ onBeforeUnmount(cancelAdd)
 <template>
   <section class="narrow empty-state">
     <Icon :name="canAdd ? 'link' : 'alert'" :size="36" />
-    <p role="alert">{{ canAdd ? labels.notAdded : outside ? status.outside : blocked ? sourceLabels.blocked : offline ? t.offline : status.invalid }}</p>
+    <p role="alert">{{ route.name === 'not-found' ? labels.notFound : canAdd ? labels.notAdded : outside ? status.outside : blocked ? sourceLabels.blocked : offline ? t.offline : status.invalid }}</p>
     <template v-if="canAdd">
       <code>{{ source }}</code>
       <button ref="consent" type="button" class="button primary" :aria-disabled="pending" data-intent="add-source" @click="add"><span v-if="pending" class="spinner" />{{ labels.add }}</button>

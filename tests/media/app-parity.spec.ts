@@ -149,12 +149,17 @@ test('removed Workshop URLs open the ordinary not-found view', async ({ page }) 
   const catalog = await prepareCatalog(page)
   const paths = ['/workshop/subscriptions', '/workshop/watchlist',
     `/workshop/subscriptions/sources/${catalog.sourceName}/albums/${catalog.cid}/scenes/${catalog.sceneId}`]
+  const workshop = page.getByRole('main').getByRole('link', { name: '创意工坊', exact: true })
   for (const path of paths) {
     await page.goto(path)
-    await expect(page.getByRole('alert')).toHaveText('此内容暂时无法加载。')
+    await expect(page.getByRole('alert')).toHaveText('找不到此页面。')
     await expect(page).toHaveURL(path)
     await expect(page.locator('.scene-reader, .reader-access')).toHaveCount(0)
+    await expect(workshop).toHaveAttribute('href', '/')
   }
+  await workshop.press('Enter')
+  await expect(page).toHaveURL(catalog.home)
+  await expect(page.locator('.source-grid a')).toHaveText(catalog.titles.slice(0, 6))
   expect(await purchases(page)).toBe(0)
   expect(catalog.outside).toEqual([])
 })
