@@ -19,7 +19,7 @@ export const appearance = useLabels({
   railUnsaved: ['无法保存导航栏布局，刷新后可能失效。', '無法儲存導覽列佈局，重新整理後可能失效。', 'Navigation layout could not be saved and may reset on reload.', 'ナビゲーションの表示を保存できません。再読み込みすると設定が戻る場合があります。'],
   open: ['打开链接', '開啟連結', 'Open link', 'リンクを開く'],
   paste: ['御宅室分享链接', '御宅室分享連結', 'OtakuRoom share link', '御宅室の共有リンク'],
-  invalid: ['请输入有效的来源、相册或场景链接。', '請輸入有效的來源、相簿或場景連結。', 'Enter a valid source, album or scene link.', '有効なソース、アルバム、シーンのリンクを入力してください。'],
+  invalid: ['请输入有效的来源、相册或场景链接。请只粘贴分享网址。', '請輸入有效的來源、相簿或場景連結。請只貼上分享網址。', 'Enter a valid source, album or scene link. Paste only the share URL.', '有効なソース、アルバム、シーンのリンクを入力してください。共有URLだけを貼り付けてください。'],
   skip: ['跳到正文', '跳至內容', 'Skip to content', 'コンテンツへ移動'],
 })
 
