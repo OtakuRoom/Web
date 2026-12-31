@@ -11,12 +11,13 @@ const props = defineProps<{
   matches: readonly { index: number }[]
   last?: number
 }>()
-const emit = defineEmits<{ jump: [identity: string] }>()
+const emit = defineEmits<{ jump: [identity: string]; random: [] }>()
 const labels = useLabels({
   bookmark: ['书签', '書籤', 'Bookmark', 'しおり'],
   recent: ['最近阅读：', '最近閱讀：', 'Last read: ', '前回の閲覧：'],
   reset: ['定位时清除筛选', '定位時清除篩選', 'Jumping clears filters', '移動時に絞り込みを解除'],
   page: ['书签分页', '書籤分頁', 'Bookmark pages', 'しおりのページ'],
+  random: ['随机定位场景', '隨機定位場景', 'Locate a random scene', 'ランダムなシーンカードを表示'],
 })
 const trigger = ref<HTMLButtonElement>()
 const panel = ref<HTMLElement>()
@@ -65,6 +66,11 @@ function jump(identity: string) {
   open.value = false
   emit('jump', identity)
 }
+
+function random() {
+  open.value = false
+  emit('random')
+}
 </script>
 
 <template>
@@ -76,6 +82,9 @@ function jump(identity: string) {
     </button>
     <Sheet v-if="open" :anchor="trigger" :title="labels.bookmark" @close="open = false">
       <div ref="panel">
+        <button v-if="matches.length > 1" class="list-row bookmark" type="button" @click="random">
+          <Icon name="random" :size="21" /><span>{{ labels.random }}</span>
+        </button>
         <nav v-if="pages > 1" class="spread bookmark-pages" :aria-label="labels.page">
           <button type="button" class="icon-button" :aria-label="gallery.previous" :aria-disabled="!page"
                   @click="changePage(page - 1)"><Icon name="left" /></button>
@@ -100,6 +109,9 @@ function jump(identity: string) {
       </div>
     </Sheet>
   </template>
+  <button v-else-if="matches.length > 1" class="icon-button" type="button" :aria-label="labels.random" :title="labels.random" @click="random">
+    <Icon name="random" :size="21" />
+  </button>
 </template>
 
 <style scoped>
