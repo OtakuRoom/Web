@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, readFile, symlink, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { preparePages, verifyPages } from './prepare-pages.mjs'
 
 const commit='a'.repeat(40), version='b'.repeat(64)
@@ -35,6 +36,23 @@ test('prepares tested assets and canonical-only policy, preserving SPA and sourc
   await assert.rejects(verifyPages(dist,manifest,'c'.repeat(40)),/manifest mismatch/)
   await writeFile(join(dist,'assets/index-12345678.js'),'different')
   await assert.rejects(verifyPages(dist,manifest,commit),/manifest mismatch/)
+})
+test('only caches the hashed chat entries and shared chunk under ordinary asset names',async t=>{
+  const {dist,manifest}=await fixture(t)
+  for (const name of ['ChatDialog.vue_vue_type_style_index_0_scoped_863acd10_lang-AQlkRGs0.js',
+    'other.module-12345678.js','ChatDialog-shared-1234567.js']) {
+    const path=join(dist,'assets',name)
+    await writeFile(path,'unexpected')
+    await assert.rejects(preparePages(dist,manifest,commit),/Unexpected production asset/)
+    await rm(path)
+  }
+  const chunks=['ChatDialog-12345678.js','ChatDialog-abcdefgh.js','ChatDialog-shared-AQlkRGs0.js']
+  for (const name of chunks) await writeFile(join(dist,'assets',name),name)
+  await preparePages(dist,manifest,commit)
+  const headers=await readFile(join(dist,'_headers'),'utf8')
+  for (const name of chunks) {
+    assert.ok(headers.includes(`/assets/${name}\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n`))
+  }
 })
 test('requires site configuration and verifies its exact contents before publication',async t=>{
   const {dist,manifest}=await fixture(t)
@@ -92,9 +110,9 @@ test('inspects only the existing project and exact canonical production commit',
       }})}
     }
   `
-  const script=new URL('./pages-deploy/project.mjs',import.meta.url)
+  const script=fileURLToPath(new URL('./pages-deploy/project.mjs',import.meta.url))
   function run(phase,issue='') {
-    return spawnSync(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(mock),script.pathname,phase],{
+    return spawnSync(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(mock),script,phase],{
       encoding:'utf8',env:{PATH:process.env.PATH,CLOUDFLARE_ACCOUNT_ID:'d'.repeat(32),
         CLOUDFLARE_API_TOKEN:'synthetic-test-only',CLOUDFLARE_PAGES_PRODUCTION_BRANCH:'production',
         GITHUB_SHA:commit,ISSUE:issue}
