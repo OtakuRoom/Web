@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { prepareCatalog } from './app-catalog'
+import { delta, headers, start, tail } from '../ui/chat-stream-fixture'
 
 test('the normal shell has no assistant entry without a verified chat capability', async ({ page }) => {
   const catalog = await prepareCatalog(page, { locale: 'en' })
@@ -219,5 +220,127 @@ test('a broken tail after [DONE] discards the provisional reply without replay',
   await expect(log).toBeEmpty()
   await expect(dialog.getByRole('textbox')).toHaveValue('')
   expect(await page.evaluate(() => Reflect.get(window, 'chatShellFixture').calls())).toBe(1)
+  expect(catalog.outside).toEqual([])
+})
+
+test('the account grants one capped paid send and records admission before a lost reply', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => sessionStorage.setItem('test-chat', 'yes'))
+  const catalog = await prepareCatalog(page, { locale: 'en' })
+  const requests: { turnId: string; maxCoinCost: number; input: object[] }[] = []
+  await page.route('https://chat.invalid/agent/plugins/otakuroom/chat', async route => {
+    const request = route.request()
+    expect(request.method()).toBe('POST')
+    expect(request.headers().authorization).toBe('Bearer ' + 't'.repeat(43))
+    expect(request.headers().cookie).toBeUndefined()
+    const body = request.postDataJSON()
+    requests.push(body)
+    const cors = {
+      'Access-Control-Allow-Origin': 'http://127.0.0.1:4179',
+      'Access-Control-Expose-Headers': 'X-Chat-Coin, X-Chat-Cost-Coin, X-Chat-Day-Count',
+    }
+    if (requests.length === 2 || requests.length === 3) {
+      return route.fulfill({ status: 402, headers: cors, json: { code: 'payment_required' } })
+    }
+    const free = requests.length === 1
+    return route.fulfill({
+      headers: { ...headers, ...cors, 'X-Chat-Coin': free ? '128' : '126.75',
+        'X-Chat-Day-Count': free ? '1' : '2', 'X-Chat-Cost-Coin': free ? '0' : '1.25' },
+      body: start + delta('answer') + (free ? tail('answer') : ''),
+    })
+  })
+  await page.goto(catalog.home)
+  await page.getByRole('button', { name: 'Blake' }).click()
+  const dialog = page.getByRole('dialog', { name: 'AI Chat' })
+  const input = dialog.getByRole('textbox')
+  const send = dialog.getByRole('button', { name: 'Send', exact: true })
+  const pay = dialog.getByRole('button', { name: 'Send for up to 1.25 Coins' })
+  expect(requests).toHaveLength(0)
+  await input.fill('first')
+  await send.click()
+  await expect(dialog.getByText(/Free turn/)).toBeVisible()
+  await expect(dialog.getByRole('log')).toHaveAttribute('aria-busy', 'false')
+  await input.fill('second')
+  await send.click()
+  await expect(input).toHaveValue('second')
+  await expect(pay).toBeVisible()
+  await expect(dialog.getByText(/Charged on acceptance/)).toBeVisible()
+  expect(requests.map(r => r.maxCoinCost)).toEqual([0, 0])
+  await input.fill('edited')
+  await expect(pay).toHaveCount(0)
+  await send.click()
+  await expect(pay).toBeVisible()
+  await pay.click()
+  await expect(dialog.getByText(/Charged this turn 1.25 Coins/)).toBeVisible()
+  await expect(dialog.getByText(/outcome is unknown/)).toBeVisible()
+  await expect(dialog.getByRole('log')).toHaveText('firstanswer')
+  expect(requests.map(r => r.maxCoinCost)).toEqual([0, 0, 0, 1.25])
+  expect(new Set(requests.map(r => r.turnId)).size).toBe(4)
+  expect(requests[3]).toEqual({
+    turnId: expect.stringMatching(/^[0-9a-f-]{14}4[0-9a-f-]{21}$/), maxCoinCost: 1.25, stream: true,
+    input: [{ type: 'message', role: 'user', content: 'first' },
+      { type: 'message', role: 'assistant', content: 'answer' },
+      { type: 'message', role: 'user', content: 'edited' }],
+  })
+  expect(catalog.outside).toEqual([])
+})
+
+test('withdrawing the signed policy during wallet preflight retires the dialog before dispatch', async ({ page }) => {
+  await page.addInitScript(() => {
+    sessionStorage.setItem('test-chat', 'yes')
+    sessionStorage.setItem('ordinary-entry-test-wallet-hold', 'yes')
+  })
+  const catalog = await prepareCatalog(page, { locale: 'en' })
+  await page.goto(catalog.home)
+  const entry = page.getByRole('button', { name: 'Blake' })
+  await entry.click()
+  const dialog = page.getByRole('dialog', { name: 'AI Chat' })
+  await dialog.getByRole('textbox').fill('unpublished draft')
+  await dialog.getByRole('button', { name: 'Send' }).click()
+  await page.waitForFunction(() => !!Reflect.get(window, 'releaseOrdinaryEntryWallet'))
+  await page.evaluate(async () => {
+    const module = '/src/app/connection.ts'
+    const { loadSourceNames } = await import(module)
+    sessionStorage.setItem('policy-unavailable', 'yes')
+    await loadSourceNames(new AbortController().signal, true).catch(() => {})
+    Reflect.get(window, 'releaseOrdinaryEntryWallet')()
+  })
+  await expect(entry).toHaveCount(0)
+  await expect(dialog).toHaveCount(0)
+  expect(catalog.outside).toEqual([])
+})
+
+test('a late payment refusal preserves the next draft without offering to charge for it', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('test-chat', 'yes'))
+  const catalog = await prepareCatalog(page, { locale: 'en' })
+  const caps: number[] = []
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route('https://chat.invalid/agent/plugins/otakuroom/chat', async route => {
+    caps.push(route.request().postDataJSON().maxCoinCost)
+    await held
+    await route.fulfill({
+      status: 402, headers: { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4179' },
+      json: { code: 'payment_required' },
+    })
+  })
+  await page.goto(catalog.home)
+  await page.getByRole('button', { name: 'Blake' }).click()
+  const dialog = page.getByRole('dialog', { name: 'AI Chat' })
+  const input = dialog.getByRole('textbox')
+  const send = dialog.getByRole('button', { name: 'Send', exact: true })
+  const pay = dialog.getByRole('button', { name: /Send for up to/ })
+  await input.fill('previous message')
+  await send.click()
+  await expect.poll(() => caps).toEqual([0])
+  await input.fill('next draft')
+  release()
+  await expect(dialog.getByRole('status')).toContainText('The previous message was declined. No coins were charged.')
+  await expect(input).toHaveValue('next draft')
+  await expect(pay).toHaveCount(0)
+  await expect(dialog.getByRole('log')).toBeEmpty()
+  await send.click()
+  await expect(pay).toBeVisible()
+  expect(caps).toEqual([0, 0])
   expect(catalog.outside).toEqual([])
 })

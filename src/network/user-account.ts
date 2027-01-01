@@ -36,6 +36,7 @@ const messages = {
   ping: ['pingRequest', 'pingResponse'],
   user_detail: ['userDetailRequest', 'userDetailResponse'],
   exchange_reward: ['exchangeRewardRequest', 'exchangeRewardResponse'],
+  ai_chat_ticket: ['aiChatCostRequest', 'connectResponse'],
   buy_scene: ['buySceneRequest', 'buyResourceResponse'],
   buy_attachment: ['buyAttachmentRequest', 'buyResourceResponse'],
   sign_out: ['signOutRequest', 'signOutResponse'],
@@ -249,6 +250,19 @@ export class UserAccountClient implements AccountAdapter {
       if (signal?.aborted || channel !== this.active) throw new PurchaseBlockedBeforeSend('Cancelled before dispatch.')
       beforeSend?.()
     }
+  }
+
+  async chatTicket(signal: AbortSignal): Promise<string> {
+    const channel = this.channel()
+    const ready = this.guard(channel, signal)
+    ready()
+    // The ticket travels in a ConnectResponse but never replaces this channel's client ID.
+    const { clientId } = await rpc(channel, 'ai_chat_ticket', {}, signal, ready)
+    ready()
+    if (!clientId || clientId === channel.clientId || !/^[a-zA-Z0-9_-]{43}$/.test(clientId)) {
+      throw new UserServiceError('invalid-receipt')
+    }
+    return clientId
   }
 
   // Only an explicit invitation redemption authorizes a reward request.

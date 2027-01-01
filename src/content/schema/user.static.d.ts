@@ -59,8 +59,11 @@ export namespace user {
         /** UserServerRequest buyAttachmentRequest. */
         buyAttachmentRequest?: (user.BuyAttachmentRequest.$Properties|null);
 
+        /** UserServerRequest aiChatCostRequest. */
+        aiChatCostRequest?: (user.AiChatCostRequest.$Properties|null);
+
         /** UserServerRequest request. */
-        request?: ("connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"exchangeRewardRequest"|"buySceneRequest"|"buyAttachmentRequest");
+        request?: ("connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"exchangeRewardRequest"|"buySceneRequest"|"buyAttachmentRequest"|"aiChatCostRequest");
 
         /**
          * Creates a new UserServerRequest instance using the specified properties.
@@ -182,8 +185,11 @@ export namespace user {
             /** UserServerRequest buyAttachmentRequest */
             buyAttachmentRequest?: (user.BuyAttachmentRequest.$Properties|null);
 
+            /** UserServerRequest aiChatCostRequest */
+            aiChatCostRequest?: (user.AiChatCostRequest.$Properties|null);
+
             /** UserServerRequest request */
-            request?: ("connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"exchangeRewardRequest"|"buySceneRequest"|"buyAttachmentRequest");
+            request?: ("connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"exchangeRewardRequest"|"buySceneRequest"|"buyAttachmentRequest"|"aiChatCostRequest");
 
             /** Unknown fields preserved while decoding when enabled */
             $unknowns?: Uint8Array[];
@@ -203,9 +209,10 @@ export namespace user {
           exchangeRewardRequest?: user.ExchangeRewardRequest.$Shape|null;
           buySceneRequest?: user.BuySceneRequest.$Shape|null;
           buyAttachmentRequest?: user.BuyAttachmentRequest.$Shape|null;
+          aiChatCostRequest?: user.AiChatCostRequest.$Shape|null;
           $unknowns?: Uint8Array[];
         } & (
-          ({ request?: undefined; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "connectRequest"; connectRequest: user.ConnectRequest.$Shape; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "disconnectRequest"; connectRequest?: null; disconnectRequest: user.DisconnectRequest.$Shape; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "signInRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest: user.SignInRequest.$Shape; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "signOutRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest: user.SignOutRequest.$Shape; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "pingRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest: user.PingRequest.$Shape; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "userDetailRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest: user.UserDetailRequest.$Shape; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "exchangeRewardRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest: user.ExchangeRewardRequest.$Shape; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "buySceneRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest: user.BuySceneRequest.$Shape; buyAttachmentRequest?: null }|{ request?: "buyAttachmentRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest: user.BuyAttachmentRequest.$Shape })
+          ({ request?: undefined; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "connectRequest"; connectRequest: user.ConnectRequest.$Shape; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "disconnectRequest"; connectRequest?: null; disconnectRequest: user.DisconnectRequest.$Shape; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "signInRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest: user.SignInRequest.$Shape; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "signOutRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest: user.SignOutRequest.$Shape; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "pingRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest: user.PingRequest.$Shape; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "userDetailRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest: user.UserDetailRequest.$Shape; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "exchangeRewardRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest: user.ExchangeRewardRequest.$Shape; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "buySceneRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest: user.BuySceneRequest.$Shape; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "buyAttachmentRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest: user.BuyAttachmentRequest.$Shape; aiChatCostRequest?: null }|{ request?: "aiChatCostRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest: user.AiChatCostRequest.$Shape })
         );
     }
 
@@ -2543,6 +2550,117 @@ export namespace user {
     }
 
     /**
+     * Properties of an AiChatCostRequest.
+     * @deprecated Use user.AiChatCostRequest.$Properties instead.
+     */
+    interface IAiChatCostRequest extends user.AiChatCostRequest.$Properties {
+    }
+
+    /** Represents an AiChatCostRequest. */
+    class AiChatCostRequest {
+
+        /**
+         * Constructs a new AiChatCostRequest.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: user.AiChatCostRequest.$Properties);
+
+        /** Unknown fields preserved while decoding when enabled */
+        $unknowns?: Uint8Array[];
+
+        /**
+         * Creates a new AiChatCostRequest instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns AiChatCostRequest instance
+         */
+        static create(properties: user.AiChatCostRequest.$Shape): user.AiChatCostRequest & user.AiChatCostRequest.$Shape;
+        static create(properties?: user.AiChatCostRequest.$Properties): user.AiChatCostRequest;
+
+        /**
+         * Encodes the specified AiChatCostRequest message. Does not implicitly {@link user.AiChatCostRequest.verify|verify} messages.
+         * @param message AiChatCostRequest message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encode(message: user.AiChatCostRequest.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified AiChatCostRequest message, length delimited. Does not implicitly {@link user.AiChatCostRequest.verify|verify} messages.
+         * @param message AiChatCostRequest message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encodeDelimited(message: user.AiChatCostRequest.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes an AiChatCostRequest message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns {user.AiChatCostRequest & user.AiChatCostRequest.$Shape} AiChatCostRequest
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): user.AiChatCostRequest & user.AiChatCostRequest.$Shape;
+
+        /**
+         * Decodes an AiChatCostRequest message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns {user.AiChatCostRequest & user.AiChatCostRequest.$Shape} AiChatCostRequest
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): user.AiChatCostRequest & user.AiChatCostRequest.$Shape;
+
+        /**
+         * Verifies an AiChatCostRequest message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates an AiChatCostRequest message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns AiChatCostRequest
+         */
+        static fromObject(object: { [k: string]: any }): user.AiChatCostRequest;
+
+        /**
+         * Creates a plain object from an AiChatCostRequest message. Also converts values to other types if specified.
+         * @param message AiChatCostRequest
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        static toObject(message: user.AiChatCostRequest, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this AiChatCostRequest to JSON.
+         * @returns JSON object
+         */
+        toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the type url for AiChatCostRequest
+         * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns The type url
+         */
+        static getTypeUrl(prefix?: string): string;
+    }
+
+    namespace AiChatCostRequest {
+
+        /** Properties of an AiChatCostRequest. */
+        interface $Properties {
+
+            /** Unknown fields preserved while decoding when enabled */
+            $unknowns?: Uint8Array[];
+        }
+
+        /** Shape of an AiChatCostRequest. */
+        type $Shape = user.AiChatCostRequest.$Properties;
+    }
+
+    /**
      * Properties of a BuySceneRequest.
      * @deprecated Use user.BuySceneRequest.$Properties instead.
      */
@@ -2996,6 +3114,9 @@ export namespace p2p {
         /** Operation source. */
         source?: (p2p.SourceConfig.$Properties|null);
 
+        /** Operation aiServer. */
+        aiServer?: (p2p.AiServerConfig.$Properties|null);
+
         /**
          * Creates a new Operation instance using the specified properties.
          * @param [properties] Properties to set
@@ -3086,6 +3207,9 @@ export namespace p2p {
             /** Operation source */
             source?: (p2p.SourceConfig.$Properties|null);
 
+            /** Operation aiServer */
+            aiServer?: (p2p.AiServerConfig.$Properties|null);
+
             /** Unknown fields preserved while decoding when enabled */
             $unknowns?: Uint8Array[];
         }
@@ -3094,8 +3218,249 @@ export namespace p2p {
         type $Shape = {
           userServer?: p2p.UserServerConfig.$Shape|null;
           source?: p2p.SourceConfig.$Shape|null;
+          aiServer?: p2p.AiServerConfig.$Shape|null;
           $unknowns?: Uint8Array[];
         };
+    }
+
+    /**
+     * Properties of an AiServerConfig.
+     * @deprecated Use p2p.AiServerConfig.$Properties instead.
+     */
+    interface IAiServerConfig extends p2p.AiServerConfig.$Properties {
+    }
+
+    /** Represents an AiServerConfig. */
+    class AiServerConfig {
+
+        /**
+         * Constructs a new AiServerConfig.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: p2p.AiServerConfig.$Properties);
+
+        /** Unknown fields preserved while decoding when enabled */
+        $unknowns?: Uint8Array[];
+
+        /** AiServerConfig agent. */
+        agent?: (p2p.AiAgentConfig.$Properties|null);
+
+        /** AiServerConfig perChatCoinCost. */
+        perChatCoinCost: number;
+
+        /**
+         * Creates a new AiServerConfig instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns AiServerConfig instance
+         */
+        static create(properties: p2p.AiServerConfig.$Shape): p2p.AiServerConfig & p2p.AiServerConfig.$Shape;
+        static create(properties?: p2p.AiServerConfig.$Properties): p2p.AiServerConfig;
+
+        /**
+         * Encodes the specified AiServerConfig message. Does not implicitly {@link p2p.AiServerConfig.verify|verify} messages.
+         * @param message AiServerConfig message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encode(message: p2p.AiServerConfig.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified AiServerConfig message, length delimited. Does not implicitly {@link p2p.AiServerConfig.verify|verify} messages.
+         * @param message AiServerConfig message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encodeDelimited(message: p2p.AiServerConfig.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes an AiServerConfig message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns {p2p.AiServerConfig & p2p.AiServerConfig.$Shape} AiServerConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): p2p.AiServerConfig & p2p.AiServerConfig.$Shape;
+
+        /**
+         * Decodes an AiServerConfig message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns {p2p.AiServerConfig & p2p.AiServerConfig.$Shape} AiServerConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): p2p.AiServerConfig & p2p.AiServerConfig.$Shape;
+
+        /**
+         * Verifies an AiServerConfig message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates an AiServerConfig message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns AiServerConfig
+         */
+        static fromObject(object: { [k: string]: any }): p2p.AiServerConfig;
+
+        /**
+         * Creates a plain object from an AiServerConfig message. Also converts values to other types if specified.
+         * @param message AiServerConfig
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        static toObject(message: p2p.AiServerConfig, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this AiServerConfig to JSON.
+         * @returns JSON object
+         */
+        toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the type url for AiServerConfig
+         * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns The type url
+         */
+        static getTypeUrl(prefix?: string): string;
+    }
+
+    namespace AiServerConfig {
+
+        /** Properties of an AiServerConfig. */
+        interface $Properties {
+
+            /** AiServerConfig agent */
+            agent?: (p2p.AiAgentConfig.$Properties|null);
+
+            /** AiServerConfig perChatCoinCost */
+            perChatCoinCost?: (number|null);
+
+            /** Unknown fields preserved while decoding when enabled */
+            $unknowns?: Uint8Array[];
+        }
+
+        /** Shape of an AiServerConfig. */
+        type $Shape = p2p.AiServerConfig.$Properties;
+    }
+
+    /**
+     * Properties of an AiAgentConfig.
+     * @deprecated Use p2p.AiAgentConfig.$Properties instead.
+     */
+    interface IAiAgentConfig extends p2p.AiAgentConfig.$Properties {
+    }
+
+    /** Represents an AiAgentConfig. */
+    class AiAgentConfig {
+
+        /**
+         * Constructs a new AiAgentConfig.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: p2p.AiAgentConfig.$Properties);
+
+        /** Unknown fields preserved while decoding when enabled */
+        $unknowns?: Uint8Array[];
+
+        /** AiAgentConfig baseUrl. */
+        baseUrl: string;
+
+        /**
+         * Creates a new AiAgentConfig instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns AiAgentConfig instance
+         */
+        static create(properties: p2p.AiAgentConfig.$Shape): p2p.AiAgentConfig & p2p.AiAgentConfig.$Shape;
+        static create(properties?: p2p.AiAgentConfig.$Properties): p2p.AiAgentConfig;
+
+        /**
+         * Encodes the specified AiAgentConfig message. Does not implicitly {@link p2p.AiAgentConfig.verify|verify} messages.
+         * @param message AiAgentConfig message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encode(message: p2p.AiAgentConfig.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified AiAgentConfig message, length delimited. Does not implicitly {@link p2p.AiAgentConfig.verify|verify} messages.
+         * @param message AiAgentConfig message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        static encodeDelimited(message: p2p.AiAgentConfig.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes an AiAgentConfig message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns {p2p.AiAgentConfig & p2p.AiAgentConfig.$Shape} AiAgentConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): p2p.AiAgentConfig & p2p.AiAgentConfig.$Shape;
+
+        /**
+         * Decodes an AiAgentConfig message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns {p2p.AiAgentConfig & p2p.AiAgentConfig.$Shape} AiAgentConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): p2p.AiAgentConfig & p2p.AiAgentConfig.$Shape;
+
+        /**
+         * Verifies an AiAgentConfig message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates an AiAgentConfig message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns AiAgentConfig
+         */
+        static fromObject(object: { [k: string]: any }): p2p.AiAgentConfig;
+
+        /**
+         * Creates a plain object from an AiAgentConfig message. Also converts values to other types if specified.
+         * @param message AiAgentConfig
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        static toObject(message: p2p.AiAgentConfig, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this AiAgentConfig to JSON.
+         * @returns JSON object
+         */
+        toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the type url for AiAgentConfig
+         * @param [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns The type url
+         */
+        static getTypeUrl(prefix?: string): string;
+    }
+
+    namespace AiAgentConfig {
+
+        /** Properties of an AiAgentConfig. */
+        interface $Properties {
+
+            /** AiAgentConfig baseUrl */
+            baseUrl?: (string|null);
+
+            /** Unknown fields preserved while decoding when enabled */
+            $unknowns?: Uint8Array[];
+        }
+
+        /** Shape of an AiAgentConfig. */
+        type $Shape = p2p.AiAgentConfig.$Properties;
     }
 
     /**

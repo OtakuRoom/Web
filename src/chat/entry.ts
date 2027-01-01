@@ -1,30 +1,34 @@
 import { ChatSession, oversizedPrompt } from './session'
 import type { ChatMessage } from './history'
 import { waitFor } from '../network/abort-scope'
+import type { ChatRefusal } from '../account/session'
 import type { PersonalScope } from '../account/personalScope'
+
+export type ChatReceipt = { cost: number; dayCount: number }
+export type ChatDraft = { text: string; price?: number }
 
 export interface ChatObserver {
   // Call immediately before the first possible external effect. False on
   // any callback means the adapter must stop without starting further work.
   dispatched(): boolean
-  accepted(): boolean
+  accepted(receipt?: ChatReceipt): boolean
   append(delta: string): boolean
 }
 
-// This interface allows no billable operations. A paid adapter needs an
-// account-owned settlement contract that survives the dialog and its signals.
+// Only an explicit confirmation of the restored draft can raise its cost cap.
+// The account owns the admission receipt even if the view has stopped waiting.
 export interface ChatCapability {
   readonly owner: PersonalScope
   readonly accountRevision: number
   readonly signal: AbortSignal
   dispatch(
-    request: { readonly context: readonly ChatMessage[] },
+    request: { readonly context: readonly ChatMessage[]; readonly maxCoinCost: number },
     observer: ChatObserver,
     signal: AbortSignal,
-  ): Promise<{ kind: 'completed'; text: string } | { kind: 'refused' | 'failed' | 'unknown' }>
+  ): Promise<{ kind: 'completed'; text: string } | { kind: 'refused'; reason?: ChatRefusal; price?: number } | { kind: 'failed' | 'unknown' }>
 }
 
-export type ChatNotice = 'tooLong' | 'unsent' | 'refused' | 'incomplete' | 'unknown'
+export type ChatNotice = 'tooLong' | 'unsent' | ChatRefusal | 'incomplete' | 'unknown' | 'chargeUnknown'
 
 export function currentChatCapability(
   capability: ChatCapability | undefined, owner: PersonalScope | undefined, userId: string | undefined, revision: number,
@@ -35,6 +39,7 @@ export function currentChatCapability(
 }
 
 interface Attempt {
+  paid: boolean
   phase: 'preparing' | 'dispatched' | 'accepted'
 }
 
@@ -43,7 +48,8 @@ export class ChatAction {
   visible = false
   openFailed = false
   notice?: ChatNotice
-  restore?: { text: string }
+  restore?: ChatDraft
+  receipt?: ChatReceipt
   private opening?: object
   private attempt?: Attempt
   private disposed = false
@@ -91,6 +97,8 @@ export class ChatAction {
     this.openFailed = false
     this.attempt = undefined
     this.restore = undefined
+    this.receipt = undefined
+    this.notice = undefined
     this.visible = false
     this.session.dispose()
     this.changed()
@@ -109,7 +117,9 @@ export class ChatAction {
   private interrupt() {
     const active = this.attempt
     this.attempt = undefined
-    if (active && active.phase !== 'preparing') this.notice = 'unknown'
+    if (active && active.phase !== 'preparing') {
+      this.notice = active.paid && !this.receipt ? 'chargeUnknown' : 'unknown'
+    }
   }
 
   stop() {
@@ -119,6 +129,7 @@ export class ChatAction {
   }
 
   reset() {
+    if (!this.busy) this.receipt = undefined
     this.restore = undefined
     this.notice = undefined
     this.interrupt()
@@ -126,7 +137,8 @@ export class ChatAction {
     this.changed()
   }
 
-  async send(text: string) {
+  async send(text: string, maxCoinCost = 0) {
+    if (maxCoinCost !== 0 && (this.restore?.price !== maxCoinCost || this.restore.text !== text)) return
     if (!this.visible || this.disposed || this.capability.signal.aborted || this.busy) return
     if (oversizedPrompt(text.trim())) {
       this.notice = 'tooLong'
@@ -135,30 +147,27 @@ export class ChatAction {
     }
     const turn = this.session.send(text)
     if (!turn) return
-    const attempt: Attempt = { phase: 'preparing' }
+    const attempt: Attempt = { phase: 'preparing', paid: maxCoinCost > 0 }
     this.attempt = attempt
+    this.receipt = undefined
     this.notice = undefined
     this.restore = undefined
     this.changed()
     const current = () => this.attempt === attempt && !this.disposed && !this.capability.signal.aborted
-    const fail = (notice: ChatNotice) => {
+    const fail = (notice: ChatNotice, price?: number) => {
       if (!current()) return false
       this.attempt = undefined
-      this.notice = notice
-      if (notice === 'unsent' || notice === 'refused') this.restore = { text }
+      this.notice = notice === 'unknown' && attempt.paid && !this.receipt ? 'chargeUnknown' : notice
+      if (notice !== 'unknown' && notice !== 'incomplete') this.restore = { text, price }
       turn.fail()
       this.changed()
       return false
     }
-    // The adapter must also observe the turn signal. Deadlines end local
-    // waiting even if its completion is delayed after cancellation.
+    // The agent can spend up to 240 seconds working silently. After admission,
+    // only the absolute deadline bounds the stream, including its final marker.
     const timeout = () => fail(attempt.phase === 'preparing' ? 'unsent' : 'unknown')
     const deadline = setTimeout(timeout, 300_000)
-    let idle = setTimeout(timeout, 30_000)
-    function received() {
-      clearTimeout(idle)
-      idle = setTimeout(timeout, 45_000)
-    }
+    const admissionDeadline = setTimeout(timeout, 30_000)
     const observer: ChatObserver = {
       dispatched: () => {
         if (!current()) return false
@@ -166,11 +175,13 @@ export class ChatAction {
         attempt.phase = 'dispatched'
         return true
       },
-      accepted: () => {
+      accepted: receipt => {
         if (!current()) return false
         if (attempt.phase !== 'dispatched') return fail('unknown')
         attempt.phase = 'accepted'
-        received()
+        clearTimeout(admissionDeadline)
+        this.receipt = receipt
+        this.changed()
         return true
       },
       append: delta => {
@@ -178,7 +189,6 @@ export class ChatAction {
         if (attempt.phase !== 'accepted') return fail('unknown')
         if (delta === '') return true
         if (!turn.append(delta)) return fail('unknown')
-        received()
         this.changed()
         return true
       },
@@ -186,7 +196,7 @@ export class ChatAction {
     let result: Awaited<ReturnType<ChatCapability['dispatch']>>
     try {
       if (!current()) return
-      const pending = this.capability.dispatch({ context: turn.context }, observer, turn.signal)
+      const pending = this.capability.dispatch({ context: turn.context, maxCoinCost }, observer, turn.signal)
       result = await waitFor(pending, turn.signal)
     } catch {
       // A transport exception cannot prove refusal after the dispatch point.
@@ -195,7 +205,7 @@ export class ChatAction {
       return
     } finally {
       clearTimeout(deadline)
-      clearTimeout(idle)
+      clearTimeout(admissionDeadline)
     }
     if (!current()) return
     if (result?.kind === 'completed' && attempt.phase === 'accepted' &&
@@ -203,7 +213,7 @@ export class ChatAction {
       this.attempt = undefined
       this.changed()
     } else if (result?.kind === 'refused' && attempt.phase !== 'accepted') {
-      fail('refused')
+      fail(result.reason ?? 'refused', result.price)
     } else if (result?.kind === 'failed') {
       fail(attempt.phase === 'preparing' ? 'unsent' : 'incomplete')
     } else {

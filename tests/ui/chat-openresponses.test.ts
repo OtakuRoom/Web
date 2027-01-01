@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ChatAction, type ChatCapability } from '../../src/chat/entry'
 import { readChatStream } from '../../src/chat/stream'
-import { delta, done, envelope, error, event, headers, incomplete, item, start, tail, textDone } from './chat-stream-fixture'
+import { delta, done, envelope, event, failed, headers, item, start, tail } from './chat-stream-fixture'
 
 const encoder = new TextEncoder()
 const answer = start + delta('answer') + tail('answer')
@@ -16,7 +16,7 @@ function fragmented(value: string) {
   }), { headers })
 }
 
-// Only this synthetic caller supplies admission. The stream cannot authorize
+// This fixture supplies admission. The stream cannot authorize
 // an account, certify a charge or commit messages directly.
 function fixture(...responses: Response[]) {
   const grant = new AbortController()
@@ -47,28 +47,24 @@ describe('OpenResponses ordinary text stream (local synthetic fixtures)', () => 
   })
 
   it.each([
-    ['missing terminal', start + delta('answer') + textDone('answer') + done],
-    ['mismatch', answer.replace(textDone('answer'), textDone('other'))],
-    ['wrong final text', answer.replace(event('completed', envelope('completed', [item('answer')])),
-      event('completed', envelope('completed', [item('wrong')])))],
-    ['mixed terminal', answer.replace(done, event('failed', envelope('failed', [], error)) + done)],
-    ['repeated terminal', answer.replace(done, event('completed', envelope('completed', [item('answer')])) + done)],
+    ['missing terminal', start + delta('answer') + done],
+    ['mismatch', start + delta('answer') + tail('other')],
+    ['mixed terminal', answer.replace(done, failed)],
+    ['repeated terminal', answer.replace(done, tail('answer'))],
     ['missing end marker', answer.replace(done, '')],
     ['partial tail', answer + 'data:'],
     ['repeated marker', answer + done],
-    ['after text done', answer.replace(textDone('answer'), textDone('answer') + delta('late'))],
+    ['after completion', answer.replace(done, delta('late') + done)],
     ['bad delta', start + delta(42) + tail('answer')],
     ['wrong response', answer.replace('"id":"resp"', '"id":"other"')],
-    ['other item', answer.replace('"item_id":"msg"', '"item_id":"other"')],
-    ['other content', answer.replace('"content_index":0', '"content_index":1')],
-    ['unexpected output', answer.replace('"output_index":0', '"output_index":1')],
+    ['other delta', answer.replace('"response_id":"resp"', '"response_id":"other"')],
+    ['other content', answer.replace('"output_text"', '"input_text"')],
+    ['unexpected role', answer.replace('"assistant"', '"user"')],
     ['wrong event name', answer.replace('event: response.created', 'event: response.failed')],
-    ['wrong phase', answer.replace('final_answer', 'commentary')],
     ['mixed output', answer.replace('"output":[{', '"output":[{"type":"function_call"},{')],
     ['failed without evidence', start + event('failed', envelope('failed')) + done],
-    ['bad direct failure code', start + delta('a') +
-      event('failed', envelope('failed', [item('a', 'incomplete')], error)) + done],
-    ['bad lifecycle failure code', start + delta('a') + tail('a', 'failed').replace('server_error', 'incomplete_turn')],
+    ['failed with output', start + event('failed', envelope('failed', [item('a')], { error: { code: 'unavailable' } })) + done],
+    ['wrong status', answer.replace('"status":"completed"', '"status":"in_progress"')],
     ['blank', start + delta(' ') + tail(' ')],
     ['bad json', 'event: response.created\ndata: {\n\n' + answer],
   ])('does not save or replay %s', async (_, stream) => {
@@ -83,12 +79,8 @@ describe('OpenResponses ordinary text stream (local synthetic fixtures)', () => 
     expect(action.messages.map(m => m.text)).toEqual(['fresh', 'answer'])
   })
 
-  it.each([
-    event('failed', envelope('failed', [], error)) + done,
-    event('failed', envelope('failed', [item('a', 'incomplete')], incomplete)) + done,
-    tail('a', 'failed'), tail('a', 'incomplete'),
-  ])('keeps authoritative failure #%# separate from malformed transport', async ending => {
-    const { action } = fixture(new Response(start + delta('a') + ending, { headers }))
+  it('keeps an authoritative failure separate from malformed transport', async () => {
+    const { action } = fixture(new Response(start + delta('a') + failed, { headers }))
     await action.send('question')
     expect(action.messages).toEqual([])
     expect(action.notice).toBe('incomplete')
@@ -123,7 +115,7 @@ describe('OpenResponses ordinary text stream (local synthetic fixtures)', () => 
     new Response(Uint8Array.of(0xff, 10, 10), { headers }),
     new Response(answer.replace('data: {', 'data: ' + ' '.repeat(512 * 1024) + '{'), { headers }),
     new Response(start + delta('a'.repeat(256 * 1024)) + delta('猫') + tail('a'.repeat(256 * 1024) + '猫'), { headers }),
-    new Response((': keepalive\n\n').repeat(180000) + answer, { headers }),
+    new Response(start + delta('').repeat(32000) + tail('answer'), { headers }),
   ])('rejects invalid or over-budget input #%#', async response => {
     const result = await readChatStream(response, { append: () => true }, new AbortController().signal)
     expect(result.kind).toBe('unknown')

@@ -219,8 +219,10 @@ describe('explicit internal chat capability', () => {
       action.open()
       const sending = action.send('question')
       if (accepted) {
-        await vi.advanceTimersByTimeAsync(15_000)
+        await vi.advanceTimersByTimeAsync(240_000)
+        expect(active.aborted).toBe(false)
         expect(progress.append('')).toBe(true)
+        await vi.advanceTimersByTimeAsync(30_000)
       }
       await vi.advanceTimersByTimeAsync(30_000)
       expect(active.aborted).toBe(true)
