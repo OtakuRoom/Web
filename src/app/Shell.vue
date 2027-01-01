@@ -6,7 +6,8 @@ import { accountLink } from '../account/links'
 import { loadSiteConfig } from '../catalog/config'
 import { clearMatches, clearSnapshots, resetPublications } from '../catalog/snapshots'
 import { configureSite, fixedSources } from '../catalog/subscriptions'
-import { ChatAction, currentChatCapability, type ChatCapability } from '../chat/entry'
+import { ChatAction, type ChatCapability, type ChatNotice } from '../chat/entry'
+import { useChatCapability } from '../chat/provider'
 import type { ChatMessage } from '../chat/history'
 import { locale, localeOptions, languageUnsaved, t, useLabels } from '../locales'
 import { retryRead } from '../network/read-retry'
@@ -24,6 +25,14 @@ const props = defineProps<{ chat?: ChatCapability }>()
 const ChatDialog = shallowRef<typeof import('../chat/ChatDialog.vue')['default']>()
 const labels = useLabels({
   assistant: ['布莱克', '布萊克', 'Blake', 'ブレイク'],
+  chatFailed: ['无法打开 AI 对话。', '無法開啟 AI 對話。', 'Could not open AI Chat.', 'AI チャットを開けませんでした。'],
+  chatUnavailable: [
+    '仍无法打开 AI 对话。请在新标签页打开首页，若有对话入口，请重新打开。',
+    '仍無法開啟 AI 對話。請在新分頁開啟首頁，若有對話入口，請重新開啟。',
+    'AI Chat still could not open. Open home in a new tab and try Chat again if available.',
+    'AI チャットを開けませんでした。新しいタブでホームを開き、チャットが利用できる場合はもう一度お試しください。',
+  ],
+  newHome: ['在新标签页打开首页', '在新分頁開啟首頁', 'Open home in a new tab', '新しいタブでホームを開く'],
   config: ['无法加载站点配置', '無法載入網站設定', 'The site configuration could not be loaded.', 'サイト設定を読み込めませんでした'],
   hint: ['请重试，或联系站点管理员检查 /config.json。', '請重試，或聯絡網站管理員檢查 /config.json。', 'Try again or ask the site owner to check /config.json.', '再試行するか、管理者に /config.json の確認を依頼してください。'],
   accountStatus: ['正在连接', '正在連線', 'Connecting', '接続中'],
@@ -44,25 +53,58 @@ const viewKey = computed(() => {
 })
 const settingsRoot = computed(() => route.name === 'settings')
 const account = computed(() => accountState.value.status === 'signed-in' ? accountState.value : undefined)
-const chat = computed(() => currentChatCapability(props.chat, account.value?.userId, accountRevision.value))
-const chatView = shallowRef<{ visible: boolean; busy: boolean; messages: ChatMessage[] }>({
-  visible: false, busy: false, messages: [],
+const chat = useChatCapability(() => props.chat)
+const chatEntry = ref<HTMLButtonElement>()
+const chatView = shallowRef<{
+  visible: boolean; openFailed: boolean; busy: boolean; messages: ChatMessage[]; notice?: ChatNotice; restore?: { text: string }
+}>({
+  visible: false, openFailed: false, busy: false, messages: [],
 })
 let chatAction: ChatAction | undefined
+let chatFrame: number | undefined
+function publishChat() {
+  chatFrame = undefined
+  chatView.value = {
+    openFailed: chatAction?.openFailed ?? false,
+    visible: chatAction?.visible ?? false, busy: chatAction?.busy ?? false,
+    messages: chatAction?.messages ?? [], notice: chatAction?.notice, restore: chatAction?.restore,
+  }
+}
 function refreshChat() {
-  chatView.value = { visible: chatAction?.visible ?? false, busy: chatAction?.busy ?? false, messages: chatAction?.messages ?? [] }
+  if (chatAction?.busy && chatView.value.busy) {
+    chatFrame ??= requestAnimationFrame(publishChat)
+    return
+  }
+  if (chatFrame !== undefined) cancelAnimationFrame(chatFrame)
+  publishChat()
+}
+// A failed module fetch can stay rejected in this document. Give an explicit
+// retry one distinct bundled URL. Share only the component load across grants.
+const retryPanel = import.meta.glob<typeof import('../chat/ChatDialog.vue')>(
+  '../chat/ChatDialog.vue', { query: '?retry' },
+)['../chat/ChatDialog.vue']
+const panelLoads = [() => import('../chat/ChatDialog.vue'), retryPanel]
+let pendingPanel: Promise<void> | undefined
+function loadPanel() {
+  if (pendingPanel) return pendingPanel
+  const load = panelLoads.shift()
+  if (!load) return Promise.reject(new Error('Chat panel unavailable'))
+  pendingPanel = load().then(module => { ChatDialog.value = module.default }, error => {
+    pendingPanel = undefined
+    throw error
+  })
+  return pendingPanel
 }
 function openChat() {
   const capability = chat.value
   if (!capability) return
+  if (chatAction?.openFailed) chatEntry.value?.focus({ preventScroll: true })
   chatAction ??= new ChatAction(capability, refreshChat)
-  void chatAction.open(async () => {
-    ChatDialog.value ??= (await import('../chat/ChatDialog.vue')).default
-  })
+  void chatAction.open(loadPanel)
 }
 function sendChat(text: string) { void chatAction?.send(text) }
 watch(chat, () => {
-  chatAction?.close()
+  chatAction?.dispose()
   chatAction = undefined
   refreshChat()
 }, { flush: 'sync' })
@@ -142,7 +184,7 @@ onMounted(() => {
   void start()
 })
 onBeforeUnmount(() => {
-  chatAction?.close()
+  chatAction?.dispose()
   clearInterval(timer)
   lifetime.abort()
 })
@@ -173,7 +215,7 @@ onBeforeUnmount(() => {
          @click="switchTab($event, 'settings')">
         <i><Icon name="settings" /></i><span>{{ t.settings }}</span>
       </a>
-      <button v-if="chat" class="chat-nav" type="button" aria-haspopup="dialog" @click="openChat">
+      <button v-if="chat" ref="chatEntry" class="chat-nav" type="button" aria-haspopup="dialog" @click="openChat">
         <i><Icon name="assistant" /></i><span>{{ labels.assistant }}</span>
       </button>
     </nav>
@@ -206,12 +248,18 @@ onBeforeUnmount(() => {
       </div>
       <p v-if="!settingsRoot && languageUnsaved" class="danger language-status" role="status">{{ t.languageUnsaved }}</p>
       <p v-if="railUnsaved" class="danger rail-status" role="status">{{ appearance.railUnsaved }}</p>
+      <div v-if="chat && chatView.openFailed" class="row chat-failure">
+        <span id="chat-failure" class="danger" role="alert">{{ panelLoads.length ? labels.chatFailed : labels.chatUnavailable }}</span>
+        <button v-if="panelLoads.length" class="button" type="button" aria-describedby="chat-failure" @click="openChat">{{ t.retry }}</button>
+        <a v-else class="button" href="/" target="_blank" rel="noopener noreferrer" aria-describedby="chat-failure">{{ labels.newHome }}</a>
+      </div>
       <WorkshopTabs v-if="inWorkshop" />
     </header>
     <main id="main" tabindex="-1">
       <RouterView :key="viewKey" v-if="!(fixedSources && route.name === 'explore')" />
     </main>
     <ChatDialog v-if="chatView.visible && ChatDialog" :messages="chatView.messages" :busy="chatView.busy"
+                :notice="chatView.notice" :restore="chatView.restore"
                 @send="sendChat" @stop="chatAction?.stop()"
                 @reset="chatAction?.reset()" @close="chatAction?.close()" />
     <RouteNotice v-if="failedPage || pageWait" />
@@ -293,6 +341,7 @@ html[data-theme=dark] .coin { color: #ffcc6b }
 .language:hover { background: var(--pressed) }
 .language select { position: absolute; inset: 0; width: 44px; opacity: 0 }
 .language:focus-within { outline: 3px solid var(--primary) }
+.chat-failure { padding-inline: var(--gutter); flex-wrap: wrap }
 .language-status, .rail-status { padding: 0 var(--gutter) 8px; flex-basis: 100% }
 .rail-status { display: none }
 .gift-enter { color: var(--primary) }

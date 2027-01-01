@@ -1,4 +1,10 @@
-import { ChatHistory, chatHistoryLimit, type ChatMessage } from './history'
+import { ChatHistory, chatHistoryLimit, textBytes, type ChatMessage } from './history'
+
+const promptLimit = 16 * 1024
+const replyLimit = 256 * 1024
+export function oversizedPrompt(text: string) {
+  return text.length > promptLimit || textBytes(text) > promptLimit
+}
 
 interface Pending {
   owner: string
@@ -25,7 +31,7 @@ export class ChatSession {
     if (!run) return previous
     return [
       ...previous.slice(-(chatHistoryLimit - 2)), { ...run.user },
-      ...(run.assistant.text ? [{ ...run.assistant }] : []),
+      ...(run.assistant.text ? [{ ...run.assistant, partial: true }] : []),
     ]
   }
 
@@ -37,6 +43,11 @@ export class ChatSession {
   close() {
     this.owner = undefined
     this.stop()
+  }
+
+  dispose() {
+    this.history.clearAll()
+    this.close()
   }
 
   stop() {
@@ -54,7 +65,7 @@ export class ChatSession {
   send(text: string) {
     const owner = this.owner
     const prompt = text.trim()
-    if (!owner || !prompt || this.pending) return
+    if (!owner || !prompt || this.pending || oversizedPrompt(prompt)) return
     const id = String(++this.sequence)
     const run: Pending = {
       owner, controller: new AbortController(),
@@ -66,18 +77,26 @@ export class ChatSession {
 
     // This is a local context snapshot, not a transport or billing schema.
     // Leave room for the new exchange while retaining complete previous pairs.
-    const context = [...this.history.read(owner).slice(-(chatHistoryLimit - 2)), { ...run.user }]
+    const budget = 128 * 1024 - textBytes(prompt)
+    const context = [...this.history.read(owner, budget, chatHistoryLimit - 2), { ...run.user }]
+    let remaining = replyLimit
     return {
       context, signal: run.controller.signal,
       append: (delta: string) => {
         if (!current()) return false
+        const size = typeof delta === 'string' && delta.length <= remaining ? textBytes(delta) : Infinity
+        if (size > remaining) {
+          this.stop()
+          return false
+        }
+        remaining -= size
         run.assistant.text += delta
         return true
       },
-      complete: () => {
+      complete: (terminal: string = run.assistant.text) => {
         if (!current()) return false
         this.pending = undefined
-        if (!run.assistant.text.trim()) return false
+        if (!run.assistant.text.trim() || terminal !== run.assistant.text) return false
         this.history.complete(run.owner, run.user, run.assistant)
         return true
       },

@@ -5,6 +5,45 @@ const texts = (messages: readonly { role: string; text: string }[]) =>
   messages.map(({ role, text }) => [role, text])
 
 describe('local chat lifecycle', () => {
+  it('bounds input, accumulated replies and whole-pair context by UTF-8 bytes', () => {
+    const chat = new ChatSession()
+    chat.open('fixture')
+    expect(chat.send('猫'.repeat(5500))).toBeUndefined()
+    const large = chat.send('large')!
+    expect(large.append('a'.repeat(128 * 1024))).toBe(true)
+    expect(large.complete()).toBe(true)
+    const next = chat.send('next')!
+    expect(texts(next.context)).toEqual([['user', 'next']])
+    expect(next.append('a'.repeat(256 * 1024 - 2))).toBe(true)
+    expect(next.append('猫')).toBe(false)
+    expect(next.complete()).toBe(false)
+    expect(chat.messages).toHaveLength(2)
+  })
+
+  it('evicts entire exchanges when the byte budget is reached before the row limit', () => {
+    const chat = new ChatSession()
+    chat.open('fixture')
+    for (let i = 0; i < 16; i++) {
+      const turn = chat.send(String(i))!
+      turn.append('x'.repeat(256 * 1024))
+      expect(turn.complete()).toBe(true)
+    }
+    expect(chat.messages).toHaveLength(30)
+    expect(chat.messages[0].text).toBe('1')
+  })
+
+  it('clears retained exchanges when the grant expires after closing the dialog', () => {
+    const chat = new ChatSession()
+    chat.open('fixture')
+    const turn = chat.send('private')!
+    turn.append('answer')
+    expect(turn.complete('answer')).toBe(true)
+    chat.close()
+    chat.dispose()
+    chat.open('fixture')
+    expect(chat.messages).toEqual([])
+  })
+
   it('admits a single prompt and commits only a completed exchange to the next context', () => {
     const chat = new ChatSession()
     expect(chat.send('no owner')).toBeUndefined()

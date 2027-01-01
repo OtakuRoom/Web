@@ -38,7 +38,18 @@ export default defineConfig(({ command }) => {
     test: { include: ['tests/**/*.test.ts'] },
     // A browser fixture must not reload midway through a simulated purchase.
     ...(process.env.OTAKU_BROWSER_TEST === 'true' ? {server:{hmr:false}} : {}),
-    build: { target: 'es2022' },
+    build: {
+      target: 'es2022',
+      rolldownOptions: {
+        output: {
+          // The dialog and its retry share a chunk named after a Vue style
+          // module. Keep its hash and both entry URLs within the Pages naming policy.
+          chunkFileNames: ({ name }) => /^ChatDialog\.vue_vue_type_style_index_0_scoped_[0-9a-f]{8}_lang$/.test(name)
+            ? 'assets/ChatDialog-shared-[hash].js'
+            : 'assets/[name]-[hash].js',
+        },
+      },
+    },
     ...(process.env.OTAKU_TEST_CSP==='true' ? {preview:{headers:{'Content-Security-Policy':readerCsp}}} : {}),
   }
 })

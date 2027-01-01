@@ -23,6 +23,10 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
     const send = dialog.getByRole('button', { name: 'Send', exact: true })
     await expect(input).toBeFocused()
     await expect(send).toBeDisabled()
+    await input.fill('猫'.repeat(5500))
+    await expect(send).toBeDisabled()
+    await expect(dialog.getByRole('status')).toHaveText('Shorten your message before sending.')
+    await input.fill('')
 
     await expect(dialog.getByText('<b>literal user text</b>', { exact: true })).toBeVisible()
     await expect(dialog.locator('strong')).toHaveText('Safe Markdown')

@@ -46,7 +46,7 @@ Object.assign(window, { chatUiHarness: {
   events: () => [...events],
   reply(text: string) {
     const appended = latest?.append(text) ?? false
-    const completed = latest?.complete() ?? false
+    const completed = latest?.complete(text) ?? false
     refresh()
     return { appended, completed }
   },

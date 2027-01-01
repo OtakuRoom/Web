@@ -2,27 +2,47 @@ export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
   text: string
+  partial?: boolean
 }
 
 export const chatHistoryLimit = 1000
+const historyBytes = 4 * 1024 * 1024
+const encoder = new TextEncoder()
+export const textBytes = (text: string) => encoder.encode(text).byteLength
 
-/** Completed exchanges only, isolated by the caller's verified account scope.
- * This is an in-memory store; it defines no durable key or cross-tab protocol.
- */
+interface Exchange {
+  user: ChatMessage
+  assistant: ChatMessage
+  bytes: number
+}
+
+/** Completed pairs stay in this page's capability lifetime only. */
 export class ChatHistory {
-  private readonly accounts = new Map<string, ChatMessage[]>()
+  private readonly accounts = new Map<string, Exchange[]>()
 
-  read(owner: string): ChatMessage[] {
-    return (this.accounts.get(owner) ?? []).map(message => ({ ...message }))
+  read(owner: string, budget = historyBytes, limit = chatHistoryLimit): ChatMessage[] {
+    const pairs = this.accounts.get(owner) ?? []
+    let start = pairs.length
+    while (start && limit >= 2 && pairs[start - 1].bytes <= budget) {
+      budget -= pairs[--start].bytes
+      limit -= 2
+    }
+    return pairs.slice(start).flatMap(pair => [{ ...pair.user }, { ...pair.assistant }])
   }
 
   complete(owner: string, user: ChatMessage & { role: 'user' }, assistant: ChatMessage & { role: 'assistant' }) {
-    const previous = this.accounts.get(owner) ?? []
-    // Retire whole exchanges, never an isolated user or assistant message.
-    this.accounts.set(owner, [...previous, { ...user }, { ...assistant }].slice(-chatHistoryLimit))
+    const pairs = this.accounts.get(owner) ?? []
+    pairs.push({ user: { ...user }, assistant: { ...assistant }, bytes: textBytes(user.text) + textBytes(assistant.text) })
+    let bytes = pairs.reduce((sum, pair) => sum + pair.bytes, 0)
+    while (pairs.length * 2 > chatHistoryLimit || bytes > historyBytes) bytes -= pairs.shift()!.bytes
+    this.accounts.set(owner, pairs)
   }
 
   clear(owner: string) {
     this.accounts.delete(owner)
+  }
+
+  clearAll() {
+    this.accounts.clear()
   }
 }
