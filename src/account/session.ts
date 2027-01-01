@@ -18,6 +18,11 @@ export type { InvitationResult, PurchaseReceipt, PurchaseRequest, ReadAccess, Re
 export type Wallet = { coin: number; invitation?: InvitationInfo }
 export type AccountReceipt = Wallet & SavedAccount
 export type InvitationReceipt = Wallet & { invitation: InvitationInfo }
+export type ChatRefusal = 'payment' | 'insufficient' | 'limit' | 'busy' | 'refused'
+export type ChatAdmission =
+  | { kind: 'admitted'; response: Response; coin: number; cost: number; dayCount: number }
+  | { kind: 'refused'; reason: ChatRefusal }
+  | { kind: 'unknown' }
 type WirePurchase = Pick<PurchaseRequest, 'kind' | 'sourceAddress' | 'packet'>
 type Guard = () => void
 type PolicyCheck = (request: PurchaseRequest) => void
@@ -32,6 +37,7 @@ export interface AccountAdapter {
   reauthenticate(installationId: string, signInId: string, userId: string): Promise<AccountReceipt>
   disconnect(): Promise<void>
   userDetail(signal?: AbortSignal): Promise<Wallet>
+  chatTicket?(signal: AbortSignal): Promise<string>
   exchangeInvitation?(code: string, signal?: AbortSignal, beforeSend?: Guard): Promise<InvitationReceipt>
   purchase(request: WirePurchase, signal?: AbortSignal, beforeSend?: Guard): Promise<PurchaseReceipt>
 }
@@ -489,6 +495,39 @@ export class AccountSession {
     this.invitations.invalidate()
     const { invitationRetryAllowed, coin, lastCost, ...state } = this.state
     this.publish(state)
+  }
+
+  /** Keep ticket issuance and the one possible debit under the account lock.
+   * The response body belongs to the caller and streams after the lock is released.
+   */
+  admitChat(user: string, signal: AbortSignal, send: (ticket: string) => Promise<ChatAdmission>) {
+    const generation = this.generation
+    return this.options.exclusive(async () => {
+      const login = await this.identity(user, generation, signal)
+      if (!login.adapter.chatTicket) throw Error('Chat unavailable.')
+      // Only a read may recover an expired channel. A ticket never authorizes replay.
+      await this.wallet(login, signal)
+      if (generation !== this.generation || login !== this.login) throw Error('Account changed.')
+      const ticket = await login.adapter.chatTicket(signal)
+      signal.throwIfAborted()
+      if (generation !== this.generation || login !== this.login) throw Error('Account changed.')
+      let result: ChatAdmission | undefined
+      try {
+        result = await send(ticket)
+        return result
+      } finally {
+        // Losing the HTTP response can hide an immediate charge. Keep stale
+        // balances out of every tab even when the dialog has already closed.
+        if (result?.kind !== 'refused') {
+          if (generation === this.generation && login === this.login && this.state.status === 'signed-in') {
+            if (result?.kind === 'admitted') {
+              this.publish({ ...this.state, coin: result.coin, lastCost: result.cost })
+            } else this.invalidateWallet()
+          }
+          this.options.onWalletChange?.()
+        }
+      }
+    }, signal)
   }
 
   checkInvitation(user: string, signal?: AbortSignal) {

@@ -36,6 +36,9 @@ export function localClient(issues: Issue[]) {
   const names = issues.map(item => item.manifest.sourceAddress)
   const operation = policy.Operation.encode({
     source: { official: names.slice(0, 1), great: names.slice(1, 4).concat(names.slice(6)) },
+    ...(sessionStorage.getItem('test-chat') ? {
+      aiServer: { agent: { baseUrl: 'https://chat.invalid/agent/' }, perChatCoinCost: 1.25 },
+    } : {}),
     userServer: { inviterCoin: 2, inviteeCoin: 1, inviterFeedbackDuration: 7 },
   }).finish()
   const files = new Map<string, () => Uint8Array | Promise<Uint8Array>>()
@@ -154,6 +157,9 @@ export function localClient(issues: Issue[]) {
         if (method === 'sign_in') return response({ signInResponse: {
           userId: 'test-user', signInId: request.signInRequest?.signInId || 'x'.repeat(32), ...wallet,
         } })
+        if (method === 'ai_chat_ticket' && request.aiChatCostRequest && request.clientId === 'catalog') {
+          return response({ connectResponse: { clientId: 't'.repeat(43) } })
+        }
         if (method === 'user_detail') {
           if (sessionStorage.getItem('ordinary-entry-test-wallet-error')) throw Error('Synthetic wallet unavailable')
           if (sessionStorage.getItem('ordinary-entry-test-wallet-hold')) {

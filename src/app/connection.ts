@@ -1,5 +1,6 @@
 import { shallowRef, watch } from 'vue'
 import { accountRevision, accountSession, accountState, configurePersonalAccount, installAccountAdapter, observeInvitationRules } from '../account/browser'
+import { observeChatPolicy } from '../chat/provider'
 import { canonicalSource } from '../catalog/identity'
 import { decodeSourcePolicy, type CatalogSources, type SourcePolicy } from '../catalog/policy'
 import { verifiedPublicationPaths } from '../catalog/snapshots'
@@ -115,6 +116,7 @@ watch([customSources, fixedSources], ([, fixed], [previous, oldFixed]) => {
 function operation(body: Uint8Array | 'pending' | undefined) {
   if (!build.production) return observeInvitationRules(body)
   if (body === 'pending') {
+    observeChatPolicy(undefined)
     pendingPolicy.value = true
     currentPolicy.value = undefined
     observeInvitationRules(body)
@@ -124,7 +126,9 @@ function operation(body: Uint8Array | 'pending' | undefined) {
     const policy = body ? decodeSourcePolicy(body) : undefined
     observeInvitationRules(body)
     publish(policy)
+    observeChatPolicy(body)
   } catch (error) {
+    observeChatPolicy(undefined)
     observeInvitationRules(undefined)
     publish()
     throw error

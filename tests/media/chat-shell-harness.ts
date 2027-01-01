@@ -10,8 +10,7 @@ import { readChatStream } from '../../src/chat/stream'
 import { delta, headers, start, tail } from '../ui/chat-stream-fixture'
 import '../../src/ui/base.css'
 
-// The media fixture alone owns this synthetic capability. Production main.ts
-// does not provide one and this module is never a production entry.
+// This isolated capability exercises shell lifecycle independently of the paid transport.
 const enabled = ref(true)
 const chat = shallowRef<ChatCapability>()
 let calls = 0

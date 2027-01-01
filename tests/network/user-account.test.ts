@@ -26,6 +26,16 @@ const login = (coin = 10.5) => [
 ]
 
 describe('normal UserServer account and purchase wire contract',()=>{
+  it('requests a chat ticket without replacing the authenticated channel identity', async () => {
+    const {client,request}=account([...login(),{connectResponse:{clientId:'t'.repeat(43)}},
+      {pingResponse:{}},{userDetailResponse:{coinInfo:{coin:10}}}])
+    await client.signIn('device',signInId)
+    expect(await client.chatTicket(new AbortController().signal)).toBe('t'.repeat(43))
+    await client.userDetail()
+    expect(request.mock.calls[2][0]).toBe('ai_chat_ticket')
+    expect(req.decode(request.mock.calls[2][1]).toJSON()).toMatchObject({clientId:'local-session',aiChatCostRequest:{}})
+    expect(req.decode(request.mock.calls[3][1]).clientId).toBe('local-session')
+  })
   it('uses the same peer session and typed purchase receipts, with no telemetry or vouchers', async()=>{
     const {client,request}=account([...login(),{pingResponse:{}},{userDetailResponse:{coinInfo:{coin:10.5}}},
       {buyResourceResponse:{coinInfo:{coin:8.5},costCoin:2,encryptionKey:'test-scene'}},
@@ -192,6 +202,22 @@ describe('wallet amount boundaries', () => {
     })
     return { client, session, records, state: () => states.at(-1), calls: () => request.mock.calls.map(([name]) => name) }
   }
+
+  it('publishes the chat receipt under the original login and invalidates a later uncertain balance', async () => {
+    const ticket = { connectResponse: { clientId: 't'.repeat(43) } }
+    const { session, state, calls } = wallet([...login(), ...detail(10.5), ticket, ...detail(9), ticket])
+    await session.start()
+    const signal = new AbortController().signal
+    const send = vi.fn(async () => ({ kind: 'admitted' as const, response: new Response(),
+      coin: 9, cost: 1.5, dayCount: 3 }))
+    await expect(session.admitChat('other', signal, send)).rejects.toThrow('Account changed')
+    await session.admitChat('local-user', signal, send)
+    expect(state()).toMatchObject({ status: 'signed-in', coin: 9, lastCost: 1.5 })
+    expect(send).toHaveBeenCalledOnce()
+    await expect(session.admitChat('local-user', signal, async () => { throw Error('lost') })).rejects.toThrow('lost')
+    expect(state()).not.toHaveProperty('coin')
+    expect(calls().filter(name => name === 'ai_chat_ticket')).toHaveLength(2)
+  })
 
   it('does not accept an infinite sign-in balance or open a replacement wallet', async () => {
     const { session, state, calls } = wallet([...login(Infinity), { disconnectResponse: {} }])

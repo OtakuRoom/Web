@@ -34,7 +34,8 @@ export const user = $root.user = (() => {
          * @property {user.ExchangeRewardRequest.$Properties|null} [exchangeRewardRequest] UserServerRequest exchangeRewardRequest
          * @property {user.BuySceneRequest.$Properties|null} [buySceneRequest] UserServerRequest buySceneRequest
          * @property {user.BuyAttachmentRequest.$Properties|null} [buyAttachmentRequest] UserServerRequest buyAttachmentRequest
-         * @property {"connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"exchangeRewardRequest"|"buySceneRequest"|"buyAttachmentRequest"} [request] UserServerRequest request
+         * @property {user.AiChatCostRequest.$Properties|null} [aiChatCostRequest] UserServerRequest aiChatCostRequest
+         * @property {"connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"exchangeRewardRequest"|"buySceneRequest"|"buyAttachmentRequest"|"aiChatCostRequest"} [request] UserServerRequest request
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -61,9 +62,10 @@ export const user = $root.user = (() => {
          *   exchangeRewardRequest?: user.ExchangeRewardRequest.$Shape|null;
          *   buySceneRequest?: user.BuySceneRequest.$Shape|null;
          *   buyAttachmentRequest?: user.BuyAttachmentRequest.$Shape|null;
+         *   aiChatCostRequest?: user.AiChatCostRequest.$Shape|null;
          *   $unknowns?: Array.<Uint8Array>;
          * } & (
-         *   ({ request?: undefined; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "connectRequest"; connectRequest: user.ConnectRequest.$Shape; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "disconnectRequest"; connectRequest?: null; disconnectRequest: user.DisconnectRequest.$Shape; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "signInRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest: user.SignInRequest.$Shape; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "signOutRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest: user.SignOutRequest.$Shape; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "pingRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest: user.PingRequest.$Shape; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "userDetailRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest: user.UserDetailRequest.$Shape; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "exchangeRewardRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest: user.ExchangeRewardRequest.$Shape; buySceneRequest?: null; buyAttachmentRequest?: null }|{ request?: "buySceneRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest: user.BuySceneRequest.$Shape; buyAttachmentRequest?: null }|{ request?: "buyAttachmentRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest: user.BuyAttachmentRequest.$Shape })
+         *   ({ request?: undefined; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "connectRequest"; connectRequest: user.ConnectRequest.$Shape; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "disconnectRequest"; connectRequest?: null; disconnectRequest: user.DisconnectRequest.$Shape; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "signInRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest: user.SignInRequest.$Shape; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "signOutRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest: user.SignOutRequest.$Shape; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "pingRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest: user.PingRequest.$Shape; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "userDetailRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest: user.UserDetailRequest.$Shape; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "exchangeRewardRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest: user.ExchangeRewardRequest.$Shape; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "buySceneRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest: user.BuySceneRequest.$Shape; buyAttachmentRequest?: null; aiChatCostRequest?: null }|{ request?: "buyAttachmentRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest: user.BuyAttachmentRequest.$Shape; aiChatCostRequest?: null }|{ request?: "aiChatCostRequest"; connectRequest?: null; disconnectRequest?: null; signInRequest?: null; signOutRequest?: null; pingRequest?: null; userDetailRequest?: null; exchangeRewardRequest?: null; buySceneRequest?: null; buyAttachmentRequest?: null; aiChatCostRequest: user.AiChatCostRequest.$Shape })
          * )} user.UserServerRequest.$Shape
          */
 
@@ -178,17 +180,25 @@ export const user = $root.user = (() => {
          */
         UserServerRequest.prototype.buyAttachmentRequest = null;
 
+        /**
+         * UserServerRequest aiChatCostRequest.
+         * @member {user.AiChatCostRequest.$Properties|null|undefined} aiChatCostRequest
+         * @memberof user.UserServerRequest
+         * @instance
+         */
+        UserServerRequest.prototype.aiChatCostRequest = null;
+
         // OneOf field names bound to virtual getters and setters
         let $oneOfFields;
 
         /**
          * UserServerRequest request.
-         * @member {"connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"exchangeRewardRequest"|"buySceneRequest"|"buyAttachmentRequest"|undefined} request
+         * @member {"connectRequest"|"disconnectRequest"|"signInRequest"|"signOutRequest"|"pingRequest"|"userDetailRequest"|"exchangeRewardRequest"|"buySceneRequest"|"buyAttachmentRequest"|"aiChatCostRequest"|undefined} request
          * @memberof user.UserServerRequest
          * @instance
          */
         $Object.defineProperty(UserServerRequest.prototype, "request", {
-            get: $util.oneOfGetter($oneOfFields = ["connectRequest", "disconnectRequest", "signInRequest", "signOutRequest", "pingRequest", "userDetailRequest", "exchangeRewardRequest", "buySceneRequest", "buyAttachmentRequest"]),
+            get: $util.oneOfGetter($oneOfFields = ["connectRequest", "disconnectRequest", "signInRequest", "signOutRequest", "pingRequest", "userDetailRequest", "exchangeRewardRequest", "buySceneRequest", "buyAttachmentRequest", "aiChatCostRequest"]),
             set: $util.oneOfSetter($oneOfFields)
         });
 
@@ -248,6 +258,8 @@ export const user = $root.user = (() => {
                 $root.user.BuySceneRequest.encode(message.buySceneRequest, writer.uint32(/* id 20, wireType 2 =*/162).fork(), _depth + 1).ldelim();
             if (message.buyAttachmentRequest != null && $Object.hasOwnProperty.call(message, "buyAttachmentRequest"))
                 $root.user.BuyAttachmentRequest.encode(message.buyAttachmentRequest, writer.uint32(/* id 22, wireType 2 =*/178).fork(), _depth + 1).ldelim();
+            if (message.aiChatCostRequest != null && $Object.hasOwnProperty.call(message, "aiChatCostRequest"))
+                $root.user.AiChatCostRequest.encode(message.aiChatCostRequest, writer.uint32(/* id 26, wireType 2 =*/210).fork(), _depth + 1).ldelim();
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -393,6 +405,13 @@ export const user = $root.user = (() => {
                             break;
                         message.buyAttachmentRequest = $root.user.BuyAttachmentRequest.decode(reader, reader.size(), $undefined, _depth + 1, message.buyAttachmentRequest);
                         message.request = "buyAttachmentRequest";
+                        continue;
+                    }
+                case 26: {
+                        if (wireType !== 2)
+                            break;
+                        message.aiChatCostRequest = $root.user.AiChatCostRequest.decode(reader, reader.size(), $undefined, _depth + 1, message.aiChatCostRequest);
+                        message.request = "aiChatCostRequest";
                         continue;
                     }
                 }
@@ -541,6 +560,16 @@ export const user = $root.user = (() => {
                         return "buyAttachmentRequest." + error;
                 }
             }
+            if (message.aiChatCostRequest != null && $Object.hasOwnProperty.call(message, "aiChatCostRequest")) {
+                if (properties.request === 1)
+                    return "request: multiple values";
+                properties.request = 1;
+                {
+                    let error = $root.user.AiChatCostRequest.verify(message.aiChatCostRequest, _depth + 1);
+                    if (error)
+                        return "aiChatCostRequest." + error;
+                }
+            }
             return null;
         };
 
@@ -615,6 +644,11 @@ export const user = $root.user = (() => {
                 if (!$util.isObject(object.buyAttachmentRequest))
                     throw $TypeError(".user.UserServerRequest.buyAttachmentRequest: object expected");
                 message.buyAttachmentRequest = $root.user.BuyAttachmentRequest.fromObject(object.buyAttachmentRequest, _depth + 1);
+            }
+            if (object.aiChatCostRequest != null) {
+                if (!$util.isObject(object.aiChatCostRequest))
+                    throw $TypeError(".user.UserServerRequest.aiChatCostRequest: object expected");
+                message.aiChatCostRequest = $root.user.AiChatCostRequest.fromObject(object.aiChatCostRequest, _depth + 1);
             }
             return message;
         };
@@ -691,6 +725,11 @@ export const user = $root.user = (() => {
                 object.buyAttachmentRequest = $root.user.BuyAttachmentRequest.toObject(message.buyAttachmentRequest, options, _depth + 1);
                 if (options.oneofs)
                     object.request = "buyAttachmentRequest";
+            }
+            if (message.aiChatCostRequest != null && $Object.hasOwnProperty.call(message, "aiChatCostRequest")) {
+                object.aiChatCostRequest = $root.user.AiChatCostRequest.toObject(message.aiChatCostRequest, options, _depth + 1);
+                if (options.oneofs)
+                    object.request = "aiChatCostRequest";
             }
             return object;
         };
@@ -6463,6 +6502,240 @@ export const user = $root.user = (() => {
         return ExchangeRewardResponse;
     })();
 
+    user.AiChatCostRequest = (function() {
+
+        /**
+         * Properties of an AiChatCostRequest.
+         * @typedef {Object} user.AiChatCostRequest.$Properties
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of an AiChatCostRequest.
+         * @memberof user
+         * @interface IAiChatCostRequest
+         * @augments user.AiChatCostRequest.$Properties
+         * @deprecated Use user.AiChatCostRequest.$Properties instead.
+         */
+
+        /**
+         * Shape of an AiChatCostRequest.
+         * @typedef {user.AiChatCostRequest.$Properties} user.AiChatCostRequest.$Shape
+         */
+
+        /**
+         * Constructs a new AiChatCostRequest.
+         * @memberof user
+         * @classdesc Represents an AiChatCostRequest.
+         * @constructor
+         * @param {user.AiChatCostRequest.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const AiChatCostRequest = function (properties) {
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * Creates a new AiChatCostRequest instance using the specified properties.
+         * @function create
+         * @memberof user.AiChatCostRequest
+         * @static
+         * @param {user.AiChatCostRequest.$Properties=} [properties] Properties to set
+         * @returns {user.AiChatCostRequest} AiChatCostRequest instance
+         * @type {{
+         *   (properties: user.AiChatCostRequest.$Shape): user.AiChatCostRequest & user.AiChatCostRequest.$Shape;
+         *   (properties?: user.AiChatCostRequest.$Properties): user.AiChatCostRequest;
+         * }}
+         */
+        AiChatCostRequest.create = function(properties) {
+            return new AiChatCostRequest(properties);
+        };
+
+        /**
+         * Encodes the specified AiChatCostRequest message. Does not implicitly {@link user.AiChatCostRequest.verify|verify} messages.
+         * @function encode
+         * @memberof user.AiChatCostRequest
+         * @static
+         * @param {user.AiChatCostRequest.$Properties} message AiChatCostRequest message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        AiChatCostRequest.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified AiChatCostRequest message, length delimited. Does not implicitly {@link user.AiChatCostRequest.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof user.AiChatCostRequest
+         * @static
+         * @param {user.AiChatCostRequest.$Properties} message AiChatCostRequest message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        AiChatCostRequest.encodeDelimited = function(message, writer) {
+            return this.encode(message, (writer || $Writer.create()).fork()).ldelim();
+        };
+
+        /**
+         * Decodes an AiChatCostRequest message from the specified reader or buffer.
+         * @function decode
+         * @memberof user.AiChatCostRequest
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {user.AiChatCostRequest & user.AiChatCostRequest.$Shape} AiChatCostRequest
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        AiChatCostRequest.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.user.AiChatCostRequest();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                reader.skipType(tag & 7, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        /**
+         * Decodes an AiChatCostRequest message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof user.AiChatCostRequest
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {user.AiChatCostRequest & user.AiChatCostRequest.$Shape} AiChatCostRequest
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        AiChatCostRequest.decodeDelimited = function(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.size());
+        };
+
+        /**
+         * Verifies an AiChatCostRequest message.
+         * @function verify
+         * @memberof user.AiChatCostRequest
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        AiChatCostRequest.verify = function (message, _depth) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                return "max depth exceeded";
+            return null;
+        };
+
+        /**
+         * Creates an AiChatCostRequest message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof user.AiChatCostRequest
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {user.AiChatCostRequest} AiChatCostRequest
+         */
+        AiChatCostRequest.fromObject = function (object, _depth) {
+            if (object instanceof $root.user.AiChatCostRequest)
+                return object;
+            if (!$util.isObject(object))
+                throw $TypeError(".user.AiChatCostRequest: object expected");
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            return new $root.user.AiChatCostRequest();
+        };
+
+        /**
+         * Creates a plain object from an AiChatCostRequest message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof user.AiChatCostRequest
+         * @static
+         * @param {user.AiChatCostRequest} message AiChatCostRequest
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        AiChatCostRequest.toObject = function () {
+            return {};
+        };
+
+        /**
+         * Converts this AiChatCostRequest to JSON.
+         * @function toJSON
+         * @memberof user.AiChatCostRequest
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        AiChatCostRequest.prototype.toJSON = function() {
+            return AiChatCostRequest.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the type url for AiChatCostRequest
+         * @function getTypeUrl
+         * @memberof user.AiChatCostRequest
+         * @static
+         * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns {string} The type url
+         */
+        AiChatCostRequest.getTypeUrl = function(prefix) {
+            if (prefix === $undefined)
+                prefix = "type.googleapis.com";
+            return prefix + "/user.AiChatCostRequest";
+        };
+
+        return AiChatCostRequest;
+    })();
+
     user.BuySceneRequest = (function() {
 
         /**
@@ -7656,6 +7929,7 @@ export const p2p = $root.p2p = (() => {
          * @typedef {Object} p2p.Operation.$Properties
          * @property {p2p.UserServerConfig.$Properties|null} [userServer] Operation userServer
          * @property {p2p.SourceConfig.$Properties|null} [source] Operation source
+         * @property {p2p.AiServerConfig.$Properties|null} [aiServer] Operation aiServer
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -7672,6 +7946,7 @@ export const p2p = $root.p2p = (() => {
          * @typedef {{
          *   userServer?: p2p.UserServerConfig.$Shape|null;
          *   source?: p2p.SourceConfig.$Shape|null;
+         *   aiServer?: p2p.AiServerConfig.$Shape|null;
          *   $unknowns?: Array.<Uint8Array>;
          * }} p2p.Operation.$Shape
          */
@@ -7708,6 +7983,14 @@ export const p2p = $root.p2p = (() => {
         Operation.prototype.source = null;
 
         /**
+         * Operation aiServer.
+         * @member {p2p.AiServerConfig.$Properties|null|undefined} aiServer
+         * @memberof p2p.Operation
+         * @instance
+         */
+        Operation.prototype.aiServer = null;
+
+        /**
          * Creates a new Operation instance using the specified properties.
          * @function create
          * @memberof p2p.Operation
@@ -7741,6 +8024,8 @@ export const p2p = $root.p2p = (() => {
                 throw $Error("max depth exceeded");
             if (message.userServer != null && $Object.hasOwnProperty.call(message, "userServer"))
                 $root.p2p.UserServerConfig.encode(message.userServer, writer.uint32(/* id 1, wireType 2 =*/10).fork(), _depth + 1).ldelim();
+            if (message.aiServer != null && $Object.hasOwnProperty.call(message, "aiServer"))
+                $root.p2p.AiServerConfig.encode(message.aiServer, writer.uint32(/* id 4, wireType 2 =*/34).fork(), _depth + 1).ldelim();
             if (message.source != null && $Object.hasOwnProperty.call(message, "source"))
                 $root.p2p.SourceConfig.encode(message.source, writer.uint32(/* id 5, wireType 2 =*/42).fork(), _depth + 1).ldelim();
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
@@ -7812,6 +8097,12 @@ export const p2p = $root.p2p = (() => {
                         message.source = $root.p2p.SourceConfig.decode(reader, reader.size(), $undefined, _depth + 1, message.source);
                         continue;
                     }
+                case 4: {
+                        if (wireType !== 2)
+                            break;
+                        message.aiServer = $root.p2p.AiServerConfig.decode(reader, reader.size(), $undefined, _depth + 1, message.aiServer);
+                        continue;
+                    }
                 }
                 reader.skipType(wireType, _depth, tag);
                 if (!reader.discardUnknown) {
@@ -7870,6 +8161,11 @@ export const p2p = $root.p2p = (() => {
                 if (error)
                     return "source." + error;
             }
+            if (message.aiServer != null && $Object.hasOwnProperty.call(message, "aiServer")) {
+                let error = $root.p2p.AiServerConfig.verify(message.aiServer, _depth + 1);
+                if (error)
+                    return "aiServer." + error;
+            }
             return null;
         };
 
@@ -7901,6 +8197,11 @@ export const p2p = $root.p2p = (() => {
                     throw $TypeError(".p2p.Operation.source: object expected");
                 message.source = $root.p2p.SourceConfig.fromObject(object.source, _depth + 1);
             }
+            if (object.aiServer != null) {
+                if (!$util.isObject(object.aiServer))
+                    throw $TypeError(".p2p.Operation.aiServer: object expected");
+                message.aiServer = $root.p2p.AiServerConfig.fromObject(object.aiServer, _depth + 1);
+            }
             return message;
         };
 
@@ -7923,10 +8224,13 @@ export const p2p = $root.p2p = (() => {
             let object = {};
             if (options.defaults) {
                 object.userServer = null;
+                object.aiServer = null;
                 object.source = null;
             }
             if (message.userServer != null && $Object.hasOwnProperty.call(message, "userServer"))
                 object.userServer = $root.p2p.UserServerConfig.toObject(message.userServer, options, _depth + 1);
+            if (message.aiServer != null && $Object.hasOwnProperty.call(message, "aiServer"))
+                object.aiServer = $root.p2p.AiServerConfig.toObject(message.aiServer, options, _depth + 1);
             if (message.source != null && $Object.hasOwnProperty.call(message, "source"))
                 object.source = $root.p2p.SourceConfig.toObject(message.source, options, _depth + 1);
             return object;
@@ -7958,6 +8262,587 @@ export const p2p = $root.p2p = (() => {
         };
 
         return Operation;
+    })();
+
+    p2p.AiServerConfig = (function() {
+
+        /**
+         * Properties of an AiServerConfig.
+         * @typedef {Object} p2p.AiServerConfig.$Properties
+         * @property {p2p.AiAgentConfig.$Properties|null} [agent] AiServerConfig agent
+         * @property {number|null} [perChatCoinCost] AiServerConfig perChatCoinCost
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of an AiServerConfig.
+         * @memberof p2p
+         * @interface IAiServerConfig
+         * @augments p2p.AiServerConfig.$Properties
+         * @deprecated Use p2p.AiServerConfig.$Properties instead.
+         */
+
+        /**
+         * Shape of an AiServerConfig.
+         * @typedef {p2p.AiServerConfig.$Properties} p2p.AiServerConfig.$Shape
+         */
+
+        /**
+         * Constructs a new AiServerConfig.
+         * @memberof p2p
+         * @classdesc Represents an AiServerConfig.
+         * @constructor
+         * @param {p2p.AiServerConfig.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const AiServerConfig = function (properties) {
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * AiServerConfig agent.
+         * @member {p2p.AiAgentConfig.$Properties|null|undefined} agent
+         * @memberof p2p.AiServerConfig
+         * @instance
+         */
+        AiServerConfig.prototype.agent = null;
+
+        /**
+         * AiServerConfig perChatCoinCost.
+         * @member {number} perChatCoinCost
+         * @memberof p2p.AiServerConfig
+         * @instance
+         */
+        AiServerConfig.prototype.perChatCoinCost = 0;
+
+        /**
+         * Creates a new AiServerConfig instance using the specified properties.
+         * @function create
+         * @memberof p2p.AiServerConfig
+         * @static
+         * @param {p2p.AiServerConfig.$Properties=} [properties] Properties to set
+         * @returns {p2p.AiServerConfig} AiServerConfig instance
+         * @type {{
+         *   (properties: p2p.AiServerConfig.$Shape): p2p.AiServerConfig & p2p.AiServerConfig.$Shape;
+         *   (properties?: p2p.AiServerConfig.$Properties): p2p.AiServerConfig;
+         * }}
+         */
+        AiServerConfig.create = function(properties) {
+            return new AiServerConfig(properties);
+        };
+
+        /**
+         * Encodes the specified AiServerConfig message. Does not implicitly {@link p2p.AiServerConfig.verify|verify} messages.
+         * @function encode
+         * @memberof p2p.AiServerConfig
+         * @static
+         * @param {p2p.AiServerConfig.$Properties} message AiServerConfig message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        AiServerConfig.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.agent != null && $Object.hasOwnProperty.call(message, "agent"))
+                $root.p2p.AiAgentConfig.encode(message.agent, writer.uint32(/* id 1, wireType 2 =*/10).fork(), _depth + 1).ldelim();
+            if (message.perChatCoinCost != null && $Object.hasOwnProperty.call(message, "perChatCoinCost") && !$Object.is(message.perChatCoinCost, 0))
+                writer.uint32(/* id 2, wireType 5 =*/21).float(message.perChatCoinCost);
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified AiServerConfig message, length delimited. Does not implicitly {@link p2p.AiServerConfig.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof p2p.AiServerConfig
+         * @static
+         * @param {p2p.AiServerConfig.$Properties} message AiServerConfig message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        AiServerConfig.encodeDelimited = function(message, writer) {
+            return this.encode(message, (writer || $Writer.create()).fork()).ldelim();
+        };
+
+        /**
+         * Decodes an AiServerConfig message from the specified reader or buffer.
+         * @function decode
+         * @memberof p2p.AiServerConfig
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {p2p.AiServerConfig & p2p.AiServerConfig.$Shape} AiServerConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        AiServerConfig.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message, value;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.p2p.AiServerConfig();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 2)
+                            break;
+                        message.agent = $root.p2p.AiAgentConfig.decode(reader, reader.size(), $undefined, _depth + 1, message.agent);
+                        continue;
+                    }
+                case 2: {
+                        if (wireType !== 5)
+                            break;
+                        if (!$Object.is(value = reader.float(), 0))
+                            message.perChatCoinCost = value;
+                        else
+                            delete message.perChatCoinCost;
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        /**
+         * Decodes an AiServerConfig message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof p2p.AiServerConfig
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {p2p.AiServerConfig & p2p.AiServerConfig.$Shape} AiServerConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        AiServerConfig.decodeDelimited = function(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.size());
+        };
+
+        /**
+         * Verifies an AiServerConfig message.
+         * @function verify
+         * @memberof p2p.AiServerConfig
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        AiServerConfig.verify = function (message, _depth) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                return "max depth exceeded";
+            if (message.agent != null && $Object.hasOwnProperty.call(message, "agent")) {
+                let error = $root.p2p.AiAgentConfig.verify(message.agent, _depth + 1);
+                if (error)
+                    return "agent." + error;
+            }
+            if (message.perChatCoinCost != null && $Object.hasOwnProperty.call(message, "perChatCoinCost"))
+                if (typeof message.perChatCoinCost !== "number")
+                    return "perChatCoinCost: number expected";
+            return null;
+        };
+
+        /**
+         * Creates an AiServerConfig message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof p2p.AiServerConfig
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {p2p.AiServerConfig} AiServerConfig
+         */
+        AiServerConfig.fromObject = function (object, _depth) {
+            if (object instanceof $root.p2p.AiServerConfig)
+                return object;
+            if (!$util.isObject(object))
+                throw $TypeError(".p2p.AiServerConfig: object expected");
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let message = new $root.p2p.AiServerConfig();
+            if (object.agent != null) {
+                if (!$util.isObject(object.agent))
+                    throw $TypeError(".p2p.AiServerConfig.agent: object expected");
+                message.agent = $root.p2p.AiAgentConfig.fromObject(object.agent, _depth + 1);
+            }
+            if (object.perChatCoinCost != null)
+                if (!$Object.is($Number(object.perChatCoinCost), 0))
+                    message.perChatCoinCost = $Number(object.perChatCoinCost);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from an AiServerConfig message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof p2p.AiServerConfig
+         * @static
+         * @param {p2p.AiServerConfig} message AiServerConfig
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        AiServerConfig.toObject = function (message, options, _depth) {
+            if (!options)
+                options = {};
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let object = {};
+            if (options.defaults) {
+                object.agent = null;
+                object.perChatCoinCost = 0;
+            }
+            if (message.agent != null && $Object.hasOwnProperty.call(message, "agent"))
+                object.agent = $root.p2p.AiAgentConfig.toObject(message.agent, options, _depth + 1);
+            if (message.perChatCoinCost != null && $Object.hasOwnProperty.call(message, "perChatCoinCost"))
+                object.perChatCoinCost = options.json && !$isFinite(message.perChatCoinCost) ? $String(message.perChatCoinCost) : message.perChatCoinCost;
+            return object;
+        };
+
+        /**
+         * Converts this AiServerConfig to JSON.
+         * @function toJSON
+         * @memberof p2p.AiServerConfig
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        AiServerConfig.prototype.toJSON = function() {
+            return AiServerConfig.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the type url for AiServerConfig
+         * @function getTypeUrl
+         * @memberof p2p.AiServerConfig
+         * @static
+         * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns {string} The type url
+         */
+        AiServerConfig.getTypeUrl = function(prefix) {
+            if (prefix === $undefined)
+                prefix = "type.googleapis.com";
+            return prefix + "/p2p.AiServerConfig";
+        };
+
+        return AiServerConfig;
+    })();
+
+    p2p.AiAgentConfig = (function() {
+
+        /**
+         * Properties of an AiAgentConfig.
+         * @typedef {Object} p2p.AiAgentConfig.$Properties
+         * @property {string|null} [baseUrl] AiAgentConfig baseUrl
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of an AiAgentConfig.
+         * @memberof p2p
+         * @interface IAiAgentConfig
+         * @augments p2p.AiAgentConfig.$Properties
+         * @deprecated Use p2p.AiAgentConfig.$Properties instead.
+         */
+
+        /**
+         * Shape of an AiAgentConfig.
+         * @typedef {p2p.AiAgentConfig.$Properties} p2p.AiAgentConfig.$Shape
+         */
+
+        /**
+         * Constructs a new AiAgentConfig.
+         * @memberof p2p
+         * @classdesc Represents an AiAgentConfig.
+         * @constructor
+         * @param {p2p.AiAgentConfig.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const AiAgentConfig = function (properties) {
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * AiAgentConfig baseUrl.
+         * @member {string} baseUrl
+         * @memberof p2p.AiAgentConfig
+         * @instance
+         */
+        AiAgentConfig.prototype.baseUrl = "";
+
+        /**
+         * Creates a new AiAgentConfig instance using the specified properties.
+         * @function create
+         * @memberof p2p.AiAgentConfig
+         * @static
+         * @param {p2p.AiAgentConfig.$Properties=} [properties] Properties to set
+         * @returns {p2p.AiAgentConfig} AiAgentConfig instance
+         * @type {{
+         *   (properties: p2p.AiAgentConfig.$Shape): p2p.AiAgentConfig & p2p.AiAgentConfig.$Shape;
+         *   (properties?: p2p.AiAgentConfig.$Properties): p2p.AiAgentConfig;
+         * }}
+         */
+        AiAgentConfig.create = function(properties) {
+            return new AiAgentConfig(properties);
+        };
+
+        /**
+         * Encodes the specified AiAgentConfig message. Does not implicitly {@link p2p.AiAgentConfig.verify|verify} messages.
+         * @function encode
+         * @memberof p2p.AiAgentConfig
+         * @static
+         * @param {p2p.AiAgentConfig.$Properties} message AiAgentConfig message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        AiAgentConfig.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.baseUrl != null && $Object.hasOwnProperty.call(message, "baseUrl") && message.baseUrl !== "")
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.baseUrl);
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified AiAgentConfig message, length delimited. Does not implicitly {@link p2p.AiAgentConfig.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof p2p.AiAgentConfig
+         * @static
+         * @param {p2p.AiAgentConfig.$Properties} message AiAgentConfig message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        AiAgentConfig.encodeDelimited = function(message, writer) {
+            return this.encode(message, (writer || $Writer.create()).fork()).ldelim();
+        };
+
+        /**
+         * Decodes an AiAgentConfig message from the specified reader or buffer.
+         * @function decode
+         * @memberof p2p.AiAgentConfig
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {p2p.AiAgentConfig & p2p.AiAgentConfig.$Shape} AiAgentConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        AiAgentConfig.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message, value;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.p2p.AiAgentConfig();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 2)
+                            break;
+                        if ((value = reader.stringVerify()).length)
+                            message.baseUrl = value;
+                        else
+                            delete message.baseUrl;
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        /**
+         * Decodes an AiAgentConfig message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof p2p.AiAgentConfig
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {p2p.AiAgentConfig & p2p.AiAgentConfig.$Shape} AiAgentConfig
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        AiAgentConfig.decodeDelimited = function(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.size());
+        };
+
+        /**
+         * Verifies an AiAgentConfig message.
+         * @function verify
+         * @memberof p2p.AiAgentConfig
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        AiAgentConfig.verify = function (message, _depth) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                return "max depth exceeded";
+            if (message.baseUrl != null && $Object.hasOwnProperty.call(message, "baseUrl"))
+                if (!$util.isString(message.baseUrl))
+                    return "baseUrl: string expected";
+            return null;
+        };
+
+        /**
+         * Creates an AiAgentConfig message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof p2p.AiAgentConfig
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {p2p.AiAgentConfig} AiAgentConfig
+         */
+        AiAgentConfig.fromObject = function (object, _depth) {
+            if (object instanceof $root.p2p.AiAgentConfig)
+                return object;
+            if (!$util.isObject(object))
+                throw $TypeError(".p2p.AiAgentConfig: object expected");
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let message = new $root.p2p.AiAgentConfig();
+            if (object.baseUrl != null)
+                if (typeof object.baseUrl !== "string" || object.baseUrl.length)
+                    message.baseUrl = $String(object.baseUrl);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from an AiAgentConfig message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof p2p.AiAgentConfig
+         * @static
+         * @param {p2p.AiAgentConfig} message AiAgentConfig
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        AiAgentConfig.toObject = function (message, options, _depth) {
+            if (!options)
+                options = {};
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            let object = {};
+            if (options.defaults)
+                object.baseUrl = "";
+            if (message.baseUrl != null && $Object.hasOwnProperty.call(message, "baseUrl"))
+                object.baseUrl = message.baseUrl;
+            return object;
+        };
+
+        /**
+         * Converts this AiAgentConfig to JSON.
+         * @function toJSON
+         * @memberof p2p.AiAgentConfig
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        AiAgentConfig.prototype.toJSON = function() {
+            return AiAgentConfig.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the type url for AiAgentConfig
+         * @function getTypeUrl
+         * @memberof p2p.AiAgentConfig
+         * @static
+         * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+         * @returns {string} The type url
+         */
+        AiAgentConfig.getTypeUrl = function(prefix) {
+            if (prefix === $undefined)
+                prefix = "type.googleapis.com";
+            return prefix + "/p2p.AiAgentConfig";
+        };
+
+        return AiAgentConfig;
     })();
 
     p2p.UserServerConfig = (function() {

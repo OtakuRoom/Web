@@ -6,7 +6,7 @@ import { accountLink } from '../account/links'
 import { loadSiteConfig } from '../catalog/config'
 import { clearMatches, clearSnapshots, resetPublications } from '../catalog/snapshots'
 import { configureSite, fixedSources } from '../catalog/subscriptions'
-import { ChatAction, type ChatCapability, type ChatNotice } from '../chat/entry'
+import { ChatAction, type ChatCapability, type ChatDraft, type ChatNotice, type ChatReceipt } from '../chat/entry'
 import { useChatCapability } from '../chat/provider'
 import type { ChatMessage } from '../chat/history'
 import { locale, localeOptions, languageUnsaved, t, useLabels } from '../locales'
@@ -56,7 +56,7 @@ const account = computed(() => accountState.value.status === 'signed-in' ? accou
 const chat = useChatCapability(() => props.chat)
 const chatEntry = ref<HTMLButtonElement>()
 const chatView = shallowRef<{
-  visible: boolean; openFailed: boolean; busy: boolean; messages: ChatMessage[]; notice?: ChatNotice; restore?: { text: string }
+  visible: boolean; openFailed: boolean; busy: boolean; messages: ChatMessage[]; notice?: ChatNotice; restore?: ChatDraft; receipt?: ChatReceipt
 }>({
   visible: false, openFailed: false, busy: false, messages: [],
 })
@@ -67,7 +67,7 @@ function publishChat() {
   chatView.value = {
     openFailed: chatAction?.openFailed ?? false,
     visible: chatAction?.visible ?? false, busy: chatAction?.busy ?? false,
-    messages: chatAction?.messages ?? [], notice: chatAction?.notice, restore: chatAction?.restore,
+    messages: chatAction?.messages ?? [], notice: chatAction?.notice, restore: chatAction?.restore, receipt: chatAction?.receipt,
   }
 }
 function refreshChat() {
@@ -102,7 +102,7 @@ function openChat() {
   chatAction ??= new ChatAction(capability, refreshChat)
   void chatAction.open(loadPanel)
 }
-function sendChat(text: string) { void chatAction?.send(text) }
+function sendChat(text: string, price?: number) { void chatAction?.send(text, price) }
 watch(chat, () => {
   chatAction?.dispose()
   chatAction = undefined
@@ -259,7 +259,7 @@ onBeforeUnmount(() => {
       <RouterView :key="viewKey" v-if="!(fixedSources && route.name === 'explore')" />
     </main>
     <ChatDialog v-if="chatView.visible && ChatDialog" :messages="chatView.messages" :busy="chatView.busy"
-                :notice="chatView.notice" :restore="chatView.restore"
+                :notice="chatView.notice" :restore="chatView.restore" :receipt="chatView.receipt"
                 @send="sendChat" @stop="chatAction?.stop()"
                 @reset="chatAction?.reset()" @close="chatAction?.close()" />
     <RouteNotice v-if="failedPage || pageWait" />
